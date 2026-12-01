@@ -55,26 +55,37 @@ jobs:
           set -euo pipefail
           silica version
 
-      - name: Install OpenSSL
-        # The TLS trials link the OpenSSL the programmer installs (BEES ships none).
+      - name: Install OpenSSL 4.1
+        # The TLS engine refuses any OpenSSL older than 4.1 and the TLS trials link it. The
+        # macOS runner gets Homebrew's openssl@4; Linux builds 4.1.0 from its source.
         shell: bash
         run: |
           set -euo pipefail
           if [ "$(uname -s)" = Darwin ]; then
-            brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+            brew list openssl@4 >/dev/null 2>&1 || brew install openssl@4
           else
-            sudo apt-get update
-            sudo apt-get install -y libssl-dev
+            version=4.1.0
+            prefix="${RUNNER_TEMP}/openssl-${version}"
+            curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${version}/openssl-${version}.tar.gz" \
+              | tar -xz -C "${RUNNER_TEMP}"
+            (
+              cd "${RUNNER_TEMP}/openssl-${version}"
+              ./Configure --prefix="${prefix}" --libdir=lib --openssldir="${prefix}/ssl"
+              make -j"$(nproc)"
+              make install_sw
+            )
+            echo "OPENSSL_PREFIX=${prefix}" >> "${GITHUB_ENV}"
           fi
 
       - name: Build the trials with the latest compiler
-        # The Makefiles look for the Silica checkout at SILICA_ROOT (its compiler/stdlib, and the
-        # C wrappers under it). Point that at the standard library of the same release as the
-        # compiler, which the CLI installed, rather than checking the whole Silica repository out.
+        # The committed trial links point at the Silica checkout next to this repository
+        # (../silica/compiler/stdlib, the Makefiles' SILICA_ROOT). Provide that folder as the
+        # standard library of the same release as the compiler, which the CLI installed, rather
+        # than checking the whole Silica repository out.
         shell: bash
         run: |
           set -euo pipefail
-          root="${RUNNER_TEMP}/silica-root"
+          root="$(cd "${GITHUB_WORKSPACE}/.." && pwd)/silica"
           mkdir -p "${root}/compiler"
           ln -sfn "${SILICA_HOME}/stdlib" "${root}/compiler/stdlib"
           make build \
