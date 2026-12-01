@@ -1,0 +1,83 @@
+# Build project-bees with the latest Silica compiler, on every pull request and every push to main.
+#
+# The compiler is the latest release, installed by the silica CLI's own installer (the CLI
+# downloads it for this machine). `make build` then compiles every trial leaf in turn, which is
+# how this library is built: its units have no main and are compiled through the trials.
+#
+# Runners match the silica CLI's CI: macOS on Apple Silicon and Linux on AArch64 and x86-64.
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-applesilicon
+            runner: macos-26
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+    env:
+      GITHUB_TOKEN: ${{ github.token }}  # raises the GitHub API rate limit for the compiler lookup
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the Silica CLI and the latest compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SILICA_HOME="${RUNNER_TEMP}/silica-home"
+          curl -fsSL https://github.com/Silica-Language-and-Compiler/silica-cli/releases/latest/download/install.sh | bash
+          echo "SILICA_HOME=${SILICA_HOME}" >> "${GITHUB_ENV}"
+          echo "${SILICA_HOME}/bin" >> "${GITHUB_PATH}"
+
+      - name: Show versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          silica version
+
+      - name: Install OpenSSL
+        # The TLS trials link the OpenSSL the programmer installs (BEES ships none).
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = Darwin ]; then
+            brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          else
+            sudo apt-get update
+            sudo apt-get install -y libssl-dev
+          fi
+
+      - name: Build the trials with the latest compiler
+        # The Makefiles look for the Silica checkout at SILICA_ROOT (its compiler/stdlib, and the
+        # C wrappers under it). Point that at the standard library of the same release as the
+        # compiler, which the CLI installed, rather than checking the whole Silica repository out.
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/silica-root"
+          mkdir -p "${root}/compiler"
+          ln -sfn "${SILICA_HOME}/stdlib" "${root}/compiler/stdlib"
+          make build \
+            SILICA_ROOT="${root}" \
+            SILICA_COMPILER="${SILICA_HOME}/bin/silica-compiler" \
+            SILICA_STDLIB="${root}/compiler/stdlib"
