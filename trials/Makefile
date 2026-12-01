@@ -9,8 +9,17 @@ LEAVES := $(sort $(patsubst %/Makefile,%,$(wildcard $(BEES_ROOT)/trials/*/Makefi
 list:
 	@for l in $(LEAVES); do echo "$$(basename $$l)"; done
 
+# A leaf with a trials/LEAF/platforms file is built only on the platforms it names, as tools/run_all_trials.py runs it:
+# elsewhere it is reported N/A with the reason, never built and never silently passed.
 build:
-	@for l in $(LEAVES); do $(MAKE) -C "$$l" build || exit 1; done
+	@for l in $(LEAVES); do \
+		ids=$$(if [ -f "$$l/platforms" ]; then sed 's/#.*//' "$$l/platforms"; else echo "$(BEES_PLATFORM_ID)"; fi); \
+		if echo "$$ids" | tr -s ' \t' '\n' | grep -qx "$(BEES_PLATFORM_ID)"; then \
+			$(MAKE) -C "$$l" build || exit 1; \
+		else \
+			echo "N/A: [$$(basename $$l)] declared only for $$(echo $$ids) ($$(basename $$l)/platforms)"; \
+		fi; \
+	done
 
 integrate:
 	@failed=0; ok=0; ko=0; \
