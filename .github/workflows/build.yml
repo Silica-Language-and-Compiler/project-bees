@@ -1,8 +1,6 @@
-# Build project-bees with the latest Silica compiler, on every pull request and every push to main.
-#
-# The compiler is the latest release, installed by the silica CLI's own installer (the CLI
-# downloads it for this machine). `make build` then compiles every trial leaf in turn, which is
-# how this library is built: its units have no main and are compiled through the trials.
+# Check project-bees' native edge on every pull request and every push to main. This is the fast check:
+# it builds the C side of the TEMPUS and TLS engines on each platform. The trials, which compile and run
+# the whole library, are in the Trials workflow, started by hand (workflow_dispatch).
 #
 # Runners match the silica CLI's CI: macOS on Apple Silicon and Linux on AArch64 and x86-64.
 name: Build
@@ -24,7 +22,7 @@ jobs:
   build:
     name: Build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -35,29 +33,12 @@ jobs:
             runner: ubuntu-24.04-arm
           - platform: linux-x86_64
             runner: ubuntu-24.04
-    env:
-      GITHUB_TOKEN: ${{ github.token }}  # raises the GitHub API rate limit for the compiler lookup
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install the Silica CLI and the latest compiler
-        shell: bash
-        run: |
-          set -euo pipefail
-          export SILICA_HOME="${RUNNER_TEMP}/silica-home"
-          curl -fsSL https://github.com/Silica-Language-and-Compiler/silica-cli/releases/latest/download/install.sh | bash
-          echo "SILICA_HOME=${SILICA_HOME}" >> "${GITHUB_ENV}"
-          echo "${SILICA_HOME}/bin" >> "${GITHUB_PATH}"
-
-      - name: Show versions
-        shell: bash
-        run: |
-          set -euo pipefail
-          silica version
-
       - name: Install OpenSSL 4.1
-        # The TLS engine refuses any OpenSSL older than 4.1 and the TLS trials link it. The
-        # macOS runner gets Homebrew's openssl@4; Linux builds 4.1.0 from its source.
+        # The TLS engine refuses any OpenSSL older than 4.1. The macOS runner gets Homebrew's
+        # openssl@4; Linux builds 4.1.0 from its source.
         shell: bash
         run: |
           set -euo pipefail
@@ -77,21 +58,8 @@ jobs:
             echo "OPENSSL_PREFIX=${prefix}" >> "${GITHUB_ENV}"
           fi
 
-      - name: Build the trials with the latest compiler
-        # The committed trial links point at the Silica checkout next to this repository
-        # (../silica/compiler/stdlib, the Makefiles' SILICA_ROOT). Provide that folder as the
-        # standard library of the same release as the compiler, which the CLI installed, rather
-        # than checking the whole Silica repository out.
+      - name: Build the native edge
         shell: bash
         run: |
           set -euo pipefail
-          root="$(cd "${GITHUB_WORKSPACE}/.." && pwd)/silica"
-          # A copy, not a symlink: tools/bees_config.py check skips the language's own units by their
-          # real path (they must lie under .../compiler/stdlib/), and a link would resolve to SILICA_HOME.
-          rm -rf "${root}/compiler/stdlib"
-          mkdir -p "${root}/compiler"
-          cp -a "${SILICA_HOME}/stdlib" "${root}/compiler/stdlib"
-          make build \
-            SILICA_ROOT="${root}" \
-            SILICA_COMPILER="${SILICA_HOME}/bin/silica-compiler" \
-            SILICA_STDLIB="${root}/compiler/stdlib"
+          make native
