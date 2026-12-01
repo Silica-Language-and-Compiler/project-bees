@@ -58,8 +58,25 @@ jobs:
             echo "OPENSSL_PREFIX=${prefix}" >> "${GITHUB_ENV}"
           fi
 
-      - name: Build the native edge
+      - name: Install the Silica CLI and the latest compiler
         shell: bash
         run: |
           set -euo pipefail
-          make native
+          export SILICA_HOME="${RUNNER_TEMP}/silica-home"
+          curl -fsSL https://github.com/Silica-Language-and-Compiler/silica-cli/releases/latest/download/install.sh | bash
+          echo "SILICA_HOME=${SILICA_HOME}" >> "${GITHUB_ENV}"
+
+      - name: Build the native edge
+        # The native sources include the standard library's C files, which live in the Silica checkout
+        # next to this repository (../silica/compiler/stdlib). Provide that folder from the release's
+        # stdlib, as the Trials workflow does.
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # raises the GitHub API rate limit for the compiler lookup
+        run: |
+          set -euo pipefail
+          root="$(cd "${GITHUB_WORKSPACE}/.." && pwd)/silica"
+          rm -rf "${root}/compiler/stdlib"
+          mkdir -p "${root}/compiler"
+          cp -a "${SILICA_HOME}/stdlib" "${root}/compiler/stdlib"
+          make native SILICA_ROOT="${root}"
