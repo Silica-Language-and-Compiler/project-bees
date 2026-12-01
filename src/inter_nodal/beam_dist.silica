@@ -54,6 +54,15 @@ export is_auth_tag/1;
 export is_auth_reply/1;
 export with_pid/2;
 export u32_at/2;
+export gen_kind/1;
+export gen_call/1;
+export gen_cast_inner/1;
+export term_from/2;
+export gen_reply/2;
+export gen_call_wrap/3;
+export gen_cast_wrap/1;
+export ref_bytes/4;
+export gen_answer/3;
 
 // ---- bytes ----
 fn at(s: string, i: int64) -> int64 {
@@ -365,5 +374,83 @@ fn with_pid(pid: string, payload: string) -> string {
     case n < 2 of {
         true -> "";
         false -> cat3(cat3(b1(131), b1(104), b1(2)), pid, slice(payload, 1, n))
+    }
+}
+
+// ---- bees_gen (B3; inter-nodal-modes.md 4.7): OTP's gen call and cast protocol on the wire ----
+//   a call  {'$gen_call', {From, Tag}, Request}, answered by {Tag, Reply} sent to From (Tag a reference, or [alias | Ref] from OTP 24)
+//   a cast  {'$gen_cast', Msg}
+// 1 when the payload is a $gen_call (a 3-tuple whose first element is that atom), 2 a $gen_cast (a 2-tuple), 0 anything else
+fn gen_kind(p: string) -> int64 {
+    case length_bytes(p) < 4 of {
+        true -> 0;
+        false -> case at(p, 0) == 131 and at(p, 1) == 104 and at(p, 2) == 3 and ctl_text(p, 3) == "$gen_call" of {
+            true -> 1;
+            false -> case at(p, 0) == 131 and at(p, 1) == 104 and at(p, 2) == 2 and ctl_text(p, 3) == "$gen_cast" of { true -> 2; false -> 0 }
+        }
+    }
+}
+// a $gen_call's spans: where From, Tag and Request start (Request runs to the end of the payload); code 0 or the rejection.
+// From must be a pid and {From, Tag} a 2-tuple; Tag is any term (its bytes are sent back unchanged).
+fn gen_call(p: string) -> { code: int64, from: int64, tag: int64, req: int64 } {
+    len: int64 <- length_bytes(p);
+    q: int64 <- skip_atom(p, len, 3);
+    case q < 0 or q + 3 > len of {
+        true -> { code: 2, from: 0, tag: 0, req: 0 };
+        false -> case at(p, q) == 104 and at(p, q + 1) == 2 and (at(p, q + 2) == 88 or at(p, q + 2) == 103) of {
+            false -> { code: 4, from: 0, tag: 0, req: 0 };
+            true -> gen_call_spans(p, len, q + 2, skip(p, len, q + 2, 2))
+        }
+    }
+}
+fn gen_call_spans(p: string, len: int64, from: int64, tag: int64) -> { code: int64, from: int64, tag: int64, req: int64 } {
+    req: int64 <- skip(p, len, tag, 2);
+    case tag < 0 or req < 0 of {
+        true -> { code: 2, from: 0, tag: 0, req: 0 };
+        false -> case req < len of { true -> { code: 0, from: from, tag: tag, req: req }; false -> { code: 2, from: 0, tag: 0, req: 0 } }
+    }
+}
+// a $gen_cast's Msg as a term of its own (131 and its bytes), or "" when the payload is not a $gen_cast
+fn gen_cast_inner(p: string) -> string {
+    len: int64 <- length_bytes(p);
+    q: int64 <- skip_atom(p, len, 3);
+    case gen_kind(p) == 2 and q > 0 and q < len of { true -> term_from(p, q); false -> "" }
+}
+// the term that starts at pos and runs to the end of p, as a term of its own
+fn term_from(p: string, pos: int64) -> string { cat2(b1(131), slice(p, pos, length_bytes(p))) }
+// minus the version byte of an encoded term
+fn untagged(t: string) -> string { slice(t, 1, length_bytes(t)) }
+// the answer {Tag, Reply}, from the bytes of Tag and the encoded Reply (131 dropped)
+fn gen_reply(tag: string, reply: string) -> string { cat3(cat3(b1(131), b1(104), b1(2)), tag, untagged(reply)) }
+// the request {'$gen_call', {From, Ref}, Request}, from the bytes of From and Ref and the encoded Request
+fn gen_call_wrap(from: string, tag: string, req: string) -> string {
+    cat3(cat3(b1(131), b1(104), b1(3)), cat3(etf_atom("$gen_call"), b1(104), b1(2)), cat3(from, tag, untagged(req)))
+}
+// the cast {'$gen_cast', Msg}, from the encoded Msg
+fn gen_cast_wrap(msg: string) -> string { cat3(cat3(b1(131), b1(104), b1(2)), etf_atom("$gen_cast"), untagged(msg)) }
+// the reference a call of this node is tagged with (NEWER_REFERENCE_EXT, three ids): the call's number n, the number k of the remote
+// name's pending table, 0. Its answer {Ref, Reply} is read back by gen_answer.
+fn ref_bytes(node: string, creation: int64, n: int64, k: int64) -> string {
+    cat3(cat3(b1(90), be16(3), etf_atom(node)), cat2(be32(creation), be32(n)), cat2(be32(k), be32(0)))
+}
+// an answer {Ref, Reply} to a call of this node: code 0 when Ref is one of ref_bytes(node, creation, n, k), with n, k and where
+// Reply starts; else the rejection (4 bad_tag when the term is not such an answer)
+fn gen_answer(p: string, node: string, creation: int64) -> { code: int64, n: int64, k: int64, rpos: int64 } {
+    len: int64 <- length_bytes(p);
+    case len < 7 of {
+        true -> { code: 2, n: 0, k: 0, rpos: 0 };
+        false -> case at(p, 0) == 131 and at(p, 1) == 104 and at(p, 2) == 2 and at(p, 3) == 90 and rd16(p, 4) == 3 of {
+            false -> { code: 4, n: 0, k: 0, rpos: 0 };
+            true -> gen_answer_ref(p, len, node, creation, skip_atom(p, len, 6))
+        }
+    }
+}
+fn gen_answer_ref(p: string, len: int64, node: string, creation: int64, e: int64) -> { code: int64, n: int64, k: int64, rpos: int64 } {
+    case e < 0 or e + 16 >= len of {
+        true -> { code: 2, n: 0, k: 0, rpos: 0 };
+        false -> case ctl_text(p, 6) == node and u32_at(p, e) == creation of {
+            false -> { code: 4, n: 0, k: 0, rpos: 0 };
+            true -> { code: 0, n: u32_at(p, e + 4), k: u32_at(p, e + 8), rpos: e + 16 }
+        }
     }
 }

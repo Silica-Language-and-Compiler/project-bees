@@ -1,0 +1,11 @@
+# B3 bees_gen trial, node beesg: listens (registered with the trial's EPMD) for the stock node.
+# Inbound: counter is a gen_server with both halves (its call half registered as counter_call, its cast half as counter);
+# echo is call-only; inbox is a plain process (it takes a message sent with ! and a gen_server:cast, and no call).
+# Outbound: kv and slow are gen_servers on the stock node; their answers come to kv_answers and slow_answers.
+node   beesg@localhost
+peer   stock@localhost 127.0.0.1 26200 listen
+local  counter call (:add, int64) | (:get, int64) -> int64 cast { op: atom, n: int64 }
+local  echo call string -> string
+local  inbox cast { op: atom, n: int64 }
+remote kv @ stock@localhost gen call (:put, atom, int64) | (:get, atom) -> int64 reply kv_answers inflight 4 cast { op: atom, n: int64 }
+remote slow @ stock@localhost gen call int64 -> int64 reply slow_answers inflight 2

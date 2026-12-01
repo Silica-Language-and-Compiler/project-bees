@@ -1,0 +1,120 @@
+// ---- B3 bees_gen trial (inter-nodal-modes.md 4.7): the gen_servers of the BEES node and the script of its calls to the stock node.
+//
+// Inbound (the stock node calls and casts these):
+//   counter   a gen_server with both halves: counter_call (call-only) answers (:add, N) with the running total and (:get, _)
+//             with it; counter (cast-only) prints what gen_server:cast sends
+//   echo      call-only: answers a string with "echo: " and the string
+//   inbox     a plain process: prints what ! and gen_server:cast send; {go, 0} starts the outbound script
+// Outbound (cast and cast back, ruled 2026-11-24): a call is a cast of (:call, Tag, TimeoutMs, Request) to <name>_call; its answer
+// comes to the reply name as (:reply, Tag, Reply) or (:failed, Tag, Reason). Each answer starts the next step:
+//   kv   1 put apple 5 -> 0;  2 get apple -> 5;  3 get pear -> -1, then a gen_server:cast to kv and the slow steps
+//   slow 10 a call of 1500 ms with a 500 ms timeout -> timeout (its late reply is dropped by the pending table); then 11, 12, 13 at
+//        once on an inflight of 2 -> 13 max_inflight, 11 and 12 answered; then 20, a call of 30 s, and the cast {finish, 0} to kv:
+//        the stock node halts while 20 waits -> noconnection
+fn total(msg: (:add, int64) | (:get, int64), st: int64) -> int64 {
+    case msg of { (:add, n: int64) -> st + n; (:get, _n: int64) -> st }
+}
+fn counter_call(msg: (:add, int64) | (:get, int64), st: int64) -> (:reply, int64, int64) {
+    sequence
+        r: int64 <- total(msg, st);
+        _: atom <- say_num("counter (call half) answers ", r)
+    produces pure (:reply, r, r) end
+}
+fn counter(msg: { op: atom, n: int64 }, st: int64) -> (:no_reply, int64) {
+    sequence
+        _: atom <- say_num(concat(concat("counter (cast half) got op=", bees_atoms@spelling(msg.op)), " n="), msg.n)
+    produces pure (:no_reply, st + 1) end
+}
+fn echo_call(msg: string, st: int64) -> (:reply, string, int64) {
+    sequence
+        _: atom <- say(concat("echo (call-only) got ", msg))
+    produces pure (:reply, concat("echo: ", msg), st + 1) end
+}
+
+// ---- the outbound calls: a typed call message for each remote gen_server
+fn kv_req(t: int64, ms: uint64, r: (:put, atom, int64) | (:get, atom)) -> (:call, int64, uint64, (:put, atom, int64) | (:get, atom)) { (:call, t, ms, r) }
+fn put(k: atom, v: int64) -> (:put, atom, int64) | (:get, atom) { (:put, k, v) }
+fn get(k: atom) -> (:put, atom, int64) | (:get, atom) { (:get, k) }
+fn kv_call(t: int64, r: (:put, atom, int64) | (:get, atom)) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(bees_atoms@a_kv_call(), kv_req(t, 5000, r) impl ActorMessage {})
+    produces pure ok end
+}
+fn slow_req(t: int64, ms: uint64, sleep: int64) -> (:call, int64, uint64, int64) { (:call, t, ms, sleep) }
+fn slow_call(t: int64, ms: uint64, sleep: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(bees_atoms@a_slow_call(), slow_req(t, ms, sleep) impl ActorMessage {})
+    produces pure ok end
+}
+fn kv_cast(op: atom, n: int64) -> boolean {
+    sequence proc[concurrency]
+        m: { op: atom, n: int64 } <- { op: op, n: n };
+        ok: boolean <- cast_registered(bees_atoms@a_kv(), m impl ActorMessage {})
+    produces pure ok end
+}
+
+fn inbox(msg: { op: atom, n: int64 }, st: int64) -> (:no_reply, int64) {
+    sequence
+        _: atom <- say_num(concat(concat("inbox got op=", bees_atoms@spelling(msg.op)), " n="), msg.n);
+        go: boolean <- msg.op == bees_atoms@a_go();
+        _: atom <- case go of { true -> say("client: call kv 1 put apple 5"); false -> :ok };
+        _: boolean <- case go of { true -> kv_call(1, put(bees_atoms@a_apple(), 5)); false -> true }
+    produces pure (:no_reply, st + 1) end
+}
+
+fn answer_text(name: string, msg: (:reply, int64, int64) | (:failed, int64, atom)) -> atom {
+    case msg of {
+        (:reply, t: int64, v: int64) -> say_num(concat(concat(concat(name, " answered call "), num(t)), ": "), v);
+        (:failed, t2: int64, why: atom) -> say(concat(concat(concat(name, " failed call "), num(t2)), concat(": ", bees_atoms@spelling(why))))
+    }
+}
+fn num(n: int64) -> string {
+    case n of { 1 -> "1"; 2 -> "2"; 3 -> "3"; 10 -> "10"; 11 -> "11"; 12 -> "12"; 13 -> "13"; 20 -> "20"; _: int64 -> "?" }
+}
+fn tag_of(msg: (:reply, int64, int64) | (:failed, int64, atom)) -> int64 {
+    case msg of { (:reply, t: int64, _v: int64) -> t; (:failed, t2: int64, _w: atom) -> t2 }
+}
+fn kv_next(t: int64) -> boolean {
+    sequence
+        _: boolean <- case t == 1 of { true -> kv_call(2, get(bees_atoms@a_apple())); false -> true };
+        _: boolean <- case t == 2 of { true -> kv_call(3, get(bees_atoms@a_pear())); false -> true };
+        _: boolean <- case t == 3 of { true -> kv_cast(bees_atoms@a_bump(), 3); false -> true };
+        _: boolean <- case t == 3 of { true -> slow_call(10, 500, 1500); false -> true }
+    produces pure true end
+}
+fn kv_answers(msg: (:reply, int64, int64) | (:failed, int64, atom), st: int64) -> (:no_reply, int64) {
+    sequence
+        _: atom <- answer_text("kv", msg);
+        _: boolean <- kv_next(tag_of(msg))
+    produces pure (:no_reply, st + 1) end
+}
+fn slow_next(t: int64) -> boolean {
+    sequence
+        _: boolean <- case t == 10 of { true -> slow_call(11, 5000, 300); false -> true };
+        _: boolean <- case t == 10 of { true -> slow_call(12, 5000, 300); false -> true };
+        _: boolean <- case t == 10 of { true -> slow_call(13, 5000, 300); false -> true };
+        _: boolean <- case t == 12 of { true -> slow_call(20, 60000, 30000); false -> true };
+        _: boolean <- case t == 12 of { true -> kv_cast(bees_atoms@a_finish(), 0); false -> true }
+    produces pure true end
+}
+fn slow_answers(msg: (:reply, int64, int64) | (:failed, int64, atom), st: int64) -> (:no_reply, int64) {
+    sequence
+        _: atom <- answer_text("slow", msg);
+        _: boolean <- slow_next(tag_of(msg));
+        _: atom <- case tag_of(msg) == 20 of { true -> say("client: done"); false -> :ok }
+    produces pure (:no_reply, st + 1) end
+}
+
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        _: atom <- start_reporter();
+        c1: actor_ref <- spawn_registered(0, counter_call, bees_atoms@a_counter_call(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        c2: actor_ref <- spawn_registered(0, counter, bees_atoms@a_counter(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        e: actor_ref <- spawn_registered(0, echo_call, bees_atoms@a_echo_call(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        i: actor_ref <- spawn_registered(0, inbox, bees_atoms@a_inbox(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        k: actor_ref <- spawn_registered(0, kv_answers, bees_atoms@a_kv_answers(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        s: actor_ref <- spawn_registered(0, slow_answers, bees_atoms@a_slow_answers(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        n: actor_ref <- node_start(io_ms(), tick_ms());
+        _: int64 <- wait_for_exit()
+    produces pure 0 end
+}

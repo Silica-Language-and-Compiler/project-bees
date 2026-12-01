@@ -169,6 +169,23 @@ trials/*/nodes/*/lib/bees_atoms.index
 trials/n2_auth/cookie.txt
 trials/n2_live/*.raw
 trials/n2_live/erl_crash.dump
+# B3 bees_gen: trial n2_gen (roles, the node leaf; generated units, the type-atom lists the generators write beside them, the
+# cookie, raw logs and the compiled stock driver ignored again)
+!trials/n2_gen/roles/
+!trials/n2_gen/nodes/
+trials/n2_gen/nodes/*/*
+!trials/n2_gen/nodes/*/Makefile
+!trials/n2_gen/nodes/*/node.wire
+!trials/n2_gen/nodes/*/node.atoms
+!trials/n2_gen/nodes/*/dangerous_beesg.atoms
+!trials/n2_gen/nodes/*/bees.config
+!trials/n2_gen/nodes/*/lib/
+!trials/n2_gen/nodes/*/dangerous_exposure_source
+trials/n2_gen/nodes/*/lib/bees_msgs.atoms
+trials/n2_gen/nodes/*/lib/bees_peers.atoms
+trials/n2_gen/nodes/*/lib/beam_peers.atoms
+trials/n2_gen/*.raw
+trials/n2_gen/erl_crash.dump
 # N2b/N2c: n2_multilink, m3_multilink, n2_reconnect, m3_reconnect (roles, node leaves; generated files and cookies ignored again)
 !trials/n2_multilink/roles/
 !trials/n2_multilink/nodes/

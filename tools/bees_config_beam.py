@@ -20,7 +20,11 @@ Generated (generate):
                      is a name the resolver edge turns into an IPv4 literal at boot, N1), link_port, link_peer_short,
                      register_epmd, node_short, frame_max, summary (the sanitized boot summary, rule 11) and banner.
   beam_peers.silica  the BEAM-mode proxies (one per `remote` line, registered under the name, encoding with bees_msgs and
-                     writing REG_SEND with this node's creation), the reaper, and the table of pids this node hands out.
+                     writing REG_SEND with this node's creation), the reaper, and the table of pids this node hands out; and
+                     bees_gen (B3, inter-nodal-modes.md 4.7, D49): per remote gen call a forwarder registered as <name>_call and a
+                     pending table of `inflight` scalar slots (pend_<name>), a $gen_cast proxy for a remote gen cast, the
+                     answer deliverers (start_answer), and per local gen_server a per-request worker (start_call_worker) that
+                     calls its call half and sends {Tag, Reply} back.
 
 The `.beam` manifest (build time: it changes generated code, so it is not a bees.config option) has one kind of line:
 
@@ -190,6 +194,9 @@ def parse_beam(path, d):
                 raise BeamManifestError(f"{where}: {t[1]} is not a remote name of the manifest")
             if t[3] not in loc:
                 raise BeamManifestError(f"{where}: {t[3]} is not a local name of the manifest")
+            if d["info"][t[1]]["gen"]:
+                raise BeamManifestError(f"{where}: {t[1]} is a gen line: a gen call's pid is its answers' address, and a gen cast is "
+                                        "{'$gen_cast', Msg}, so no pid is handed out with it")
             if t[1] in pids:
                 raise BeamManifestError(f"{where}: {t[1]} already hands out its pid")
             pids[t[1]] = t[3]
@@ -198,20 +205,218 @@ def parse_beam(path, d):
 
 STATE = "{ tx: actor_ref, id: int64 }"
 POL = "stack_policy(0, :keep_last_message), state_policy(:keep_state_area)"
+ADDR = "bees_peers@node_name(), beam_conf@creation()"
+
+
+def gen_types(n, info, msgs):
+    """the Silica types of a remote gen_server's call: (request, reply, pending-table message, answer, pending-table state)"""
+    req, rep = W.silica(msgs[n + "_call"]), W.silica(msgs[n + "_reply"])
+    pm = f"(:call, int64, uint64, {req}) | (:answer, string) | (:expire, int64) | (:down, int64)"
+    rt = f"(:reply, int64, {rep}) | (:failed, int64, atom)"
+    k = info["inflight"]
+    pst = "{ tx: actor_ref, id: int64, next: int64, " + ", ".join([f"n{j}: int64" for j in range(k)] + [f"t{j}: int64" for j in range(k)]) + " }"
+    return req, rep, pm, rt, pst
+
+
+def pend_unit(n, k, info, msgs):
+    """bees_gen, outbound (cast and cast back, ruled 2026-11-24): the pending table of remote gen_server n (proxy number k).
+    fwd_<n>, registered as <n>_call, takes the caller's (:call, Tag, TimeoutMs, Request) and forwards it, and every answer, to
+    pend_<n>, which is not registered (so the reaper can end the forwarder at once and still tell the table the link is gone).
+    pend_<n> writes REG_SEND {'$gen_call', {Pid, Ref}, Request} to <n> on the peer (Pid this node's pid number k, Ref one of
+    beam_dist@ref_bytes with the call's number), arms a timer, and keeps (number, Tag) in one of `inflight` slots of scalars (an
+    actor that lives as long as a link holds no heap value, SD-35). The answer {Ref, Reply} comes as a SEND to Pid; it is cast to
+    the reply name as (:reply, Tag, Reply). A call that is not answered in time answers (:failed, Tag, timeout); a call when every
+    slot is in use (:failed, Tag, max_inflight); a request too large for a frame (:failed, Tag, too_large); and when the link is
+    lost every waiting call answers (:failed, Tag, noconnection). An answer that comes after its call stopped waiting is dropped."""
+    req, rep, pm, rt, pst = gen_types(n, info, msgs)
+    K = info["inflight"]
+    g = f"g{k}_"
+    who = f"bees_atoms@spelling(bees_atoms@a_{n}())"
+    ln = [f"// ---- bees_gen: the pending table of remote gen_server {n} (proxy {k}, inflight {K}), its forwarder and its answers"]
+    free = "0 - 1"
+    for j in reversed(range(K)):
+        free = f"case st.n{j} < 0 of {{ true -> {j}; false -> {free} }}"
+    ln.append(f"fn {g}free(st: {pst}) -> int64 {{ {free} }}")
+    find = "0 - 1"
+    for j in reversed(range(K)):
+        find = f"case st.n{j} == n of {{ true -> {j}; false -> {find} }}"
+    ln.append(f"fn {g}find(st: {pst}, n: int64) -> int64 {{ case n < 0 of {{ true -> 0 - 1; false -> {find} }} }}")
+    arms = "".join(f"        {j} -> st.t{j};\n" for j in range(K))
+    ln += [f"fn {g}tag(st: {pst}, i: int64) -> int64 {{", "    case i of {", arms + "        _: int64 -> 0", "    }", "}"]
+
+    def rec(nxt, slot=None):
+        f = ["tx: st.tx", "id: st.id", f"next: {nxt}"]
+        f += [f"n{j}: n" if j == slot else f"n{j}: st.n{j}" for j in range(K)]
+        f += [f"t{j}: t" if j == slot else f"t{j}: st.t{j}" for j in range(K)]
+        return "{ " + ", ".join(f) + " }"
+    arms = "".join(f"        {j} -> {rec('nxt', j)};\n" for j in range(K))
+    ln += [f"fn {g}set(st: {pst}, i: int64, n: int64, t: int64, nxt: int64) -> {pst} {{", "    case i of {",
+           arms + f"        _: int64 -> {rec('nxt')}", "    }", "}"]
+    ln += [f"fn {g}r_ok(t: int64, v: {rep}) -> {rt} {{ (:reply, t, v) }}",
+           f"fn {g}r_fail(t: int64, why: atom) -> {rt} {{ (:failed, t, why) }}",
+           f"// one short-lived actor per answer: a cast_registered to a name nobody holds fails its caller, so it is not the table's",
+           f"fn {g}rdl(m: {rt}, st: int64) -> (:no_reply, int64) {{",
+           "    sequence proc[concurrency]",
+           f"        _: boolean <- cast_registered(bees_atoms@a_{info['reply_to']}(), m impl ActorMessage {{}});",
+           "        _: atom <- stop_self(:normal)",
+           "    produces pure (:no_reply, st) end", "}",
+           f"fn {g}deliver(m: {rt}) -> boolean {{",
+           "    sequence proc[concurrency]",
+           f"        a: actor_ref <- spawn(0, {g}rdl, {POL});",
+           "        ok: boolean <- cast(a, m impl ActorMessage {})",
+           "    produces pure ok end", "}",
+           f"fn {g}failed(t: int64, why: atom) -> boolean {{ {g}deliver({g}r_fail(t, why)) }}",
+           f"fn {g}arm(me: actor_ref, ms: uint64, n: int64) -> boolean {{",
+           "    sequence proc[concurrency]",
+           "        tm: timer_ref <- send_after(ms, me, (:expire, n) impl ActorMessage {})",
+           "    produces pure true end", "}",
+           f"fn {g}send(st: {pst}, me: actor_ref, i: int64, t: int64, ms: uint64, req: {req}) -> {pst} {{",
+           "    sequence proc[concurrency]",
+           f"        payload: string <- bees_msgs@enc_{n}_call(req);",
+           f"        from: string <- beam_dist@pid_bytes(bees_peers@node_name(), st.id, beam_conf@creation());",
+           f"        ref: string <- beam_dist@ref_bytes({ADDR}, st.next, st.id);",
+           f"        body: string <- bees_dist@reg_send_body_max(beam_dist@gen_call_wrap(from, ref, payload), st.id, {ADDR}, {who}, beam_conf@frame_max());",
+           "        seg: string <- bees_dist@frame4(body);",
+           "        sent: boolean <- length_bytes(body) > 0;",
+           f"        _: boolean <- case sent of {{ true -> cast(st.tx, (:bees, 0, seg) impl ActorMessage {{}}); false -> {g}failed(t, bees_atoms@a_too_large()) }};",
+           f"        _: boolean <- case sent of {{ true -> {g}arm(me, ms, st.next); false -> true }};",
+           f"        s2: {pst} <- case sent of {{ true -> {g}set(st, i, st.next, t, (st.next + 1) % 262144); false -> st }}",
+           "    produces pure s2 end", "}",
+           f"fn {g}on_call(st: {pst}, me: actor_ref, t: int64, ms: uint64, req: {req}) -> {pst} {{",
+           f"    case {g}free(st) < 0 of {{",
+           "        true -> {",
+           "            sequence",
+           f"                _: boolean <- {g}failed(t, bees_atoms@a_max_inflight());",
+           f"                _: atom <- bees_ingress@audit(\"gen call refused, every inflight slot in use, for\", {who}, {K})",
+           "            produces pure st end",
+           "        };",
+           f"        false -> {g}send(st, me, {g}free(st), t, ms, req)",
+           "    }", "}",
+           f"fn {g}answer(st: {pst}, p: string, rpos: int64, i: int64) -> {pst} {{",
+           "    case i < 0 of {",
+           "        true -> {",
+           "            sequence",
+           f"                _: atom <- bees_ingress@audit(\"gen reply to a call no longer waiting, dropped, for\", {who}, 0)",
+           "            produces pure st end",
+           "        };",
+           "        false -> {",
+           "            sequence",
+           f"                x: (:ok, {rep}) | (:rejected, atom) <- bees_msgs@dec_{n}_reply(beam_dist@term_from(p, rpos));",
+           f"                _: boolean <- case x of {{ (:ok, v: {rep}) -> {g}deliver({g}r_ok({g}tag(st, i), v)); (:rejected, w: atom) -> {g}failed({g}tag(st, i), w) }};",
+           f"                _: atom <- bees_ingress@audit(\"gen reply delivered, for\", {who}, 0);",
+           f"                s2: {pst} <- {g}set(st, i, 0 - 1, 0, st.next)",
+           "            produces pure s2 end",
+           "        }",
+           "    }", "}",
+           f"fn {g}on_answer(st: {pst}, p: string) -> {pst} {{",
+           "    sequence",
+           f"        a: {{ code: int64, n: int64, k: int64, rpos: int64 }} <- beam_dist@gen_answer(p, {ADDR});",
+           f"        s2: {pst} <- case a.code == 0 and a.k == st.id of {{",
+           f"            true -> {g}answer(st, p, a.rpos, {g}find(st, a.n));",
+           "            false -> {",
+           "                sequence",
+           f"                    _: atom <- bees_ingress@audit(\"gen reply that is not an answer to this node, dropped, for\", {who}, a.code)",
+           "                produces pure st end",
+           "            }",
+           "        }",
+           "    produces pure s2 end", "}",
+           f"fn {g}on_expire(st: {pst}, n: int64) -> {pst} {{",
+           f"    case {g}find(st, n) < 0 of {{",
+           "        true -> st;",
+           "        false -> {",
+           "            sequence",
+           f"                _: boolean <- {g}failed({g}tag(st, {g}find(st, n)), bees_atoms@a_timeout());",
+           f"                _: atom <- bees_ingress@audit(\"gen call timed out, for\", {who}, 0);",
+           f"                s2: {pst} <- {g}set(st, {g}find(st, n), 0 - 1, 0, st.next)",
+           "            produces pure s2 end",
+           "        }",
+           "    }", "}",
+           f"fn {g}on_down(st: {pst}) -> {pst} {{",
+           "    sequence"]
+    ln += [f"        _: boolean <- case st.n{j} >= 0 of {{ true -> {g}failed(st.t{j}, bees_atoms@a_noconnection()); false -> true }};" for j in range(K)]
+    ln += ["        _: atom <- bees_ingress@audit(\"gen calls waiting when the link was lost answered noconnection, for\", " + who + ", " +
+           " + ".join(f"case st.n{j} >= 0 of {{ true -> 1; false -> 0 }}" for j in range(K)) + ")",
+           "    produces pure st end", "}",
+           f"fn {g}is_down(msg: {pm}) -> boolean {{",
+           f"    case msg of {{ (:call, _a: int64, _b: uint64, _c: {req}) -> false; (:answer, _p: string) -> false; (:expire, _n: int64) -> false; (:down, _d: int64) -> true }}",
+           "}",
+           f"fn pend_{n}(msg: {pm}, st: {pst}) -> (:no_reply, {pst}) {{",
+           "    sequence proc[concurrency]",
+           "        me: actor_ref <- self();",
+           f"        s: {pst} <- case msg of {{",
+           f"            (:call, t: int64, ms: uint64, req: {req}) -> {g}on_call(st, me, t, ms, req);",
+           f"            (:answer, p: string) -> {g}on_answer(st, p);",
+           f"            (:expire, n: int64) -> {g}on_expire(st, n);",
+           f"            (:down, _d: int64) -> {g}on_down(st)",
+           "        };",
+           f"        _: atom <- case {g}is_down(msg) of {{ true -> stop_self(:normal); false -> :ok }}",
+           "    produces pure (:no_reply, s) end", "}",
+           f"fn fwd_{n}(msg: {pm}, st: {{ pend: actor_ref }}) -> (:no_reply, {{ pend: actor_ref }}) {{",
+           "    sequence proc[concurrency]",
+           "        _: boolean <- cast(st.pend, msg impl ActorMessage {})",
+           "    produces pure (:no_reply, st) end", "}",
+           f"fn ans_{n}(p: string, st: int64) -> (:no_reply, int64) {{",
+           "    sequence proc[concurrency]",
+           f"        _: boolean <- cast_registered(bees_atoms@a_{n}_call(), (:answer, p) impl ActorMessage {{}});",
+           "        _: atom <- stop_self(:normal)",
+           "    produces pure (:no_reply, st) end", "}",
+           f"fn {g}init(tx: actor_ref) -> {pst} {{ {{ tx: tx, id: {k}, next: 0, " +
+           ", ".join([f"n{j}: 0 - 1" for j in range(K)] + [f"t{j}: 0" for j in range(K)]) + " } }", ""]
+    return ln
+
+
+def call_worker(n, li, msgs):
+    """bees_gen, inbound: a per-request worker for local gen_server n (local index li). It reads the $gen_call, decodes Request
+    with <n>_call's type, makes a Silica call to the call half (registered as <n>_call), and sends {Tag, Reply} to From with SEND;
+    then it ends. If the call half has ended, the call ends the worker and nothing is answered (the OTP caller waits out its own
+    timeout: monitor requests are dropped, D21)."""
+    req, rep = W.silica(msgs[n + "_call"]), W.silica(msgs[n + "_reply"])
+    who = f"bees_atoms@spelling(bees_atoms@a_{n}())"
+    G = "{ code: int64, from: int64, tag: int64, req: int64 }"
+    return [f"// ---- bees_gen: the per-request worker of local gen_server {n}",
+            f"fn gwa_{n}(tx: actor_ref, p: string, g: {G}, v: {req}) -> boolean {{",
+            "    sequence proc[concurrency]",
+            f"        r: {rep} <- call_registered(bees_atoms@a_{n}_call(), v impl ActorMessage {{}});",
+            f"        out: string <- beam_dist@gen_reply(beam_dist@span(p, g.tag, g.req), bees_msgs@enc_{n}_reply(r));",
+            "        seg: string <- bees_dist@frame4(beam_dist@send_body(beam_dist@span(p, g.from, g.tag), out));",
+            "        ok: boolean <- cast(tx, (:bees, 0, seg) impl ActorMessage {});",
+            f"        _: atom <- bees_ingress@audit(\"gen call answered, for\", {who}, 0)",
+            "    produces pure ok end", "}",
+            f"fn gwr_{n}(why: atom) -> boolean {{",
+            "    sequence",
+            f"        _: atom <- bees_ingress@audit(\"gen call request refused\", bees_atoms@spelling(why), bees_ingress@reason_code(why))",
+            "    produces pure true end", "}",
+            f"fn gw_{n}(p: string, st: {{ tx: actor_ref }}) -> (:no_reply, {{ tx: actor_ref }}) {{",
+            "    sequence proc[concurrency]",
+            f"        g: {G} <- beam_dist@gen_call(p);",
+            f"        x: (:ok, {req}) | (:rejected, atom) <- bees_msgs@dec_{n}_call(beam_dist@term_from(p, g.req));",
+            f"        _: boolean <- case x of {{ (:ok, v: {req}) -> gwa_{n}(st.tx, p, g, v); (:rejected, w: atom) -> gwr_{n}(w) }};",
+            "        _: atom <- stop_self(:normal)",
+            "    produces pure (:no_reply, st) end", "}", ""]
 
 
 def gen_peers(out_dir, d, msgs, pids):
     rems = [r[0] for r in d["remotes"]]
     locs = [l[0] for l in d["locals"]]
+    info = d["info"]
     ln = ["// Generated by tools/bees_config_beam.py (BEAM mode, N2). Do not edit. The proxies of this node's remote names, the reaper,",
-          "// and the pids this node hands out (the .beam manifest's pid lines). No BEAM atom literal: names come from bees_atoms (D30).",
-          "module beam_peers;", "use bees_atoms;", "use bees_msgs;", "use bees_dist;", "use bees_peers;", "use beam_dist;", "use beam_conf;", ""]
-    ex = ["start_proxies/3", "pid_local/1", "local_atom/1", "handed_count/0"]
+          "// the pids this node hands out (the .beam manifest's pid lines) and bees_gen, OTP's gen call and cast protocol (the manifest's",
+          "// gen lines: development-plan/inter-nodal-modes.md 4.7). No BEAM atom literal: names come from bees_atoms (D30).",
+          "module beam_peers;", "use bees_atoms;", "use bees_msgs;", "use bees_dist;", "use bees_peers;", "use beam_dist;", "use beam_conf;",
+          "use bees_ingress;", ""]
+    ex = ["start_proxies/3", "pid_local/1", "local_atom/1", "handed_count/0", "gen_proxy/1", "start_answer/1", "has_call/1",
+          "start_call_worker/2"]
     ln += [f"export {e};" for e in ex] + [""]
     for k, n in enumerate(rems):
+        if info[n]["cast"] is None:
+            continue
         st = W.silica(msgs[n])
-        wrap = (f"        p2: string <- beam_dist@with_pid(beam_dist@pid_bytes(bees_peers@node_name(), st.id, beam_conf@creation()), payload);"
-                if n in pids else "        p2: string <- payload;")
+        if info[n]["gen"]:
+            wrap = "        p2: string <- beam_dist@gen_cast_wrap(payload);"
+        elif n in pids:
+            wrap = f"        p2: string <- beam_dist@with_pid(beam_dist@pid_bytes(bees_peers@node_name(), st.id, beam_conf@creation()), payload);"
+        else:
+            wrap = "        p2: string <- payload;"
         ln += [f"fn proxy_{n}(msg: {st}, st: {STATE}) -> (:no_reply, {STATE}) {{",
                "    sequence proc[concurrency]",
                f"        payload: string <- bees_msgs@enc_{n}(msg);",
@@ -220,19 +425,83 @@ def gen_peers(out_dir, d, msgs, pids):
                "        seg: string <- bees_dist@frame4(body);",
                "        _: boolean <- case length_bytes(body) > 0 of { true -> cast(st.tx, (:bees, 0, seg) impl ActorMessage {}); false -> true }",
                "    produces pure (:no_reply, st) end", "}", ""]
-    # N2b/N2c: one reaper and one start_proxies_p<i> per peer (only the remotes declared @ that peer; a registered name is unique,
-    # SD-33), shared with bees_peers (tools/bees_dist_gen.py per_peer_proxies); start_proxies(peer, tx, mgr) picks by the peer's index.
-    # Every remote name of every peer is in bees_atoms from the manifest at compile time, so a listening node that learns its peer at
-    # the handshake creates no atom at run time (user ruling 2026-11-16).
-    ln += D.per_peer_proxies([p[0] for p in d["peers"]], [(n, pe) for n, pe, _ in d["remotes"]])
+    for k, n in enumerate(rems):
+        if info[n]["call"] is not None:
+            ln += pend_unit(n, k, info[n], msgs)
+    for li, n in enumerate(locs):
+        if info[n]["call"] is not None:
+            ln += call_worker(n, li, msgs)
+    ln += per_peer(d, rems)
     # pid id k (the proxy's number) -> the local index its SENDs are delivered to, or -1 when the pid was not handed out
     arms = "".join(f"        {k} -> {locs.index(pids[n])};\n" for k, n in enumerate(rems) if n in pids)
     ln += ["fn pid_local(id: int64) -> int64 {", "    case id of {", arms + "        _: int64 -> -1", "    }", "}"]
     arms = "".join(f"        {k} -> bees_atoms@a_{n}();\n" for k, n in enumerate(locs))
     ln += ["fn local_atom(li: int64) -> atom {", "    case li of {", arms + "        _: int64 -> :ok", "    }", "}",
            f"fn handed_count() -> int64 {{ {len(pids)} }}", ""]
+    # bees_gen: pid id k of a remote gen_server is its calls' From; a SEND to it is an answer for its pending table
+    calls = [(k, n) for k, n in enumerate(rems) if info[n]["call"] is not None]
+    arms = "".join(f"        {k} -> true;\n" for k, _ in calls)
+    ln += ["fn gen_proxy(id: int64) -> boolean {", "    case id of {", arms + "        _: int64 -> false", "    }", "}"]
+    self_ref = ["    sequence proc[concurrency]", "        me: actor_ref <- self()", "    produces pure me end"]
+    e = None
+    for k, n in reversed(calls):
+        sp = f"spawn(0, ans_{n}, {POL})"
+        e = sp if e is None else f"case id == {k} of {{ true -> {sp}; false -> {e} }}"
+    ln += ["// the short-lived actor that hands an answer for remote gen_server id to its forwarder (callers check gen_proxy first)",
+           "fn start_answer(id: int64) -> actor_ref {"] + (["    sequence proc[concurrency]", f"        a: actor_ref <- {e}", "    produces pure a end"] if e else self_ref) + ["}"]
+    lcalls = [(li, n) for li, n in enumerate(locs) if info[n]["call"] is not None]
+    arms = "".join(f"        {li} -> true;\n" for li, _ in lcalls)
+    ln += ["fn has_call(li: int64) -> boolean {", "    case li of {", arms + "        _: int64 -> false", "    }", "}"]
+    e = None
+    for li, n in reversed(lcalls):
+        sp = f"spawn({{ tx: tx }}, gw_{n}, {POL})"
+        e = sp if e is None else f"case li == {li} of {{ true -> {sp}; false -> {e} }}"
+    ln += ["// the per-request worker of local gen_server li (callers check has_call first)",
+           "fn start_call_worker(li: int64, tx: actor_ref) -> actor_ref {"] + (["    sequence proc[concurrency]", f"        a: actor_ref <- {e}", "    produces pure a end"] if e else self_ref) + ["}", ""]
     with open(os.path.join(out_dir, "beam_peers.silica"), "w") as out:
         out.write("\n".join(ln))
+    D.write_type_atoms(out_dir, [(m, msgs[m]) for m in sorted(msgs)], D.gen_atoms_of(d))
+
+
+MSG = D.MSG
+
+
+def per_peer(d, rems):
+    """N2c, as tools/bees_dist_gen.py per_peer_proxies, with bees_gen: per peer, the registered actors of its remote names (a proxy
+    under <name> for a cast, a forwarder under <name>_call for a gen call) and the pending tables of its gen calls. The reaper ends the
+    registered ones (kill_abnormal), then tells each pending table the link is gone ((:down, 0): its waiting calls answer
+    noconnection and it ends), then reports to its manager and ends."""
+    info = d["info"]
+    peers = [p[0] for p in d["peers"]]
+    ln = [f"fn rp_tx(msg: {MSG}) -> actor_ref {{ case msg of {{ (:bees, _a: int64, _b: int64, t: actor_ref, _c: actor_ref) -> t }} }}",
+          f"fn rp_cn(msg: {MSG}) -> actor_ref {{ case msg of {{ (:bees, _a: int64, _b: int64, _t: actor_ref, c: actor_ref) -> c }} }}", ""]
+    for pi, pn in enumerate(peers):
+        mine = [(k, n) for k, n in enumerate(rems) if d["remotes"][k][1] == pn]
+        regs, pends = [], []   # (spawn line, field)
+        for k, n in mine:
+            if info[n]["call"] is not None:
+                q = f"q{len(pends)}"
+                pends.append((f"        {q}: actor_ref <- spawn(g{k}_init(tx), pend_{n}, {POL});", q))
+                regs.append(f"        p{len(regs)}: actor_ref <- spawn_registered({{ pend: {q} }}, fwd_{n}, bees_atoms@a_{n}_call(), {POL});")
+            if info[n]["cast"] is not None:
+                regs.append(f"        p{len(regs)}: actor_ref <- spawn_registered({{ tx: tx, id: {k} }}, proxy_{n}, bees_atoms@a_{n}(), {POL});")
+        fields = ", ".join(["n: int64", "mgr: actor_ref"] + [f"p{j}: actor_ref" for j in range(len(regs))] + [f"{f}: actor_ref" for _, f in pends])
+        body = ["        t: actor_ref <- rp_tx(msg)", "        c: actor_ref <- rp_cn(msg)"] + \
+               [f"        _: atom <- kill_abnormal(st.p{j})" for j in range(len(regs))] + \
+               [f"        _: boolean <- cast(st.{f}, (:down, 0) impl ActorMessage {{}})" for _, f in pends] + \
+               [f"        _: boolean <- cast(st.mgr, (:bees, 2, {pi}, t, c) impl ActorMessage {{}})", "        _: atom <- stop_self(:normal)"]
+        ln += [f"fn reaper_p{pi}(msg: {MSG}, st: {{ {fields} }}) -> (:no_reply, {{ {fields} }}) {{",
+               "    sequence proc[concurrency]", ";\n".join(body), "    produces pure (:no_reply, st) end", "}", ""]
+        init = ", ".join(["n: " + str(len(regs)), "mgr: mgr"] + [f"p{j}: p{j}" for j in range(len(regs))] + [f"{f}: {f}" for _, f in pends])
+        ln += [f"// peer {pi} ({pn}): its proxies, forwarders and pending tables, and the reaper that ends them when its link is lost",
+               f"fn start_proxies_p{pi}(tx: actor_ref, mgr: actor_ref) -> actor_ref {{", "    sequence proc[concurrency]"] + \
+              [s for s, _ in pends] + regs + [f"        r: actor_ref <- spawn({{ {init} }}, reaper_p{pi}, {POL})", "    produces pure r end", "}", ""]
+    e = f"start_proxies_p{len(peers) - 1}(tx, mgr)"
+    for pi in reversed(range(len(peers) - 1)):
+        e = f"case idx == {pi} of {{ true -> start_proxies_p{pi}(tx, mgr); false -> {e} }}"
+    ln += ["// start_proxies(peer, tx, mgr): the proxies of the peer with that index (peer_index); callers pass 0 <= peer < peer_count",
+           f"fn start_proxies(idx: int64, tx: actor_ref, mgr: actor_ref) -> actor_ref {{ {e} }}", ""]
+    return ln
 
 
 def main(argv):

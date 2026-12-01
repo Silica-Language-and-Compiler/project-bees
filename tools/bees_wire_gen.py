@@ -586,25 +586,110 @@ def min_size(ty):
 DIST_LINES = ("node", "creation", "timing", "redial", "peer", "remote", "local")
 
 
-def parse_dist_message_line(line, where):
-    """`remote <name> @ <node> cast <type>` or `local <name> cast <type>` -> (name, type text)."""
-    toks = line.split(None)
-    try:
-        if toks[0] == "remote":
-            if toks[2] != "@" or toks[4] != "cast":
-                raise IndexError
-            cut = 5
-        else:
-            if toks[2] != "cast":
-                raise IndexError
-            cut = 3
-    except IndexError:
-        raise WireError(f"{where}: cannot read '{line}' (expected: remote <name> @ <node> cast <type> | "
-                        "local <name> cast <type>)")
-    rest = line.split(None, cut)
-    if len(rest) <= cut:
-        raise WireError(f"{where}: '{line}' has no message type")
-    return toks[1], rest[cut]
+DIST_FORMS = ("remote <name> @ <node> cast <type> | remote <name> @ <node> gen cast <type> | "
+              "remote <name> @ <node> gen call <request> -> <reply> reply <local name> inflight <n> [cast <type>] | "
+              "local <name> cast <type> | local <name> call <request> -> <reply> [cast <type>]")
+# bees_gen (B3; development-plan/inter-nodal-modes.md 4.7): the atoms a gen line's generated code writes as tags and reasons.
+# The tags (call, answer, expire, down, reply, failed) are the message types of a remote gen_server's pending table and of the
+# local name its answers go to; the reasons (timeout, noconnection, max_inflight, too_large) are what a failed call answers.
+GEN_ATOMS = ["answer", "call", "down", "expire", "failed", "max_inflight", "noconnection", "reply", "timeout", "too_large"]
+GEN_INFLIGHT_MAX = 16
+
+
+def parse_dist_line(line, where):
+    """A `remote` or `local` line -> a dict:
+        kind 'remote' | 'local', name, peer (remote only), gen (True for a remote gen line; a local call line is gen too),
+        cast (the cast type or None), call ((request type, reply type) or None), reply_to and inflight (a remote call),
+        messages [(message name, type)]: <name> carries the cast type, <name>_call the request, <name>_reply the reply.
+    Types are parsed (tokenize, Parser); `term` is a dynamic term."""
+    bad = WireError(f"{where}: cannot read '{line}' (expected: {DIST_FORMS})")
+    # the head is read by whitespace (a node name holds . @ - and may hold a keyword); the rest by the type tokenizer
+    words = line.split()
+    kind = words[0]
+    head = 4 if kind == "remote" else 2
+    if len(words) <= head or not IDENT.fullmatch(words[1]) or (kind == "remote" and words[2] != "@"):
+        raise bad
+    name = words[1]
+    info = {"kind": kind, "name": name, "peer": words[3] if kind == "remote" else None, "gen": False, "cast": None, "call": None,
+            "reply_to": None, "inflight": None, "where": where}
+    toks = tokenize(line.split(None, head)[head], where)
+    i = 0
+    if kind == "remote" and toks[0] == "gen":
+        info["gen"] = True
+        i = 1
+    if i >= len(toks) or toks[i] not in ("cast", "call"):
+        raise bad
+    if toks[i] == "call" and kind == "remote" and not info["gen"]:
+        raise WireError(f"{where}: a remote call is a gen line: remote {name} @ {info['peer']} gen call <request> -> <reply> ...")
+    p = Parser(toks, where, name)
+    p.i = i
+
+    def one_type(msg):
+        p.msg = msg
+        if p.peek() is None:
+            raise WireError(f"{where}: '{line}' has no message type")
+        if p.peek() == "term" and (p.i + 1 >= len(toks) or toks[p.i + 1] in ("->", "reply", "cast")):
+            p.take()
+            return ("term",)
+        return p.parse_type("<value>")
+
+    if p.peek() == "call":
+        p.take("call")
+        req = one_type(name + "_call")
+        p.take("->")
+        rep = one_type(name + "_reply")
+        info["call"] = (req, rep)
+        info["gen"] = True
+        if kind == "remote":
+            p.take("reply")
+            info["reply_to"] = p.take()
+            if not IDENT.fullmatch(info["reply_to"]) or info["reply_to"] in KEYWORDS:
+                raise WireError(f"{where}: '{info['reply_to']}' is not a usable registered name")
+            p.take("inflight")
+            n = p.take()
+            if not n.isdigit() or not (1 <= int(n) <= GEN_INFLIGHT_MAX):
+                raise WireError(f"{where}: inflight is 1..{GEN_INFLIGHT_MAX} (the calls this node may have waiting on {name} at once)")
+            info["inflight"] = int(n)
+        if p.peek() == "cast":
+            p.take("cast")
+            info["cast"] = one_type(name)
+    else:
+        p.take("cast")
+        info["cast"] = one_type(name)
+    if p.peek() is not None:
+        raise WireError(f"{where}: message {name}: unexpected '{p.peek()}' after the type")
+    msgs = []
+    if info["cast"] is not None:
+        msgs.append((name, info["cast"]))
+    if info["call"] is not None:
+        msgs += [(name + "_call", info["call"][0]), (name + "_reply", info["call"][1])]
+        for mname, ty in msgs[-2:]:
+            if has_region(ty):
+                raise WireError(f"{where}: message {mname}: a gen call's request and reply hold no optional reference and no buf "
+                                "(their message carries a region, which a gen call does not pass)")
+    info["messages"] = msgs
+    return info
+
+
+def gen_extra_atoms(paths):
+    """The atoms a manifest's gen lines need beyond its message names: the wire name of a call-only gen_server (it has no
+    message of its own), the local name a remote gen_server's answers go to, and GEN_ATOMS."""
+    extra = []
+    for path in paths:
+        with open(path) as fh:
+            for n, line in enumerate(fh, 1):
+                line = line.split("#", 1)[0].strip()
+                if line.split()[:1] not in (["remote"], ["local"]):
+                    continue
+                info = parse_dist_line(line, f"{path}:{n}")
+                if not info["gen"]:
+                    continue
+                extra += [info["name"]] + ([info["reply_to"]] if info["reply_to"] else []) + GEN_ATOMS
+    out = []
+    for a in extra:
+        if a not in out:
+            out.append(a)
+    return out
 
 
 def parse_wire(path):
@@ -623,8 +708,12 @@ def parse_wire(path):
                 kind = parts[0]
                 if kind not in ("remote", "local"):
                     continue
-                parsed = parse_dist_message_line(line, where)
-                parts = ["message", parsed[0], parsed[1]]
+                info = parse_dist_line(line, where)
+                for mname, ty in info["messages"]:
+                    if not IDENT.fullmatch(mname) or mname in KEYWORDS:
+                        raise WireError(f"{where}: '{mname}' is not a usable message name")
+                    msgs.append((mname, ty, where))
+                continue
             if parts[0] != "message" or len(parts) != 3:
                 raise WireError(f"{where}: cannot read '{line}' (expected: message <name> <type>)")
             name, text = parts[1], parts[2]
@@ -1609,7 +1698,7 @@ def message_names(paths):
     compile-time statement that the node needs it), each once."""
     msgs = collect(paths, warn=False)
     names = [n for n, _ in msgs]
-    for a in type_atom_names(msgs):
+    for a in type_atom_names(msgs) + gen_extra_atoms(paths):
         if a not in names:
             names.append(a)
     return names

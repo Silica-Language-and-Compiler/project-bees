@@ -1,0 +1,55 @@
+[bees] mode=beam node=beesg@localhost transport=tcp auth=cookie creation=1 epmd=external epmd_port=26290 net_tick io_ms=8000 tick_ms=2000 link=stock@localhost role=listen frame_size_max=4294967295
+[bees] BEAM mode: Erlang cookie authentication, no encryption (transport tcp, 127.0.0.1); a downgrade from TRUST
+[bees audit] epmd: registered (the node keeps its own creation) beesg 26200
+[bees audit] cookie digest accepted from stock@localhost 0
+[bees audit] handshake complete with stock@localhost 0
+[bees audit] net_kernel is_auth answered yes to stock@localhost 0
+[bees audit] frame dropped, not a name this node serves global_name_server -1
+[bees audit] frame dropped, not a name this node serves rex -1
+[bees audit] gen call taken, for counter 0
+counter (call half) answers 2
+[bees audit] gen call answered, for counter 0
+[bees audit] gen call taken, for counter 0
+counter (call half) answers 7
+[bees audit] gen call answered, for counter 0
+[bees audit] gen call taken, for counter 0
+counter (call half) answers 7
+[bees audit] gen call answered, for counter 0
+counter (cast half) got op=hi n=1
+[bees audit] gen call taken, for echo 1
+echo (call-only) got hello
+[bees audit] gen call answered, for echo 0
+[bees audit] gen call for a name with no call half, dropped inbox 2
+[bees audit] payload refused unknown_atom 10
+inbox got op=plain n=2
+inbox got op=viacast n=3
+[bees audit] gen call taken, for counter 0
+[bees audit] gen call request refused bad_variant 11
+inbox got op=go n=0
+client: call kv 1 put apple 5
+[bees audit] gen reply delivered, for kv 0
+kv answered call 1: 0
+[bees audit] gen reply delivered, for kv 0
+kv answered call 2: 5
+[bees audit] gen reply delivered, for kv 0
+kv answered call 3: -1
+[bees audit] gen call timed out, for slow 0
+slow failed call 10: timeout
+[bees audit] gen call refused, every inflight slot in use, for slow 2
+slow failed call 13: max_inflight
+[bees audit] gen reply to a call no longer waiting, dropped, for slow 0
+[bees audit] gen reply delivered, for slow 0
+slow answered call 11: 300
+[bees audit] gen reply delivered, for slow 0
+slow answered call 12: 300
+[bees audit] link down, proxies ended; reason closed 15
+[bees audit] frames delivered - 15
+[bees audit] frames dropped - 4
+[bees audit] control messages counted - 5
+[bees audit] net ticks seen (1 yes, 0 no) - 1
+[bees audit] gen calls waiting when the link was lost answered noconnection, for kv 0
+[bees audit] gen calls waiting when the link was lost answered noconnection, for slow 1
+client: done
+proxy ended (killed)
+slow failed call 20: noconnection
+exit=0

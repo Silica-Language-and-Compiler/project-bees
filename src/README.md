@@ -47,6 +47,12 @@ EPMD and the control messages of a stock node; M3's `dangerous_bees_net` stays t
 (the layouts), `inter_nodal/dangerous_beam_auth` and `dangerous_beam_auth_ffi` (the cookie worker over
 `native/src/silica_bees_beam.c`; its random bytes and MD5 come from the platform interface `native/bees_platform.h`, implemented in `native/macos/` with CommonCrypto), and `shim/beam_node_edge.part` (the startup, passed to
 `tools/bees_edge_gen.py` as the first role file). The beam half of the `bees.config` reader is `tools/bees_config_beam.py`.
+bees_gen (B3, 2026-11-24; development-plan/inter-nodal-modes.md 4.7, roadmap D49): OTP's gen call and cast protocol on the wire, in
+both directions. `inter_nodal/beam_dist` reads and writes `{'$gen_call', {From, Tag}, Request}`, `{'$gen_cast', Msg}`, the answer
+`{Tag, Reply}` and the reference BEES tags its own calls with; `dangerous_beam_net` hands a `$gen_call` for a local gen_server to a
+per-request worker, unwraps a `$gen_cast`, and passes an answer to one of this node's calls to that name's pending table. The
+per-name actors are generated into `beam_peers` by `tools/bees_config_beam.py` from the manifest's gen lines. Outbound calls are cast
+and cast back. Trial `n2_gen` runs it against a stock node.
 
 `bees.config` (N0.2): the ONE reader is `tools/bees_conf.py` (a BUILD-TIME STAND-IN for the boot-time reader the design asks for:
 Silica cannot read a file at boot; development-plan/bees-config-file.md section 11). `tools/bees_config_beam.py`,
