@@ -431,8 +431,14 @@ Run the trial from the BEES root directory with `tools/run_all_trials.sh --local
   TRUST node behind it, the bridge's refusals and its score, its bounds on requests in flight, the whitelist rule for
   a bridge certificate on both sides, a TRUST node that refuses or has stopped, and a bridge that is lost. Not walked
   there: the bridge's bound on one peer's requests per hour, which needs more than 20 requests of one edge.
-- Its reader of TRUST's result frame understands the same subset as the Python example's: maps, atoms, binaries,
-  integers and lists. A result that carries a tuple or a float is refused, and its bytes are still in the outcome.
+- Its reader of TRUST's result frame understands maps, atoms, binaries, integers, lists and tuples (OI-19); the Python
+  example's reader does not yet read tuples. A result that carries a float is refused, and its bytes are still in the
+  outcome. A tempus/1 frame that carries a tuple is still refused with `bad_tag`.
+- `callFrame` takes its arguments as terms (`[Term]`: byte strings, integers, atoms, lists, tuples, maps), or as
+  `[Int64]` for integers only; the bridge decodes them with the types its export line declares (requirement 5.10).
+- `dial` advertises `identity.addr`, or the address given as its `advertise` argument, which wins when both are set
+  (OI-12). An identity made without an address can dial when `advertise` is given; with neither, `dial` returns
+  `unreachable` at `tls` and says so. Every TEMPUS peer still advertises a reachable address (design OQ-15).
 - It keeps integers in 64 signed bits. The Python example reads an integer of up to 64 bits of magnitude. No number in
   a TEMPUS frame comes near either limit.
 - It was built and run on macOS on Apple Silicon only. There is no Swift toolchain on the Linux machine the other

@@ -116,6 +116,7 @@ func show(_ t: Term) -> String {
     case .int(let n): return String(n)
     case .binary(let b): return hex(b)
     case .list(let l): return "[" + l.map(show).joined(separator: ",") + "]"
+    case .tuple(let e): return "{" + e.map(show).joined(separator: ",") + "}"
     case .map(let m):
         if case .binary(let id)? = m["id"] { return hex(Bytes(id.prefix(8))) }
         return "{" + m.keys.sorted(by: keyOrder).map { "\($0)=\(show(m[$0]!))" }.joined(separator: ",") + "}"

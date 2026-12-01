@@ -85,6 +85,7 @@ private func unknownAtom(_ t: Term) -> Bool {
     switch t {
     case .atom(let a): return !knownAtoms.contains(a)
     case .list(let l): return l.contains(where: unknownAtom)
+    case .tuple(let e): return e.contains(where: unknownAtom)
     case .map(let m): return m.contains { !knownAtoms.contains($0.key) || unknownAtom($0.value) }
     default: return false
     }

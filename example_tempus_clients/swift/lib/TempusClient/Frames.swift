@@ -191,15 +191,22 @@ public func sample(store: String, n: Int64) throws -> Bytes {
 
 public func done() throws -> Bytes { try etfEncode(.map(["t": .atom("done")])) }
 
-/// TRUST's request frame as a bridge reads it (design 17.4): `kind` is "call" or "cast"; `args` is a list of integers
-/// (this client's ETF subset has no tuples and no floats). A `call` is answered with a `result` frame carrying the same
-/// `reqId`; a `cast` is never answered.
-public func callFrame(kind: String = "call", reqId: Bytes, module: String, function: String, args: [Int64]) throws -> Bytes {
+/// TRUST's request frame as a bridge reads it (design 17.4): `kind` is "call" or "cast"; `args` are the arguments, each
+/// a term of this client's subset: an integer, a byte string (`.binary`), an atom, a list, a tuple or a map (no floats).
+/// The bridge decodes them with the types its export line declares (requirement 5.10). A `call` is answered with a
+/// `result` frame carrying the same `reqId`; a `cast` is never answered.
+public func callFrame(kind: String = "call", reqId: Bytes, module: String, function: String, args: [Term]) throws -> Bytes {
     guard kind == "call" || kind == "cast" else { throw Unencodable("a request to a bridge is a call or a cast") }
     guard reqId.count >= 1, reqId.count <= 16 else { throw Unencodable("req_id is 1 to 16 bytes") }
     return try etfEncode(.map(["t": .atom(kind), "ver": .int(1), "req_id": .binary(reqId), "m": .atom(module),
-                               "f": .atom(function), "a": .int(Int64(args.count)), "args": .list(args.map { .int($0) }),
+                               "f": .atom(function), "a": .int(Int64(args.count)), "args": .list(args),
                                "opts": .map([:])]))
+}
+
+/// callFrame with integer arguments only. Disfavoured, so that an empty `args: []` takes the [Term] form (the same frame).
+@_disfavoredOverload
+public func callFrame(kind: String = "call", reqId: Bytes, module: String, function: String, args: [Int64]) throws -> Bytes {
+    try callFrame(kind: kind, reqId: reqId, module: module, function: function, args: args.map { Term.int($0) })
 }
 
 /// The body with its 4-byte length, most significant byte first, as it travels.
@@ -266,13 +273,14 @@ public func readBody(_ body: Bytes, shuffleLength: Int) throws -> Frame {
 }
 
 /// Any body: a tempus/1 frame by readBody; a map whose `t` is an atom that is no tempus/1 kind (TRUST's result, call,
-/// cast) with its fields as decoded, unchecked; otherwise Refused with readBody's reason. A TRUST frame that carries a
-/// tuple or a float cannot be decoded by this client's subset and is refused; its bytes are still in the Outcome.
+/// cast) with its fields as decoded, unchecked; otherwise Refused with readBody's reason. A TRUST frame may carry tuples
+/// (a result's value often does, OI-19) and they are read; one that carries a float cannot be decoded by this client's
+/// subset and is refused; its bytes are still in the Outcome.
 public func readAny(_ body: Bytes, shuffleLength: Int = entriesMax) throws -> Frame {
     do {
         return try readBody(body, shuffleLength: shuffleLength)
     } catch let first as Refused {
-        guard let t = try? etfDecode(body), case .map(var m) = t, case .atom(let kind)? = m["t"],
+        guard let t = try? etfDecode(body, tuples: true), case .map(var m) = t, case .atom(let kind)? = m["t"],
               !kinds.contains(kind) else { throw first }
         m["t"] = nil
         return .other(kind: kind, fields: m)
