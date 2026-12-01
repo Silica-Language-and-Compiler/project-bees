@@ -86,8 +86,11 @@ jobs:
         run: |
           set -euo pipefail
           root="$(cd "${GITHUB_WORKSPACE}/.." && pwd)/silica"
+          # A copy, not a symlink: tools/bees_config.py check skips the language's own units by their
+          # real path (they must lie under .../compiler/stdlib/), and a link would resolve to SILICA_HOME.
+          rm -rf "${root}/compiler/stdlib"
           mkdir -p "${root}/compiler"
-          ln -sfn "${SILICA_HOME}/stdlib" "${root}/compiler/stdlib"
+          cp -a "${SILICA_HOME}/stdlib" "${root}/compiler/stdlib"
           make build \
             SILICA_ROOT="${root}" \
             SILICA_COMPILER="${SILICA_HOME}/bin/silica-compiler" \
