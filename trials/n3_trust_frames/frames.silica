@@ -42,6 +42,38 @@ fn args12() -> string {
     produces pure bees_trust_frame@enc_args_ints(xs) end
 }
 fn req() -> string { bees_trust_frame@enc_request(bees_atoms@a_call(), "r1", bees_atoms@a_demo(), bees_atoms@a_add(), 2, args12()) }
+// a request frame with byte-string arguments (requirement 5.10): call demo:add([<<"hi">>, <<0,255>>]) with req_id "r2", the
+// bytes the Swift example client writes for the same call (its test "a call with byte-string arguments")
+fn args_bin() -> string {
+    sequence proc[mem(normal)]
+        b: List[int64, mem(normal)] <- [0, 255];
+        xs: List[string, mem(normal)] <- ["hi", bs(b)]
+    produces pure bees_trust_frame@enc_args_strs(xs) end
+}
+fn req2() -> string { bees_trust_frame@enc_request(bees_atoms@a_call(), "r2", bees_atoms@a_demo(), bees_atoms@a_add(), 2, args_bin()) }
+fn count(xs: List[string, mem(normal)]) -> int64 {
+    case xs of {
+        []: List[string, mem(normal)] -> 0;
+        [_h: string, t: List[string, mem(normal)]] -> 1 + count(t)
+    }
+}
+fn hexes(xs: List[string, mem(normal)]) -> string {
+    case xs of {
+        []: List[string, mem(normal)] -> "";
+        [h: string, t: List[string, mem(normal)]] -> concat(concat(" ", bees_trust_frame@hex(h)), hexes(t))
+    }
+}
+// the args read back as a bridge's generated MFA table reads them (tools/bees_trust_gen.py: decode((:etf), 131 ++ span,
+// limits) as List[<ElemType>]), with the limits of this trial's check: args at most 4096 bytes, depth at most 32
+fn args2_read() -> string {
+    sequence proc[mem(normal), transport]
+        v: List[int64, mem(normal)] <- [131];
+        r: (:ok, List[string, mem(normal)]) | (:rejected, atom) <- decode((:etf), concat(bs(v), bees_trust_frame@span(req2(), "args")), { max_bytes: 4097, max_depth: 32, max_length: 4096 })
+    produces pure case r of {
+        (:ok, xs: List[string, mem(normal)]) -> concat(bees_trust_frame@int_text(count(xs)), hexes(xs));
+        (:rejected, w: atom) -> concat("rejected ", bees_atoms@spelling(w))
+    } end
+}
 
 fn written() -> atom {
     sequence
@@ -61,7 +93,10 @@ fn written() -> atom {
         _: atom <- say(concat("args length ", bees_trust_frame@int_text(bees_trust_frame@list_len(bees_trust_frame@span(req(), "args")))));
         _: atom <- say(concat("opts is a map ", yes(bees_trust_frame@is_map(bees_trust_frame@span(req(), "opts")))));
         _: atom <- say(concat("absent key is empty ", yes(length_bytes(bees_trust_frame@span(req(), "token")) == 0)));
-        _: atom <- say(concat("t of a token frame decoded as int64: ", int_val(bees_trust_frame@dec_int(bees_trust_frame@span(bees_trust_frame@enc_hello(), "t")))))
+        _: atom <- say(concat("t of a token frame decoded as int64: ", int_val(bees_trust_frame@dec_int(bees_trust_frame@span(bees_trust_frame@enc_hello(), "t")))));
+        _: atom <- line("call2", req2());
+        _: atom <- say(concat("call2 hex ", bees_trust_frame@hex(req2())));
+        _: atom <- say(concat("call2 args ", args2_read()))
     produces pure :ok end
 }
 

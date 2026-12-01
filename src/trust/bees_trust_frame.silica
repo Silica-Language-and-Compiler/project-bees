@@ -19,6 +19,8 @@
 //                    manifest declares for each function (the open question of mvp.md N3, answered provisionally there).
 //   enc_*            the frames BEES writes, each value made by the language's encode((:etf), ...) and the map written
 //                    around them, keys in name order as the language writes a record (so the bytes are canonical).
+//                    A request's args span is made by enc_args_ints (integers) or enc_args_strs (byte strings, each a
+//                    BINARY_EXT, as the example clients write them: requirement 5.10).
 // Reason codes are the language's rejection atoms, numbered as bees_ingress numbers them (1 bad_version ... 16 unsupported).
 module bees_trust_frame;
 use bees_atoms;
@@ -42,6 +44,7 @@ export enc_request/6;
 export enc_value_int/1;
 export enc_value_str/1;
 export enc_args_ints/1;
+export enc_args_strs/1;
 export frame4/1;
 export hex/1;
 export short/1;
@@ -376,6 +379,11 @@ fn enc_request(kind: atom, req_id: string, m: atom, f: atom, arity: int64, args:
 fn enc_value_int(n: int64) -> string { e_int(n) }
 fn enc_value_str(v: string) -> string { e_str(v) }
 fn enc_args_ints(xs: List[int64, mem(normal)]) -> string {
+    sequence proc[mem(normal), transport]
+        s: string <- encode((:etf), xs)
+    produces pure strip(s) end
+}
+fn enc_args_strs(xs: List[string, mem(normal)]) -> string {
     sequence proc[mem(normal), transport]
         s: string <- encode((:etf), xs)
     produces pure strip(s) end

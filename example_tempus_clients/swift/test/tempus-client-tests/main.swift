@@ -202,6 +202,21 @@ do {
     equal("a result is no tempus/1 kind for the strict reader",
           refusal { _ = try readBody(unhex("83740000000477067265715f69646d00000001317701747706726573756c74770576616c7565612a77037665726101")!, shuffleLength: 3) }, "unknown kind")
     check("a request id above 16 bytes is not written", (try? callFrame(reqId: rep("r", 17), module: "m", function: "f", args: [])) == nil)
+    // byte-string arguments (requirement 5.10): the bytes of call_frame("r2", demo, add, 2, [<<"hi">>, <<0,255>>]) as
+    // trials/n3_trust_frames writes them with the Silica builder
+    equal("a call with byte-string arguments", hex(try callFrame(reqId: bytes("r2"), module: "demo", function: "add",
+                                                                 terms: [.binary(bytes("hi")), .binary([0, 255])])),
+          "83740000000877016161027704617267736c000000026d0000000268696d0000000200ff6a770166770361646477016d770464656d6f77046f707473740000000077067265715f69646d000000027232770174770463616c6c77037665726101")
+    // tuples (OI-19): a result whose value is {ok, 42} is read; a tempus/1 frame still refuses a tuple
+    let tupled = unhex("83740000000477067265715f69646d00000001317701747706726573756c74770576616c7565680277026f6b612a77037665726101")!
+    equal("a result carrying a tuple", try readAny(tupled),
+          .other(kind: "result", fields: ["req_id": .binary(bytes("1")), "value": .tuple([.atom("ok"), .int(42)]), "ver": .int(1)]))
+    equal("the strict reader still refuses a tuple", refusal { _ = try etfDecode([0x83, 0x68, 0x02, 0x61, 1, 0x61, 2]) }, "bad_tag")
+    for (t, want) in [(Term.tuple([.atom("ok"), .int(42)]), "83680277026f6b612a"), (.tuple([]), "836800"),
+                      (.tuple(Array(repeating: .int(0), count: 256)), "836900000100" + String(repeating: "6100", count: 256))] as [(Term, String)] {
+        equal("the tuple \(want.prefix(16)) written", hex(try etfEncode(t, profile: .trust)), want)
+        equal("the tuple \(want.prefix(16)) read back", try etfDecode(unhex(want)!, profile: .trust), t)
+    }
     // refusals of the reader
     for (bad, why) in [([], "truncated"), ([0x82], "bad_version"), (try done() + [0], "trailing_bytes"),
                        ([0x83, 0x68, 0x00], "bad_tag"), ([0x83, 0x74, 0, 0, 0, 1, 0x61, 1, 0x61, 1], "bad_tag")] as [(Bytes, String)] {
@@ -564,6 +579,19 @@ do {
     equal("call: the reply's bytes", out.body, result)
     equal("call: the request's bytes", served.body, call)
     equal("call: the listener's kind", served.frame?.kind, "call")
+    // OI-12: an identity made without an address dials when the caller gives the address to advertise
+    do {
+        let bare = who(32, addr: nil)
+        let lis = try! Listener(identity: listenerId, verifier: verifier(), timeout: 5.0, shuffleLength: entriesMax) { _ in .reply(result) }.start()
+        let given = dial(lis.address, identity: bare, verifier: verifier(), request: call, timeout: 5.0, advertise: "127.0.0.1:22898")
+        let heard = lis.outcomes(count: 1).first
+        lis.stop()
+        equal("advertise given: the dialer's line", given.line, "reply result req_id=37 value=42 ver=1 peer=\(l8) typ=tempus_sentinel")
+        equal("advertise given: the address the listener saw", heard?.advert?.addr, bytes("127.0.0.1:22898"))
+        let none = dial("127.0.0.1:1", identity: bare, verifier: verifier(), request: call, timeout: 2.0)
+        equal("no address at all", [none.what, none.stage, none.reason],
+              ["unreachable", "tls", "no listen address to advertise: give advertise or an identity with addr"])
+    }
     // a cast has no reply: the listener closes
     (out, served) = exchange(try callFrame(kind: "cast", reqId: bytes("8"), module: "m", function: "ping", args: [])) { rq in standardAnswer(rq) { _ in [] } }
     equal("cast: the dialer's line", out.line, "closed at=reply peer=\(l8) typ=tempus_sentinel")

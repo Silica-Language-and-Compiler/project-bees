@@ -357,17 +357,23 @@ func checkEntries(_ f: Frame, _ verifier: Verifier) throws {
 /// Connect to the TEMPUS peer at "host:port", be admitted, send ONE request body and read one reply.
 ///
 /// `request` is a body from shuffle(), sample() or callFrame(). `timeout` is one bound, in seconds, for the whole
-/// connection. `identity.addr` is the listen address this peer advertises. `nonce` is the 32-byte challenge; nil
+/// connection. `advertise` is the listen address "host:port" this peer advertises in its advert; nil takes
+/// `identity.addr`, so an identity made without an address can still dial when the caller gives one here (OI-12). One of
+/// the two is needed: every TEMPUS peer advertises a reachable address (design OQ-15). `nonce` is the 32-byte challenge; nil
 /// takes it from the system's secure random source, which is what a client does (a fixed nonce is for a test).
 /// `shuffleLength` is the value of the network. `verifyEntries` false leaves the entries of a reply unjudged, as the
 /// Python example does; the caller must then check each with Verifier.checkEntry before using it.
 /// When `request` is a cast, no reply comes: the outcome is "closed" at stage "reply".
 public func dial(_ addr: String, identity: Identity, verifier: Verifier, request: Bytes, timeout: Double,
-                 nonce: Bytes? = nil, shuffleLength: Int = entriesMax, verifyEntries: Bool = true) -> Outcome {
+                 nonce: Bytes? = nil, shuffleLength: Int = entriesMax, verifyEntries: Bool = true,
+                 advertise: String? = nil) -> Outcome {
     let deadline = monotonic() + timeout
     let state = State()
-    guard let (host, port) = splitAddress(addr), let advertised = identity.addr, splitAddress(advertised) != nil,
-          request.count <= frameMax, let context = try? TLSContext(server: false, identity: identity) else {
+    guard let advertised = advertise ?? identity.addr, splitAddress(advertised) != nil else {
+        return Outcome("unreachable", "tls", reason: "no listen address to advertise: give advertise or an identity with addr")
+    }
+    guard let (host, port) = splitAddress(addr), request.count <= frameMax,
+          let context = try? TLSContext(server: false, identity: identity) else {
         return Outcome("unreachable", "tls", reason: "the address, the identity or the request cannot be used")
     }
     var hints = addrinfo()
@@ -420,7 +426,7 @@ public func dial(_ addr: String, identity: Identity, verifier: Verifier, request
     }
     // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's TLS
     // refusal shows as an alert on the first read, reported as tls_failed at "advert".
-    if let out = admit(conn, me: identity, addr: nil, verifier: verifier, nonce: nonce, certDER: certDER, state: state,
+    if let out = admit(conn, me: identity, addr: advertised, verifier: verifier, nonce: nonce, certDER: certDER, state: state,
                        shuffleLength: shuffleLength) {
         return out
     }

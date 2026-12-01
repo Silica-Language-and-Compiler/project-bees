@@ -514,6 +514,13 @@ Run the trial from the BEES root directory with `tools/run_all_trials.sh --local
 - In tempus/1 frames and the token it keeps integers in 64 signed bits. The Python example reads an integer of up to
   64 bits of magnitude. No number in a TEMPUS frame comes near either limit. In TRUST's frames an integer may have
   up to 255 bytes of magnitude, as a Silica bridge reads it.
+- `callFrame(args:)` takes integers and writes them as LIST_EXT, the bytes the Silica builder and the Python example
+  write; `callFrame(terms:)` takes any term of TRUST's subset (byte strings, floats, tuples, maps, ...) in the `.trust`
+  profile (requirement 5.10). The bridge decodes the arguments with the types its export line declares. A result
+  carrying a tuple is read (OI-19); the Python example's reader does not yet read tuples.
+- `dial` advertises `identity.addr`, or the address given as its `advertise` argument, which wins when both are set
+  (OI-12). An identity made without an address can dial when `advertise` is given; with neither, `dial` returns
+  `unreachable` at `tls` and says so. Every TEMPUS peer still advertises a reachable address (design OQ-15).
 - It was built and run on macOS on Apple Silicon only. There is no Swift toolchain on the Linux machine the other
   trials also run on, so the trials have Mac goldens only. Each Swift trial names the Mac in its `platforms` file, so
   the trial runner reports it as not applicable on another platform; run by hand on a machine without Swift,
