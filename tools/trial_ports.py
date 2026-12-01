@@ -82,10 +82,11 @@ TABLE = {
     "c16_tempus_bridge_csharp": (25800, "the client half of the C# TEMPUS extension against real bridges (C16): +0 the TRUST node T's listener, +1 and +2 the tempus/1 listeners of bridges B1 and B2, +3 the address the C# client advertises (nothing listens there), +5 the address the trial tool's tick driver advertises (nothing listens there), +6 and +7 the TRUST ports in the bridges' bees.config (no whitelist: nothing listens)"),
     "c17_tempus_bridge_rust": (25900, "the Rust TEMPUS client against real bridges (C17): +0 TRUST node T, +1 bridge B1 (tempus/1), +2 bridge B2 (tempus/1), +3 the Rust client's sentinel listener that B2 joins through, +4 the address the Rust client advertises as an edge, +5 the Rust client's listener with a bridge token, +6 and +7 the TRUST ports in the bridges' bees.config (not bound: a bridge's TRUST side only dials), +8 an address nobody listens on"),
     "c18_tempus_silica_client": (26000, "the Silica TEMPUS client's added coverage (C18): offsets to be recorded here by the trial's author"),
-    "c19_tempus_bridge_terms": (26200, "tuples and floats across a bridge (C19): +0 the TRUST node T's listener, +1 the tempus/1 listener of bridge B, +3 the address the Python client advertises as an edge (nothing listens there), +6 the TRUST port in the bridge's bees.config (no whitelist: nothing listens)"),
+    "c19_tempus_bridge_terms": (26400, "tuples and floats across a bridge (C19): +0 the TRUST node T's listener, +1 the tempus/1 listener of bridge B, +3 the address the Python client advertises as an edge (nothing listens there), +6 the TRUST port in the bridge's bees.config (no whitelist: nothing listens)"),
     "c20_tempus_calls": (26300, "calls between tempus nodes (C20; T9): +0 node S (a sentinel), +1 node B (a tempus node that serves calls), +2 node A (a tempus node that serves calls and calls B), +3 node N (a tempus node with no call table), +4 the address the Python driver advertises as a tempus node, +5 the address it advertises as a bridge and as a sentinel (nothing listens on +4 or +5)"),
+    "n2_gen": (26200, "+0 BEES node g's listener; +90 the trial's private EPMD (base above the tempus-extension-nodes branch's blocks)"),
 }
-NEXT_BASE = 26400
+NEXT_BASE = 26500
 
 # leaves that never bind a port but whose files may carry a port number as DATA (a frame's field): not checked for literals
 DATA_ONLY = {"n2_frames": "the EPMD ALIVE2 frame carries port 47500 as a value; nothing listens",

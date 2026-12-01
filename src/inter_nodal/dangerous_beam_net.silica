@@ -17,6 +17,8 @@
 //     and counted, LINK to any other pid is answered EXIT noproc; UNLINK_ID is answered UNLINK_ID_ACK; UNLINK_ID_ACK, EXIT and
 //     EXIT2 are counted (their delivery to BEES actors waits for the exit hub and Silica links, A2, I1); MONITOR_P and
 //     DEMONITOR_P are dropped and counted (D21); anything else is dropped and counted. Every one is an audit line.
+//   - bees_gen (B3, inter-nodal-modes.md 4.7): a $gen_call for a local gen_server goes to a per-request worker (beam_peers), a
+//     $gen_cast is delivered as its Msg, and a SEND to the pid of a remote gen_server's calls is that name's answer (gen_answer_in).
 //
 // The actors and their rules are M3's (see dangerous_bees_net): `conn` is the receive actor and the connection carrier's
 // owner, with no heap value in its state (SD-35: the challenge and the expected digest are kept as five int64 slots); `asm`
@@ -531,7 +533,37 @@ fn is_auth(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: da
 fn frame_name(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dangerous_actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, io_ms: uint64, dial: boolean, lt: actor_ref, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 }, payload: string, name: atom, li: int64) -> { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } {
     case li < 0 of {
         true -> dropped_frame(st, "frame dropped, not a name this node serves", bees_atoms@spelling(name), 0 - 1);
-        false -> frame_valid(st, payload, li, bees_msgs@validate_named(payload, name))
+        false -> case beam_dist@gen_kind(payload) of {
+            1 -> gen_call_in(st, payload, name, li);
+            2 -> frame_valid(st, beam_dist@gen_cast_inner(payload), li, bees_msgs@validate_named(beam_dist@gen_cast_inner(payload), name));
+            _: int64 -> frame_valid(st, payload, li, bees_msgs@validate_named(payload, name))
+        }
+    }
+}
+// bees_gen (inter-nodal-modes.md 4.7), inbound: a $gen_call for a local gen_server is answered by a per-request worker
+// (beam_peers@start_call_worker), which makes a Silica call to the call half and sends {Tag, Reply} to From. A $gen_call for a
+// name with no call half is dropped (the OTP caller waits out its own timeout); so is one whose From is not a pid of the peer
+// (the answer goes back over this link only). A $gen_cast is delivered as its Msg (frame_name, kind 2).
+fn gen_call_in(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dangerous_actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, io_ms: uint64, dial: boolean, lt: actor_ref, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 }, payload: string, name: atom, li: int64) -> { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } {
+    case beam_peers@has_call(li) of {
+        false -> dropped_frame(st, "gen call for a name with no call half, dropped", bees_atoms@spelling(name), li);
+        true -> gen_call_from(st, payload, name, li, beam_dist@gen_call(payload))
+    }
+}
+fn gen_call_from(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dangerous_actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, io_ms: uint64, dial: boolean, lt: actor_ref, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 }, payload: string, name: atom, li: int64, g: { code: int64, from: int64, tag: int64, req: int64 }) -> { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } {
+    case g.code == 0 of {
+        false -> dropped_frame(st, "gen call refused", bees_ingress@reason_text(g.code), g.code);
+        true -> case beam_dist@pid_at(payload, g.from).node == peer_text(st) of {
+            false -> dropped_frame(st, "gen call from a pid of another node, dropped", bees_atoms@spelling(name), 15);
+            true -> {
+                sequence proc[concurrency]
+                    w: actor_ref <- beam_peers@start_call_worker(li, st.tx);
+                    _: boolean <- cast(w, payload impl ActorMessage {});
+                    _: atom <- bees_ingress@audit("gen call taken, for", bees_atoms@spelling(name), li);
+                    s: { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } <- ss_ok(st)
+                produces pure s end
+            }
+        }
     }
 }
 fn frame_valid(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dangerous_actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, io_ms: uint64, dial: boolean, lt: actor_ref, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 }, payload: string, li: int64, why: atom) -> { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } {
@@ -549,15 +581,27 @@ fn deliver(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: da
 }
 // SEND {2, '', ToPid}: a pid this node handed out delivers to its local name; any other pid is dropped and counted
 fn send_pid(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dangerous_actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, io_ms: uint64, dial: boolean, lt: actor_ref, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 }, body: string, c: { code: int64, tag: int64, n: int64, p1: int64, p2: int64, p3: int64, p4: int64, p5: int64 }, id: int64) -> { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } {
-    case handed(id) of {
-        false -> dropped_frame(st, "SEND to a pid this node did not hand out, dropped", peer_text(st), id);
-        true -> send_valid(st, bees_dist@payload_of(body, c.p3), beam_peers@pid_local(id))
+    case id >= 0 and beam_peers@gen_proxy(id) of {
+        true -> gen_answer_in(st, bees_dist@payload_of(body, c.p3), id);
+        false -> case handed(id) of {
+            false -> dropped_frame(st, "SEND to a pid this node did not hand out, dropped", peer_text(st), id);
+            true -> send_valid(st, bees_dist@payload_of(body, c.p3), beam_peers@pid_local(id))
+        }
     }
 }
 fn send_valid(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dangerous_actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, io_ms: uint64, dial: boolean, lt: actor_ref, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 }, payload: string, li: int64) -> { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } {
     sequence
         _: atom <- bees_ingress@audit("SEND to a handed-out pid, for", bees_atoms@spelling(beam_peers@local_atom(li)), li);
         s: { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } <- frame_valid(st, payload, li, bees_msgs@validate_named(payload, beam_peers@local_atom(li)))
+    produces pure s end
+}
+// bees_gen, outbound: a SEND to the pid of a remote gen_server's calls is an answer {Ref, Reply}; a short-lived actor hands it to
+// the gen_server's forwarder, whose pending table matches Ref to the waiting call (beam_peers@start_answer)
+fn gen_answer_in(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dangerous_actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, io_ms: uint64, dial: boolean, lt: actor_ref, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 }, payload: string, id: int64) -> { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } {
+    sequence proc[concurrency]
+        a: actor_ref <- beam_peers@start_answer(id);
+        _: boolean <- cast(a, payload impl ActorMessage {});
+        s: { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } <- ss_ok(st)
     produces pure s end
 }
 // LINK {1, From, To}

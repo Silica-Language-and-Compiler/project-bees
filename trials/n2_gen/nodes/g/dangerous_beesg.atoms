@@ -1,0 +1,7 @@
+# the tags the roles write in types, values and patterns (node.wire message-type atoms and bees_gen's call, reply and failed: all are in bees_atoms)
+add
+get
+put
+call
+reply
+failed
