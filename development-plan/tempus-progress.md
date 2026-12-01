@@ -1300,3 +1300,25 @@ What each extension's node has to change to match (not done here: the five exten
 Open: a build and a run of everything above; the goldens of `trials/c20_tempus_calls`; rows 38 to 43 from the Silica
 client as a caller and from the extensions; row 39's call timeout and row 40's bounds driven on a tempus node; NQ-24's
 other three losses (handshake, admission, timeout) driven by a trial.
+
+## 2026-12-01: T9 built and run on the Mac (branch tempus-t9-calls)
+
+The entry above says T9 was written and not compiled or run. That was true when it was written. By 2026-12-01 the
+worktree also held the five extensions' serving tables and callers (`Serve.swift`, `Serve.kt`, `Serve.cs`, `serve.rs`,
+the Python node), and the Mac goldens of the changed trials and of `c19_tempus_bridge_terms` and `c20_tempus_calls` had
+been recorded, with no entry saying so. Committed as found (364769c), merged with main and with `swift-extension-fixes`
+(the Swift codec and `callFrame` conflicts resolved to T9's design: `args:` for integers, `terms:` for any term in the
+`.trust` profile), then built and run on silica-999898 (the Mac pin is 999899):
+
+- `make kit` OK (conformance kit 8 programs; trial_ports 54 trials, no shared ports); `tools/test_bees_tempus_conf.py`
+  18 tests OK.
+- 33 leaves built and passed `integrate` with no diff: t0 to t6, c2 to c17, c19, c20, c7_tempus_node_python, n3_trust,
+  n3_trust_frames, n4_trust_tls, n5_trust_mux, n5_trust_mux_tls. Every golden already holds `permission_denied M:F/A`
+  where a node that serves no call refused; none holds "call and cast are served by a bridge only".
+- The extensions' own tests: Swift (client 553, node 302, model check 2860, all passing), Kotlin (49, 43), C# (55, 35),
+  Rust (35; model check 6885 answers, 0 differ), Python (39, 31). The Swift node's refusal at `Node.swift` (OI-24) is
+  replaced on this branch by the opt-in serving table: `TempusNode(..., serving:)`, and `permission_denied` without one.
+
+Still open: Linux goldens of c19 and c20 (both declared for the Mac only); the s, n1, n2 and x trials were not re-run
+on this branch; the open items of the entry above about rows 38 to 43, row 39's timeout, row 40's bounds and NQ-24's
+other three losses are as `trials/c20_tempus_calls/COVERAGE.md` states them; this entry does not re-check them.
