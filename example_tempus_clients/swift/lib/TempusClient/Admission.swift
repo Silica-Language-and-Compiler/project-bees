@@ -114,11 +114,19 @@ func show(_ t: Term) -> String {
     switch t {
     case .atom(let s): return s
     case .int(let n): return String(n)
+    case .bigInt(let negative, let magnitude):
+        return (negative ? "-" : "") + "0x" + hex(Bytes(magnitude.reversed()))
+    case .float(let f): return String(f)
     case .binary(let b): return hex(b)
+    case .bitString(let b, let bits): return hex(b) + ":\(bits)"
+    case .tuple(let items): return "(" + items.map(show).joined(separator: ",") + ")"
     case .list(let l): return "[" + l.map(show).joined(separator: ",") + "]"
+    case .improperList(let l, let tail): return "[" + l.map(show).joined(separator: ",") + "|" + show(tail) + "]"
     case .map(let m):
         if case .binary(let id)? = m["id"] { return hex(Bytes(id.prefix(8))) }
         return "{" + m.keys.sorted(by: keyOrder).map { "\($0)=\(show(m[$0]!))" }.joined(separator: ",") + "}"
+    case .pairs(let ps): return "{" + ps.map { show($0.key) + "=" + show($0.value) }.joined(separator: ",") + "}"
+    case .opaque(let b): return "#" + hex(b)
     }
 }
 

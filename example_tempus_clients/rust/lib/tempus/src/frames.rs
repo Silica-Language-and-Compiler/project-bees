@@ -1,7 +1,7 @@
 //! The tempus/1 frame bodies (design section 5), with every bound of design section 8, and the token (design
 //! section 4). The test-only tick and clock frames of src/tempus_test are not here: they are no part of an extension,
 //! and this reader refuses both as it refuses any frame of no kind.
-use crate::etf::{be32, etf_decode, etf_decode_within, etf_encode, Term, FRAME_MAX};
+use crate::etf::{be32, etf_decode, etf_decode_as, etf_decode_within, etf_encode, etf_encode_as, Profile, Term, FRAME_MAX};
 use crate::{Fault, Refused};
 use std::collections::BTreeMap;
 
@@ -42,8 +42,8 @@ impl Entry {
     }
 }
 
-/// A body as this extension read it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A body as this extension read it. PartialEq only: the fields of `Other` may hold a float.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
     Advert(Descriptor),
     PopChallenge { nonce: Vec<u8> },
@@ -229,19 +229,45 @@ pub fn done() -> Result<Vec<u8>, Fault> {
     etf_encode(&Term::map(vec![("t", Term::atom("done"))]))
 }
 
-/// TRUST's request frame as a bridge reads it (design 17.4): `kind` is "call" or "cast"; `args` is a list of integers
-/// (this extension's ETF subset has no tuples and no floats). A `call` is answered with a `result` frame carrying the
+/// TRUST's request frame as a bridge reads it (design 17.4): `kind` is "call" or "cast"; `args` is a list of integers,
+/// written as LIST_EXT (the bytes the Python example writes). A `call` is answered with a `result` frame carrying the
 /// same `req_id`; a `cast` is never answered.
 pub fn call_frame(kind: &str, req_id: &[u8], module: &str, function: &str, args: &[i64]) -> Result<Vec<u8>, Fault> {
+    let terms: Vec<Term> = args.iter().map(|n| Term::Int(*n)).collect();
+    request(kind, req_id, module, function, terms, Profile::Tempus)
+}
+
+/// TRUST's request frame with arguments of any shape in TRUST's subset: tuples, floats, maps with any keys, integers
+/// of up to 255 bytes, and so on (the bridge's MFA table checks them against the types its manifest declares). Written
+/// in the Trust profile, as term_to_binary writes it: a list of integers 0..255 is STRING_EXT. An integer of more than
+/// 255 bytes, a bit string, an improper list, or a pid, reference, port or fun is a Fault: a bridge refuses them.
+pub fn call_frame_terms(kind: &str, req_id: &[u8], module: &str, function: &str, args: &[Term]) -> Result<Vec<u8>, Fault> {
+    request(kind, req_id, module, function, args.to_vec(), Profile::Trust)
+}
+
+fn request(kind: &str, req_id: &[u8], module: &str, function: &str, args: Vec<Term>, profile: Profile)
+           -> Result<Vec<u8>, Fault> {
     if kind != "call" && kind != "cast" {
         return Err(Fault::new("a request to a bridge is a call or a cast"));
     }
     if req_id.is_empty() || req_id.len() > 16 {
         return Err(Fault::new("req_id is 1 to 16 bytes"));
     }
-    etf_encode(&Term::map(vec![("t", Term::atom(kind)), ("ver", Term::Int(1)), ("req_id", Term::binary(req_id)),
-                               ("m", Term::atom(module)), ("f", Term::atom(function)), ("a", Term::Int(args.len() as i64)),
-                               ("args", Term::List(args.iter().map(|n| Term::Int(*n)).collect())), ("opts", Term::Map(BTreeMap::new()))]))
+    let count = args.len() as i64;
+    etf_encode_as(&Term::map(vec![("t", Term::atom(kind)), ("ver", Term::Int(1)), ("req_id", Term::binary(req_id)),
+                                  ("m", Term::atom(module)), ("f", Term::atom(function)), ("a", Term::Int(count)),
+                                  ("args", Term::List(args)), ("opts", Term::Map(BTreeMap::new()))]), profile)
+}
+
+/// TRUST's result frame: the answer to a `call`, `value` a term of any shape in TRUST's subset. Written in the Trust
+/// profile: an integer of more than 255 bytes, a bit string, an improper list, or a pid, reference, port or fun is a
+/// Fault.
+pub fn result_frame(req_id: &[u8], value: &Term) -> Result<Vec<u8>, Fault> {
+    if req_id.is_empty() || req_id.len() > 16 {
+        return Err(Fault::new("req_id is 1 to 16 bytes"));
+    }
+    etf_encode_as(&Term::map(vec![("t", Term::atom("result")), ("ver", Term::Int(1)), ("req_id", Term::binary(req_id)),
+                                  ("value", value.clone())]), Profile::Trust)
 }
 
 /// The body with its 4-byte length, most significant byte first, as it travels.
@@ -335,13 +361,16 @@ pub fn read_body(body: &[u8], shuffle_length: usize) -> Result<Frame, Refused> {
 }
 
 /// Any body: a tempus/1 frame by read_body; a map whose `t` is an atom that is no tempus/1 kind (TRUST's result, call,
-/// cast) with its fields as decoded, unchecked; otherwise Refused with read_body's reason. A TRUST frame that carries
-/// a tuple or a float cannot be decoded by this extension's subset and is refused; its bytes are still in the Outcome.
+/// cast) with its fields as decoded, unchecked; otherwise Refused with read_body's reason. A TRUST frame is read in the
+/// Trust profile, so its args or value may be any term of TRUST's subset (tuples, floats, and so on), and a frame with
+/// a term outside it (an integer of more than 255 bytes, a bit string, an improper list, a pid, reference, port or
+/// fun) is Refused with read_body's reason, as a bridge refuses it; a tempus/1 frame is still read only in tempus/1's
+/// subset.
 pub fn read_any(body: &[u8], shuffle_length: usize) -> Result<Frame, Refused> {
     match read_body(body, shuffle_length) {
         Ok(f) => Ok(f),
         Err(first) => {
-            if let Ok(Term::Map(mut m)) = etf_decode(body) {
+            if let Ok(Term::Map(mut m)) = etf_decode_as(body, Profile::Trust) {
                 if let Some(Term::Atom(kind)) = m.get("t").cloned() {
                     if !KINDS.contains(&kind.as_str()) {
                         m.remove("t");

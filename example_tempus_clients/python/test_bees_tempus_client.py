@@ -211,6 +211,247 @@ class OnItsOwn(unittest.TestCase):
             c.read_body(twice, 3)
 
 
+# ---------------------------------------------------------------- the TERM profile (the Silica codec's terms)
+# The same cases and bytes as block "B: the .term profile" of the Swift extension's tests, each byte form as
+# term_to_binary/1 writes it.
+PID = bytes.fromhex("8358" + "7703614062" + "00000001" + "00000000" + "00000000")
+A = c.Atom
+
+
+def refusal(f):
+    try:
+        f()
+    except c.Refused as why:
+        return str(why)
+    return None
+
+
+class TermProfile(unittest.TestCase):
+    def same(self, got, want, what):
+        """equal, and of the same Python types throughout (2.0 is not 2)"""
+        self.assertEqual(got, want, what)
+        self.assertEqual(repr(got), repr(want), what)
+
+    def test_each_term_both_ways(self):
+        terms = [
+            ("{1,true}", (1, A("true")), "8368026101770474727565"),
+            ("{}", (), "836800"),
+            ("1.5", 1.5, "83463ff8000000000000"),
+            ("-0.25", -0.25, "8346bfd0000000000000"),
+            ("[1,2,3]", [1, 2, 3], "836b0003010203"),
+            ("[1,256]", [1, 256], "836c00000002610162000001006a"),
+            ("[1|2]", c.ImproperList([1], 2), "836c0000000161016102"),
+            ("#{1 => a}", c.Pairs([(1, A("a"))]), "8374000000016101770161"),
+            ("#{a => 1}", {A("a"): 1}, "8374000000017701616101"),
+            ("1 bsl 64", 1 << 64, "836e0900000000000000000001"),
+            ("-(1 bsl 64)", -(1 << 64), "836e0901000000000000000001"),
+            ("<<1:3>>", c.BitString(b"\x20", 3), "834d000000010320"),
+            ('<<"hi">>', b"hi", "836d000000026869"),
+            ("{ok,[{x,2.0}]}", (A("ok"), [(A("x"), 2.0)]), "83680277026f6b6c000000016802770178464000000000000000" + "6a"),
+        ]
+        for what, t, want in terms:
+            self.assertEqual(c.etf_encode(t, profile=c.TERM).hex(), want, "the term " + what)
+            self.same(c.etf_decode(bytes.fromhex(want), profile=c.TERM), t, "the term %s read back" % what)
+
+    def test_other_encodings_of_the_same_value(self):
+        T = c.TERM
+        self.same(c.etf_decode(b"\x83\x64\x00\x02ab", profile=T), A("ab"), "a Latin-1 atom")
+        self.same(c.etf_decode(b"\x83\x73\x01\xe9", profile=T), A("\xe9"), "a small Latin-1 atom")
+        self.same(c.etf_decode(bytes.fromhex("836c00000002610161026a"), profile=T), [1, 2], "a list of bytes as LIST_EXT")
+        self.same(c.etf_decode(b"\x83\x6b\x00\x00", profile=T), [], "STRING_EXT of length 0 is nil")
+        self.same(c.etf_decode(bytes.fromhex("836e02000001"), profile=T), 256, "a big integer that fits is an integer")
+        self.same(c.etf_decode(bytes.fromhex("836f0000000900000000000000000001"), profile=T), 1 << 64, "LARGE_BIG_EXT")
+        self.same(c.etf_decode(bytes.fromhex("834d0000000108ff"), profile=T), b"\xff", "a bit string of 8 bits is a binary")
+        self.same(c.etf_decode(bytes.fromhex("834d00000001033f"), profile=T), c.BitString(b"\x20", 3),
+                  "the unused bits of a bit string are cleared")
+        self.same(c.etf_decode(bytes.fromhex("83690000000261016102"), profile=T), (1, 2), "LARGE_TUPLE_EXT")
+        self.assertEqual(c.etf_encode((0,) * 256, profile=T)[:6], bytes([0x83, 0x69, 0, 0, 1, 0]),
+                         "a tuple of 256 is LARGE_TUPLE_EXT")
+        self.assertEqual(c.etf_encode(c.BitString(b"\x3f", 3), profile=T).hex(), "834d000000010320",
+                         "the writer clears the unused bits")
+        self.assertEqual(c.etf_encode(c.BitString(b"hi", 8), profile=T).hex(), "836d000000026869",
+                         "a bit string of 8 bits is written as a binary")
+        self.same(c.etf_decode(bytes.fromhex("836c000000016101" + "6c00000001610261" + "03"), profile=T),
+                  c.ImproperList([1, 2], 3), "a tail that is a list makes one list")
+
+    def test_carried_terms(self):
+        T = c.TERM
+        self.assertEqual(c.etf_decode(PID, profile=T), c.Opaque(PID[1:]), "a pid is carried")
+        self.assertEqual(c.etf_encode(c.Opaque(PID[1:]), profile=T), PID, "a carried pid is written unchanged")
+        ref = bytes.fromhex("835a000177036140620000000100000002")
+        self.assertEqual(c.etf_decode(ref, profile=T), c.Opaque(ref[1:]), "a reference is carried")
+        export = bytes.fromhex("837177016d7701666102")
+        self.assertEqual(c.etf_decode(export, profile=T), c.Opaque(export[1:]), "an export fun is carried")
+        with self.assertRaises(ValueError):
+            c.etf_encode(c.Opaque(b"\x58\x77"), profile=T)        # bytes that are not one carried term
+
+    def test_refusals(self):
+        T = c.TERM
+        for bad, why in (("8374000000026101610161016102", "duplicate_field"),
+                         ("83740000000268016101610168016101" + "6102", "duplicate_field"),
+                         ("83467ff0000000000000", "bad_tag"),
+                         ("8363", "unsupported"), ("8350", "unsupported"),
+                         ("834d000000010920", "out_of_range"), ("836e010201", "bad_tag"),
+                         ("836802", "truncated")):
+            self.assertEqual(refusal(lambda: c.etf_decode(bytes.fromhex(bad), profile=T)), why, "the TERM reader refuses " + bad)
+        deep = b"\x83" + b"\x68\x01" * 65 + b"\x6a"
+        self.assertEqual(refusal(lambda: c.etf_decode(deep, profile=T)), "too_deep", "nested deeper than 64")
+        for what, t in (("a key twice", c.Pairs([(1, 1), (1, 2)])),
+                        ("a key twice, maps with their pairs in another order",
+                         c.Pairs([(c.Pairs([(1, 1), (2, 2)]), 1), (c.Pairs([(2, 2), (1, 1)]), 2)])),
+                        ("a float that is not finite", float("inf")),
+                        ("an improper list with a list tail", c.ImproperList([1], [2])),
+                        ("a bool", True),
+                        ("a dict with a key that is not an atom", {1: 2})):
+            with self.assertRaises(ValueError, msg=what + " is not written"):
+                c.etf_encode(t, profile=T)
+
+    def test_the_tempus_profile_is_unchanged(self):
+        for what, t in (("a tuple", (1, 2)), ("a float", 1.5), ("an integer beyond 64 bits", 1 << 64),
+                        ("a pid", c.Opaque(PID[1:]))):
+            with self.assertRaises(ValueError, msg=what + " has no tempus/1 form"):
+                c.etf_encode(t)
+        for what, data, why in (("a float", "83463ff8000000000000", "bad_tag"), ("STRING_EXT", "836b0003010203", "bad_tag"),
+                                ("a tuple", "8368026101770474727565", "bad_tag"), ("a pid", PID.hex(), "unsupported"),
+                                ("a Latin-1 atom", "8364000261" + "62", "unsupported")):
+            self.assertEqual(refusal(lambda: c.etf_decode(bytes.fromhex(data))), why, "the tempus/1 reader refuses " + what)
+        # every tempus/1 frame is the same value, and the same bytes, in both profiles
+        for name, data in built().items():
+            if name.startswith("token"):
+                continue
+            self.assertEqual(c.etf_decode(data, profile=c.TERM), c.etf_decode(data), name)
+            self.assertEqual(c.etf_encode(c.etf_decode(data), profile=c.TERM), data, name)
+
+    def test_trust_frames_of_any_shape(self):
+        self.assertEqual(c.call_frame(b"1", "bees_c3", "add", [2, 40]).hex(),
+                         "83740000000877016161027704617267736c00000002610261286a770166770361646477016d7707626565735f6333"
+                         "77046f707473740000000077067265715f69646d0000000131770174770463616c6c77037665726101",
+                         "a call with integer arguments: LIST_EXT, as before")
+        self.assertEqual(c.call_frame_terms(b"1", "bees_c3", "add", [2, 40]).hex(),
+                         "83740000000877016161027704617267736b00020228770166770361646477016d7707626565735f6333"
+                         "77046f707473740000000077067265715f69646d0000000131770174770463616c6c77037665726101",
+                         "a call with byte arguments in the TERM profile")
+        arg = (A("pt"), 1.5, -3)
+        kind, fields = c.read_any(c.call_frame_terms(b"2", "m", "f", [arg]))
+        self.assertEqual(kind, "call", "a call with a tuple argument: its kind")
+        self.same(fields["args"], [arg], "a call with a tuple argument: its args")
+        res = c.result_frame(b"2", (A("ok"), 0.5))
+        self.assertEqual(res.hex(), "83740000000477067265715f69646d00000001327701747706726573756c74770576616c7565680277026f6b"
+                                    "463fe000000000000077037665726101")
+        self.assertEqual(c.read_any(res), ("result", {"req_id": b"2", "value": (A("ok"), 0.5), "ver": 1}),
+                         "a result with a tuple value")
+        self.assertEqual(refusal(lambda: c.read_body(res, 3)), "bad_tag", "a result with a tuple value is still no tempus/1 frame")
+        for bad in (lambda: c.call_frame_terms(b"", "m", "f", []), lambda: c.call_frame_terms(b"1", "m", "f", [], kind="x"),
+                    lambda: c.result_frame(b"x" * 17, 1)):
+            with self.assertRaises(ValueError):
+                bad()
+
+    def test_values_are_shown(self):
+        self.assertEqual(c._show((A("ok"), [1, 2], c.ImproperList([1], A("x")), 1.5)), "(ok,[1,2],[1|x],1.5)")
+        self.assertEqual(c._show(c.Pairs([(1, A("a"))])), "{1=a}")
+        self.assertEqual(c._show(c.BitString(b"\x20", 3)), "20:3")
+        self.assertEqual(c._show(c.Opaque(PID[1:])), "#" + PID[1:].hex())
+        self.assertEqual(c._show(-(1 << 64)), "-0x010000000000000000")
+        self.assertEqual(c._show(2 ** 64 - 1), str(2 ** 64 - 1))
+
+
+# ---------------------------------------------------------------- the TRUST profile (TRUST's subset of the TERM profile)
+# What src/trust/bees_trust_frame.silica check accepts, with its reasons for what it refuses: no integer beyond 255
+# bytes (111), bit string (77), improper list, pid, reference, port or fun. The bytes are those of the TERM cases above.
+class TrustProfile(unittest.TestCase):
+    def test_the_reader_refuses_what_trust_does_not_carry(self):
+        R = c.TRUST
+        for what, bad, why in (("a pid", PID.hex(), "unsupported"),
+                               ("a pid in a tuple", "836801" + PID[1:].hex(), "unsupported"),
+                               ("a reference", "835a000177036140620000000100000002", "unsupported"),
+                               ("an export fun", "837177016d7701666102", "unsupported"),
+                               ("a bit string", "834d000000010320", "unsupported"),
+                               ("a bit string of 8 bits", "834d0000000108ff", "unsupported"),
+                               ("LARGE_BIG_EXT", "836f0000000900000000000000000001", "unsupported"),
+                               ("the old float", "8363", "unsupported"), ("a compressed term", "8350", "unsupported"),
+                               ("an improper list [1|2]", "836c0000000161016102", "bad_tag"),
+                               ("a list whose tail is a list", "836c000000016101" + "6c00000001610261" + "03", "bad_tag"),
+                               ("a list with no tail", "836c000000016101", "truncated")):
+            self.assertEqual(refusal(lambda: c.etf_decode(bytes.fromhex(bad), profile=R)), why,
+                             "the TRUST reader refuses " + what)
+        self.assertEqual(refusal(lambda: c.etf_decode(PID)), "unsupported", "as the TEMPUS reader does")
+        self.assertEqual(c.etf_decode(PID, profile=c.TERM), c.Opaque(PID[1:]), "the TERM reader still carries a pid")
+
+    def test_the_reader_reads_the_rest_of_term(self):
+        R = c.TRUST
+        for what, t, data in (("{1,true}", (1, A("true")), "8368026101770474727565"),
+                              ("1.5", 1.5, "83463ff8000000000000"),
+                              ("[1,2,3]", [1, 2, 3], "836b0003010203"),
+                              ("[1,256]", [1, 256], "836c00000002610162000001006a"),
+                              ("#{1 => a}", c.Pairs([(1, A("a"))]), "8374000000016101770161"),
+                              ("1 bsl 64", 1 << 64, "836e0900000000000000000001"),
+                              ('<<"hi">>', b"hi", "836d000000026869")):
+            self.assertEqual(c.etf_decode(bytes.fromhex(data), profile=R), t, "the TRUST reader reads " + what)
+            self.assertEqual(c.etf_encode(t, profile=R).hex(), data, "the TRUST writer writes " + what)
+        self.assertEqual(c.etf_decode(b"\x83\x64\x00\x02ab", profile=R), A("ab"), "a Latin-1 atom")
+        big = (1 << 2040) - 1                            # 255 bytes of magnitude: SMALL_BIG_EXT, the largest TRUST carries
+        self.assertEqual(c.etf_encode(big, profile=R)[:3], bytes([0x83, 0x6e, 255]))
+        self.assertEqual(c.etf_decode(c.etf_encode(big, profile=R), profile=R), big)
+
+    def test_the_writer_refuses_what_trust_does_not_carry(self):
+        R = c.TRUST
+        for what, t in (("a pid", c.Opaque(PID[1:])), ("a bit string", c.BitString(b"\x20", 3)),
+                        ("an improper list", c.ImproperList([1], 2)), ("an integer of 256 bytes", 1 << 2040),
+                        ("a pid in a map key", c.Pairs([(c.Opaque(PID[1:]), 1)]))):
+            with self.assertRaises(ValueError, msg=what + " is not written in the TRUST profile"):
+                c.etf_encode(t, profile=R)
+            c.etf_encode(t, profile=c.TERM)              # the TERM profile still writes it
+            with self.assertRaises(ValueError, msg=what + " is no argument of a TRUST call"):
+                c.call_frame_terms(b"1", "m", "f", [t])
+            with self.assertRaises(ValueError, msg=what + " is no value of a TRUST result"):
+                c.result_frame(b"1", (A("ok"), t))
+
+    def test_trust_frames_nest_to_128(self):
+        # ruling NQ-28 of 2026-11-30: TRUST's term_depth_max has the ceiling 128, so the TRUST profile writes and reads
+        # 128 levels where the TERM profile keeps bees_term_wire's 64
+        v = 1
+        for _ in range(98):
+            v = (v,)
+        body = c.call_frame_terms(b"1", "m", "f", [v])      # a call nested 100 deep as the node's walk counts it
+        self.assertEqual(c.read_any(body), ("call", {"ver": 1, "req_id": b"1", "m": A("m"), "f": A("f"), "a": 1,
+                                                     "args": [v], "opts": {}}))
+        codec = sys.modules["bees_tempus_codec"]
+        self.assertEqual(codec.kind_of(body), "call", "the connection's walk takes it under the ceiling")
+        self.assertEqual((codec.kind_at(body, 100), codec.kind_at(body, 99), codec.kind_at(body, 6)), ("call", "", ""))
+        self.assertEqual(codec.why_refused_at(body, 6), "too_deep")
+        with self.assertRaises(ValueError, msg="the TERM profile keeps 64"):
+            c.etf_encode(v, profile=c.TERM)
+        w = 1
+        # the codec counts the outermost term as level 1 and the node's walk counts the frame's map as level 0, so the
+        # TRUST profile allows 128 + 1 codec levels: a value of 128 tuples around an integer is the deepest written
+        for _ in range(129):
+            w = (w,)
+        with self.assertRaises(ValueError, msg="130 codec levels are not written in the TRUST profile"):
+            c.etf_encode(w, profile=c.TRUST)
+        self.assertEqual(c.etf_decode(c.etf_encode(w[0], profile=c.TRUST), profile=c.TRUST), w[0], "129 codec levels both ways")
+        self.assertEqual(refusal(lambda: c.etf_decode(b"\x83" + b"\x68\x01" * 129 + b"\x61\x01", profile=c.TRUST)),
+                         "too_deep", "130 codec levels are not read")
+        self.assertEqual(refusal(lambda: c.etf_decode(b"\x83" + b"\x68\x01" * 64 + b"\x61\x01", profile=c.TERM)),
+                         "too_deep", "the TERM reader keeps 64")
+
+    def test_trust_frames_carry_tuples_and_floats(self):
+        arg = (A("pt"), 1.5, -3)
+        kind, fields = c.read_any(c.call_frame_terms(b"2", "m", "f", [arg, 2.5]))
+        self.assertEqual((kind, fields["args"]), ("call", [arg, 2.5]), "a call with a tuple and a float")
+        res = c.result_frame(b"2", (A("ok"), 0.5))
+        self.assertEqual(res.hex(), "83740000000477067265715f69646d00000001327701747706726573756c74770576616c7565680277026f6b"
+                                    "463fe000000000000077037665726101", "the same bytes as in the TERM profile")
+        self.assertEqual(c.read_any(res), ("result", {"req_id": b"2", "value": (A("ok"), 0.5), "ver": 1}))
+        codec = sys.modules["bees_tempus_codec"]
+        self.assertEqual(codec.read_any(res), ("result", {"req_id": b"2", "value": (A("ok"), 0.5), "ver": 1}),
+                         "the extension's read_any too")
+        # a result a TERM writer made with a pid in it is no TRUST frame: undecoded, as a Silica bridge refuses it
+        pid_res = c.etf_encode({A("t"): A("result"), A("ver"): 1, A("req_id"): b"2", A("value"): c.Opaque(PID[1:])},
+                               profile=c.TERM)
+        self.assertEqual(c.read_any(pid_res)[0], "undecoded", "a result with a pid")
+        self.assertEqual(codec.read_any(pid_res)[0], "undecoded", "a result with a pid, by the extension")
+
+
 # ---------------------------------------------------------------- C2: the active part, Python client against Python client
 # Everything below runs on 127.0.0.1 with a port the system assigns. Keys are TEST ONLY, from fixed seeds: 00.. the
 # producer, 60.. the producer's old key, 20.. the dialer, 40.. the listener, 80.. a third peer. The clock is the number

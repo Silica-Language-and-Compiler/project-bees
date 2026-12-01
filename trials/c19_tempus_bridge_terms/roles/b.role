@@ -1,0 +1,4 @@
+// C19 trial: bridge B, TEMPUS identity 3 ("bridge"), TRUST certificate b.pem
+fn port() -> string { "26201" }
+fn me() -> int64 { 3 }
+fn trust_at() -> string { "127.0.0.1:26200" }

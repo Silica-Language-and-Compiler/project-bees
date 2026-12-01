@@ -1,0 +1,3 @@
+// C20 trial: node A, a tempus node (TEMPUS identity 4, "x1") that serves calls and calls node B: the caller
+fn me() -> int64 { 4 }
+fn port() -> string { "26302" }

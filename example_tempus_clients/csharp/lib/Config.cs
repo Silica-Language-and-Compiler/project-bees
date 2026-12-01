@@ -56,6 +56,12 @@ namespace Bees.Tempus
     /// clockFail         "continue" or "pause": what a reading that fails after a good one does
     /// clockReadMs       how often the system clock is read
     /// joinRetryInitialMs, joinRetryMaxMs   the delays between attempts to join when no sentinel answers
+    /// edgeSpec, bridgeSpec, sentinelSpec   what an admitted peer of each type may call on a node that serves calls
+    ///                   (TempusNode.Serve); null is none, the default of design 11. On a tempus node only edgeSpec may
+    ///                   be other than none (ruling NQ-26); on a sentinel all three are none (ruling NQ-27)
+    /// termDepthMax      the nesting limit of a whole call, cast or result frame, 1 to 128 (ruling NQ-28); required when
+    ///                   a spec is not none; null otherwise means 6, the literal of tempus/1, which is no default of the
+    ///                   key: such a node takes a call frame exactly as it takes every other frame
     /// </summary>
     public sealed class TempusConfig
     {
@@ -78,12 +84,19 @@ namespace Bees.Tempus
         public long ClockReadMs { get; }
         public long JoinRetryInitialMs { get; }
         public long JoinRetryMaxMs { get; }
+        public PermissionSpec EdgeSpec { get; }
+        public PermissionSpec BridgeSpec { get; }
+        public PermissionSpec SentinelSpec { get; }
+        public int? TermDepthMax { get; }
 
         public TempusConfig(string role, string listenAddress, int port, IReadOnlyList<SentinelAddress> sentinels, StoreConfig edge, StoreConfig bridge,
                             StoreConfig sentinel, byte[] producerKid, byte[] producerKey, IReadOnlyList<KeyValuePair<string, Certificate>> whitelist,
                             long shuffleTimeoutMs, int inflightMax, long clockSkewMs, string clockBack, long? clockBackLimitS, string clockFail,
-                            long clockReadMs, long joinRetryInitialMs, long joinRetryMaxMs)
+                            long clockReadMs, long joinRetryInitialMs, long joinRetryMaxMs,
+                            PermissionSpec edgeSpec = null, PermissionSpec bridgeSpec = null, PermissionSpec sentinelSpec = null, int? termDepthMax = null)
         {
+            EdgeSpec = edgeSpec ?? PermissionSpec.None; BridgeSpec = bridgeSpec ?? PermissionSpec.None; SentinelSpec = sentinelSpec ?? PermissionSpec.None;
+            TermDepthMax = termDepthMax;
             Role = role; ListenAddress = listenAddress; Port = port; Sentinels = sentinels; Edge = edge; Bridge = bridge; Sentinel = sentinel;
             ProducerKid = producerKid; ProducerKey = producerKey; Whitelist = whitelist; ShuffleTimeoutMs = shuffleTimeoutMs; InflightMax = inflightMax;
             ClockSkewMs = clockSkewMs; ClockBack = clockBack; ClockBackLimitS = clockBackLimitS; ClockFail = clockFail; ClockReadMs = clockReadMs;
@@ -91,6 +104,15 @@ namespace Bees.Tempus
         }
 
         public StoreConfig Store(string typ) => typ == "tempus_edge" ? Edge : typ == "tempus_bridge" ? Bridge : Sentinel;
+
+        /// <summary>The permission spec of a peer type.</summary>
+        public PermissionSpec SpecOf(string typ) => typ == "tempus_edge" ? EdgeSpec : typ == "tempus_bridge" ? BridgeSpec : SentinelSpec;
+
+        /// <summary>Whether a spec is not none: the node is configured to serve calls, and term_depth_max is required.</summary>
+        public bool ServesCalls => !EdgeSpec.IsNone || !BridgeSpec.IsNone || !SentinelSpec.IsNone;
+
+        /// <summary>The nesting limit the node applies to call, cast and result frames: term_depth_max, or 6 without it.</summary>
+        public int DepthMax => TermDepthMax ?? NodeChecks.TempusDepth;
 
         /// <summary>The node's own type as a peer type.</summary>
         public string Typ => "tempus_" + Role;
@@ -165,6 +187,16 @@ namespace Bees.Tempus
                     if (!whitelist.Any(w => w.Key == s.CertName)) return "tempus.sentinels: \"" + s.CertName + "\" names no entry of the tempus whitelist";
                 }
             }
+            // rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
+            foreach (var (k, spec) in new[] { ("edge_spec", EdgeSpec), ("bridge_spec", BridgeSpec), ("sentinel_spec", SentinelSpec) })
+            {
+                if (spec.IsNone) continue;
+                if (Role == "sentinel") return "tempus." + k + ": on a sentinel only none: a sentinel serves no call (ruling NQ-27)";
+                if (Role == "edge" && k != "edge_spec") return "tempus." + k + ": on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)";
+            }
+            // ruling NQ-28: the nesting limit of call, cast and result frames; required of a node that serves calls
+            if (TermDepthMax != null) return Int("term_depth_max", TermDepthMax.Value, 1, NodeChecks.DepthCeiling);
+            if (ServesCalls) return "tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)";
             return null;
         }
 
@@ -176,7 +208,7 @@ namespace Bees.Tempus
             return Boot.Why(Array.IndexOf(new[] { "edge", "bridge", "sentinel" }, Role) + 1, identity.PeerId.Length, identity.Pub, 32, identity.Token,
                 ProducerKid.Length, ProducerKey.Length, InflightMax, ShuffleTimeoutMs, JoinRetryInitialMs, JoinRetryMaxMs, SkewSeconds,
                 (Whitelist?.Count ?? 0) * 128, new[] { Edge, Bridge, Sentinel }, Array.IndexOf(new[] { "follow", "hold", "stop" }, ClockBack) + 1,
-                ClockBackLimitS ?? 0, Array.IndexOf(new[] { "continue", "pause" }, ClockFail) + 1, ClockReadMs);
+                ClockBackLimitS ?? 0, Array.IndexOf(new[] { "continue", "pause" }, ClockFail) + 1, ClockReadMs, DepthMax);
         }
     }
 
@@ -216,11 +248,12 @@ namespace Bees.Tempus
         /// edge, 2 bridge, 3 sentinel; back 1 follow, 2 hold, 3 stop; fail 1 continue, 2 pause. stores holds the edge,
         /// bridge and sentinel store. The node's token is judged as far as its structure, its type and its key. (The
         /// Silica node's refusal of an externally driven node on an address that is not loopback has no place here:
-        /// this extension has no externally driven node.)
+        /// this extension has no externally driven node.) depth is term_depth_max as the node is passed it (6 without
+        /// the key).
         /// </summary>
         public static string Why(int typ, int idBytes, byte[] pub, int seedBytes, byte[] token, int kidBytes, int producerKeyBytes, long inflightMax,
                                  long shuffleTimeoutMs, long joinInitialMs, long joinMaxMs, long skew, int whitelistHexChars, IReadOnlyList<StoreConfig> stores,
-                                 int back, long backLimit, int fail, long clockReadMs)
+                                 int back, long backLimit, int fail, long clockReadMs, long depth = 6)
         {
             if (typ < 1 || typ > 3) return "the node's type is not edge, bridge or sentinel";
             if (idBytes != 64 || pub.Length != 32 || seedBytes != 32) return "the identity is not a 64-byte peer id, a 32-byte key and a 32-byte seed";
@@ -246,6 +279,7 @@ namespace Bees.Tempus
             if (back == 3 && backLimit < 0) return "clock_back_limit_s is below 0";
             if (fail < 1 || fail > 2) return "clock_fail is not continue (1) or pause (2)";
             if (clockReadMs < 1) return "clock_read_ms is below 1";
+            if (depth < 1 || depth > NodeChecks.DepthCeiling) return "term_depth_max is not 1 to 128";
             return null;
         }
     }

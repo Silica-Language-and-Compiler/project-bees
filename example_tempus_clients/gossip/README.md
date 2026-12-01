@@ -12,27 +12,28 @@ them. Never use them for a real peer.
 
 | Name | Instances |
 | --- | --- |
-| `python` | one sentinel and three edges, all the Python driver (`../python/driver/tempus_peer.py`) |
-| `kotlin` | one sentinel and three edges, all the Kotlin driver (`../kotlin/driver/Main.kt`) |
-| `swift` | one sentinel and three edges, all the Swift driver (`../swift/driver/tempus-client`) |
-| `silica` | one sentinel and three edges, all the Silica driver (`../silica/driver`) |
-| `csharp` | one sentinel and three edges, all the C# driver (`../csharp/driver/Program.cs`) |
-| `rust` | one sentinel and three edges, all the Rust driver (`../rust/driver/tempus-client`) |
-| `mixed` | a Silica sentinel and six edges, one of each language: Silica, Python, Kotlin, Swift, C#, Rust |
-| `trio` | the mixed network without the Silica driver: a Swift sentinel and five edges, one each of Python, Kotlin, Swift, C# and Rust. The name is older than its last two members |
+| `python` | one sentinel and three tempus nodes, all the Python driver (`../python/driver/tempus_peer.py`) |
+| `kotlin` | one sentinel and three tempus nodes, all the Kotlin driver (`../kotlin/driver/Main.kt`) |
+| `swift` | one sentinel and three tempus nodes, all the Swift driver (`../swift/driver/tempus-client`) |
+| `silica` | one sentinel and three tempus nodes, all the Silica driver (`../silica/driver`) |
+| `csharp` | one sentinel and three tempus nodes, all the C# driver (`../csharp/driver/Program.cs`) |
+| `rust` | one sentinel and three tempus nodes, all the Rust driver (`../rust/driver/tempus-client`) |
+| `mixed` | a Silica sentinel and six tempus nodes, one of each language: Silica, Python, Kotlin, Swift, C#, Rust |
+| `trio` | the mixed network without the Silica driver: a Swift sentinel and five tempus nodes, one each of Python, Kotlin, Swift, C# and Rust. The name is older than its last two members |
 
 All eight were run on the Mac, and the check of each is recorded.
 
-Every instance is a separate process that listens on `127.0.0.1`. The sentinel has port 24800 and the edges have
+Every instance is a separate process that listens on `127.0.0.1`. The sentinel has port 24800 and the tempus nodes have
 24801 to 24806. Only one network runs at a time, because all eight use these ports.
 
 In every network:
 
-- Each edge is given the sentinel's address and the sentinel's certificate. It is given nothing about the other edges.
+- Each tempus node (token type `tempus_edge`) is given the sentinel's address and the sentinel's certificate. It is
+  given nothing about the other tempus nodes.
 - Each instance has its own identity and its own token. The sentinel's token says `tempus_sentinel` and the others
   say `tempus_edge`.
-- Each store has capacity 8 and shuffle length 4. The edge store ticks every 500 ms, the sentinel store every
-  1000 ms and the bridge store every 5000 ms. A connection is bounded by 3000 ms.
+- Each store has capacity 8 and shuffle length 4. The tempus store (`tempus_edge`) ticks every 500 ms, the sentinel
+  store every 1000 ms and the bridge store every 5000 ms. A connection is bounded by 3000 ms.
 - Every instance reads the system clock. The tokens are valid from 1000 to 4000000000 seconds after 1970.
 
 ## What you need
@@ -81,7 +82,8 @@ with the recorded one.
 
 ## What a run prints
 
-The runner prints a check. This is the recorded check of the `mixed` network:
+The runner prints a check. This is the recorded check of the `mixed` network. Its lines are the program's output and
+keep the program's words: "edge" there is a tempus node, and "edge store" the tempus store:
 
 ```
 TEMPUS gossip example `mixed`: 7 instances on 127.0.0.1, one network; every edge was given the sentinel's address only
@@ -117,7 +119,7 @@ Every driver prints `learned STORE ID16 HOST:PORT` when it first sees a peer in 
 - The Python, Kotlin, Swift, C# and Rust libraries call their driver at the moment a peer enters a store.
 - The Silica driver cannot be called at that moment: BEES's node library has no call that returns a store, by design.
   Its application asks instead, as any admitted peer may. Every 700 ms it sends its own peer a `sample` request over
-  loopback, for the edge, sentinel and bridge store in turn, and prints each peer it had not seen. So a Silica
+  loopback, for the tempus, sentinel and bridge store in turn, and prints each peer it had not seen. So a Silica
   instance shows a peer a little later than it learned of it.
 
 The runner also reads the lines `tick STORE: shuffle with ID8 at HOST:PORT`, which every driver prints. A peer named
@@ -128,17 +130,17 @@ six seconds have passed. It fails after 90 seconds.
 
 ## What the check shows
 
-- An edge that knew only the sentinel's address came to hold every other edge, in every language.
-- The sentinel came to hold every edge, from their `sample` requests.
-- Every instance started a shuffle of its edge store, was answered, and merged the reply. In the `mixed` and `trio`
+- A tempus node that knew only the sentinel's address came to hold every other tempus node, in every language.
+- The sentinel came to hold every tempus node, from their `sample` requests.
+- Every instance started a shuffle of its tempus store, was answered, and merged the reply. In the `mixed` and `trio`
   networks the partners are drivers of other languages, so the frames, the admission and the verification of entries
   agree across the six examples. The Silica driver's connections are BEES's own node code.
 - No shuffle failed while all the instances were running.
 
 ## What the check does not show
 
-- It does not show which peer learned of which other through a shuffle and which through the sentinel's sample. An
-  edge that joins last is given the earlier edges by the sentinel at once.
+- It does not show which peer learned of which other through a shuffle and which through the sentinel's sample. A
+  tempus node that joins last is given the earlier tempus nodes by the sentinel at once.
 - It does not show that every pair of languages shuffled with each other. Partners are chosen by age and at random.
 - It does not show a peer leaving, a token expiring, a refused peer, or a store at its capacity. Four to seven
   peers do not fill a store of capacity 8.

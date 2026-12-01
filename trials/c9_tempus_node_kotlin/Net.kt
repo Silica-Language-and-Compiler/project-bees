@@ -270,7 +270,7 @@ private fun net(argv: Array<String>) {
     both("age-65536", "an entry of age 65536")
     both("no-kind", "a frame whose t is no kind")
     both("an-advert", "an advert where a request is due")
-    both("call", "a call, which only a bridge serves")
+    both("call", "a call that names atoms no node holds (demo:add/2): the walk refuses it")
     both("trailing", "a request with a byte after it")
     k += 1
     val heldA = tool("inflight a"); val linesA = tool("audit a")
@@ -285,10 +285,11 @@ private fun net(argv: Array<String>) {
     step("D the stores after all of it; A's edge store", sampled(aAddr, "tempus_edge"))
     step("D KE's edge store", sampled(keAddr, "tempus_edge"))
     // Placed after the samples so that no earlier line of a recorded output moves. Every atom of this frame is one a
-    // Silica TEMPUS program holds (erlang and ok are in src/trust/bees_trust.atoms), so it is read as a call and refused
-    // as a request; the call of D25 names demo and add, which no node holds, and is refused by the reader.
+    // Silica TEMPUS program holds (erlang and ok are in src/trust/bees_trust.atoms), so it is read as a call, and a node
+    // that serves no call refuses it: permission_denied erlang:ok/0; the call of D25 names demo and add, which no node
+    // holds, and is refused by the walk.
     tool("audit a"); ke.audit()                     // the lines of the two samples above are not this step's
-    both("call-erlang", "a call whose every atom a node holds (erlang:ok/0), which only a bridge serves")
+    both("call-erlang", "a call whose every atom a node holds (erlang:ok/0); a node that serves no call refuses it: permission_denied")
     ke.node.close(); ks.node.close()
     quiet(1000)
 

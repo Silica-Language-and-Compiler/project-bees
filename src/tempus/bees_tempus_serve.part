@@ -1,0 +1,47 @@
+// ---- BEES TEMPUS node that serves calls (T9; development-plan/tempus-design.md sections 7, 9 and 17.8; owner's rulings
+// OQ-26 and NQ-24 to NQ-29 of 2026-11-30): pasted by tools/bees_tempus_gen.py (edge ... --part bees_tempus_node.part
+// --part bees_tempus_serve.part) into the dangerous_ root unit of a program that is a TEMPUS NODE (role edge) whose
+// application exports functions to other tempus nodes. Such a program also lists the units a bridge's TEMPUS side
+// lists: bees_tempus_bridge (the table actor and the per-request actor, the same code a bridge runs), the generated
+// bees_trust_mfa (tools/bees_trust_gen.py mfa --depth N: the functions tempus nodes may name, with their argument
+// types) and bees_tempus_spec (tools/bees_tempus_gen.py spec --tempus-node: what a peer of type tempus_edge may call;
+// a bridge or a sentinel may call nothing here, ruling NQ-26), bees_trust_guard and bees_trust_work. It has no TRUST
+// side: nothing of src/shim/bees_trust_node.part, no bees.config of TRUST, no tempus_bridge_onward.
+//
+// tempus_node_serve(app, idn, net, sz, tst, lim) -> the NODE actor, or the application itself when the start is refused
+//   app, idn, net, sz, tst   as tempus_node_start (src/tempus/bees_tempus_node.part); idn.typ must be 1 (edge);
+//         net.depth is the node's term_depth_max (ruling NQ-28), the value the MFA table was generated with
+//   lim   { slim, size, rate, ivl, pin, tin, cms }: the record a bridge's application passes (ruling NQ-29): the score
+//         limit, the per-peer table's size, the requests per peer per interval and the interval in ms, the requests
+//         in flight per peer and in total, the call timeout in ms. The application's values, no defaults; each above
+//         its literal ceiling refuses the start (bees_tempus_bridge@lim_why): one line, the application told
+//         (:bees, 84, why, ...), no node started.
+// It returns the node, where tempus_bridge_start returns the table actor: a tempus node's application also calls out
+// (tempus_node_call) and passes the node a new token or producer key (70, 71).
+// The application gets what a node tells its application (80, 81, 86, 87, 88, 89; the table actor passes them on) and
+// every admitted call or cast of a tempus node:
+//   (:bees, 90, args span, "m:f/arity", slot, 1 call or 2 cast, rq)
+// and answers each exactly once: bees_tempus_bridge@rq_result(rq, value span), bees_tempus_bridge@rq_fail(rq, why) or
+// bees_tempus_bridge@rq_run(rq) (BEES runs the program's MFA table function in a per-request worker). There is no
+// fourth answer. It may make a call of its own (tempus_node_call) and answer with rq_result when that returns.
+// The table actor's audit lines keep their names on a tempus node (bridge_admitted, bridge_score, ...): they are the
+// events of the one table actor (ruling NQ-29).
+fn tempus_node_serve(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, tst: $NT$, lim: $BL$) -> actor_ref {
+    why: string <- bees_tempus_bridge@lim_why(lim);
+    case length_bytes(why) > 0 or idn.typ != 1 of {
+        true -> {
+            w: string <- case length_bytes(why) > 0 of { true -> why; false -> "the TEMPUS identity's type is not edge" };
+            sequence proc[concurrency]
+                _: atom <- tn_say(concat("serve: boot refused: ", w));
+                _: boolean <- cast(app, (:bees, 84, w, "", 0, 0, app) impl ActorMessage {})
+            produces pure app end
+        };
+        false -> {
+            sequence proc[concurrency]
+                e: $BTL$ <- bees_tempus_bridge@pe_none();
+                b: actor_ref <- spawn({ app: app, lim: lim, tab: e, tot: 0 }, bees_tempus_bridge@tbr, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                n: actor_ref <- tempus_node_start_serving(b, idn, net, sz, tst)
+            produces pure n end
+        }
+    }
+}

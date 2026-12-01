@@ -5,9 +5,11 @@
 // Group 1, the frames golden: trials/t2_tempus_frames prints, for every frame and token it writes or mutates, a line
 // `NAME hex HEX` and a line `NAME read: ...` saying what the Silica reader made of it. These tests build the same
 // frames and tokens from the same inputs and require the same bytes, and read every HEX and require the same verdict.
-// Group 2, the codec on its own. Group 3, the TEST ONLY identities and tokens of tools/bees_tempus_ids.py, byte for
-// byte (Ed25519 signatures are deterministic). Group 4, the admission cases of trials/t4_tempus_admission. Group 5,
-// the client against itself over mutual TLS 1.3 on 127.0.0.1, a port the system assigns. No Silica program runs.
+// Group 2, the codec on its own, and its Term profile (test/TermProfileTests.cs: the terms BEES's Silica codec carries,
+// against the bytes term_to_binary/1 writes, and TRUST's call and result frames with terms of any shape). Group 3, the
+// TEST ONLY identities and tokens of tools/bees_tempus_ids.py, byte for byte (Ed25519 signatures are deterministic).
+// Group 4, the admission cases of trials/t4_tempus_admission. Group 5, the client against itself over mutual TLS 1.3
+// on 127.0.0.1, a port the system assigns. No Silica program runs.
 // Every line printed is the same on every run.
 using System;
 using System.Collections.Generic;
@@ -457,13 +459,16 @@ namespace Bees.Tempus.Tests
                 T.Eq(o.Line(), "closed at=reply peer=" + edge.Descriptor().Id8() + " typ=tempus_edge");
                 T.Eq(served.Sent, "close");
             });
-            T.Check("loopback: a call and a cast are not sent to a peer that is no bridge; a peer with a bridge token gets them, and this extension's listener answers neither", () =>
+            T.Check("loopback: a call and a cast are not sent to a sentinel; a tempus node and a peer with a bridge token get them, and this extension's listener answers neither", () =>
             {
                 foreach (var rq in new Request[] { new Request.Call(T.B("r1"), "demo", "add", new Term[] { new TInt(2), new TInt(3) }), new Request.Cast(T.B("r2"), "demo", "note", new Term[] { new TInt(7) }) })
                 {
-                    var (o, served) = Exchange(rq);
-                    T.Eq(o.What + "|" + o.Stage + "|" + o.Reason, "refused|request|the peer is not a bridge");
+                    var (o, served) = Exchange(rq, listener: sentinel, dialVerifier: V(whitelist: new[] { sentinelFp }));
+                    T.Eq(o.What + "|" + o.Stage + "|" + o.Reason, "refused|request|a sentinel serves no call");
                     T.Eq(served.What + " " + served.Stage, "closed request");
+                    var (o1, served1) = Exchange(rq);
+                    T.Eq(o1.What + " " + o1.Stage, "closed reply");
+                    T.Eq(served1.What + " " + served1.Reason, "refused unknown kind");
                     var bridge = certs.Identity("bridge", "tempus_bridge", 1000, 2000, advertised);
                     var (o2, served2) = Exchange(rq, listener: bridge, dialVerifier: V(whitelist: new[] { certs.Cert("bridge").Fingerprint }));
                     T.Eq(o2.What + " " + o2.Stage, "closed reply");
@@ -590,6 +595,7 @@ namespace Bees.Tempus.Tests
             if (T.Failed > 0) { Console.WriteLine("[csharp client tests] " + T.Passed + " passed, " + T.Failed + " failed"); return 1; }
             FramesGolden(root);
             Codec();
+            TermProfileTests.Run();
             Identities(root);
             AdmissionCases(root);
             Loopback(root);

@@ -299,8 +299,8 @@ static class Net
         Both("an-advert", "an advert where a request is due");
         Both("reply-as-request", "a reply where a request is due");
         Both("not-a-map", "a request that is not a map");
-        Both("call", "a call, which only a bridge serves");
-        Both("cast", "a cast, which only a bridge serves");
+        Both("call", "a call (erlang:ok/1); a node that serves no call refuses it: permission_denied");
+        Both("cast", "a cast (erlang:ok/1); a node that serves no call refuses it: permission_denied");
         Both("call-unknown", "a call that names a module and a function the node holds no atom for");
         Both("trailing", "a request with a byte after it");
         k += 1;

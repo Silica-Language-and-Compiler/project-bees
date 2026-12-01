@@ -18,6 +18,14 @@ ok    codec: a frame is its body after a 4-byte length, most significant byte fi
 ok    codec: the reader's refusals
 ok    codec: TRUST's call and cast frames are the bytes the Python example writes, and its result is read
 ok    codec: the identifier of a key is its SHA-512
+ok    codec, TERM profile: each term against the bytes term_to_binary/1 writes for it, both ways
+ok    codec, TERM profile: other encodings of the same value are read as that value
+ok    codec, TERM profile: pids, references, ports and funs are carried as their own bytes
+ok    codec, TERM profile: the reader's refusals and the writer's
+ok    codec: the TEMPUS profile is unchanged: it neither writes nor reads the terms outside tempus/1
+ok    codec: TRUST's frames with arguments and values of any shape
+ok    codec, TRUST profile: TRUST's frames carry TRUST's subset only, as a Silica bridge does
+ok    codec: the TRUST profile nests a frame to 128 (ruling NQ-28), the TERM profile keeps 64
 ok    identities: the eight TEST ONLY certificates are Ed25519 and self-signed, and their keys, identifiers and fingerprints are those of tools/bees_tempus_ids.py
 ok    identities: each key file is the key of its seed and of its certificate
 ok    identities: the 112 tokens of tools/bees_tempus_ids.py, made here from the same seeds, are the same bytes
@@ -29,7 +37,7 @@ ok    admission cases dangerous_admit.macos_applesilicon.scout: the 20 cases get
 ok    loopback: admission both ways, a sample and its reply
 ok    loopback: a shuffle and its reply, entry for entry
 ok    loopback: a handler that answers nothing closes with no reply
-ok    loopback: a call and a cast are not sent to a peer that is no bridge; a peer with a bridge token gets them, and this client's listener answers neither
+ok    loopback: a call and a cast are not sent to a sentinel; a tempus node and a peer with a bridge token get them, and this client's listener answers neither
 ok    loopback: each cause of refusing a dialer's token, seen by the listener; the dialer sees only the close
 ok    loopback: the dialer refuses a listener whose token has expired or was signed by another key
 ok    loopback: key_rotated, in both directions, and before every other fault of the token
@@ -39,5 +47,5 @@ ok    loopback: a listener refuses a shuffle whose entry does not verify, and it
 ok    loopback: a listener serves several connections in order
 ok    loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection
 ok    loopback: a request this client cannot make is refused before anything is sent
-[kotlin client tests] 41 passed, 0 failed
+[kotlin client tests] 49 passed, 0 failed
 exit=0

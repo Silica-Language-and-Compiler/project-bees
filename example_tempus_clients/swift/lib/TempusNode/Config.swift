@@ -1,7 +1,10 @@
 // The configuration of a node: the keys of the `tempus` section of bees.config (design section 11) as one value the
 // application builds, with the bounds and the refusal texts of tools/bees_tempus_conf.py and the boot refusals of
 // bees_tempus_node@boot_why. Nothing has a default and nothing is clamped: a value outside its bounds refuses the start.
-// A key the Silica node requires is a property without a default here, so leaving it out does not compile.
+// A key the Silica node requires is a property without a default here, so leaving it out does not compile. The keys of
+// calls (rulings OQ-26, NQ-26 to NQ-28 of 2026-11-30) are optional in bees.config, so they are optional here: the three
+// specs are none when not given (bees.config's own `none`), and without term_depth_max the node is passed 6, the
+// literal of tempus/1 (no default of the key: such a node takes a call frame exactly as it takes every other frame).
 import TempusClient
 
 public enum PeerType: String, Sendable, CaseIterable {
@@ -69,11 +72,26 @@ public struct TempusConfig: Sendable {
     public var clockReadMs: Int
     public var joinRetryInitialMs: Int
     public var joinRetryMaxMs: Int
+    /// What an admitted peer of each type may call here (bees.config edge_spec, bridge_spec, sentinel_spec). Read only
+    /// by a node made with a serving table (TempusNode(config:identity:serving:...)); on a tempus node (role edge) only
+    /// edgeSpec may be other than .nothing (ruling NQ-26), on a sentinel none of them (ruling NQ-27).
+    public var edgeSpec: PermissionSpec
+    public var bridgeSpec: PermissionSpec
+    public var sentinelSpec: PermissionSpec
+    /// term_depth_max (ruling NQ-28): the nesting limit of a whole call, cast or result frame, 1 to 128; required when
+    /// a spec is not none. nil: the node uses 6. The frames of tempus/1 keep the literal 6.
+    public var termDepthMax: Int?
+    /// The atoms the application's program holds beside BEES's own (a Silica program's own .atoms file): the modules
+    /// and functions it exports or calls, and every atom their arguments and results carry. A frame with an atom held
+    /// by neither is refused unknown_atom, as a Silica node built without that atom refuses it.
+    public var programAtoms: [String]
 
     public init(role: PeerType, listenAddress: String, port: Int, sentinels: [Sentinel], edge: StoreConfig,
                 bridge: StoreConfig, sentinel: StoreConfig, producerKid: Bytes, producerKey: Bytes, whitelist: [Bytes],
                 shuffleTimeoutMs: Int, inflightMax: Int, clockSkewMs: Int, clockBack: ClockBack, clockBackLimitS: Int?,
-                clockFail: ClockFail, clockReadMs: Int, joinRetryInitialMs: Int, joinRetryMaxMs: Int) {
+                clockFail: ClockFail, clockReadMs: Int, joinRetryInitialMs: Int, joinRetryMaxMs: Int,
+                edgeSpec: PermissionSpec = .nothing, bridgeSpec: PermissionSpec = .nothing, sentinelSpec: PermissionSpec = .nothing,
+                termDepthMax: Int? = nil, programAtoms: [String] = []) {
         self.role = role
         self.listenAddress = listenAddress
         self.port = port
@@ -93,9 +111,20 @@ public struct TempusConfig: Sendable {
         self.clockReadMs = clockReadMs
         self.joinRetryInitialMs = joinRetryInitialMs
         self.joinRetryMaxMs = joinRetryMaxMs
+        self.edgeSpec = edgeSpec
+        self.bridgeSpec = bridgeSpec
+        self.sentinelSpec = sentinelSpec
+        self.termDepthMax = termDepthMax
+        self.programAtoms = programAtoms
     }
 
     public func store(_ t: PeerType) -> StoreConfig { t == .edge ? edge : t == .bridge ? bridge : sentinel }
+
+    /// The spec of an admitted peer of type `t`.
+    public func spec(_ t: PeerType) -> PermissionSpec { t == .edge ? edgeSpec : t == .bridge ? bridgeSpec : sentinelSpec }
+
+    /// The nesting limit of a call, cast or result frame: term_depth_max, or 6 when it is not given.
+    public var depth: Int { termDepthMax ?? 6 }
 
     /// True when the listen address is a loopback address.
     public var listensOnLoopback: Bool { listenAddress == "localhost" || (isIPv4(listenAddress) && listenAddress.hasPrefix("127.")) }
@@ -147,6 +176,20 @@ public struct TempusConfig: Sendable {
         for s in sentinels {
             if !isIPv4(s.host) { return "tempus.sentinels: \"\(s.host)\" is not an IPv4 literal (this extension resolves no host name)" }
             if let why = int("sentinels", s.port, 1, 65535) { return why }
+        }
+        // rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
+        for t in PeerType.allCases where spec(t) != .nothing {
+            let key = "tempus.\(t.role)_spec"
+            if role == .sentinel { return key + ": on a sentinel only none: a sentinel serves no call (ruling NQ-27)" }
+            if role == .edge && t != .edge {
+                return key + ": on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)"
+            }
+        }
+        // ruling NQ-28: the nesting limit of call, cast and result frames; required of a node that serves calls
+        if let d = termDepthMax {
+            if let why = int("term_depth_max", d, 1, depthCeiling) { return why }
+        } else if PeerType.allCases.contains(where: { spec($0) != .nothing }) {
+            return "tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)"
         }
         return nil
     }

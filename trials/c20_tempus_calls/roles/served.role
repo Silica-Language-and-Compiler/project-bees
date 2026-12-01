@@ -1,0 +1,63 @@
+// C20 trial, the application of node B, a TEMPUS NODE that serves calls (design 17.8; rulings OQ-26 and NQ-29): a thin
+// program that starts its node with tempus_node_serve (src/tempus/bees_tempus_serve.part), passing the TEST-ONLY
+// values of lib/tempus_ids.silica and the bounds below, and answers every admitted call or cast of a tempus node. It is
+// the application of a bridge (trials/c19_tempus_bridge_terms/roles/bridge.role) without a TRUST side. b.role gives
+// me() (the TEMPUS identity) and port().
+// A test program: externally driven, with the test unit; its clock starts at tempus_ids@now() (1500). Role edge, stores
+// of capacity 4 (shuffle length 3, 2, 2), inflight_max 4, shuffle_timeout_ms 5000. term_depth_max 12 (net.depth; the
+// MFA table is generated with --depth 12). Its tempus whitelist holds the certificates x3 and x4, under which the
+// trial's driver is admitted as a sentinel and as a bridge: peers that may call nothing here (ruling NQ-26).
+// Bounds (ruling NQ-29: the record a bridge's application passes): score limit 50 and 100 requests per peer per hour
+// (the trial's one caller is refused many times and must still be served), table of 8, 2 in flight per peer, 4 in
+// total, call timeout 2000 ms.
+// Every function (calls_fns.silica, nodes/b/edge.trust) is answered with bees_tempus_bridge@rq_run: BEES runs it in a
+// per-request worker. The application says so in one line. Its state is the number of requests it was handed.
+fn say(s: string) -> atom {
+    sequence proc[device_io]
+        _: atom <- println(s)
+    produces pure :ok end
+}
+fn hx(s: string) -> string { tempus_ids@unhex(s) }
+fn on_call(n: int64, mt: string, rq: actor_ref) -> int64 {
+    sequence
+        _: atom <- say(concat(concat("application: ", mt), ": BEES runs the function in a worker"));
+        _: boolean <- bees_tempus_bridge@rq_run(rq)
+    produces pure n + 1 end
+}
+fn app_bees(n: int64, b: $NB$) -> int64 {
+    case b.op of {
+        90 -> on_call(n, b.s2, b.who);
+        80 -> { sequence _: atom <- say(concat("application: told that the node's own token is not valid any more: ", b.s1)) produces pure n end };
+        81 -> { sequence _: atom <- say(concat("application: a peer answered key_rotated and named kid ", b.s1)) produces pure n end };
+        84 -> { sequence _: atom <- say(concat("application: the node did not start to serve: ", b.s1)) produces pure n end };
+        85 -> { sequence _: atom <- say(concat("application: the node did not start: ", b.s1)) produces pure n end };
+        _: int64 -> n
+    }
+}
+fn app(msg: $NM$, n: int64) -> (:no_reply, int64) {
+    n2: int64 <- case msg of {
+        (:accepted, _l: dangerous_actor_ref, _i: string) -> n;
+        (:link_up, _info: string) -> n;
+        (:rx, _s: string) -> n;
+        (:tx_credit, _n: int64) -> n;
+        (:tx_failed, _w: atom) -> n;
+        (:link_down, _w2: atom) -> n;
+        (:bees, op: int64, s1: string, sb: string, k: int64, m: int64, who: actor_ref) -> app_bees(n, { op: op, s1: s1, s2: sb, n: k, m: m, who: who })
+    };
+    (:no_reply, n2)
+}
+fn wl() -> string { concat(tempus_ids@fp_hex(6), tempus_ids@fp_hex(7)) }
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        _: atom <- bees_reporter@start();
+        a: actor_ref <- spawn(0, app, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        idn: $NI$ <- { id: hx(tempus_ids@id_hex(me())), pub: hx(tempus_ids@pub_hex(me())), seed: hx(tempus_ids@seed_hex(me())), addr: concat("127.0.0.1:", port()), token: hx(tempus_ids@tok_hex(me(), 6)), typ: 1 };
+        net: $NN$ <- { listen: concat("listen:", port()), spec: tempus_spec(tempus_ids@certfile(me()), tempus_ids@keyfile(me())), sents: "", wl: wl(), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 5000, mst: "5000", max: 4, skew: tempus_ids@skew(), j0: 200, j1: 800, back: 1, blim: 0, fail: 2, every: 1000, depth: 12 };
+        sz: $NZ$ <- { k1: 4, c1: 3, t1: 1000, k2: 4, c2: 2, t2: 1000, k3: 4, c3: 2, t3: 1000 };
+        x: actor_ref <- bees_tempus_test@start(tempus_ids@now());
+        drv: $NT$ <- { driven: true, ext: x, draws: "0,1,2,3" };
+        lim: $BL$ <- { slim: 50, size: 8, rate: 100, ivl: 3600000, pin: 2, tin: 4, cms: 2000 };
+        n: actor_ref <- tempus_node_serve(a, idn, net, sz, drv, lim);
+        _: int64 <- wait_for_exit()
+    produces pure 0 end
+}

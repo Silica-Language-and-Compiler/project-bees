@@ -28,7 +28,16 @@ NuGet package. The section "Why not SslStream" says why .NET's own TLS could not
 The layout is the one every extension in this directory has:
 
 - `lib/` is the extension: one class library project, `BeesTempus.csproj`, with no `Main` and no test code.
-  - `Etf.cs` writes and reads the part of the Erlang external term format that the frames use.
+  - `Etf.cs` writes and reads the Erlang external term format in three profiles: `EtfProfile.Tempus`, the default,
+    the subset tempus/1 frames and the token use (maps with atom keys, atoms, binaries, integers of 64 signed bits,
+    lists); `EtfProfile.Term`, every term BEES's Silica codec carries (tuples, floats, integers of any size, byte
+    lists, improper lists, bit strings, maps with keys of any type, and pids, references, ports and funs carried as
+    their own bytes); and `EtfProfile.Trust`, TRUST's subset, the one `src/trust/bees_trust_frame.silica` accepts:
+    integers of up to 255 bytes of magnitude, floats, atoms, binaries, byte lists, proper lists, tuples and maps with
+    keys of any type, and no big integers beyond 255 bytes, bit strings, improper lists, pids, references, ports or
+    funs. TRUST's call, cast and result frames use `Trust`. The Tempus profile's bytes and refusals are unchanged; the
+    header of `Etf.cs` lists the Term profile's tags, limits and refusals, which are those of
+    `src/inter_nodal/bees_term_wire.silica`, and what the Trust profile refuses besides.
   - `Frames.cs` holds the messages, with every bound on their fields, and the structure of a token.
   - `OpenSsl.cs` declares the OpenSSL functions that are called, and finds the two libraries.
   - `Crypto.cs` holds Ed25519, SHA-512, random bytes and certificates.
@@ -189,13 +198,13 @@ function was added for this command.
 ## Why not SslStream
 
 `SslStream` is the TLS of .NET. On macOS it is Apple's TLS, and the cryptography of .NET is Apple's as well. Each of
-the following was tried on 2026-11-23 with .NET 11.0.100 on macOS 26 against a running Silica TEMPUS node, and none
+the following was tried on 2026-11-23 with .NET 11.0.100 on macOS 26 against a running Silica node, and none
 of it can be used.
 
 - The identity cannot be loaded. `X509Certificate2.CreateFromPemFile` with a certificate and a key that are Ed25519
   throws `CryptographicException: '1.3.101.112' is not a known key algorithm.` (1.3.101.112 is the object identifier
   of Ed25519.) The same call succeeds for a P-256 key. The certificate alone, without its key, loads. So a client
-  cannot present its certificate, which a TEMPUS node requires.
+  cannot present its certificate, which every node running TEMPUS requires.
 - With its default engine, `SslStream` cannot be asked for TLS 1.3 alone: `AuthenticateAsClient` throws
   `AuthenticationException` whose inner exception is `PlatformNotSupportedException: The requested security protocol
   is not supported.` The node sees the connection close during the handshake.
@@ -222,7 +231,8 @@ between them and the `Socket`. That keeps every wait under the one deadline of t
 
 ## A node
 
-A node of the extension is an edge or a sentinel. An edge is an ordinary member. A sentinel is a member that others
+A node of the extension is a tempus node (peer type `tempus_edge`, role `edge`) or a sentinel. A tempus node is an
+ordinary member. A sentinel is a member that others
 join through; its certificate is listed in the other nodes' tempus whitelist. The third type, the bridge, is not
 provided: a bridge is also a member of a TRUST network, and the extension has no TRUST side. A configuration whose
 role is `bridge` is refused. The section "What a node does not cover" says what a bridge would need.
@@ -281,14 +291,53 @@ static class Example
 ```
 
 The numbers in the example are an example's; none of them is a default. The constructor of `TempusConfig` has no
-optional parameter, so the compiler refuses a call that leaves one out. `TempusNode.Start` throws `ConfigRefused` and
+optional parameter but the last four (the three permission specs, `none` when left out as in `bees.config`, and
+`termDepthMax`, below), so the compiler refuses a call that leaves out any other. `TempusNode.Start` throws `ConfigRefused` and
 writes the line `tempus: boot refused: WHY` when a value is outside its bounds or the identity does not fit; nothing
 is started then. The node reads the machine's clock itself: no call passes it the time of day.
 
 A running node takes these calls from its application. `SetToken(bytes)` passes a new token; the application
 refreshes its token at half the token's lifetime. `SetProducerKey(kid, key)` passes a new producer key.
 `Sample(store, n)` gives up to `n` entries of one of the node's stores, drawn at random, which is how an application
-finds a bridge to call. `ViewOf(store)` gives the whole view of one store. `Dispose()` stops the node.
+finds a bridge or a tempus node to call. `ViewOf(store)` gives the whole view of one store. `Call(store, callee,
+frame)` makes one call or cast (next section). `Dispose()` stops the node.
+
+### Calls between tempus nodes
+
+Built after the owner's rulings of 2026-11-30 (OQ-26 and NQ-24 to NQ-29; design sections 7, 9 and 17.8; milestone T9),
+matching the Silica node: the order of the checks, the words and the audit lines are those of
+`src/tempus/bees_tempus_node.part` and `src/tempus/bees_tempus_bridge.silica`.
+
+- A node started with `TempusNode.Start` serves no call, and neither does a sentinel. An admitted peer's `call` or
+  `cast` is closed with no reply and the line `[tempus audit] permission_denied peer=ID16 M:F/A aN` (ruling NQ-25),
+  or `protocol_error` with TRUST's words when the frame is no well-formed request (`t is not call or cast, or ver is
+  not 1`, `req_id missing or not 1 to 16 bytes`, `m or f is not an atom`, `a is not an arity`, `args is not a list of
+  a elements`, `opts is not a map`). Nothing is scored and no guard is applied.
+- Every `call` and `cast` is first walked with the node's `term_depth_max` (ruling NQ-28): the connection walks every
+  frame with 6, and only when that says `too_deep` walks it again with the ceiling 128 and takes it when it is a call,
+  cast or result; the node then walks a call or cast with its own limit (`NodeChecks.KindAt`). A frame nested deeper
+  is refused `protocol_error`, `not a request: too_deep`. The frames of `tempus/1` keep the literal 6.
+- `TempusNode.Serve(config, identity, table, limits, listener)` starts a tempus node (role `edge`) that serves calls
+  as a bridge does. `table` is a `CallTable` of `ExportedFunction`s (module, function, arity, an optional check of
+  the decoded arguments, and the function BEES runs), with the atoms the node holds besides tempus/1's and TRUST's.
+  `limits` is a `ServeLimits` (score limit, table size, rate and its interval, in flight per peer and in total, call
+  timeout): the application's values, no defaults, each refused above the ceilings of design 17.5 (ruling NQ-29); a
+  refusal, or a role other than `edge`, writes `serve: boot refused: WHY` and throws `ServeRefused`. The checks, in
+  the bridge's order: score, in flight in total, in flight per peer, rate, TRUST's request check, the forbidden guard
+  (`ForbiddenGuard`), the configuration's `edgeSpec` for a peer of type `tempus_edge` (a bridge or a sentinel may call
+  nothing: ruling NQ-26), the function in the table, its arguments. An admitted request reaches the listener as
+  `NodeEvent.CallRequest`, which the application answers exactly once with `Result(value)`, `Fail(why)` or `Run()`,
+  within the call timeout. The connections' refusals of an admitted peer raise its score as on a bridge (ruling
+  NQ-19). The audit events keep their bridge names (`bridge_admitted`, `bridge_score`, `bridge_done` and the others:
+  ruling NQ-29). No error body is sent.
+- `Call(store, callee, frame)` makes one call or cast to a peer of the node's `tempus_edge` or `tempus_bridge` store:
+  the application samples the store (`Sample`), picks an entry (`TempusNode.PickPeer(sample, draw)`) and passes a
+  frame (`Frames.TermRequestFrame`). The node dials under its own identity and returns a `CallOutcome`: answered with
+  the result, or closed with this node's own word for why. A callee that could not be dialed, failed the handshake or
+  admission, or timed out is removed from the store and nothing is repeated (ruling NQ-24); one that closed after the
+  request was sent stays. Only a tempus node calls, never a sentinel. The lines are the Silica node's: `call: to ID8
+  at ADDR dN`, `call: ID8 answered dN`, `call: ID8 closed, WHY dN`, `call: ID8 is removed from the STORE store`,
+  `call: not made: WHY`.
 
 ### The configuration
 
@@ -312,12 +361,14 @@ casing of C#, with the same meanings and the same bounds. A value outside its bo
 | `clockFail` | `continue`, `pause` | what a reading that fails after a good one does |
 | `clockReadMs` | 100 to 60000 | how often the clock is read |
 | `joinRetryInitialMs`, `joinRetryMaxMs` | 100 to 3600000, the second not below the first | the delays between attempts to join |
+| `edgeSpec`, `bridgeSpec`, `sentinelSpec` | `PermissionSpec.None` (the default), `Any`, or `Modules(...)`; on an edge only `edgeSpec` may be other than none, on a sentinel none of the three | what an admitted peer of each type may call on a node started with `Serve` |
+| `termDepthMax` | 1 to 128; required when a spec is not none; `null` otherwise, which is 6 | the nesting limit of a whole call, cast or result frame |
 
-Four things differ from the section, and each is a choice the project owner has not ruled on. The Kotlin extension
-made the same four.
+Four things differ from the section. The last three are choices the project owner has not ruled on, which the
+Kotlin extension made too.
 
-- The keys `edge_spec`, `bridge_spec` and `sentinel_spec` are absent. They say what an admitted peer may call, and
-  only a bridge serves calls.
+- The specs are values (`PermissionSpec`) rather than the text forms of `bees.config`; a spec written as a map
+  is not read here.
 - `identity_keyfile`, `identity_certfile`, `whitelist_file` and `whitelist_cert_dir` are not parameters: the
   application passes an `Identity` and the certificates themselves. The address the node advertises is the
   `Identity`'s, which the section does not name.
@@ -400,10 +451,23 @@ That is the only way a test drives a node. No frame a peer can send sets the clo
 - The clock (sections 4 and 10): seconds since 1970 UTC from the machine's clock, read at start and every
   `clockReadMs`; no listening before the first reading; `follow`, `hold`, `stop` with its limit; `continue`, `pause`.
 - A node whose own token has expired stops ticking, tells its application and goes on answering (NQ-17).
+- Reading a frame: every frame a node receives is walked before its kind is looked at, as the Silica node walks it
+  (`bees_trust_frame@check` of `src/trust/bees_trust_frame.silica`, which `src/tempus/bees_tempus_frame.silica` runs
+  on every body), with the same checks in the same order and the same reasons, as `structure_reason` of the Python
+  example copies it: one map at the top with at most 16 atom keys, none of TRUST's ten frame keys twice, every value a
+  term TRUST carries (integers, floats, atoms, binaries, byte lists, proper lists, tuples, maps; anything else is
+  `unsupported`, an improper list `bad_tag`), nested at most 6 deep (a call, cast or result: the node's
+  `term_depth_max`, under the ceiling 128), every atom one the node holds (else `unknown_atom`), and nothing after
+  the term. A frame that fails is refused with `not a request: REASON`. So a `call` or a `cast` whose args hold
+  tuples or floats is a call or a cast, which a node that serves no call refuses with `permission_denied M:F/A` and
+  a node started with `Serve` judges as a bridge does. A tempus/1 frame that passes the walk is then read by its kind's decoder, in tempus/1's subset only:
+  a `sample` whose `n` is a float passes the walk and is refused by the decoder as `bad_tag`, as the Python node
+  refuses it.
 
-Not done, because only a bridge does it: the score of a peer (NQ-19, NQ-23). The Silica connection actor tells its
-node of each refusal of an accepted peer, and every node that is not a bridge drops that message. The extension
-sends no such message.
+The score of a peer (NQ-19, NQ-23) is kept only by a node started with `Serve`: each connection tells its node of
+each refusal of an accepted peer, at the stages the Silica connection actor tells them (the id alone before the
+producer's signature has verified, the descriptor from the proof of possession on; never this node's own failure or
+a peer's close), and the node's table raises that peer's score. A node started with `Start` drops it.
 
 ## What a node does not cover
 
@@ -413,17 +477,23 @@ sends no such message.
   guard and the permission spec for each peer type, the table of scores for each peer with its bounds from the
   application, the call timeout, and the hand-over of each admitted call to the application (design section 17). None
   of it exists here. What does exist and a bridge could use: the TLS layer over OpenSSL, which would need a second
-  profile with the ALPN name `trust/1` and pinned certificates, the codec, which would need the terms TRUST's values
-  use beyond integers, atoms, binaries, lists and maps, and the node, whose `call` and `cast` branch is the one
-  place that refuses today.
-- The text of a refusal of a malformed frame is the Silica node's for every case the trials show. For other
-  malformed frames the verdict is the same and the words may differ, because the Silica reader's words come from the
-  Silica language's own decoder.
+  profile with the ALPN name `trust/1` and pinned certificates, the codec, whose Trust profile writes and reads every
+  term TRUST's values use (`Frames.TermRequestFrame`, `Frames.ResultFrame`), and the node's table of a node that
+  serves calls (`ServeTable`, the bridge's own checks and score), which a bridge would reuse beside its TRUST side.
+- A node that calls but serves no call holds only the atoms of tempus/1 and TRUST: a result that names another atom
+  is refused by its walk (`the reply is not a reply frame`). A node started with `Serve` also holds its table's atoms.
+- A frame the walk refuses gets the Silica node's words, since the walk is the Silica node's. A frame that passes the
+  walk and is then refused by its kind's decoder gets the words of this extension's tempus/1 reader, which are the
+  Python node's (a `sample` whose `n` is a float: `bad_tag`). The Silica node's decoder there is the Silica
+  language's own, so its words may differ in cases no trial shows; the verdict is the same.
 - A node dials a gossiped address only when it is an IPv4 literal and a port. Sentinels may be named by host name,
   which .NET resolves; the Silica node dials sentinels by IPv4 literal only.
 - A node does not check that a peer's certificate is self-signed, because the Silica node's TLS engine does not: it
   accepts any issuer and judges the peer by the certificate's key and fingerprint. The design says a TEMPUS
   certificate is self-signed. The client half of the extension does check it, as the other client halves do.
+- No trial runs this extension's node serving or making calls (`trials/c20_tempus_calls` runs Silica nodes); the
+  unit tests show the table's checks and lines, the walk at each limit and the caller's rule on values only. No
+  trial sends a node a `call` or a `cast` whose args hold a tuple, a float or a byte list.
 - A node says `not a request: unknown_atom` of a frame that names an atom outside `src/tempus/bees_tempus.atoms`
   and `src/trust/bees_trust.atoms`, as a Silica program built without the test unit does. A Silica program that
   holds more atoms says `unknown kind` of some of those frames.
@@ -445,8 +515,9 @@ key; the producer's signature over the token's payload bytes as they were receiv
 
 On a reply: it is the reply the request calls for; it names the store of the request; a sample's reply holds no more
 entries than were asked for; every entry verifies for that store. One entry that does not verify refuses the whole
-reply. A `result` must carry the `req_id` of the call. A call or a cast is sent only to a peer admitted with a bridge
-token.
+reply. A `result` must carry the `req_id` of the call. A call or a cast is sent to a peer admitted with a bridge token or a
+tempus node's token, never to a sentinel (refused before sending: "a sentinel serves no call"; design sections 7 and
+17.8, NQ-27); a tempus node that serves no call closes with no reply.
 
 As a listener: the same admission, then one request. A `shuffle` is given to the application's handler only when its
 every entry verifies. A `sample` and a `shuffle` are answered for the same store. Anything else is closed with no
@@ -464,13 +535,20 @@ only in their `platforms` files, and on a machine without `dotnet` each of them 
 
 `make test` runs the layering check and two test programs.
 
-The client tests, 44 of them:
+The client tests, 51 of them:
 
 - The frames golden of `trials/t2_tempus_frames`. That trial prints every frame and token the Silica frame unit
   writes or deliberately breaks, as hex, with what the Silica reader made of each. The extension builds the 27 frames
   and tokens that concern a client from the same inputs and gets the same bytes, and it reads every recorded frame
   and gives the same verdict. The test frames `tick` and `clock` and their answer `done` are checked to be refused.
 - The codec by itself: round trips, the order of map keys, the integer forms, the reader's refusals.
+- The codec's Term profile (`test/TermProfileTests.cs`, ported from the Swift extension's tests with the same byte
+  goldens): 16 terms against the bytes `term_to_binary/1` writes, both ways; the other encodings of a value read as
+  that value; pids, references and funs carried; the reader's refusals with the reasons of `bees_term_wire`; the
+  Tempus profile still neither writing nor reading anything outside tempus/1, with its own reasons; TRUST's call and
+  cast frames with arguments of any shape, the Tempus call frame unchanged, and a result whose value is a tuple read as
+  a result; the Trust profile and TRUST's frames refusing, both ways, a pid, a bit string, an improper list and an
+  integer beyond 255 bytes, with the Silica bridge's reasons (`unsupported`, `bad_tag`).
 - The TEST ONLY identities of `tools/bees_tempus_ids.py`: the public key, identifier and certificate fingerprint of
   the eight test certificates; the eight certificates made again from their seeds, byte for byte; and the 112 test
   tokens, signed here from the same seeds and compared byte for byte.
@@ -481,7 +559,7 @@ The client tests, 44 of them:
   cause of refusal, `key_rotated` in both directions, replies that must be refused, a peer nobody listens for and a
   peer that never answers.
 
-The node tests, 25 of them:
+The node tests, 35 of them:
 
 - the view and the store: 20623 calls of view functions and 6006 store steps, which are the calls the two
   independent Python models (`tools/bees_tempus_view_model.py`, `tools/bees_tempus_store_model.py`) make to compute
@@ -492,21 +570,32 @@ The node tests, 25 of them:
   five start refusals of `trials/c4_tempus_boot` with the Silica node's line (the sixth, an externally driven node
   on an address that is not loopback, has no counterpart);
 - the node's judgement of an entry on the cases of `trials/t4_tempus_admission`, verdict and reason, and that a
-  frame of the test unit names an atom a production node does not hold.
+  frame of the test unit names an atom a production node does not hold;
+- the node's walk on literal frames, with the reasons the Python example's `structure_reason` gives them: a call and
+  a cast whose args hold a tuple and a float are a call and a cast; an atom no node holds inside a tuple is
+  `unknown_atom`; a pid is `unsupported`; an improper list is `bad_tag`; nesting 7 deep is `too_deep`; a `sample`
+  whose `n` is a float passes the walk and its decoder says `bad_tag`;
+- the configuration of calls: `term_depth_max` and the specs, with the words of `tools/bees_tempus_conf.py`, and the
+  node's start refusal of a limit above 128;
+- calls between tempus nodes: the request check and the `M:F/A` of a node that serves no call (on the frames of
+  `trials/c13_tempus_node_csharp`), the nesting limit at 2, 6, 12 and 128, the guard, the specs and the bounds'
+  words, the table of a node that serves calls line by line in two scenarios (every refusal, the outcomes, the
+  table full, an expired entry, the connections' refusals), the rule of a lost callee and the pick, and `Serve`'s
+  start refusals.
 
 Three trials run the extension with real Silica programs. Each is run from the BEES root directory with
 `tools/run_all_trials.sh --local-only --only NAME`.
 
-- `trials/c12_tempus_csharp` runs the client tests and then walks the client half against real BEES TEMPUS nodes. A
+- `trials/c12_tempus_csharp` runs the client tests and then walks the client half against real BEES nodes. A
   test node joins through the client, which listens as a sentinel. The client samples and shuffles as a sentinel and
-  as an edge, is dialed by the node for a shuffle, and sees what it answered in the node's stores. The node refuses
+  as a tempus node, is dialed by the node for a shuffle, and sees what it answered in the node's stores. The node refuses
   the client for each reason a token can be wrong, and for requests that break a bound. The client refuses the node
   when the client's clock says the node's token has expired or is not valid yet, when the client holds another
   producer key as current, and when the whitelist rule is broken. The client meets a peer that misbehaves on
   purpose, in both positions; that peer is the Python test support. Then a node that is not a test node and reads the
   machine's clock, met by the client reading the machine's clock too, and the command line, dialing and listening.
 - `trials/c13_tempus_node_csharp` runs the node tests and then nodes of the extension and Silica nodes in one
-  network. It shows a C# edge joining through a Silica sentinel and a Silica edge joining through a C# sentinel;
+  network. It shows a C# tempus node joining through a Silica sentinel and a Silica tempus node joining through a C# sentinel;
   shuffles started by each side and answered by the other, in the store of the node's own type and in stores of
   another type, with each side's entries in the other's store; a partner that is not there; a good peer and 42
   kinds of bad peer sent to a Silica node and to a C# node, with the audit lines required to be the same; the
@@ -528,7 +617,7 @@ a view empty and asks a sentinel again by a join request; a listen address that 
 host name; many connections at once beyond the inflight test; `tls_group_refused`, because every peer the trials have
 offers one group only; and a node that runs for longer than a trial. The driver's `gossip` command is run by the
 gossip example (`trials/c7_tempus_gossip`), whose check shows C# nodes joining through a C# sentinel, a Swift sentinel
-and a Silica sentinel, learning of every edge and merging shuffles, for a few seconds on one machine; it drives no
+and a Silica sentinel, learning of every tempus node and merging shuffles, for a few seconds on one machine; it drives no
 refusal. The driver's `node` command, the example
 application, is in no trial: it was run by hand once on 2026-11-23, as a sentinel on the machine's clock that the
 driver's `dial` command sampled twice, and with a configuration that is refused.
@@ -551,10 +640,17 @@ driver's `dial` command sampled twice, and with a configuration that is refused.
 
 ## What the client half does not cover
 
-- The arguments of a call on the command line are integers only. In code they may be any term of the codec's
-  subset.
-- The value of a `result` is read only when it is made of integers, atoms, binaries, lists and maps with atom keys. A
-  value that holds a tuple, a float or anything else is refused; the outcome still carries the reply's bytes.
+- The arguments of a call on the command line are integers only. In code they may be any term of tempus/1's
+  subset, or, with `EtfProfile.Trust` (or `EtfProfile.Term`, which means the same there) passed to `Request.Call` or
+  `Request.Cast`, any term of TRUST's subset: not a big integer beyond 255 bytes, a bit string, an improper list, a
+  pid, a reference, a port or a fun, which a Silica bridge refuses and the writer throws for. The default writes the
+  bytes the Python example writes, the Trust profile writes them as `term_to_binary/1` does (a list of integers 0 to
+  255 is `STRING_EXT`).
+- The value of a `result` may be any term of TRUST's subset: a result that tempus/1's subset does not hold is read
+  again in the Trust profile. Every tempus/1 frame and the token are still read only in tempus/1's subset. The Trust
+  profile was checked against bytes as `term_to_binary/1` writes them and against the rules of
+  `src/trust/bees_trust_frame.silica`, not against a bridge: no trial sends this extension a result that holds a
+  tuple or a float, or sends a bridge a call with such arguments.
 - It does not fetch or refresh a token, and by itself it keeps no store of entries. Joining a network, keeping the
   three stores and shuffling on a timer are the node half's.
 - The client trial does not drive the node behaviours that only test frames or timing can reach on a Silica node

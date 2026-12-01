@@ -8,10 +8,14 @@
 // same answer. Group 2, the clock: every line of the golden of trials/t0_tempus_clock is computed again. Group 3, the
 // configuration: the refusals of tools/test_bees_tempus_conf.py that a value can show, and the start refusals of
 // trials/c4_tempus_boot with their texts. Group 4, the node's own judgement of an entry on the cases of
-// trials/t4_tempus_admission. Group 5, three nodes of this extension in one process, over mutual TLS 1.3 on 127.0.0.1:
-// a sentinel and two edges that are given the sentinel's address only, with test clocks, timers the test runs and
-// literal draws; each edge must come to hold the other. No Silica program runs. Every line printed is the same on
-// every run.
+// trials/t4_tempus_admission, and the walk every frame goes through before its kind is read, with the nesting limit of
+// call, cast and result frames (term_depth_max), TRUST's request check, the forbidden guard and the permission spec.
+// Group 3b, the configuration of calls (specs, term_depth_max) and the bounds of a node that serves calls. Group 5, three nodes of
+// this extension in one process, over mutual TLS 1.3 on 127.0.0.1: a sentinel and two edges that are given the
+// sentinel's address only, with test clocks, timers the test runs and literal draws; each edge must come to hold the
+// other. Group 6, calls between tempus nodes of this extension: a sentinel, a tempus node that serves calls, one that
+// serves none and one that calls them both, with the lines of each checked. No Silica program runs. Every line
+// printed is the same on every run.
 package bees.tempus.test
 
 import bees.tempus.*
@@ -205,7 +209,7 @@ private fun configuration(root: Path) {
     val me = certs.identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300")
     val three = listOf(store, small, small)
     fun boot(typ: Int = 1, token: ByteArray = me.token, key: Int = 32, stores: List<StoreConfig> = three, back: Int = 1) =
-        bootWhy(typ, 64, me.pub, 32, token, 2, key, 2, 2000, 200, 800, 10, 128, stores, back, 0, 2, 1000)
+        bootWhy(typ, 64, me.pub, 32, token, 2, key, 2, 2000, 200, 800, 10, 128, stores, back, 0, 2, 1000, 6)
     val faults = linkedMapOf(
         "capacity" to boot(stores = listOf(StoreConfig(257, 3, 1000), small, small)),
         "shuffle" to boot(stores = listOf(StoreConfig(4, 5, 1000), small, small)),
@@ -227,6 +231,67 @@ private fun configuration(root: Path) {
         eq(startRefusal(conf(), me.withToken(ByteArray(70))), "the node's token does not read: bad_version")
         try { TempusNode.start(conf(role = "bridge"), me, { _, _ -> }, testEnvironment(TestClock(1500), ManualTimers(), emptyList(), Lines())); throw AssertionError("started") }
         catch (e: ConfigRefused) { eq(e.why.contains("cannot be a bridge"), true) }
+    }
+}
+
+// ---------------------------------------------------------------- group 3b: the configuration of calls
+private fun callConfiguration(root: Path) {
+    val certs = Certs(root)
+    val small = StoreConfig(4, 2, 1000)
+    fun conf(role: String = "edge", depth: Int? = null, edge: PermissionSpec = PermissionSpec.NONE, bridge: PermissionSpec = PermissionSpec.NONE,
+             sentinel: PermissionSpec = PermissionSpec.NONE) =
+        TempusConfig(role, "127.0.0.1", 24300, if (role == "sentinel") emptyList() else listOf(SentinelAddress("127.0.0.1", 24301, "s1")),
+            StoreConfig(4, 3, 1000), small, small, "k1".toByteArray(), ByteArray(32), mapOf("s1" to certs.cert("sentinel")), 2000, 2, 10000,
+            "follow", null, "pause", 1000, 200, 800, depth, edge, bridge, sentinel)
+    val demo = PermissionSpec.modules(mapOf("demo" to listOf("add" to 2)))
+    check("calls' configuration: term_depth_max is 1 to 128, required when a spec is not none, else 6") {
+        eq(conf().refusal(), null); eq(conf().depth, 6)
+        eq(conf(depth = 12).refusal(), null); eq(conf(depth = 12).depth, 12)
+        eq(conf(depth = 1, edge = demo).refusal(), null); eq(conf(depth = 128, edge = PermissionSpec.ANY).refusal(), null)
+        eq(conf(edge = demo).refusal(), "tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)")
+        eq(conf(edge = PermissionSpec.modules(emptyMap())).refusal()?.startsWith("tempus.term_depth_max: required"), true, "an empty list is not none")
+        eq(conf(depth = 0).refusal(), "tempus.term_depth_max: 0 is below 1 (bounds 1 to 128; never clamped)")
+        eq(conf(depth = 129, edge = demo).refusal(), "tempus.term_depth_max: 129 is above 128 (bounds 1 to 128; never clamped)")
+    }
+    check("calls' configuration: bridge_spec and sentinel_spec only none on a tempus node, every spec on a sentinel (NQ-26, NQ-27)") {
+        eq(conf(depth = 6, bridge = PermissionSpec.ANY).refusal(),
+            "tempus.bridge_spec: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)")
+        eq(conf(depth = 6, sentinel = demo).refusal(),
+            "tempus.sentinel_spec: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)")
+        eq(conf(role = "sentinel", depth = 6, edge = demo).refusal(), "tempus.edge_spec: on a sentinel only none: a sentinel serves no call (ruling NQ-27)")
+        eq(conf(role = "sentinel", depth = 6, bridge = demo).refusal(), "tempus.bridge_spec: on a sentinel only none: a sentinel serves no call (ruling NQ-27)")
+        eq(conf(role = "sentinel", depth = 9).refusal(), null)
+    }
+    check("calls' configuration: the Silica node's start refusal of term_depth_max") {
+        val me = certs.identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300")
+        val three = listOf(StoreConfig(4, 3, 1000), small, small)
+        fun boot(depth: Int) = bootWhy(1, 64, me.pub, 32, me.token, 2, 32, 2, 2000, 200, 800, 10, 128, three, 1, 0, 2, 1000, depth)
+        eq(boot(1), null); eq(boot(128), null)
+        eq(boot(0), "term_depth_max is not 1 to 128"); eq(boot(129), "term_depth_max is not 1 to 128")
+    }
+    check("serving: the bounds a node that serves calls is given, with bees_tempus_bridge@lim_why's words") {
+        fun lim(slim: Long = 3, size: Int = 8, rate: Long = 10, ivl: Long = 1000, pin: Int = 2, tin: Int = 4, cms: Long = 2000) =
+            ServeLimits(slim, size, rate, ivl, pin, tin, cms).refusal()
+        eq(lim(), null); eq(lim(slim = 0, size = 4096, rate = 1000000, ivl = 3600000, pin = 64, tin = 64, cms = 3600000), null)
+        eq(lim(slim = -1), "score_limit is below 0"); eq(lim(size = 0), "table_size is not 1 to 4096"); eq(lim(size = 4097), "table_size is not 1 to 4096")
+        eq(lim(rate = 0), "rate is not 1 to 1000000"); eq(lim(ivl = 3600001), "rate_interval_ms is not 1 to 3600000")
+        eq(lim(pin = 65), "inflight_per_peer is not 1 to 64"); eq(lim(tin = 0), "inflight_total is not 1 to 64"); eq(lim(cms = 0), "call_timeout_ms is not 1 to 3600000")
+    }
+    check("serving: a sentinel is refused, and refused limits, with the line serve: boot refused") {
+        val lines = Lines()
+        val sent = certs.identity("sentinel", "tempus_sentinel", 1000, 2000, "127.0.0.1:24300")
+        try {
+            TempusNode.serve(conf(role = "sentinel"), sent, { _, _ -> }, emptyList(), ServeLimits(3, 8, 10, 1000, 2, 4, 2000), { _, rq -> rq.run() },
+                testEnvironment(TestClock(1500), ManualTimers(), emptyList(), lines))
+            throw AssertionError("started")
+        } catch (e: ServeRefused) { eq(e.why, "the TEMPUS identity's type is not edge") }
+        val me = certs.identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300")
+        try {
+            TempusNode.serve(conf(depth = 6, edge = demo), me, { _, _ -> }, emptyList(), ServeLimits(3, 0, 10, 1000, 2, 4, 2000), { _, rq -> rq.run() },
+                testEnvironment(TestClock(1500), ManualTimers(), emptyList(), lines))
+            throw AssertionError("started")
+        } catch (e: ServeRefused) { eq(e.why, "table_size is not 1 to 4096") }
+        eq(lines.snapshot(), listOf("serve: boot refused: the TEMPUS identity's type is not edge", "serve: boot refused: table_size is not 1 to 4096"))
     }
 }
 
@@ -256,6 +321,98 @@ private fun admission(root: Path) {
             }
             if (n < 10) throw AssertionError("only $n cases")
         }
+    }
+}
+
+// ---------------------------------------------------------------- group 4b: the structure check, frame by frame
+// The walk every frame goes through before its kind is looked at (bees_trust_frame@check, as structure_reason of the
+// Python extension copies it). The bodies are literal bytes, the same in the four extensions' node tests; each verdict
+// is the one the Python extension's structure_reason gives for the same bytes.
+private fun walk() {
+    check("the node's walk: every frame is walked before its kind is read, with the Silica node's reasons") {
+        fun kind(h: String): String = kindOf(unhex(h)).let { (k, why) -> if (k == null) "refused: $why" else k }
+        // #{t => call | cast, args => [{1, 1.5}]}: a tuple and a float pass the walk; the node then refuses the request
+        eq(kind("837400000002770174770463616c6c7704617267736c0000000168026101463ff80000000000006a"), "call", "a call whose args hold a tuple and a float")
+        eq(kind("8374000000027701747704636173747704617267736c0000000168026101463ff80000000000006a"), "cast", "a cast whose args hold a tuple and a float")
+        // #{t => call, args => [{nosuch}]}
+        eq(kind("837400000002770174770463616c6c7704617267736c00000001680177066e6f737563686a"), "refused: unknown_atom", "an atom no node holds, inside a tuple")
+        // #{t => call, args => [Pid]}
+        eq(kind("837400000002770174770463616c6c7704617267736c0000000158770d6e6f6e6f6465406e6f686f73740000000000000000000000006a"),
+            "refused: unsupported", "a pid")
+        // #{t => call, args => [1 | 2]}
+        eq(kind("837400000002770174770463616c6c7704617267736c0000000161016102"), "refused: bad_tag", "an improper list")
+        // #{t => [[[[[[1]]]]]]}: the integer is nested 7 deep
+        eq(kind("8374000000017701746c000000016c000000016c000000016c000000016c000000016c0000000161016a6a6a6a6a6a"), "refused: too_deep", "nesting 7")
+        eq(kind("837400000001770174770474696d65"), "refused: unknown_atom", "a t that names an atom no node holds")
+        eq(kind("837400000001770174770a7a7a7a7a7a7a7a7a7a"), "refused: truncated", "an atom that runs past the body")
+        // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/1's
+        // subset only and refuses the float as bad_tag, the word the node then writes (as the Python node does)
+        val sampleFloat = unhex("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000")
+        eq(structureReason(sampleFloat), "", "a sample whose n is a float passes the walk")
+        eq(kind("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000"), "sample", "a sample whose n is a float")
+        eq(try { readBody(sampleFloat, 3); "read" } catch (e: Refused) { e.why }, "bad_tag", "the sample decoder's word for a float")
+    }
+    // a term whose deepest part is nested k deep when it is a value of the frame's map (an atom inside k - 1 lists)
+    fun nest(k: Int): Term = if (k == 1) TAtom("ok") else TList(listOf(nest(k - 1)))
+    fun frame(fields: Map<String, Term>): ByteArray = etfEncode(TMap(fields), EtfProfile.TRUST)
+    val base = mapOf("t" to TAtom("call"), "ver" to TInt(1), "req_id" to TBin("r1".toByteArray()), "m" to TAtom("erlang"), "f" to TAtom("ok"),
+        "a" to TInt(1), "args" to TList(listOf(TInt(1))), "opts" to TMap(emptyMap()))
+    fun deepCall(k: Int, t: String = "call"): ByteArray = frame(base + mapOf("t" to TAtom(t), "args" to nest(k)))
+    check("the nesting limit (NQ-28): tempus/1 frames 6, call, cast and result frames term_depth_max under the ceiling 128") {
+        fun at(b: ByteArray, d: Int): String = kindAt(b, d).let { (k, why) -> if (k == null) "refused: $why" else k }
+        eq(at(deepCall(6), 6), "call", "a call nested 6 under 6")
+        eq(at(deepCall(7), 6), "refused: too_deep", "a call nested 7 under 6")
+        eq(at(deepCall(7), TERM_DEPTH_CEILING), "call", "a call nested 7 under the ceiling (the connection's walk)")
+        eq(kindOf(deepCall(7)).first, "call", "kindOf is the ceiling")
+        eq(at(deepCall(12), 12), "call"); eq(at(deepCall(13), 12), "refused: too_deep")
+        eq(at(deepCall(12, "cast"), 12), "cast"); eq(at(deepCall(12, "result"), 12), "result")
+        eq(at(deepCall(4), 4), "call"); eq(at(deepCall(5), 4), "refused: too_deep", "a limit below 6 bounds a call below 6")
+        // nested beyond what this extension's writer nests (64): the bytes by hand, #{t => call, args => [[...[ok]...]]}
+        fun raw(k: Int): ByteArray {
+            fun atom(a: String) = byteArrayOf(119, a.length.toByte()) + a.toByteArray()
+            val open = ByteArray(5 * (k - 1)).also { b -> for (i in 0 until k - 1) { b[5 * i] = 108; b[5 * i + 4] = 1 } }
+            return byteArrayOf(131.toByte(), 116, 0, 0, 0, 2) + atom("t") + atom("call") + atom("args") + open + atom("ok") + ByteArray(k - 1) { 106.toByte() }
+        }
+        eq(at(raw(7), 6), "refused: too_deep"); eq(at(raw(7), 7), "call", "the bytes by hand agree with the writer's")
+        eq(at(raw(128), 128), "call"); eq(at(raw(129), 128), "refused: too_deep"); eq(at(raw(129), 500), "refused: too_deep", "the ceiling bounds the limit")
+        eq(at(frame(mapOf("t" to TAtom("sample"), "store" to TAtom("tempus_edge"), "n" to nest(7))), TERM_DEPTH_CEILING), "refused: too_deep",
+            "a sample nested 7 stays refused under the ceiling")
+        eq(at(frame(mapOf("t" to TAtom("sample"), "store" to TAtom("tempus_edge"), "n" to nest(5))), 4), "sample", "a limit below 6 is not a sample's")
+        // a reason found deeper than 6 is the deeper walk's
+        eq(at(frame(base + mapOf("args" to TList(listOf(TList(listOf(TList(listOf(TList(listOf(TList(listOf(TList(listOf(TList(listOf(TAtom("nosuch"))))))))))))))))), 64),
+            "refused: unknown_atom", "an atom no node holds at depth 8")
+    }
+    check("TRUST's request check (bees_trust_frame@parse_req): its order and its words") {
+        fun what(fields: Map<String, Term>, d: Int = 6): String = parseRequest(frame(base + fields), d).let { if (it.what.isEmpty()) "ok ${it.kind} ${it.mfa}" else it.what }
+        eq(what(emptyMap()), "ok call erlang:ok/1")
+        eq(what(mapOf("t" to TAtom("cast"), "a" to TInt(0), "args" to TList(emptyList()))), "ok cast erlang:ok/0")
+        eq(parseRequest(frame(base - "opts"), 6).what, "", "opts may be absent")
+        eq(what(mapOf("ver" to TInt(2))), "t is not call or cast, or ver is not 1")
+        eq(parseRequest(frame(base - "ver"), 6).what, "t is not call or cast, or ver is not 1")
+        eq(what(mapOf("t" to TAtom("result"))), "t is not call or cast, or ver is not 1")
+        eq(what(mapOf("req_id" to TBin(ByteArray(17)))), "req_id missing or not 1 to 16 bytes")
+        eq(what(mapOf("req_id" to TBin(ByteArray(0)))), "req_id missing or not 1 to 16 bytes")
+        eq(what(mapOf("req_id" to TInt(1))), "req_id missing or not 1 to 16 bytes")
+        eq(what(mapOf("m" to TBin("erlang".toByteArray()))), "m or f is not an atom")
+        eq(what(mapOf("a" to TInt(256))), "a is not an arity"); eq(what(mapOf("a" to TInt(-1))), "a is not an arity")
+        eq(parseRequest(frame(base - "a"), 6).what, "a is not an arity")
+        eq(what(mapOf("a" to TInt(2))), "args is not a list of a elements")
+        eq(what(mapOf("args" to TAtom("ok"))), "args is not a list of a elements")
+        eq(what(mapOf("opts" to TInt(1))), "opts is not a map")
+        eq(what(mapOf("args" to nest(7))), "too_deep"); eq(what(mapOf("args" to nest(7)), 7), "ok call erlang:ok/1")
+    }
+    check("the forbidden guard (bees_trust_guard), the permission spec and pickPeer") {
+        for ((m, f) in listOf("os" to "cmd", "erlang" to "halt", "erlang" to "binary_to_term", "tempus_edge" to "ok", "bees_x" to "y", "trust_x" to "y",
+                "semp_x" to "y", "trpc" to "call", "gen_server" to "call", "timer" to "sleep")) eq(forbiddenMfa(m, f), true, "$m:$f")
+        for ((m, f) in listOf("erlang" to "ok", "demo" to "add", "lists" to "reverse", "erlangx" to "halt")) eq(forbiddenMfa(m, f), false, "$m:$f")
+        val spec = PermissionSpec.modules(mapOf("demo" to listOf("add" to 2), "calc" to null))
+        eq(spec.permits("demo", "add", 2), true); eq(spec.permits("demo", "add", 1), false); eq(spec.permits("demo", "sub", 2), false)
+        eq(spec.permits("calc", "anything", 9), true); eq(spec.permits("other", "add", 2), false)
+        eq(PermissionSpec.NONE.permits("demo", "add", 2), false); eq(PermissionSpec.ANY.permits("demo", "add", 2), true)
+        eq(pickPeer(emptyList(), 3), null)
+        val es = listOf(Entry(0, Descriptor(ByteArray(64) { 1.toByte() }, ByteArray(32), "a:1".toByteArray(), ByteArray(65))),
+            Entry(0, Descriptor(ByteArray(64) { 2.toByte() }, ByteArray(32), "a:1".toByteArray(), ByteArray(65))))
+        eq(pickPeer(es, 3)?.id?.get(0), 2.toByte()); eq(pickPeer(es, -4)?.id?.get(0), 1.toByte()); eq(pickPeer(es, Long.MIN_VALUE)?.id?.get(0), 1.toByte())
     }
 }
 
@@ -306,13 +463,136 @@ private fun network(root: Path) {
     }
 }
 
+// ---------------------------------------------------------------- group 6: calls between tempus nodes
+private fun calls(root: Path) {
+    val certs = Certs(root)
+    // S a sentinel; B a tempus node that serves calls (term_depth_max 12); N one that serves none; A the caller
+    val names = listOf("sentinel", "node", "other", "x1")
+    val (S, B, N, A) = listOf(0, 1, 2, 3)
+    val ports = names.map { ServerSocket(0).use { s -> s.localPort } }
+    val ids = names.mapIndexed { k, n -> certs.identity(n, if (k == S) "tempus_sentinel" else "tempus_edge", 1000, 3000, "127.0.0.1:${ports[k]}") }
+    val producerPub = unhex(constant(Files.readString(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")), "producer_pub_hex"))
+    val lines = names.map { Lines() }
+    val timers = names.map { ManualTimers() }
+    val views = names.map { HashMap<String, List<Entry>>() }
+    val nodes = arrayOfNulls<TempusNode>(names.size)
+    fun holds(k: Int, other: Int) = synchronized(views) { views[k]["tempus_edge"].orEmpty().any { it.d.id.contentEquals(ids[other].peerId) } }
+    val a16 = hex(ids[A].peerId).take(16)
+    val b8 = hex(ids[B].peerId).take(8)
+    val n8 = hex(ids[N].peerId).take(8)
+    fun nest(k: Int): Term = if (k == 1) TAtom("ok") else TList(listOf(nest(k - 1)))
+    val demo = listOf(
+        ExportedFunction("demo", "add", 2, { a -> if (a.all { it is TInt }) null else "bad_variant" }, { a -> TInt((a[0] as TInt).value + (a[1] as TInt).value) }),
+        ExportedFunction("demo", "note", 1, { null }, { TAtom("ok") }),
+        ExportedFunction("demo", "wait", 0, { null }, { TAtom("ok") }),
+        ExportedFunction("demo", "fail", 0, { null }, { TAtom("ok") }))
+    val handler = CallHandler { _, rq -> when (rq.mfa) { "demo:wait/0" -> {}; "demo:fail/0" -> rq.fail("no"); else -> rq.run() } }
+    fun config(k: Int): TempusConfig = TempusConfig(if (k == S) "sentinel" else "edge", "127.0.0.1", ports[k],
+        if (k == S) emptyList() else listOf(SentinelAddress("127.0.0.1", ports[S], "s")), StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000),
+        StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.cert("sentinel")), 3000, 4, 10000, "follow", null, "pause",
+        1000, 200, 800, termDepthMax = if (k == B) 12 else null,
+        edgeSpec = if (k == B) PermissionSpec.modules(mapOf("demo" to null)) else PermissionSpec.NONE)
+    fun req(kind: String, rid: String, m: String, f: String, args: List<Term>) = termRequestFrame(kind, rid.toByteArray(), m, f, args)
+    fun call(to: Int, body: ByteArray): CallOutcome = nodes[A]!!.call("tempus_edge", ids[to].descriptor(), body).get(20, java.util.concurrent.TimeUnit.SECONDS)
+    fun closed(o: CallOutcome, why: String, removed: Boolean = false) {
+        if (o !is CallOutcome.Closed) throw AssertionError("answered, wanted closed $why")
+        eq(o.why, why, "the outcome's word"); eq(o.removed, removed, "removed")
+    }
+    fun line(k: Int, pattern: String) = lines[k].await(Regex(pattern)) ?: throw AssertionError("${names[k]} did not write /$pattern/: ${lines[k].snapshot().takeLast(6)}")
+    fun bLine(event: String, what: String) = line(B, "^\\[tempus audit\\] $event peer=$a16 ${Regex.escape(what)} a\\d+$")
+    try {
+        check("calls: a sentinel, a tempus node that serves calls, one that serves none and a caller start and join; the caller holds both") {
+            for (k in names.indices) {
+                val env = testEnvironment(TestClock(1500), timers[k], listOf(0L, 1L, 2L, 3L), lines[k])
+                val listener = NodeListener { _, e -> if (e is NodeEvent.ViewChanged) synchronized(views) { views[k][e.store] = e.entries } }
+                nodes[k] = if (k == B) TempusNode.serve(config(k), ids[k], listener, demo, ServeLimits(100, 16, 1000, 60000, 4, 8, 2000), handler, env)
+                    else TempusNode.start(config(k), ids[k], listener, env)
+                line(k, if (k == S) "^join: no sentinel is configured$" else "^join: done$")
+            }
+            eq(holds(A, B) && holds(A, N), true)
+        }
+        check("calls: a call served by a tempus node: admitted, run, answered (bridge_ events, NQ-29)") {
+            val o = call(B, req("call", "r1", "demo", "add", listOf(TInt(2), TInt(3))))
+            if (o !is CallOutcome.Answered) throw AssertionError("not answered: ${(o as CallOutcome.Closed).why}")
+            eq(readResult(o.body).value, TInt(5)); eq(String(readResult(o.body).reqId), "r1")
+            line(A, "^call: to $b8 at 127\\.0\\.0\\.1:${ports[B]} d\\d+$"); line(A, "^call: $b8 answered d\\d+$")
+            bLine("bridge_admitted", "call demo:add/2"); bLine("bridge_done", "answered")
+        }
+        check("calls: a cast is closed when it has run; the callee stays") {
+            closed(call(B, req("cast", "r2", "demo", "note", listOf(TInt(7)))), "closed_by_peer")
+            line(A, "^call: $b8 closed, closed_by_peer d\\d+$")
+            bLine("bridge_admitted", "cast demo:note/1"); bLine("bridge_done", "the cast ran")
+        }
+        check("calls: the table's refusals in order, each raising the caller's score") {
+            closed(call(B, req("call", "r3", "tempus_edge", "ok", emptyList())), "closed_by_peer")
+            bLine("forbidden_mfa", "tempus_edge:ok/0"); bLine("bridge_score", "raised to 1 by forbidden_mfa")
+            closed(call(B, req("call", "r4", "erlang", "ok", emptyList())), "closed_by_peer")
+            bLine("permission_denied", "erlang:ok/0"); bLine("bridge_score", "raised to 2 by permission_denied")
+            closed(call(B, req("call", "r5", "demo", "ok", emptyList())), "closed_by_peer")
+            bLine("permission_denied", "demo:ok/0 is not in the program"); bLine("bridge_score", "raised to 3 by permission_denied")
+            closed(call(B, req("call", "r6", "demo", "add", listOf(TBin(byteArrayOf(1)), TInt(3)))), "closed_by_peer")
+            bLine("protocol_error", "demo:add/2: args refused bad_variant"); bLine("bridge_score", "raised to 4 by protocol_error")
+        }
+        check("calls: term_depth_max 12 on the callee: 12 passes, 13 is refused before anything is decoded (NQ-28)") {
+            closed(call(B, req("call", "r7", "demo", "note", listOf(nest(12)))), "closed_by_peer")
+            bLine("protocol_error", "not a request: too_deep"); bLine("bridge_score", "raised to 5 by protocol_error")
+            eq(call(B, req("call", "r8", "demo", "note", listOf(nest(11)))) is CallOutcome.Answered, true, "nested 12")
+            bLine("bridge_admitted", "call demo:note/1"); bLine("bridge_done", "answered"); bLine("bridge_score", "lowered to 4")
+        }
+        check("calls: a failed function and the call timeout close with no reply and raise the score") {
+            closed(call(B, req("call", "r9", "demo", "fail", emptyList())), "closed_by_peer")
+            bLine("user_code_error", "the function failed"); bLine("bridge_score", "raised to 5")
+            val f = nodes[A]!!.call("tempus_edge", ids[B].descriptor(), req("call", "r10", "demo", "wait", emptyList()))
+            bLine("bridge_admitted", "call demo:wait/0")
+            while (timers[B].fire("call timeout")) { }
+            closed(f.get(20, java.util.concurrent.TimeUnit.SECONDS), "closed_by_peer")
+            bLine("timeout", "the call took longer than call_timeout_ms"); bLine("bridge_score", "raised to 6")
+        }
+        check("calls: a tempus node that serves no call: permission_denied m:f/arity, TRUST's words, the walk at 6 (NQ-25)") {
+            closed(call(N, req("call", "r1", "erlang", "ok", listOf(TInt(1)))), "closed_by_peer")
+            line(N, "^\\[tempus audit\\] permission_denied peer=$a16 erlang:ok/1 a\\d+$")
+            line(A, "^call: $n8 closed, closed_by_peer d\\d+$")
+            val bad = etfEncode(TMap(mapOf("t" to TAtom("cast"), "ver" to TInt(2), "req_id" to TBin("r2".toByteArray()), "m" to TAtom("erlang"),
+                "f" to TAtom("ok"), "a" to TInt(0), "args" to TList(emptyList()))), EtfProfile.TRUST)
+            closed(call(N, bad), "closed_by_peer")
+            line(N, "^\\[tempus audit\\] protocol_error peer=$a16 t is not call or cast, or ver is not 1 a\\d+$")
+            closed(call(N, req("call", "r3", "erlang", "ok", listOf(nest(6)))), "closed_by_peer")
+            line(N, "^\\[tempus audit\\] protocol_error peer=$a16 not a request: too_deep a\\d+$")
+            eq(lines[N].snapshot().none { it.contains("bridge_") }, true, "nothing is scored")
+        }
+        check("calls: a call not made, with the Silica node's words") {
+            fun notMade(o: CallOutcome, why: String) { closed(o, why); line(A, "^call: not made: ${Regex.escape(why)}$") }
+            val d = ids[B].descriptor()
+            notMade(nodes[A]!!.call("tempus_sentinel", d, req("call", "r1", "erlang", "ok", emptyList())).get(), "a call goes to a tempus node or a bridge")
+            notMade(nodes[A]!!.call("tempus_edge", Descriptor(d.id.copyOf(10), d.pub, d.addr, d.token), req("call", "r1", "erlang", "ok", emptyList())).get(),
+                "the callee's descriptor does not read")
+            notMade(nodes[A]!!.call("tempus_edge", Descriptor(d.id, d.pub, "localhost:1".toByteArray(), d.token), req("call", "r1", "erlang", "ok", emptyList())).get(),
+                "the callee's address is not one this build dials")
+            val o = nodes[S]!!.call("tempus_edge", d, req("call", "r1", "erlang", "ok", emptyList())).get()
+            closed(o, "only a tempus node calls"); line(S, "^call: not made: only a tempus node calls$")
+        }
+        check("calls: a callee that cannot be dialed is removed from the store, and the call returns closed (NQ-24)") {
+            nodes[B]!!.close()
+            closed(call(B, req("call", "r11", "demo", "add", listOf(TInt(1), TInt(1)))), "connect_failed", true)
+            line(A, "^call: $b8 closed, connect_failed d\\d+$"); line(A, "^call: $b8 is removed from the tempus_edge store$")
+            eq(holds(A, B), false, "the view no longer holds it"); eq(holds(A, N), true, "the other stays")
+            eq(nodes[A]!!.sample("tempus_edge", 3).get().none { it.d.id.contentEquals(ids[B].peerId) }, true, "a sample does not give it")
+        }
+    } finally {
+        for (n in nodes) n?.close()
+    }
+}
+
 fun main(argv: Array<String>) {
     val root = Path.of(argv.getOrElse(0) { "." })
     models(Path.of(argv[1]))
     clockGolden(root)
     configuration(root)
     admission(root)
+    walk()
     network(root)
+    callConfiguration(root)
+    calls(root)
     println("$passed passed, $failed failed")
     exitProcess(if (failed == 0) 0 else 1)
 }

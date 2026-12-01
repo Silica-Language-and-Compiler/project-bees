@@ -520,7 +520,10 @@ fn boot_why(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> string {
         case net.back == 3 and net.blim < 0 of { true -> "clock_back_limit_s is below 0"; false ->
         case net.fail < 1 or net.fail > 2 of { true -> "clock_fail is not continue (1) or pause (2)"; false ->
         case net.every < 1 of { true -> "clock_read_ms is below 1"; false -> "" } } } };
-    first_of(w4, first_of(w1, first_of(w2, first_of(w3, w5))))
+    // the nesting limit of a call, cast or result frame (ruling NQ-28, 2026-11-30): a value of the configuration under the
+    // literal ceiling of bees_tempus_frame@depth_max(); a program whose configuration has no term_depth_max passes 6
+    w6: string <- case net.depth < 1 or net.depth > bees_tempus_frame@depth_max() of { true -> "term_depth_max is not 1 to 128"; false -> "" };
+    first_of(w4, first_of(w1, first_of(w2, first_of(w3, first_of(w5, w6)))))
 }
 
 // ---- the system clock's readings (rulings NQ-11 and NQ-22; design section 10). Pure: the node part (tn_clock) does what

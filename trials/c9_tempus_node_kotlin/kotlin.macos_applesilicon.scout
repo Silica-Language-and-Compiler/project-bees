@@ -41,7 +41,7 @@ D21 an edge's entry offered to the sentinel store: the peer sees: closed; both n
 D22 an entry of age 65536: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] protocol_error peer=224c0c0c5b08df0f age is not 0 to 65535
 D23 a frame whose t is no kind: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] protocol_error peer=224c0c0c5b08df0f not a request: unknown kind
 D24 an advert where a request is due: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] protocol_error peer=224c0c0c5b08df0f not a request: unknown kind
-D25 a call, which only a bridge serves: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] protocol_error peer=224c0c0c5b08df0f not a request: unknown_atom
+D25 a call that names atoms no node holds (demo:add/2): the walk refuses it: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] protocol_error peer=224c0c0c5b08df0f not a request: unknown_atom
 D26 a request with a byte after it: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] protocol_error peer=224c0c0c5b08df0f not a request: trailing_bytes
 D27 two connections held open and a third (inflight_max is 2): the third: closed at once; afterwards: reply; both nodes: inflight_refused peer=- more accepted connections than inflight_max: closed at once / [tempus audit] closed_by_peer peer=(any) stage (any) / [tempus audit] closed_by_peer peer=(any) stage (any) / [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession
 D28 a peer that offers TLS 1.2 only: the peer sees: tls_failed; both nodes: tls_handshake_failed peer=- the TLS 1.3 handshake failed (alert, version, group, suite or signature outside the tempus/1 profile), as server
@@ -50,7 +50,7 @@ D30 a peer whose certificate has a P-256 key: the peer sees: closed of A, tls_fa
 D31 a peer that presents no certificate: the peer sees: tls_failed; both nodes: tls_verify_failed peer=- the peer presented no certificate, as server
 D the stores after all of it; A's edge store: 12eb7f44@3 1fae2ad7@0
 D KE's edge store: 12eb7f44@3
-D32 a call whose every atom a node holds (erlang:ok/0), which only a bridge serves: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] request_refused peer=224c0c0c5b08df0f call and cast are served by a bridge only
+D32 a call whose every atom a node holds (erlang:ok/0); a node that serves no call refuses it: permission_denied: the peer sees: closed; both nodes: admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession / [tempus audit] permission_denied peer=224c0c0c5b08df0f erlang:ok/0
 == E. the clock's choices, the node's own token and key_rotated, on Kotlin nodes whose clock the trial sets
 E1 hold: the clock reads 1450 after 1500: the system clock went back by 50 s; the node holds its time until the system clock has reached it
 E2 it admits by the held time: a token that ended at 1480: admission_refused peer=224c0c0c5b08df0f the token has expired

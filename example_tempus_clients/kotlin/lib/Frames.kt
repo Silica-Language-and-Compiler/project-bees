@@ -66,14 +66,34 @@ fun sample(storeName: String, n: Int): ByteArray =
     etfEncode(TMap(mapOf("t" to TAtom("sample"), "store" to store(storeName), "n" to TInt(n.toLong()))))
 
 /**
- * TRUST's request frame, which an edge sends to a bridge: kind is "call" or "cast". The arguments are terms of this
- * codec's subset. `a` is the number of arguments.
+ * TRUST's request frame, which an edge sends to a bridge: kind is "call" or "cast". The arguments are terms of
+ * tempus/1's subset, written in the TEMPUS profile: a list of integers is LIST_EXT (the bytes the Python example
+ * writes). `a` is the number of arguments.
  */
-fun requestFrame(kind: String, reqId: ByteArray, module: String, function: String, args: List<Term>): ByteArray {
+fun requestFrame(kind: String, reqId: ByteArray, module: String, function: String, args: List<Term>): ByteArray =
+    request(kind, reqId, module, function, args, EtfProfile.TEMPUS)
+
+/**
+ * TRUST's request frame with arguments of any shape in TRUST's subset: tuples, floats, maps with any keys, integers of
+ * up to 255 magnitude bytes, and so on (the bridge's MFA table checks them against the types its manifest declares).
+ * Written in the TRUST profile, as term_to_binary writes it: a list of integers 0..255 is STRING_EXT. An integer of
+ * more than 255 bytes, a bit string, an improper list, a pid, a reference, a port or a fun is refused
+ * (IllegalArgumentException): a Silica bridge refuses them.
+ */
+fun termRequestFrame(kind: String, reqId: ByteArray, module: String, function: String, args: List<Term>): ByteArray =
+    request(kind, reqId, module, function, args, EtfProfile.TRUST)
+
+private fun request(kind: String, reqId: ByteArray, module: String, function: String, args: List<Term>, profile: EtfProfile): ByteArray {
     require(kind == "call" || kind == "cast") { "the kind is call or cast" }
     require(reqId.size in 1..REQ_ID_MAX) { "req_id is 1 to $REQ_ID_MAX bytes" }
     return etfEncode(TMap(mapOf("t" to TAtom(kind), "ver" to TInt(1), "req_id" to TBin(reqId), "m" to TAtom(module),
-        "f" to TAtom(function), "a" to TInt(args.size.toLong()), "args" to TList(args), "opts" to TMap(emptyMap()))))
+        "f" to TAtom(function), "a" to TInt(args.size.toLong()), "args" to TList(args), "opts" to TMap(emptyMap()))), profile)
+}
+
+/** TRUST's result frame: the answer to a `call`, `value` a term of TRUST's subset (the TRUST profile). */
+fun resultFrame(reqId: ByteArray, value: Term): ByteArray {
+    require(reqId.size in 1..REQ_ID_MAX) { "req_id is 1 to $REQ_ID_MAX bytes" }
+    return etfEncode(TMap(mapOf("t" to TAtom("result"), "ver" to TInt(1), "req_id" to TBin(reqId), "value" to value)), EtfProfile.TRUST)
 }
 
 // ---------------------------------------------------------------- what a client reads
@@ -126,11 +146,27 @@ private fun storeOf(f: Map<String, Term>): String {
 }
 
 /**
+ * The map of a body. A tempus/1 frame is read only in tempus/1's subset. TRUST's result frame, whose value may be any
+ * term of TRUST's subset (tuples, floats, and so on; no big integer beyond 255 bytes, bit string, improper list, pid,
+ * reference, port or fun), is read in the TRUST profile when the tempus/1 subset refuses it; anything else is refused
+ * with the tempus/1 subset's reason.
+ */
+private fun bodyMap(body: ByteArray): TMap {
+    try {
+        return etfDecode(body) as? TMap ?: throw Refused("bad_tag")
+    } catch (first: Refused) {
+        val t = try { etfDecode(body, profile = EtfProfile.TRUST) } catch (e: Refused) { throw first }
+        if (t is TMap && (t.fields["t"] as? TAtom)?.name == "result") return t
+        throw first
+    }
+}
+
+/**
  * A body as a message, every bound checked; Refused(reason) otherwise. shuffleLength is the shuffle length of the
  * network this client is in: the most entries one frame may hold, and the most a sample may ask for.
  */
 fun readBody(body: ByteArray, shuffleLength: Int): Body {
-    val m = etfDecode(body) as? TMap ?: throw Refused("bad_tag")
+    val m = bodyMap(body)
     val kind = (m.fields["t"] as? TAtom)?.name ?: throw Refused("unknown kind")
     when (kind) {
         "advert" -> {
@@ -169,6 +205,19 @@ fun readBody(body: ByteArray, shuffleLength: Int): Body {
         }
         else -> throw Refused("unknown kind")
     }
+}
+
+/**
+ * TRUST's result frame as a node that called reads it (TempusNode.call): the frame's walk with the node's
+ * term_depth_max has already passed, so it is read in the TRUST profile up to the literal ceiling of 128 (a value of the
+ * frame's map is at depth 1 for the walk and at depth 2 for the reader). Refused(reason) when it is no result frame.
+ */
+fun readResult(body: ByteArray): Body.Result {
+    val m = etfDecode(body, depthMax = TERM_DEPTH_CEILING + 1, profile = EtfProfile.TRUST) as? TMap ?: throw Refused("bad_tag")
+    if ((m.fields["t"] as? TAtom)?.name != "result") throw Refused("unknown kind")
+    val f = checkKeys(m, listOf("t", "ver", "req_id", "value"), "result")
+    if (f.getValue("ver") != TInt(1)) throw Refused("ver is not 1")
+    return Body.Result(bin(f, "req_id", 1, REQ_ID_MAX, "req_id is not 1 to 16 bytes"), f.getValue("value"))
 }
 
 // ---------------------------------------------------------------- the token

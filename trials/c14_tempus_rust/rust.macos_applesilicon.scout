@@ -17,8 +17,8 @@ N9 a token another key signed -> closed at=challenge peer=b19edad2958934e1 typ=t
 N10 a token under the old kid -> key_rotated at=challenge kid=6b31 peer=b19edad2958934e1 typ=tempus_edge
 N11 a sample of more than the shuffle length -> closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 N12 a shuffle of the sentinel store that holds an edge's entry -> closed at=reply peer=b19edad2958934e1 typ=tempus_edge
-N13 a call to a node that is not a bridge -> closed at=reply peer=b19edad2958934e1 typ=tempus_edge
-N14 a cast to a node that is not a bridge -> closed at=reply peer=b19edad2958934e1 typ=tempus_edge
+N13 a call to a node that serves no call: it refuses it, permission_denied -> closed at=reply peer=b19edad2958934e1 typ=tempus_edge
+N14 a cast to a node that serves no call: it refuses it, permission_denied -> closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 N15 the client's clock is past the node's token -> refused at=advert peer=b19edad2958934e1 reason="the token has expired"
 N16 the client holds another producer kid and says so -> refused at=advert peer=b19edad2958934e1 reason="key_rotated"
 N17 with a whitelist: an edge needs no entry in it -> reply sample_reply entries=[4:12eb7f449478f2aa] store=tempus_edge peer=b19edad2958934e1 typ=tempus_edge

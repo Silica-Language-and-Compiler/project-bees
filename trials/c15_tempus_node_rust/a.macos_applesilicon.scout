@@ -137,10 +137,10 @@ application: told that a peer was refused: protocol_error 958cff49930885d2 token
 application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a32
 [tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a32
-[tempus audit] request_refused peer=958cff49930885d2 call and cast are served by a bridge only a32
+[tempus audit] permission_denied peer=958cff49930885d2 m:f/2 a32
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a33
 [tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a33
-[tempus audit] request_refused peer=958cff49930885d2 call and cast are served by a bridge only a33
+[tempus audit] permission_denied peer=958cff49930885d2 m:f/0 a33
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a34
 [tempus audit] key_rotated peer=958cff49930885d2 the peer's token is under another kid; it was told the current one a34
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a35

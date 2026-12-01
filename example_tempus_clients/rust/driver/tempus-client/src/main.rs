@@ -301,6 +301,9 @@ fn gossip(o: &Options) {
         clock_back: GOSSIP_CLOCK_BACK, clock_back_limit_s: GOSSIP_CLOCK_BACK_LIMIT_S,
         clock_fail: GOSSIP_CLOCK_FAIL, clock_read_ms: GOSSIP_CLOCK_READ_MS,
         join_retry_initial_ms: retry[0], join_retry_max_ms: retry[1],
+        // a gossip member serves no call and makes none
+        edge_spec: tempus::node::config::Spec::None, bridge_spec: tempus::node::config::Spec::None,
+        sentinel_spec: tempus::node::config::Spec::None, term_depth_max: None,
     };
     let identity = NodeIdentity { seed, certificate_der: pem_der(o.need("--cert")), token, address: o.need("--addr").to_string() };
     // every peer this instance ever held in a store, from the views the node reports
@@ -320,7 +323,8 @@ fn gossip(o: &Options) {
         NodeEvent::KeyRotated { kid, .. } => say(&format!("told: a peer answered key_rotated, its current kid is {}", String::from_utf8_lossy(&kid))),
         NodeEvent::ClockNotRead(text) | NodeEvent::Stopped(text) => say(&format!("told: {}", text)),
         NodeEvent::ListenFailed(text) => say(&format!("told: the node does not listen: {}", text)),
-        NodeEvent::Listening { .. } | NodeEvent::Joined | NodeEvent::PeerRefused { .. } => {}
+        NodeEvent::Listening { .. } | NodeEvent::Joined | NodeEvent::PeerRefused { .. } | NodeEvent::Served(_)
+        | NodeEvent::CallAnswered { .. } | NodeEvent::CallClosed { .. } => {}
     });
     let lines: tempus::node::Lines = Arc::new(|line: &str| say(line));
     let made = match o.one("--now") {

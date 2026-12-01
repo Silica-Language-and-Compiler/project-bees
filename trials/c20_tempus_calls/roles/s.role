@@ -1,0 +1,5 @@
+// C20 trial: node S, a sentinel (TEMPUS identity 2, "sentinel"); it serves no call (ruling NQ-27)
+fn me() -> int64 { 2 }
+fn typ() -> int64 { 3 }
+fn tokv() -> int64 { 11 }
+fn port() -> string { "26300" }

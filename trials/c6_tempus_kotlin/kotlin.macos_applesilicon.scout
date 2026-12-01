@@ -24,7 +24,7 @@ C6 a token under an old kid: key_rotated at=challenge kid=6b31 peer=b19edad29589
 C7 a sample of 9 where K's shuffle length is 3: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 C8 an edge's entry offered to the sentinel store: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 C9 four entries where K's shuffle length is 3: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
-C10 a call, to a peer that is not a bridge: refused at=request peer=b19edad2958934e1 typ=tempus_edge reason="the peer is not a bridge"
+C10 a call, to a tempus node that serves no call: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 C11 this client's clock at 2600: K's token has expired: refused at=advert peer=b19edad2958934e1 reason="the token has expired"
 C12 this client's clock at 500: K's token is not valid yet: refused at=advert peer=b19edad2958934e1 reason="the token is not valid yet"
 C13 K's certificate in this client's whitelist, K's token an edge's: refused at=advert peer=b19edad2958934e1 reason="a certificate of the tempus whitelist with a tempus_edge token"

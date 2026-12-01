@@ -1,0 +1,5 @@
+# the functions a tempus node may name on node A (tools/bees_trust_gen.py writes the MFA table from these lines). Node
+# A's application answers both itself, with a call or a cast of its own to a tempus node (roles/caller.role); the lines
+# are here for the MFA table's type check of the arguments: relay takes what demo:scale/1 takes, pass what demo:note/1 takes.
+export demo relay 1 calls_fns@relay args (atom, float64, int64) result (atom, float64)
+export demo pass 1 calls_fns@pass args int64 result int64

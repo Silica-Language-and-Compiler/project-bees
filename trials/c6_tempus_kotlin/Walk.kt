@@ -166,8 +166,10 @@ private fun walk(argv: Array<String>) {
     closed("C7 a sample of 9 where K's shuffle length is 3", edge, Request.Sample("tempus_edge", 9), wide)
     closed("C8 an edge's entry offered to the sentinel store", edge, Request.Shuffle("tempus_sentinel", listOf(x("x1", 0))))
     closed("C9 four entries where K's shuffle length is 3", edge, Request.Shuffle("tempus_edge", listOf(edge.entry(0), x("x1", 1), x("x2", 1), x("x3", 1))), wide)
-    out = step("C10 a call, to a peer that is not a bridge", dial(kAddr, edge, verifier(), Request.Call("c10".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), settings))
-    must(out.what == "refused" && out.stage == "request", "C10: the call was sent to a peer that is not a bridge")
+    // a tempus node may be called (design sections 7 and 17.8): this client sends the call, and K, which serves no call,
+    // closes with no reply (permission_denied, NQ-25)
+    out = step("C10 a call, to a tempus node that serves no call", dial(kAddr, edge, verifier(), Request.Call("c10".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), settings))
+    must(out.what == "closed" && out.stage == "reply", "C10: K, which serves no call, did not close with no reply")
     out = step("C11 this client's clock at 2600: K's token has expired", dial(kAddr, edge, verifier(now = 2600), sample3, settings))
     must(out.what == "refused" && out.stage == "advert" && out.reason == "the token has expired", "C11")
     out = step("C12 this client's clock at 500: K's token is not valid yet", dial(kAddr, edge, verifier(now = 500), sample3, settings))

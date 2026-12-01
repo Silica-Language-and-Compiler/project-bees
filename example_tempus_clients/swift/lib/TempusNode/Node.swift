@@ -7,9 +7,27 @@
 // connection, a request of an admitted peer, a call of the application) is one block on it, and nothing else reads or
 // writes that state. A connection runs on a thread of its own with a copy of the values it needs, taken when it was
 // dialed or accepted (NodeConnection.swift); it reaches the node only through blocks on the queue.
+//
+// Calls (milestone T9; rulings OQ-26 and NQ-24 to NQ-29 of 2026-11-30; design sections 7, 9 and 17.8), as the BEES node
+// of bees_tempus_node.part (tn_rq_call, tempus_node_call) and bees_tempus_serve.part (tempus_node_serve) does them.
+// Every call or cast an admitted peer sends is first walked with the node's term_depth_max (TempusConfig.depth): a
+// frame nested deeper is refused protocol_error, "not a request: REASON". Then a node made with a serving table
+// (Serving; Serve.swift) judges it as a bridge's table actor does, and a node made without one refuses it
+// permission_denied with the m:f/arity text (ruling NQ-25; a frame that is no well-formed request: protocol_error with
+// TRUST's words), scoring nothing. A tempus node calls with call(store:callee:request:_:): one dial under its own
+// identity, one frame, the answer or `closed` (ruling NQ-24); a callee lost before the request was sent, or that timed
+// out, is removed from that store as a dead partner is.
 import Darwin
 import Foundation
 import TempusClient
+
+/// How a call this node made ended (ruling NQ-24): the result frame's body as received (TRUST's result: readAny reads
+/// it), or `closed` with this node's own word for why, and whether the callee was removed from the store it was taken
+/// from. No error body crosses: a refusal, a failed function and every cast are `closed` with removed false.
+public enum CallOutcome: Sendable, Equatable {
+    case result(Bytes)
+    case closed(why: String, removed: Bool)
+}
 
 /// What the application is told. Each event is given on the node's queue, in order with the node's lines: the
 /// function that receives it must return quickly and must not wait for the node.
@@ -52,6 +70,11 @@ public final class TempusNode: @unchecked Sendable {
     let clientContext: TLSContext
     let whitelist: [Bytes]                  // the SHA-512 of each whitelisted certificate's DER, in the order given
     let skew: Int64
+    /// The atoms this node holds: BEES's own and the application's (TempusConfig.programAtoms).
+    let atoms: Set<Bytes>
+    /// The nesting limit of a call, cast or result frame: term_depth_max, or 6.
+    let depth: Int
+    private let serving: Serving?
     private let linesSink: @Sendable (String) -> Void
     private let eventsSink: @Sendable (NodeEvent) -> Void
     private let lineLock = NSLock()
@@ -70,9 +93,24 @@ public final class TempusNode: @unchecked Sendable {
     private var joinState = 0               // 0 not begun, 1...3 the store being asked for, 4 done, 10 + store: waits for the clock
     private var joinDelay: Int
     private var joinPending: Set<PeerType> = []
-    private enum Dial { case shuffle(PeerType), join(PeerType, Int) }
+    private enum Dial { case shuffle(PeerType), join(PeerType, Int), call(PeerType, Bytes, @Sendable (CallOutcome) -> Void) }
     private var dials: [Int: Dial] = [:]
     private var listenFd: Int32 = -1
+    /// A serving node's per-peer table, and the requests it admitted that have not ended (by number).
+    private var table: ServeTable?
+    private struct Pending {
+        let peerId: Bytes
+        let reqId: Bytes
+        let isCall: Bool
+        let slot: Int
+        let args: [Term]
+        let cid: Int
+        let waiter: Waiter
+        var told = false
+        var ran = false
+    }
+    private var served: [Int: Pending] = [:]
+    private var servedCount = 0
 
     /// A node that reads the machine's clock, runs its own timers and draws from the system's secure random source.
     /// `lines` is given every line the node writes (its own and the audit lines), one call per line, from any thread,
@@ -80,21 +118,39 @@ public final class TempusNode: @unchecked Sendable {
     /// `tempus: boot refused: WHY`, when the configuration or the identity refuses the start. Nothing runs before start().
     public convenience init(config: TempusConfig, identity: NodeIdentity, lines: @escaping @Sendable (String) -> Void,
                             events: @escaping @Sendable (NodeEvent) -> Void) throws {
-        try self.init(config: config, identity: identity, sources: nil, lines: lines, events: events)
+        try self.init(config: config, identity: identity, serving: nil, sources: nil, lines: lines, events: events)
+    }
+
+    /// A node that serves call and cast to tempus nodes (tempus_node_serve): its role must be edge. Throws
+    /// ConfigRefused after writing `serve: boot refused: WHY` when `serving` refuses the start (its bounds, the node's
+    /// type, its table), before anything else is checked.
+    public convenience init(config: TempusConfig, identity: NodeIdentity, serving: Serving,
+                            lines: @escaping @Sendable (String) -> Void, events: @escaping @Sendable (NodeEvent) -> Void) throws {
+        try self.init(config: config, identity: identity, serving: serving, sources: nil, lines: lines, events: events)
+    }
+
+    /// A serving node whose clock, timers and random numbers are the caller's: for tests (loopback only).
+    public convenience init(config: TempusConfig, identity: NodeIdentity, serving: Serving, sources: NodeSources,
+                            lines: @escaping @Sendable (String) -> Void, events: @escaping @Sendable (NodeEvent) -> Void) throws {
+        try self.init(config: config, identity: identity, serving: serving, sources: Optional(sources), lines: lines, events: events)
     }
 
     /// A node whose clock, timers and random numbers are the caller's: for tests. It is refused on a listen address
     /// that is not loopback.
     public convenience init(config: TempusConfig, identity: NodeIdentity, sources: NodeSources,
                             lines: @escaping @Sendable (String) -> Void, events: @escaping @Sendable (NodeEvent) -> Void) throws {
-        try self.init(config: config, identity: identity, sources: Optional(sources), lines: lines, events: events)
+        try self.init(config: config, identity: identity, serving: nil, sources: Optional(sources), lines: lines, events: events)
     }
 
-    private init(config: TempusConfig, identity: NodeIdentity, sources given: NodeSources?,
+    private init(config: TempusConfig, identity: NodeIdentity, serving: Serving?, sources given: NodeSources?,
                  lines: @escaping @Sendable (String) -> Void, events: @escaping @Sendable (NodeEvent) -> Void) throws {
         func refuse(_ why: String) -> ConfigRefused {
             lines("tempus: boot refused: " + why)
             return ConfigRefused(reason: why)
+        }
+        if let why = serving?.refusal(role: config.role) {
+            lines("serve: boot refused: " + why)
+            throw ConfigRefused(reason: why)
         }
         if given != nil && !config.listensOnLoopback {
             throw refuse("a node with a clock, timers or random numbers of its caller's on a listen address that is not loopback")
@@ -125,6 +181,10 @@ public final class TempusNode: @unchecked Sendable {
         producerKey = config.producerKey
         whitelist = config.whitelist.map { sha512($0) }
         skew = Int64(config.clockSkewMs / 1000)
+        atoms = knownAtomBytes.union(config.programAtoms.map { Bytes($0.utf8) })
+        depth = config.depth
+        self.serving = serving
+        table = serving.map { ServeTable(limits: $0.limits) }
         joinDelay = config.joinRetryInitialMs
         linesSink = lines
         eventsSink = events
@@ -161,6 +221,9 @@ public final class TempusNode: @unchecked Sendable {
         queue.sync {
             if listenFd >= 0 { close(listenFd) }
             listenFd = -1
+            // the requests in hand are closed with no reply: no timer runs any more to end them
+            for p in served.values { p.waiter.done(nil) }
+            served = [:]
         }
     }
 
@@ -190,6 +253,42 @@ public final class TempusNode: @unchecked Sendable {
         queue.async { [self] in
             let s = stores[store]!
             answer((s.sample(count, draws: sources.random.draws(s.count + 1)) ?? []).map(\.d))
+        }
+    }
+
+    /// One call or cast to a peer of this node's tempus store (`store` .edge) or bridge store (.bridge), as
+    /// tempus_node_call (ruling NQ-24): `callee` is a peer the application took from that store (peers(of:count:)), and
+    /// `request` the frame body (callFrame of TempusClient: TRUST's call or cast). The node dials the callee under its own
+    /// identity, sends the frame, and gives `done` the outcome once, on its queue. A callee that could not be dialed,
+    /// failed the handshake or admission, or timed out is removed from that store; nothing is repeated. Only a tempus
+    /// node calls (ruling NQ-26), never a sentinel (NQ-27), and only with a clock reading. The whole call is bounded by
+    /// shuffle_timeout_ms (one bound for a connection), so a caller sets it above the callee's call timeout.
+    public func call(store: PeerType, callee: Descriptor, request: Bytes, _ done: @escaping @Sendable (CallOutcome) -> Void) {
+        queue.async { [self] in
+            let why: String
+            if config.role != .edge {
+                why = "only a tempus node calls"
+            } else if store == .sentinel {
+                why = "a call goes to a tempus node or a bridge"
+            } else if !ck.ticks {
+                why = "the node has no clock reading"
+            } else if (try? checkDescriptor(callee)) == nil {
+                why = "the callee's descriptor does not read"
+            } else if !dialable(callee.addr) {
+                why = "the callee's address is not one this build dials"
+            } else {
+                why = ""
+            }
+            if !why.isEmpty {
+                say("call: not made: " + why)
+                done(.closed(why: why, removed: false))
+                return
+            }
+            dialedCount += 1
+            let cid = dialedCount, addr = String(decoding: callee.addr, as: UTF8.self)
+            say("call: to \(id8(callee.id)) at \(addr) d\(cid)")
+            dials[cid] = .call(store, callee.id, done)
+            dial(cid, addr, request, count(store))
         }
     }
 
@@ -444,13 +543,15 @@ public final class TempusNode: @unchecked Sendable {
         var failure = ""
         var reply: (frame: Frame?, peer: Descriptor, typ: String)?
         switch out {
-        case .reply(let frame, let peer, let typ): reply = (frame, peer, typ)
-        case .failed(let event): failure = event
+        case .reply(let frame, _, let peer, let typ): reply = (frame, peer, typ)
+        case .failed(let event, _): failure = event
         case .keyRotated(let named):
             tell(.keyRotated(kid: named, dialed: true))
             failure = "key_rotated"
         }
         switch what {
+        case .call(let st, let id, let done):
+            called(cid, st, id, out, done)
         case .shuffle(let st):
             guard let reply else {
                 say("tick \(st.rawValue): the partner did not answer, \(failure) d\(cid)")
@@ -486,15 +587,48 @@ public final class TempusNode: @unchecked Sendable {
         }
     }
 
+    /// The outcome of a call this node made (tn_called): a result within term_depth_max from a peer of the store's type,
+    /// or closed; a callee lost before the request was sent (not this node's own signer or random source, not after a
+    /// key_rotated), or that timed out at any stage, is removed from the store.
+    private func called(_ cid: Int, _ st: PeerType, _ id: Bytes, _ out: DialOutcome, _ done: @escaping @Sendable (CallOutcome) -> Void) {
+        let who8 = id8(id)
+        func closed(_ what: String, lost: Bool) {
+            say("call: \(who8) closed, \(what) d\(cid)")
+            if lost {
+                say("call: \(who8) is removed from the \(st.rawValue) store")
+                stores[st]!.drop(id)
+                showView(st)
+            }
+            done(.closed(why: what, removed: lost))
+        }
+        switch out {
+        case .reply(_, let body, _, let typ):
+            if typ != st.rawValue {
+                closed("the peer that answered is not a \(st.rawValue)", lost: false)
+            } else if kindAt(body, depth: depth, atoms: atoms).kind != "result" {
+                closed("the reply is not a result within term_depth_max", lost: false)
+            } else {
+                say("call: \(who8) answered d\(cid)")
+                done(.result(body))
+            }
+        case .failed(let event, let sent):
+            closed(event, lost: event == "timeout" || (!sent && event != "internal_error"))
+        case .keyRotated:
+            closed("key_rotated", lost: false)
+        }
+    }
+
     // ---------------------------------------------------------------- what connections ask of the node
-    enum Answer { case reply(Bytes), close }
+    /// The answer to an accepted connection's request: a reply body, a close with no reply, or, for a call or cast a
+    /// serving node admitted, the reply (or the close) when the request's outcome is known.
+    enum Answer { case reply(Bytes), close, wait(Waiter) }
 
     private func audit(_ event: String, _ peer: Descriptor, _ what: String, _ cid: Int) {
         say("[tempus audit] \(event) peer=\(hex(Array(peer.id.prefix(8)))) \(what) a\(cid)")
     }
 
     /// The one request of an admitted peer on an accepted connection. Called by the connection's thread.
-    func request(_ frame: Frame?, kind: String, peer: Descriptor, typ: String, cid: Int) -> Answer {
+    func request(_ frame: Frame?, body: Bytes, kind: String, peer: Descriptor, typ: String, cid: Int) -> Answer {
         queue.sync {
             switch frame {
             case .shuffle(let store, let entries)?:
@@ -526,8 +660,106 @@ public final class TempusNode: @unchecked Sendable {
                 }
                 return .reply(body)
             default:
-                audit("request_refused", peer, "call and cast are served by a bridge only", cid)
-                return .close
+                guard kind == "call" || kind == "cast" else {
+                    audit("protocol_error", peer, "not a request: " + bodyKind(body, atoms: atoms).why, cid)
+                    return .close
+                }
+                return requestCall(body, peer: peer, typ: typ, cid: cid)
+            }
+        }
+    }
+
+    private var nowMs: Int64 { Int64(monotonic() * 1000) }
+    private func tokenExp(_ d: Descriptor) -> Int64 { (try? readToken(d.token).fields.exp) ?? 0 }
+
+    /// A call or a cast (tn_rq_call): walked with term_depth_max first; then the serving table, or the refusal of a
+    /// node that serves none (ruling NQ-25).
+    private func requestCall(_ body: Bytes, peer: Descriptor, typ: String, cid: Int) -> Answer {
+        let k = kindAt(body, depth: depth, atoms: atoms)
+        guard k.kind != nil else {
+            // tn_rq_deep: refused as a frame that is not a request, scored as the connection's refusals are (NQ-19)
+            audit("protocol_error", peer, "not a request: " + k.why, cid)
+            tell(.peerRefused(event: "protocol_error", peerId: peer.id, tokenVerified: true))
+            if table != nil {
+                table!.connRefused(event: "protocol_error", peerId: peer.id, exp: tokenExp(peer), now: now, ms: nowMs, cid: cid) { say($0) }
+            }
+            return .close
+        }
+        guard let serving, table != nil else {
+            // tn_rq_unserved: no forbidden guard, no score (D-h of the T9 plan)
+            let q = parseRequest(body, depth: depth, atoms: atoms)
+            if q.what.isEmpty { audit("permission_denied", peer, q.mfa, cid) } else { audit("protocol_error", peer, q.what, cid) }
+            return .close
+        }
+        let spec: PermissionSpec = PeerType(rawValue: typ).map { config.spec($0) } ?? .nothing
+        let verdict = table!.request(body, peerId: peer.id, exp: tokenExp(peer), now: now, ms: nowMs, cid: cid, atoms: atoms,
+                                     depth: depth, permits: { spec.permits($0, $1, $2) }, functions: serving.functions) { say($0) }
+        guard case .admitted(let r, let slot, let args) = verdict else { return .close }
+        servedCount += 1
+        let n = servedCount, w = Waiter()
+        served[n] = Pending(peerId: peer.id, reqId: r.reqId, isCall: r.isCall, slot: slot, args: args, cid: cid, waiter: w)
+        after(serving.limits.callTimeoutMs, .callTimeout(n)) { [self] in answered(n, .timeout) }
+        serving.requests(ServedRequest(args: args, mfa: r.mfa, slot: slot, isCall: r.isCall, number: n, node: self))
+        return .wait(w)
+    }
+
+    /// The application's answer to a request it was handed, the call timeout, and the worker's answer.
+    enum ServedAnswer: Sendable {
+        case value(Term), failed(String), run, timeout, worker(Term?)
+    }
+
+    func answer(_ n: Int, _ a: ServedAnswer) {
+        queue.async { self.answered(n, a) }
+    }
+
+    /// trq: the table is told once (how 0 success, 1 the function failed, 2 the call timeout); the request ends when
+    /// the application's answer, and after run the worker's, has come.
+    private func answered(_ n: Int, _ a: ServedAnswer) {
+        guard var p = served[n], let serving else { return }
+        switch a {
+        case .value(let v):
+            told(&p, 0, v)
+            served[n] = nil
+        case .failed:
+            told(&p, 1, nil)
+            served[n] = nil
+        case .run:
+            guard !p.ran else { return }
+            p.ran = true
+            served[n] = p
+            let f = serving.functions[p.slot].run, args = p.args
+            DispatchQueue.global().async { [self] in
+                answer(n, .worker(try? f(args)))
+            }
+        case .timeout:
+            told(&p, 2, nil)
+            served[n] = p
+        case .worker(let v):
+            told(&p, v == nil ? 1 : 0, v)
+            served[n] = nil
+        }
+    }
+
+    private func told(_ p: inout Pending, _ how: Int, _ value: Term?) {
+        guard !p.told else { return }
+        p.told = true
+        var how = how
+        var body: Bytes?
+        if how == 0 && p.isCall {
+            // a value with no form in TRUST's subset, or above the frame ceiling, is the function failing
+            if let v = value, let b = try? resultFrame(reqId: p.reqId, value: v), b.count <= frameMax { body = b } else { how = 1 }
+        }
+        table?.outcome(peerId: p.peerId, how: how, answered: body != nil, cid: p.cid) { say($0) }
+        p.waiter.done(body)
+    }
+
+    /// An accepted peer was refused by its connection (ruling NQ-19): the application is told, and a serving node raises
+    /// the peer's score. `tokenExp` is its token's expiry when the token was verified, else nil.
+    func refusedPeer(event: String, peerId: Bytes, tokenExp: Int64?, cid: Int) {
+        queue.async { [self] in
+            tell(.peerRefused(event: event, peerId: peerId, tokenVerified: tokenExp != nil))
+            if table != nil {
+                table!.connRefused(event: event, peerId: peerId, exp: tokenExp, now: now, ms: nowMs, cid: cid) { say($0) }
             }
         }
     }
@@ -535,5 +767,26 @@ public final class TempusNode: @unchecked Sendable {
     /// A refusal of an accepted peer (ruling NQ-19), and key_rotated said by a peer that dialed this node.
     func report(_ e: NodeEvent) {
         queue.async { self.tell(e) }
+    }
+}
+
+/// The connection's wait for a served request's outcome: the reply body, or nil to close with no reply.
+final class Waiter: @unchecked Sendable {
+    private let sem = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var body: Bytes?
+
+    func done(_ b: Bytes?) {
+        lock.lock()
+        body = b
+        lock.unlock()
+        sem.signal()
+    }
+
+    func wait() -> Bytes? {
+        sem.wait()
+        lock.lock()
+        defer { lock.unlock() }
+        return body
     }
 }

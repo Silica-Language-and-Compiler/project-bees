@@ -8,6 +8,7 @@
 //     sentinels=127.0.0.1:PORT,...  whitelist=PEM_FILE,...  stores=CAP/LEN,CAP/LEN,CAP/LEN (edge, bridge, sentinel)
 //     inflight_max=N  shuffle_timeout_ms=N  clock_back=...  clock_back_limit_s=N  clock_fail=...  draws=3,0,7
 //     join_retry=INITIAL/MAX  now=SECONDS (optional: the first reading; without it the clock cannot be read at start)
+//     term_depth_max=N (optional: the nesting limit of a call or cast frame; 6 without it)
 //   Commands, one per line:
 //     clock SECONDS | clock fail      the next reading of the node's clock, taken at once
 //     tick STORE                      the tick timer of that store runs now
@@ -21,7 +22,7 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 use tempus::crypto::{certificate_der, hex};
 use tempus::node::clock::{ClockBack, ClockFail};
-use tempus::node::config::{NodeIdentity, PeerType, Sentinel, StoreConfig, TempusConfig};
+use tempus::node::config::{NodeIdentity, PeerType, Sentinel, Spec, StoreConfig, TempusConfig};
 use tempus::node::sources::{Sources, TimerPurpose};
 use tempus::node::{NodeEvent, TempusNode};
 use tempus_testing::sources::{ListRandom, ManualClock, ManualTimers};
@@ -92,6 +93,9 @@ fn main() {
         shuffle_timeout_ms: number("shuffle_timeout_ms"), inflight_max: number("inflight_max"), clock_skew_ms: 10000,
         clock_back: back, clock_back_limit_s: given.get("clock_back_limit_s").map(|_| number("clock_back_limit_s")),
         clock_fail, clock_read_ms: 1000, join_retry_initial_ms: retry[0], join_retry_max_ms: retry[1],
+        // this node serves no call (ruling NQ-25): every call and cast gets permission_denied
+        edge_spec: Spec::None, bridge_spec: Spec::None, sentinel_spec: Spec::None,
+        term_depth_max: given.get("term_depth_max").map(|_| number("term_depth_max")),
     };
     let cert = match given.get("cert") {
         Some(path) => certificate(path),
@@ -116,7 +120,8 @@ fn main() {
         NodeEvent::ListenFailed(text) => say(&format!("application: told that the node does not listen: {}", text)),
         NodeEvent::PeerRefused { event, peer_id, token_verified } => say(&format!("application: told that a peer was refused: {} {} {}", event,
                                                                                  hex(&peer_id[..8]), if token_verified { "token verified" } else { "token not verified" })),
-        NodeEvent::Listening { .. } | NodeEvent::Joined => {}
+        // a node that serves no call and makes none is told neither
+        NodeEvent::Listening { .. } | NodeEvent::Joined | NodeEvent::Served(_) | NodeEvent::CallAnswered { .. } | NodeEvent::CallClosed { .. } => {}
     });
     let node = match TempusNode::with_sources(config, identity, sources, Arc::new(|line: &str| say(line)), events) {
         Ok(n) => n,

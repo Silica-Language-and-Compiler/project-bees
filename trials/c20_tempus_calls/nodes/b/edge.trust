@@ -1,0 +1,7 @@
+# the functions a tempus node may name on node B (tools/bees_trust_gen.py writes the MFA table from these lines); which of
+# them a tempus node may call is edge.spec's business. The argument list of a function has one element type (the
+# manifest's form): scale takes one tuple of an atom, a float and an integer and answers a tuple of an atom and a
+# float; note and secret take one integer.
+export demo scale 1 calls_fns@scale args (atom, float64, int64) result (atom, float64)
+export demo note 1 calls_fns@note args int64 result int64
+export demo secret 1 calls_fns@secret args int64 result int64

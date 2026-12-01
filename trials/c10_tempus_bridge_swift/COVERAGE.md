@@ -43,7 +43,7 @@ wrote (`raw HEX`).
 | 21 | a tick during a shuffle in flight | not reachable by this client | its listener answers a shuffle at once, so no shuffle stays in flight |
 | 22 | an empty view: ask a sentinel again | c10 A2 | Client: the listening sentinel receives a `sample` again. Node: `the view is empty` |
 | 23 | `sample` as a peer request | c8 K1, K2 | Client: the same answer twice |
-| 24 | application requests on a bridge | refused by a node that is no bridge: c5 N13, N14. On a bridge: c10 C1 to C7, E1 to E6 | Client: the `result`, or a close with no reply |
+| 24 | application requests on a bridge | refused by a node that serves no call (`permission_denied M:F/A`): c5 N13, N14. On a bridge: c10 C1 to C7, E1 to E6 | Client: the `result`, or a close with no reply |
 | 25 | the bridge's function calls onward into TRUST | c10 C2, C3 | Client: 42, computed by the TRUST node |
 | 26 | TLS 1.3 only, ALPN, the certificate | the accepted case: every step. The refusals: not reachable by this client | it offers only the `tempus/1` profile. Its own refusals of a peer's TLS are c5 X1.18 to X1.20 and X2.18 to X2.21 |
 | 27 | draws from the platform's source | not a client's act | |

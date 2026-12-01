@@ -1183,3 +1183,120 @@ one more, to catch SIGINT and SIGTERM, for which the standard library has no cal
 now holds five languages). Ports run 24800 to 24806, inside c7_tempus_gossip's block. New goldens: csharp and rust;
 mixed and trio re-recorded after two identical passes each; python, swift, kotlin and silica unchanged.
 trials/c7_tempus_gossip passes 8/0 (was 6). c12, c13, c16, c14, c15 and c17 pass with goldens unchanged.
+
+## 2026-11-30, calls between tempus nodes (owner's ruling; documents only)
+
+Ruling: TEMPUS-to-TEMPUS communication is allowed. A tempus node may `call` and `cast` an MFA that another tempus
+node's application exported, with TRUST's frames, under the model a tempus node calling a bridge already has (the
+receiver's permission spec per peer type, `none` by default; the forbidden guard; the score and the rate and in-flight
+bounds per peer of design 17.5; the call timeout; no error body; TLS 1.3 both sides with token and proof of possession;
+no pins). It replaces the row "edge to edge: shuffle only" of design section 7. And: nodes of peer type `tempus_edge`
+are called tempus nodes in the documents; the atom, the store name, configuration keys, code identifiers and file and
+trial names are unchanged. Entries of this log written before this day say "edge" for a tempus node and are left as
+written.
+
+Done, documents only: tempus-design.md records the ruling as OQ-26 (section 14; the part of OQ-13's ruling it replaces
+is marked there, its words kept), section 0 states the naming, section 7's table has the new first row, 17.8 says what
+a tempus node that serves calls shares with a bridge (the bridge's table actor, unchanged; the two generators for its
+MFA table and specs; the bounds passed by its application) and what stays the bridge's own (the onward path to TRUST,
+the TRUST identity); sections 8 to 13 and 16 follow, with rows 38 to 43 of 16.2 and milestone T9. Six new open
+questions, NQ-24 to NQ-29: how a caller finds a tempus node (recommended: a sample of its own tempus store, a dead
+callee removed, the call returns `closed`); the words of a node that serves no call (recommended: `permission_denied`,
+as for an unpermitted MFA); bridges, TRUST nodes and sentinels calling tempus nodes (recommended: unchanged, not
+provided); tempus nodes calling sentinels (recommended: not provided); the nesting limit of a call frame, today the
+literal 6 of `bees_tempus_frame@kind` (recommended: a configured value under TRUST's ceiling of 128); the bounds of a
+tempus node that serves calls (recommended: passed by its application, as a bridge's). inter-nodal-modes section 5 and
+the example_tempus_clients documents state the rule and use the name.
+
+Not built: nothing of T9. As built, every node that is not a bridge still refuses call and cast with "call and cast are
+served by a bridge only" (`tn_rq_call`), and so do the five extensions' nodes. No code, trial or golden was changed.
+
+## 2026-11-30 (later): the rulings on NQ-24 to NQ-29, and T9 written (not compiled, not run)
+
+Rulings (owner, relayed by the coordinator; tempus-design.md section 18 has each as a line beginning "RULED"):
+NQ-24 (a): a tempus node finds a callee by sampling its own tempus store; a callee that cannot be dialed, fails the
+handshake or admission, or times out is removed like a dead partner, the call returns `closed`, nothing is repeated.
+NQ-25 (b): a node that serves no call closes with `permission_denied` and the `m:f/arity` text; it has no score table.
+NQ-26 (a): bridges and TRUST nodes still do not call tempus nodes; on a tempus node `bridge_spec` and `sentinel_spec`
+must be `none`. NQ-27 (a): tempus nodes do not call sentinels. NQ-28 (b): `tempus.term_depth_max` under a literal
+ceiling of 128, for call and cast frames and the generated MFA table; `tempus/1` frames keep 6. NQ-29: the
+application passes the bounds record a bridge gets; the table actor's audit events keep their `bridge_*` names;
+`documents/tempus.md` says so.
+
+Written, by reading only. NOTHING BELOW WAS COMPILED OR RUN (owner's rule: a separate agent builds):
+
+- `src/tempus/bees_tempus_frame.silica`: `kind` walks with 6 and, only when that says `too_deep`, with the ceiling
+  128, and then takes only a call, cast or result; new `kind_at(body, dmax)`, `why_refused_at`, `depth_max()`.
+- `src/tempus/bees_tempus_node.part`: `net.depth` (term_depth_max); `tn_rq_call` walks a call or cast with it, then
+  hands it to the table actor (a node started to serve) or refuses it with NQ-25's line (`tn_rq_unserved`); whether
+  a node serves is a flag of its state set by the start function, no longer its type; `tempus_node_start_serving`;
+  `tempus_node_call(node, app, st, pd, req, tag)` (message 74; answers 88 and 89), which removes a lost callee
+  (`tn_call_lost`). `bees_tempus_node.silica.in`: `boot_why` refuses a depth outside 1 to 128.
+- `src/tempus/bees_tempus_serve.part` (new): `tempus_node_serve(app, idn, net, sz, tst, lim)`, the bridge's table
+  actor on a tempus node; it returns the node's actor.
+- `src/tempus/bees_tempus_bridge.silica`: the table's own walk is given the ceiling (was the literal 32);
+  `bees_tempus_bridge.part` starts its node with `tempus_node_start_serving`.
+- `src/tempus/dangerous_bees_tempus_conn.silica`: message 61 carries `m` 1 when the request had been sent.
+- `tools/bees_tempus_gen.py` (`$NN$`, `$NC$`; `spec --tempus-node`), `tools/bees_trust_gen.py` (`mfa --depth N`),
+  `tools/bees_tempus_conf.py` (`term_depth_max`; the spec refusals of NQ-26 and NQ-27) with tests in
+  `tools/test_bees_tempus_conf.py` (not run), `tools/trial_ports.py` (block 26300).
+- The Silica example client: `bees_tempus_client@pick_peer`; README; the driver passes `depth: 6`.
+- Every role file that builds a node's `net` record passes `depth: 6` (19 trials and the example driver): no
+  behaviour changes with it.
+- `trials/c20_tempus_calls`: nodes S, B, A, N and a walk by the Python extension's test support; `COVERAGE.md` says
+  what each step must show. No golden is recorded.
+
+Decisions the rulings left to the implementation, each to be confirmed (the plan file of the session has the
+reasons): the configured depth is applied by the node part, the connection actor applies the literal ceiling only (so
+the connection actor's 14-field configuration record is unchanged); `term_depth_max` is required when a spec is not
+`none` and a program without the key passes 6; a node that serves no call applies no forbidden guard (it does not
+list the unit) and answers every well-formed request `permission_denied`; `tempus_node_serve` returns the node, not
+the table actor; the caller's side is a function of the node part, so that removal is BEES's and not each
+application's.
+
+Goldens that change when this is run (none was edited). On the Silica nodes that serve no call, the line
+`[tempus audit] request_refused peer=P call and cast are served by a bridge only aN` becomes
+`[tempus audit] permission_denied peer=P M:F/A aN`:
+
+| Golden (macos_applesilicon) | lines | M:F/A |
+| --- | --- | --- |
+| `trials/c5_tempus_swift/dangerous_n`, `trials/c14_tempus_rust/dangerous_n` | 68, 71 | `m:f/2`, `m:f/0` |
+| `trials/c7_tempus_node_python/dangerous_q` | 105, 108, 149 | `erlang:ok/1` |
+| `trials/c8_tempus_node_swift/e`, `trials/c15_tempus_node_rust/e` | 107, 110 | `m:f/2`, `m:f/0` |
+| `trials/c9_tempus_node_kotlin/dangerous_a` | 139 | `erlang:ok/0` |
+| `trials/c13_tempus_node_csharp/dangerous_a` | 154, 157 | `erlang:ok/1` |
+
+The five node trials of the extensions (c7_tempus_node_python, c8_tempus_node_swift, c9_tempus_node_kotlin,
+c13_tempus_node_csharp, c15_tempus_node_rust) compare the Silica node's line with the extension node's line at that
+step, so they FAIL until each extension writes the new line; then the extension node's golden and the walk transcript
+change in the same way (`py_s` 119 and 122 and `walk` 118 and 122; `a` 140 and 143 and `walk` 37 and 38 in c8 and
+c15; `ke` 141 and `kotlin` 53; `ce` 156 and 159 and `csharp` 59 and 60). No bridge golden is expected to change.
+
+What each extension's node has to change to match (not done here: the five extensions were not touched):
+
+1. The refusal of a node that serves no call (required now). On an admitted peer's `call` or `cast`: first the
+   structure walk with the node's nesting limit for TRUST's frames (`protocol_error`, `not a request: REASON`); then
+   TRUST's request check with TRUST's words, in this order: `t is not call or cast, or ver is not 1`; `req_id missing
+   or not 1 to 16 bytes`; `m or f is not an atom`; `a is not an arity`; `args is not a list of a elements`; `opts is
+   not a map` (each `protocol_error`); otherwise `permission_denied` with `M:F/A` (spellings and the arity in
+   decimal). Close with no reply; nothing is scored; no forbidden guard. A sentinel does the same.
+2. Configuration: `term_depth_max`, an integer 1 to 128, required when one of the three specs is not `none`, 6 when
+   absent; on role `edge`, `bridge_spec` and `sentinel_spec` only `none`; on role `sentinel` all three only `none`
+   (the refusal texts are in `tools/bees_tempus_conf.py`).
+3. The nesting limit: frames of `tempus/1` keep 6; `call`, `cast` and `result` take `term_depth_max`. The walk runs
+   before `t` is known: walk with 6; when that passes and the frame is a call, cast or result and the limit is below
+   6, walk again with the limit; when it fails with `too_deep` and the limit is above 6, walk again with the limit and
+   accept only a call, cast or result; else the first verdict stands. An extension's model of the walk
+   (`structure_reason` and its siblings) takes the limit as a parameter.
+4. Serving calls on a tempus node (optional; when built it must match): the bridge's table, order of checks and
+   audit events with their `bridge_` names, the bounds from the application, the boot refusal `serve: boot refused:
+   WHY`, no onward TRUST call; a peer admitted as a bridge or a sentinel is refused by the spec.
+5. Calling a tempus node (optional): only a node of type `tempus_edge` calls, a peer of its tempus or bridge store,
+   never a sentinel; one dial, nothing repeated; `closed` unless a `result` came from a peer of the store's type; the
+   callee is removed when the connection failed before the request was sent (but for the node's own signer or random
+   source, and a `key_rotated` answer) or timed out. The Silica node's lines: `call: to ID8 at ADDR dN`, `call: ID8
+   answered dN`, `call: ID8 closed, WHY dN`, `call: ID8 is removed from the STORE store`, `call: not made: WHY`.
+
+Open: a build and a run of everything above; the goldens of `trials/c20_tempus_calls`; rows 38 to 43 from the Silica
+client as a caller and from the extensions; row 39's call timeout and row 40's bounds driven on a tempus node; NQ-24's
+other three losses (handshake, admission, timeout) driven by a trial.

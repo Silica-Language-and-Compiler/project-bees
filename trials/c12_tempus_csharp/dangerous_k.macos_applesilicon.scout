@@ -91,7 +91,7 @@ tick tempus_edge: shuffle merged
 [tempus audit] protocol_error peer=1fae2ad7f75a0ded more entries than the shuffle length a20
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a21
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a21
-[tempus audit] closed_by_peer peer=(any) stage (any) a21
+[tempus audit] protocol_error peer=1fae2ad7f75a0ded not a request: unknown_atom a21
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a22
 [tempus audit] closed_by_peer peer=(any) stage (any) a22
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a23

@@ -6,6 +6,12 @@
 // admits peers with every check of section 4, and tells its application what the Silica node tells its own. The
 // lines it writes are the Silica node's lines, word for word, so an operator can compare the two.
 //
+// Calls (owner's rulings of 2026-11-30, OQ-26 and NQ-24 to NQ-29; design sections 7 and 17.8). A tempus node started
+// with TempusNode.serve serves call and cast from tempus nodes with the Silica table actor's checks and audit lines
+// (Serve.kt); a node started with TempusNode.start serves none and closes each with one line, permission_denied and
+// the m:f/arity text (NQ-25). Every call or cast is walked with the node's term_depth_max (NQ-28). A tempus node calls
+// another tempus node or a bridge with TempusNode.call (NQ-24), the Silica node's tempus_node_call.
+//
 // Who owns what. All of the node's state (the three stores, the clock state, the node's token and producer key, the
 // counts of connections, the join) belongs to ONE thread, the node thread. Everything else posts a message to it:
 // the timers, the clock reader, the acceptor, each connection, and the application's calls. A connection runs on a
@@ -94,21 +100,29 @@ class NodeEnvironment(val clock: WallClock, val timers: NodeTimers, val draws: D
     }
 }
 
-/** The values one connection needs, copied on the node thread when the connection begins. */
+/**
+ * The values one connection needs, copied on the node thread when the connection begins. atoms: the atoms the node
+ * holds (WIRE_ATOMS, and on a node that serves calls the names its exported functions use).
+ */
 internal class ConnValues(val me: Identity, val kid: ByteArray, val producerKey: ByteArray, val now: Long, val skew: Long,
-                          val whitelist: List<String>, val count: Int, val timeoutMs: Long)
+                          val whitelist: List<String>, val count: Int, val timeoutMs: Long, val atoms: Set<String> = WIRE_ATOMS)
 
 /** An admitted peer's request, handed to the node thread, which completes `answer` with the reply body, or null to close. */
 internal class PeerRequest(val cid: Int, val kind: String, val bytes: ByteArray, val body: Body?, val why: String, val peer: Descriptor, val typ: String,
                            val answer: CompletableFuture<ByteArray?>)
 
 internal sealed class Dialed {
-    class Reply(val body: Body, val peer: Descriptor, val typ: String) : Dialed()
-    class Failed(val event: String) : Dialed()
+    /** bytes: the reply's body as it came */
+    class Reply(val body: Body, val peer: Descriptor, val typ: String, val bytes: ByteArray) : Dialed()
+    /** sent: the peer was admitted and the request sent before the connection failed (the Silica connection's 61, m 1) */
+    class Failed(val event: String, val sent: Boolean = false) : Dialed()
     class Rotated(val kid: ByteArray) : Dialed()
 }
 
 private class Ended(val event: String, val kid: ByteArray? = null) : Exception()
+
+/** The answer of a request the node completes later (a call or cast its table took). */
+private val LATER = ByteArray(0)
 
 /** The first eight hex digits of an identifier: how the node's own lines name a peer (an audit line shows sixteen). */
 private fun peer8(id: ByteArray): String = hex(id.copyOf(4))
@@ -138,7 +152,7 @@ internal fun entryWhy(d: Descriptor, store: String, v: ConnValues): String? {
 // results of a TRUST call), in the order of those two files. The Silica reader refuses a map that names any other atom
 // as unknown_atom, which is what a production node says of the test unit's tick and clock frames; this set lets this
 // node say the same, and lets it read a call such as erlang:ok/0 as a call, which it then refuses as a request.
-private val WIRE_ATOMS = setOf(
+internal val WIRE_ATOMS = setOf(
     "advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done", "tempus_edge",
     "tempus_bridge", "tempus_sentinel", "d", "id", "pub", "addr", "nonce", "sig", "kid", "store", "entries", "age", "n", "sub", "typ", "nbf", "exp",
     "t", "ver", "req_id", "m", "f", "a", "args", "opts", "value", "token", "deadline_ms", "hello", "token_present", "token_issue", "call", "cast",
@@ -146,25 +160,275 @@ private val WIRE_ATOMS = setOf(
     "unknown_atom", "bad_variant", "missing_field", "duplicate_field", "unknown_field", "unsupported", "ok", "error", "dns_error", "connect_failed",
     "closed", "timeout", "protocol_error", "server_not_pinned")
 
-/**
- * The name of a frame's kind (the atom under `t`), or null when the body is not one well-formed map that names a kind.
- * The second value is why such a body is no request, in the Silica reader's words.
- */
-internal fun kindOf(bytes: ByteArray): Pair<String?, String> {
-    val m = try { etfDecode(bytes) as? TMap ?: return null to "bad_tag" } catch (e: Refused) { return null to e.why }
-    val t = (m.fields["t"] as? TAtom)?.name
-    fun strange(x: Term): Boolean = when (x) {
-        is TAtom -> x.name !in WIRE_ATOMS
-        is TList -> x.items.any { strange(it) }
-        is TMap -> x.fields.any { it.key !in WIRE_ATOMS || strange(it.value) }
-        else -> false
+// The structure check of a node. Every frame a node receives is walked before its kind is looked at, as the Silica
+// node walks it: src/tempus/bees_tempus_frame.silica (kind_at, why_refused_at) runs bees_trust_frame@check(body, D, 131072)
+// of src/trust/bees_trust_frame.silica on every body, D 6 for every frame and, for TRUST's call, cast and result frames
+// only, the node's term_depth_max under the literal ceiling 128 (ruling NQ-28; kindAt below). The walk accepts integers (97, 98, 110), floats (70), atoms of the
+// four atom tags that name an atom of WIRE_ATOMS (else unknown_atom), binaries (109), byte lists (107), proper lists
+// (108 ending in 106, else bad_tag), tuples (104, 105) and maps (116); every other tag is unsupported. At the top: one
+// map of at most 16 pairs with atom keys, none of the keys of ONCE_KEYS twice, nested at most D deep, with no trailing
+// bytes. The same walk as structure_reason of the Python extension (bees_tempus_codec.py), check by check and in the
+// same order. (check also bounds args at 131072 bytes; a body is at most 131072 bytes, so no args is ever longer.)
+
+/** The keys the walk refuses twice (key_bit of src/trust/bees_trust_frame.silica). */
+private val ONCE_KEYS = setOf("t", "ver", "req_id", "m", "f", "a", "args", "opts", "value", "token")
+private class WalkRefused(val why: String) : Exception(why)
+
+private fun isAtomTag(tag: Int): Boolean = tag == 119 || tag == 115 || tag == 118 || tag == 100
+
+/** The header length of an atom: 2 for the tags with a one-byte length (119, 115), 3 for those with two (118, 100). */
+private fun atomHeader(tag: Int): Int = if (tag == 119 || tag == 115) 2 else 3
+
+/** The bytes of an atom's name, one character per byte: a name is held when its bytes spell a held atom. */
+private fun atomName(s: ByteArray, start: Int, end: Int): String = String(s, start, end - start, Charsets.ISO_8859_1)
+
+/** limit: the deepest a term may be nested (a value of the frame's map is at depth 1); atoms: the atoms held, null for any. */
+private class Walk(val s: ByteArray, val limit: Int = TERM_DEPTH_TEMPUS, val atoms: Set<String>? = WIRE_ATOMS) {
+    val n: Long = s.size.toLong()
+
+    fun at(p: Long): Int = s[p.toInt()].toInt() and 0xff
+    fun u16(p: Long): Long = (at(p).toLong() shl 8) or at(p + 1).toLong()
+    fun u32(p: Long): Long = (at(p).toLong() shl 24) or (at(p + 1).toLong() shl 16) or (at(p + 2).toLong() shl 8) or at(p + 3).toLong()
+
+    fun need(end: Long): Long {
+        if (end > n) throw WalkRefused("truncated")
+        return end
     }
-    if (strange(m)) return null to "unknown_atom"
-    return t to "unknown kind"
+
+    /** k terms from start, each at least one byte: refused before any is read if they cannot fit. */
+    fun count(start: Long, k: Long, depth: Int): Long {
+        if (k > n - start) throw WalkRefused("truncated")
+        var p = start
+        for (i in 0 until k) p = skip(p, depth)
+        return p
+    }
+
+    /** The position after the term at pos, nested `depth` deep. */
+    fun skip(pos: Long, depth: Int): Long {
+        if (depth > limit) throw WalkRefused("too_deep")
+        if (pos >= n) throw WalkRefused("truncated")
+        return when (val tag = at(pos)) {
+            97 -> need(pos + 2)
+            98 -> need(pos + 5)
+            70 -> need(pos + 9)
+            106 -> pos + 1
+            110 -> {
+                need(pos + 2)
+                need(pos + 3 + at(pos + 1))
+            }
+            119, 115, 118, 100 -> {
+                val hdr = atomHeader(tag)
+                need(pos + hdr)
+                val end = need(pos + hdr + (if (hdr == 2) at(pos + 1).toLong() else u16(pos + 1)))
+                if (atoms != null && atomName(s, (pos + hdr).toInt(), end.toInt()) !in atoms) throw WalkRefused("unknown_atom")
+                end
+            }
+            109 -> {
+                need(pos + 5)
+                need(pos + 5 + u32(pos + 1))
+            }
+            107 -> {
+                need(pos + 3)
+                need(pos + 3 + u16(pos + 1))
+            }
+            108 -> {
+                need(pos + 5)
+                val end = count(pos + 5, u32(pos + 1), depth + 1)
+                if (end >= n) throw WalkRefused("truncated")
+                if (at(end) != 106) throw WalkRefused("bad_tag")
+                end + 1
+            }
+            104 -> {
+                need(pos + 2)
+                count(pos + 2, at(pos + 1).toLong(), depth + 1)
+            }
+            105 -> {
+                need(pos + 5)
+                count(pos + 5, u32(pos + 1), depth + 1)
+            }
+            116 -> {
+                need(pos + 5)
+                count(pos + 5, 2 * u32(pos + 1), depth + 1)
+            }
+            else -> throw WalkRefused("unsupported")
+        }
+    }
 }
 
+/**
+ * The structure check a node makes on every frame before it looks at its kind, in the Silica node's order and with
+ * its reasons: "" when the body passes, else the reason. dmax: the nesting limit; atoms: the atoms the node holds.
+ */
+internal fun structureReason(body: ByteArray, dmax: Int = TERM_DEPTH_TEMPUS, atoms: Set<String> = WIRE_ATOMS): String {
+    val n = body.size
+    if (n < 6) return if (n >= 1 && body[0] != 131.toByte()) "bad_version" else "truncated"
+    if (body[0] != 131.toByte()) return "bad_version"
+    if (body[1] != 116.toByte()) return "bad_tag"
+    val w = Walk(body)
+    val pairs = w.u32(2)
+    if (pairs > 16) return "too_long"
+    val w2 = Walk(body, dmax, atoms)
+    var pos = 6L
+    val seen = HashSet<String>()
+    try {
+        for (i in 0 until pairs) {
+            if (pos >= n) return "truncated"
+            if (!isAtomTag(w.at(pos))) return "bad_tag"
+            val end = w2.skip(pos, 1)
+            val key = atomName(body, (pos + atomHeader(w.at(pos))).toInt(), end.toInt())
+            pos = w2.skip(end, 1)
+            if (key in ONCE_KEYS && !seen.add(key)) return "duplicate_field"
+        }
+    } catch (e: WalkRefused) {
+        return e.why
+    }
+    return if (pos == n.toLong()) "" else "trailing_bytes"
+}
+
+/** The atom of a body's `t`, for a body that passed structureReason; null when it has no `t` or its `t` is no atom. */
+private fun tAtom(body: ByteArray): String? {
+    val w = Walk(body, TERM_DEPTH_CEILING, null)
+    var pos = 6L
+    for (i in 0 until w.u32(2)) {
+        val end = w.skip(pos, 1)
+        val next = w.skip(end, 1)
+        if (atomName(body, (pos + atomHeader(w.at(pos))).toInt(), end.toInt()) == "t") {
+            if (!isAtomTag(w.at(end))) return null
+            return atomName(body, (end + atomHeader(w.at(end))).toInt(), next.toInt())
+        }
+        pos = next
+    }
+    return null
+}
+
+/** TRUST's frames: the kinds whose nesting limit is the node's term_depth_max instead of tempus/1's literal 6. */
+private val RPC_KINDS = setOf("call", "cast", "result")
+
+/**
+ * The name of a frame's kind (the atom under `t`), or null when the body is refused by the structure check, under the
+ * nesting limit dmax for TRUST's frames (call, cast, result) and 6 for every other frame: bees_tempus_frame@kind_at.
+ * The walk runs before `t` is known, so the body is walked with 6; a call, cast or result that passes is walked again
+ * with dmax when dmax is below 6; a body that fails that walk as too_deep is walked again with dmax (at most 128) when
+ * dmax is above 6, and is taken only when that passes and its `t` is call, cast or result. The second value is why such
+ * a body is no request, in the Silica node's words (why_refused_at): the reason of the walk that decided, too_deep for a
+ * tempus/1 frame nested deeper than 6, or "unknown kind" for a body that passes. Every frame is walked first, whatever
+ * its kind: a call or a cast whose args hold tuples or floats is a call or a cast; a tempus/1 frame that passes the
+ * walk is then read by its kind's decoder (readBody), which reads tempus/1's subset only and says what it refuses.
+ */
+internal fun kindAt(bytes: ByteArray, dmax: Int, atoms: Set<String> = WIRE_ATOMS): Pair<String?, String> {
+    val first = structureReason(bytes, TERM_DEPTH_TEMPUS, atoms)
+    if (first.isEmpty()) {
+        val t = tAtom(bytes)
+        if (t in RPC_KINDS && dmax < TERM_DEPTH_TEMPUS) {
+            val w = structureReason(bytes, dmax, atoms)
+            if (w.isNotEmpty()) return null to w
+        }
+        return t to "unknown kind"
+    }
+    if (first == "too_deep" && dmax > TERM_DEPTH_TEMPUS) {
+        val w = structureReason(bytes, minOf(dmax, TERM_DEPTH_CEILING), atoms)
+        if (w.isNotEmpty()) return null to w
+        val t = tAtom(bytes)
+        return if (t in RPC_KINDS) t to "unknown kind" else null to "too_deep"
+    }
+    return null to first
+}
+
+/**
+ * kindAt under the literal ceiling 128 (bees_tempus_frame@kind): what a connection takes a frame to be. A call or a
+ * cast nested deeper than the node's own term_depth_max is then refused by the node (TempusNode: the call's walk).
+ */
+internal fun kindOf(bytes: ByteArray, atoms: Set<String> = WIRE_ATOMS): Pair<String?, String> = kindAt(bytes, TERM_DEPTH_CEILING, atoms)
+
+// ---------------------------------------------------------------- TRUST's request frame (bees_trust_frame@parse_req)
+/** A request as bees_trust_frame@parse_req reads it. what: "" when it is a well-formed request, else TRUST's words. */
+internal class ParsedRequest(val what: String, val kind: String = "", val reqId: ByteArray = ByteArray(0), val m: String = "", val f: String = "",
+                             val a: Int = 0, val args: ByteArray = ByteArray(0)) {
+    /** m:f/arity, as the audit lines write it */
+    val mfa: String get() = "$m:$f/$a"
+}
+
+/** The bytes of the value of `key` in a body that passed the walk (bees_trust_frame@span), or null when it has none. */
+private fun span(body: ByteArray, key: String): ByteArray? {
+    val w = Walk(body, TERM_DEPTH_CEILING, null)
+    var pos = 6L
+    for (i in 0 until w.u32(2)) {
+        val end = w.skip(pos, 1)
+        val next = w.skip(end, 1)
+        if (atomName(body, (pos + atomHeader(w.at(pos))).toInt(), end.toInt()) == key) return body.copyOfRange(end.toInt(), next.toInt())
+        pos = next
+    }
+    return null
+}
+
+/** An atom's name from its span (dec_atom), or null when the span is no atom. */
+private fun spanAtom(sp: ByteArray?): String? {
+    if (sp == null || sp.isEmpty() || !isAtomTag(sp[0].toInt() and 0xff)) return null
+    val hdr = atomHeader(sp[0].toInt() and 0xff)
+    return atomName(sp, hdr, sp.size)
+}
+
+/** An integer of 64 signed bits from its span (dec_int: 97, 98, 110), or null when the span is no such integer. */
+private fun spanInt(sp: ByteArray?): Long? {
+    if (sp == null || sp.isEmpty()) return null
+    val w = Walk(sp, TERM_DEPTH_CEILING, null)
+    return when (w.at(0)) {
+        97 -> w.at(1).toLong()
+        98 -> w.u32(1).toInt().toLong()
+        110 -> {
+            val n = w.at(1)
+            if (n > 8) return null
+            var mag = 0L
+            for (i in 0 until n) mag = mag or (w.at(3L + i).toLong() shl (8 * i))
+            if (n == 8 && mag < 0) return if (w.at(2) == 1 && mag == Long.MIN_VALUE) Long.MIN_VALUE else null
+            if (w.at(2) == 1) -mag else mag
+        }
+        else -> null
+    }
+}
+
+/** A binary from its span (dec_str: BINARY_EXT), or null when the span is no binary. */
+private fun spanBin(sp: ByteArray?): ByteArray? {
+    if (sp == null || sp.size < 5 || (sp[0].toInt() and 0xff) != 109) return null
+    return sp.copyOfRange(5, sp.size)
+}
+
+/** The element count of a list span (list_len: nil, a list, a byte list), -1 when it is no list. */
+private fun spanListLen(sp: ByteArray?): Long {
+    if (sp == null || sp.isEmpty()) return -1
+    val w = Walk(sp, TERM_DEPTH_CEILING, null)
+    return when (w.at(0)) { 106 -> 0; 108 -> w.u32(1); 107 -> w.u16(1); else -> -1 }
+}
+
+/**
+ * TRUST's request check, in bees_trust_frame@parse_req's order and words: the walk with dmax; `t` call or cast and
+ * `ver` 1; `req_id` 1 to 16 bytes; `m` and `f` atoms; `a` an arity; `args` a list of `a` elements; `opts`, when
+ * present, a map.
+ */
+internal fun parseRequest(body: ByteArray, dmax: Int, atoms: Set<String> = WIRE_ATOMS): ParsedRequest {
+    val walk = structureReason(body, dmax, atoms)
+    if (walk.isNotEmpty()) return ParsedRequest(walk)
+    val t = spanAtom(span(body, "t"))
+    if ((t != "call" && t != "cast") || spanInt(span(body, "ver")) != 1L) return ParsedRequest("t is not call or cast, or ver is not 1")
+    val rid = spanBin(span(body, "req_id"))
+    if (rid == null || rid.size !in 1..REQ_ID_MAX) return ParsedRequest("req_id missing or not 1 to 16 bytes")
+    val m = spanAtom(span(body, "m"))
+    val f = spanAtom(span(body, "f"))
+    if (m == null || f == null) return ParsedRequest("m or f is not an atom")
+    val a = spanInt(span(body, "a")) ?: -1
+    if (a < 0 || a > 255) return ParsedRequest("a is not an arity")
+    val args = span(body, "args")
+    if (spanListLen(args) != a) return ParsedRequest("args is not a list of a elements")
+    val opts = span(body, "opts")
+    if (opts != null && opts.isNotEmpty() && (opts[0].toInt() and 0xff) != 116) return ParsedRequest("opts is not a map")
+    return ParsedRequest("", t!!, rid, m, f, a.toInt(), args!!)
+}
+
+/** What a node that serves calls was given by its application (TempusNode.serve). */
+internal class Serving(val functions: List<ExportedFunction>, val limits: ServeLimits, val handler: CallHandler)
+
 class TempusNode private constructor(private val config: TempusConfig, identity: Identity, private val listener: NodeListener,
-                                     private val env: NodeEnvironment) : AutoCloseable {
+                                     private val env: NodeEnvironment, serving: Serving? = null) : AutoCloseable {
     companion object {
         /**
          * Starts a node. ConfigRefused when the configuration or the identity is refused: the line "tempus: boot
@@ -181,6 +445,33 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
             node.post { node.readClock() }
             return node
         }
+
+        /**
+         * Starts a tempus node that serves call and cast from tempus nodes (rulings OQ-26 and NQ-29 of 2026-11-30; the
+         * Silica node's tempus_node_serve). functions: what it exports (the Silica program's MFA table); limits: the
+         * bounds a bridge's application passes, no defaults; handler: told every admitted call or cast. What a peer of
+         * each type may call is the configuration's spec of that type (on a tempus node only edgeSpec may permit
+         * anything), and a call or cast is nested at most config.termDepthMax. ServeRefused, with the line "serve: boot
+         * refused: WHY", when the limits are refused or the node's role is not edge; then the start refusals of start.
+         */
+        fun serve(config: TempusConfig, identity: Identity, listener: NodeListener, functions: List<ExportedFunction>, limits: ServeLimits,
+                  handler: CallHandler, environment: NodeEnvironment = NodeEnvironment.system()): TempusNode {
+            val names = functions.map { it.mfa }
+            require(names.size == names.toSet().size) { "a function is exported once" }
+            (limits.refusal() ?: if (config.role != "edge") "the TEMPUS identity's type is not edge" else null)?.let { why ->
+                environment.log("serve: boot refused: $why")
+                (environment.timers as? AutoCloseable)?.close()
+                throw ServeRefused(why)
+            }
+            startRefusal(config, identity)?.let { why ->
+                environment.log("tempus: boot refused: $why")
+                (environment.timers as? AutoCloseable)?.close()
+                throw ConfigRefused(why)
+            }
+            val node = TempusNode(config, identity, listener, environment, Serving(functions, limits, handler))
+            node.post { node.readClock() }
+            return node
+        }
     }
 
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "tempus-node").also { it.isDaemon = true } }
@@ -188,6 +479,8 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
     private val whitelist: List<String> = config.whitelist.values.map { fingerprint(it) }
     private val sentinels: List<String> = config.sentinels.map { it.address }
     private val myId = hex(identity.peerId)
+    // the atoms the node holds: the wire's, and the names its exported functions use
+    private val held: Set<String> = WIRE_ATOMS + (serving?.functions.orEmpty().flatMap { listOf(it.module, it.function) + it.atoms })
 
     // ---- the node's state: read and written on the node thread only
     private var me: Identity = identity
@@ -209,6 +502,11 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
     @Volatile private var closed = false
 
     private fun say(line: String) = env.log(line)
+
+    // the table of a node that serves calls (null: it serves none), on the node thread
+    private val table: ServeTable? = serving?.let { sv ->
+        ServeTable(this, config, sv.functions, sv.limits, sv.handler, { say(it) }, { ms, name, action -> env.timers.after(ms, name, action) }, { post(it) })
+    }
 
     private fun post(action: () -> Unit) {
         try {
@@ -257,6 +555,22 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
         return out
     }
 
+    /**
+     * One call or cast to a peer of this node's tempus store ("tempus_edge") or bridge store ("tempus_bridge"): the
+     * Silica node's tempus_node_call (ruling NQ-24). callee: an entry's descriptor, as sample() gives it (pickPeer
+     * picks one); request: TRUST's call or cast frame (termRequestFrame, or Request.Call(...).body()); atoms: atoms the
+     * result may hold beyond those the node holds. The node dials the callee under its own identity, sends the one
+     * frame, and completes with the outcome. A callee that could not be dialed, failed the handshake or admission, or
+     * timed out is removed from that store. Nothing is repeated. Only a tempus node calls (ruling NQ-26), and never a
+     * sentinel (ruling NQ-27). The whole call is bounded by shuffleTimeoutMs, so set it above the callee's call timeout.
+     */
+    fun call(store: String, callee: Descriptor, request: ByteArray, atoms: Set<String> = emptySet()): CompletableFuture<CallOutcome> {
+        require(request.size <= FRAME_MAX) { "a body above the frame ceiling" }
+        val out = CompletableFuture<CallOutcome>()
+        post { callNow(store, callee, request, atoms, out) }
+        return out
+    }
+
     /** Stops the node: it listens no more, its timers do nothing more, and connections in hand end by their bound. */
     override fun close() {
         closed = true
@@ -276,7 +590,8 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
 
     private fun show(typ: String) = tell(NodeEvent.ViewChanged(typ, stores.getValue(typ).view.map { Entry(it.age, it.d) }))
 
-    private fun values(count: Int) = ConnValues(me, kid, producerKey, now, config.skewSeconds, whitelist, count, config.shuffleTimeoutMs)
+    private fun values(count: Int, extra: Set<String> = emptySet()) =
+        ConnValues(me, kid, producerKey, now, config.skewSeconds, whitelist, count, config.shuffleTimeoutMs, if (extra.isEmpty()) held else held + extra)
 
     private fun maxCount() = types.maxOf { config.store(it).shuffleLength }
 
@@ -492,8 +807,67 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
         }
     }
 
+    // ---------------------------------------------------------------- a call this node makes (ruling NQ-24)
+    private fun callNow(store: String, callee: Descriptor, request: ByteArray, atoms: Set<String>, out: CompletableFuture<CallOutcome>) {
+        val reads = try { readDescriptor(callee.term()); true } catch (e: Refused) { false }
+        val why = when {
+            config.role != "edge" -> "only a tempus node calls"
+            store != "tempus_edge" && store != "tempus_bridge" -> "a call goes to a tempus node or a bridge"
+            !ClockState.ticks(ck) -> "the node has no clock reading"
+            !reads -> "the callee's descriptor does not read"
+            !dialable(callee.addrText()) -> "the callee's address is not one this build dials"
+            else -> null
+        }
+        if (why != null) {
+            say("call: not made: $why")
+            out.complete(CallOutcome.Closed(why, false))
+            return
+        }
+        dialed += 1
+        val cid = dialed
+        say("call: to ${peer8(callee.id)} at ${callee.addrText()} d$cid")
+        dial(callee.addrText(), request, cid, values(config.store(store).shuffleLength, atoms)) { o -> called(store, callee, cid, atoms, o, out) }
+    }
+
+    private fun called(store: String, callee: Descriptor, cid: Int, atoms: Set<String>, o: Dialed, out: CompletableFuture<CallOutcome>) {
+        val who8 = peer8(callee.id)
+        fun closed(what: String, lost: Boolean) {
+            say("call: $who8 closed, $what d$cid")
+            if (lost) {
+                say("call: $who8 is removed from the $store store")
+                stores.getValue(store).drop(hex(callee.id))
+                show(store)
+            }
+            out.complete(CallOutcome.Closed(what, lost))
+        }
+        when (o) {
+            is Dialed.Reply -> when {
+                // the reply: a result within this node's term_depth_max, from a peer whose token has the store's type
+                o.typ != store -> closed("the peer that answered is not a $store", false)
+                kindAt(o.bytes, config.depth, held + atoms).first != "result" -> closed("the reply is not a result within term_depth_max", false)
+                else -> {
+                    say("call: $who8 answered d$cid")
+                    out.complete(CallOutcome.Answered(o.bytes))
+                }
+            }
+            // lost: not dialed, TLS, advert, token, proof (the request not sent; not this node's own failure), or a
+            // timeout at any stage. A close after the request was sent is a refusal, a failed function or a cast's end
+            is Dialed.Failed -> closed(o.event, o.event == "timeout" || (!o.sent && o.event != "internal_error"))
+            is Dialed.Rotated -> closed("key_rotated", false)
+        }
+    }
+
     // ---------------------------------------------------------------- an admitted peer's request
-    internal fun request(r: PeerRequest) = post { r.answer.complete(answer(r)) }
+    internal fun request(r: PeerRequest) = post {
+        val out = answer(r)
+        if (out !== LATER) r.answer.complete(out)
+    }
+
+    /**
+     * The connection refused an accepted peer whose identity it knows (ruling NQ-19): a node that serves calls raises
+     * that peer's score; any other node keeps no score and drops it.
+     */
+    internal fun peerRefused(event: String, proven: Descriptor?, id: ByteArray, cid: Int) = post { table?.connRefused(event, proven, id, cid, now) }
 
     /** The peer of an accepted connection answered this node's advert with key_rotated. */
     internal fun rotated(kid: ByteArray) = post { tell(NodeEvent.KeyRotated(kid)) }
@@ -533,8 +907,31 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
                 }
                 return out?.let { sampleReply(b.store, it.map { e -> Entry(e.age, e.d) }) }
             }
-            else -> return refuse(r, "request_refused", "call and cast are served by a bridge only")
+            else -> return requestCall(r)
         }
+    }
+
+    /**
+     * A call or a cast (the Silica node's tn_rq_call). First the frame is walked with the node's term_depth_max (ruling
+     * NQ-28): the connection let it through under the ceiling only. One nested deeper is refused as a frame that is not
+     * a request, and a node that serves calls scores it as the connection's refusals. Then a node that serves calls
+     * hands it to its table, which answers the connection later; one that serves none refuses it (ruling NQ-25): TRUST's
+     * request check with TRUST's words, else permission_denied with the m:f/arity text. Nothing is scored there.
+     */
+    private fun requestCall(r: PeerRequest): ByteArray? {
+        val (k, why) = kindAt(r.bytes, config.depth, held)
+        if (k == null) {
+            refuse(r, "protocol_error", "not a request: $why")
+            table?.connRefused("protocol_error", r.peer, r.peer.id, r.cid, now)
+            return null
+        }
+        val t = table
+        if (t == null) {
+            val q = parseRequest(r.bytes, config.depth, held)
+            return if (q.what.isNotEmpty()) refuse(r, "protocol_error", q.what) else refuse(r, "permission_denied", q.mfa)
+        }
+        t.request(r.bytes, r.peer, r.typ, r.cid, now, held) { reply -> r.answer.complete(reply) }
+        return LATER
     }
 
     internal fun line(text: String) = say(text)
@@ -544,11 +941,20 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
 /** One connection of a node, on its own thread. It holds copies only; what it learns goes to the node thread. */
 internal class NodeConn(private val node: TempusNode, private val v: ConnValues, private val tag: String) {
     private var peer: Descriptor? = null
+    // ruling NQ-19, an accepted connection only: the peer's id once the handshake proved its certificate's key (the
+    // SHA-512 of that key), and its descriptor once its token's signature verified. A refusal from then on is told to
+    // the node, which raises the peer's score when it serves calls (the Silica connection's report and 67).
+    private var scoreId: ByteArray? = null
+    private var proven: Descriptor? = null
+    private var cid = 0
 
     private fun audit(event: String, what: String) = node.line("[tempus audit] $event peer=${peer?.id8() ?: "-"} $what $tag")
 
     private fun refuse(event: String, what: String): Nothing {
         audit(event, what)
+        // closed_by_peer is no refusal of the peer's doing; a timeout here is always one while the peer is waited for
+        val id = scoreId
+        if (id != null && event != "closed_by_peer") node.peerRefused(event, proven, id, cid)
         throw Ended(event)
     }
 
@@ -597,7 +1003,7 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
     private fun admit(conn: Conn, certificate: X509Certificate): String {
         conn.send(frame(advert(v.me.descriptor())))
         val first = next(conn, "advert")
-        if (kindOf(first).first != "advert") refuse("protocol_error", "the first frame is not an advert")
+        if (kindOf(first, v.atoms).first != "advert") refuse("protocol_error", "the first frame is not an advert")
         val d = read("protocol_error") { (readBody(first, ENTRIES_MAX) as Body.Advert).d }
         peer = d
         // the channel binding: the advert's pub must be the key of the certificate the handshake proved the peer holds
@@ -618,11 +1024,12 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
         if (typ != "tempus_edge" && listed < 0) refuse("whitelist_reject", "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist")
         if (!peerId(d.pub).contentEquals(d.id)) refuse("admission_refused", "id is not the SHA-512 of pub")
         if (!ed25519Verify(v.producerKey, token.payload, token.sig)) refuse("admission_refused", "the signature does not verify")
+        proven = d
         val nonce = ByteArray(32)
         node.random.nextBytes(nonce)
         conn.send(frame(challenge(nonce)))
         val second = next(conn, "challenge")
-        when (kindOf(second).first) {
+        when (kindOf(second, v.atoms).first) {
             "key_rotated" -> {
                 val named = read("protocol_error") { (readBody(second, ENTRIES_MAX) as Body.KeyRotated).kid }
                 audit("key_rotated", "the peer says this node's token is under another kid than its current one")
@@ -634,7 +1041,7 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
         val theirs = read("protocol_error") { (readBody(second, ENTRIES_MAX) as Body.Challenge).nonce }
         conn.send(frame(response(v.me.prove(theirs))))
         val third = next(conn, "response")
-        if (kindOf(third).first != "pop_response") refuse("pop_failed", "a response was expected")
+        if (kindOf(third, v.atoms).first != "pop_response") refuse("pop_failed", "a response was expected")
         val sig = read("pop_failed") { (readBody(third, ENTRIES_MAX) as Body.Response).sig }
         if (!ed25519Verify(d.pub, nonce + d.token, sig)) refuse("pop_failed", "the proof of possession does not verify")
         audit("admitted", typ + if (listed >= 0) ", tempus whitelist entry $listed" else ", token and proof of possession")
@@ -659,19 +1066,24 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
             return Dialed.Failed("connect_failed")
         }
         var conn: Conn? = null
+        var sent = false
         try {
             val certificate = handshake(socket, trust, true, deadline)
             conn = Conn(socket, deadline)
             val typ = admit(conn, certificate)
             conn.send(frame(request))
+            sent = true
             val reply = next(conn, "reply")
-            return when (kindOf(reply).first) {
-                "shuffle_reply", "sample_reply" -> Dialed.Reply(entries(reply), peer!!, typ)
-                "done", "result" -> Dialed.Reply(Body.KeyRotated(ByteArray(1)), peer!!, typ)    // a reply of another kind: no entries
+            // under the literal ceiling: a result nested deeper than 6 comes up, and a node's call walks it with its own
+            // term_depth_max (TempusNode.called)
+            return when (kindOf(reply, v.atoms).first) {
+                "shuffle_reply", "sample_reply" -> Dialed.Reply(entries(reply), peer!!, typ, reply)
+                "done", "result" -> Dialed.Reply(Body.KeyRotated(ByteArray(1)), peer!!, typ, reply)    // a reply of another kind: no entries
                 else -> refuse("protocol_error", "the reply is not a reply frame")
             }
         } catch (e: Ended) {
-            return if (e.kid != null) Dialed.Rotated(e.kid) else Dialed.Failed(e.event)
+            // key_rotated_sent counts as sent, as the Silica connection's phase after it does (ruling NQ-24: the peer is alive)
+            return if (e.kid != null) Dialed.Rotated(e.kid) else Dialed.Failed(e.event, sent || e.event == "key_rotated_sent")
         } finally {
             conn?.close()
         }
@@ -683,6 +1095,7 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
         val trust = SelfSignedEd25519()
         val socket = context(v.me, trust).socketFactory.createSocket(raw, null, true) as SSLSocket
         var conn: Conn? = null
+        this.cid = cid
         try {
             val certificate = handshake(socket, trust, false, deadline)
             conn = Conn(socket, deadline)
@@ -691,9 +1104,12 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
                 "clock_refused" -> refuse(refusal, "the system clock cannot be read: closed at once")
                 "clock_stopped" -> refuse(refusal, "the node stopped after its system clock went back: closed at once")
             }
+            scoreId = peerId(certificateKey(certificate))
             val typ = admit(conn, certificate)
             val bytes = next(conn, "request")
-            val (kind, why) = kindOf(bytes)
+            // under the literal ceiling: a call or a cast nested deeper than 6 goes on to the node, which walks it with
+            // its own term_depth_max
+            val (kind, why) = kindOf(bytes, v.atoms)
             val rq = when (kind) {
                 "shuffle" -> PeerRequest(cid, kind, bytes, entries(bytes), "", peer!!, typ, CompletableFuture())
                 "sample" -> {
@@ -708,8 +1124,10 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
                 else -> refuse("protocol_error", "not a request: $why")
             }
             node.request(rq)
-            // while the node works on the request the bound is the node's: it always answers
+            // while the node works on the request the bound is the node's: it always answers (a call within its call
+            // timeout); the answer and the close then get a bound of their own
             val reply = rq.answer.get()
+            conn.extend(v.timeoutMs)
             if (reply != null) conn.send(frame(reply))
         } catch (e: Ended) {
             if (e.kid != null) node.rotated(e.kid)

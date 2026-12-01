@@ -27,7 +27,8 @@
 //
 // What the node actor (cfg.node) is told, as (:bees, op, s1, s2, cid, m, me):
 //   60 the reply of a dialed request (s1: the frame body, entries verified; s2 and m: the admitted peer's descriptor
-//      and 4 * (whitelist index + 1) + its type, as in 63)                      61 the dialed connection failed (s1: the event)
+//      and 4 * (whitelist index + 1) + its type, as in 63)                      61 the dialed connection failed (s1: the event;
+//      m: 1 when the peer was admitted and the request sent, 0 when it failed before that: ruling NQ-24, a node's call)
 //   62 the peer answered key_rotated (s1: the current kid it named)             65 admitted and closed (a dial with no request)
 //   63 an admitted peer's request (s1: the frame body; s2: the peer's descriptor as ETF bytes; m: 4 * (whitelist index + 1)
 //      + the peer's type). The node answers this actor (:bees, 20, reply_body, "", 0), or (:bees, 21, "", "", 0) to close
@@ -270,7 +271,7 @@ fn peer_m(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, 
 // after what it holds, the assembler ends, the actor is reaped later
 fn finish(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, op: int64, s1: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     sequence
-        _: boolean <- case op of { 0 -> true; 60 -> tell(st, me, 60, s1, st.v.pd, peer_m(st)); _: int64 -> tell(st, me, op, s1, "", 0) };
+        _: boolean <- case op of { 0 -> true; 60 -> tell(st, me, 60, s1, st.v.pd, peer_m(st)); 61 -> tell(st, me, 61, s1, "", case st.v.phase >= 10 of { true -> 1; false -> 0 }); _: int64 -> tell(st, me, op, s1, "", 0) };
         _: boolean <- case st.role == 2 of { true -> tell(st, me, 64, "", "", 0); false -> true };
         _: boolean <- tx_end(st.tx, st.v.down);
         _: boolean <- asm_stop(st.v.asm, st.v.live);

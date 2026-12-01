@@ -601,3 +601,9 @@ When work begins, BEES maps TEMPUS as follows:
   resulting tokens.
 - **Bridges to TRUST.** A `tempus_bridge` peer is also a TRUST node with a whitelisted certificate. Bridging is
   application logic, as the SEMP design says.
+- **Calls between tempus nodes** (owner's ruling of 2026-11-30). A node of peer type `tempus_edge`, called a tempus
+  node in the documents, may `call` and `cast` an MFA another tempus node's application exported, with TRUST's frames
+  and under the rules a tempus node calling a bridge already has: the receiver's permission spec per peer type (`none`
+  by default), the forbidden guard, a score and rate and in-flight bounds per peer, a call timeout, no error body. A
+  bridge stays the only way into TRUST; bridges and TRUST nodes still do not call into tempus nodes. The design, with
+  what is built and what is open, is [tempus-design.md](tempus-design.md) (section 7, 17.8, OQ-26, NQ-24 to NQ-29).

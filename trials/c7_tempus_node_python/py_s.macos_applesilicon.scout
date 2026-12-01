@@ -116,10 +116,10 @@ tick tempus_edge: shuffle merged
 [tempus audit] protocol_error peer=224c0c0c5b08df0f age is not 0 to 65535 a37
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a38
 [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession a38
-[tempus audit] request_refused peer=224c0c0c5b08df0f call and cast are served by a bridge only a38
+[tempus audit] permission_denied peer=224c0c0c5b08df0f erlang:ok/1 a38
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a39
 [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession a39
-[tempus audit] request_refused peer=224c0c0c5b08df0f call and cast are served by a bridge only a39
+[tempus audit] permission_denied peer=224c0c0c5b08df0f erlang:ok/1 a39
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a40
 [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession a40
 [tempus audit] protocol_error peer=224c0c0c5b08df0f not a request: unknown kind a40

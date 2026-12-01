@@ -25,10 +25,12 @@ struct ConnValues: Sendable {
 }
 
 enum DialOutcome: Sendable {
-    /// The reply (nil for a reply frame that is not of tempus/1's own kinds), the admitted peer and its token's type.
-    case reply(Frame?, peer: Descriptor, typ: String)
-    /// The audit event that ended it, or connect_failed.
-    case failed(String)
+    /// The reply (nil for a reply frame that is not of tempus/1's own kinds: done, result), its body as received, the
+    /// admitted peer and its token's type.
+    case reply(Frame?, body: Bytes, peer: Descriptor, typ: String)
+    /// The audit event that ended it, or connect_failed. `sent`: the connection had come as far as the request (the
+    /// request was sent, or this node had answered the peer's advert with key_rotated), the connection actor's m of 61.
+    case failed(String, sent: Bool)
     case keyRotated(kid: Bytes)
 }
 
@@ -40,6 +42,9 @@ final class NodeConnection {
     private var certKey: Bytes = []
     private var listed: Int?
     private var tokenVerified = false
+    /// Phase 10 or later of the connection actor: the request was sent, or key_rotated was (ruling NQ-24's "before an
+    /// answer": a callee lost before this is removed, after it is not).
+    private var late = false
     private var onClose: (() -> Void)?
 
     init(node: TempusNode, v: ConnValues) {
@@ -48,6 +53,8 @@ final class NodeConnection {
     }
 
     private var tag: String { (v.dialed ? "d" : "a") + String(v.cid) }
+    /// The kind of a frame as the connection actor reads it, with the atoms this node holds.
+    private func kind(_ body: Bytes) -> (kind: String?, why: String) { bodyKind(body, atoms: node.atoms) }
     private var side: String { v.dialed ? "client" : "server" }
 
     private func audit(_ event: String, _ what: String) {
@@ -68,9 +75,10 @@ final class NodeConnection {
         audit(event, what)
         finish()
         if !v.dialed && certKey.count == 32 {
-            node.report(.peerRefused(event: event, peerId: sha512(certKey), tokenVerified: tokenVerified))
+            let exp = tokenVerified ? peer.flatMap { try? readToken($0.token).fields.exp } : nil
+            node.refusedPeer(event: event, peerId: sha512(certKey), tokenExp: exp, cid: v.cid)
         }
-        return .failed(event)
+        return .failed(event, sent: late)
     }
 
     private enum Next { case body(Bytes), ended(DialOutcome) }
@@ -84,7 +92,7 @@ final class NodeConnection {
         case .closed, .tlsFailed:
             audit("closed_by_peer", "stage " + stage)
             finish()
-            return .ended(.failed("closed_by_peer"))
+            return .ended(.failed("closed_by_peer", sent: late))
         }
     }
 
@@ -144,7 +152,7 @@ final class NodeConnection {
         case .body(let b): first = b
         case .ended(let how): return how
         }
-        guard bodyKind(first).kind == "advert" else { return refuse("protocol_error", "the first frame is not an advert") }
+        guard kind(first).kind == "advert" else { return refuse("protocol_error", "the first frame is not an advert") }
         guard case .advert(let d)? = readFrame(first, count: v.count).frame else {
             return refuse("protocol_error", readFrame(first, count: v.count).why)
         }
@@ -156,10 +164,11 @@ final class NodeConnection {
             // the one exception to silence (ruling OQ-10). What the peer still sends is read and dropped until it closes or
             // the bound passes: closing with its bytes unread would reset the connection and could destroy the frame
             if let body = try? keyRotated(kid: v.kid) { send(body) }
+            late = true
             audit("key_rotated", "the peer's token is under another kid; it was told the current one")
             while case .frame = conn!.read() {}
             finish()
-            return .failed("key_rotated_sent")
+            return .failed("key_rotated_sent", sent: late)
         }
         if !p.why.isEmpty { return refuse("admission_refused", p.why) }
         let wl = Admission.whitelist(typ: p.fields!.typ, listed: listed != nil)
@@ -170,7 +179,7 @@ final class NodeConnection {
         guard let nonce = node.sources.random.nonce(), nonce.count == 32, let ch = try? challenge(nonce: nonce) else {
             audit("internal_error", "random bytes refused")
             finish()
-            return .failed("internal_error")
+            return .failed("internal_error", sent: late)
         }
         send(ch)
         let second: Bytes
@@ -178,7 +187,7 @@ final class NodeConnection {
         case .body(let b): second = b
         case .ended(let how): return how
         }
-        switch bodyKind(second).kind {
+        switch kind(second).kind {
         case "key_rotated":
             guard case .keyRotated(let named)? = readFrame(second, count: v.count).frame else {
                 return refuse("protocol_error", readFrame(second, count: v.count).why)
@@ -194,7 +203,7 @@ final class NodeConnection {
             guard let sig = try? node.key.sign(theirs + v.token), let body = try? response(sig: sig) else {
                 audit("internal_error", "the signature could not be made")
                 finish()
-                return .failed("internal_error")
+                return .failed("internal_error", sent: late)
             }
             send(body)
         default:
@@ -205,7 +214,7 @@ final class NodeConnection {
         case .body(let b): third = b
         case .ended(let how): return how
         }
-        guard bodyKind(third).kind == "pop_response" else { return refuse("pop_failed", "a response was expected") }
+        guard kind(third).kind == "pop_response" else { return refuse("pop_failed", "a response was expected") }
         guard case .popResponse(let sig)? = readFrame(third, count: v.count).frame else {
             return refuse("pop_failed", readFrame(third, count: v.count).why)
         }
@@ -254,7 +263,7 @@ final class NodeConnection {
         if admit() != nil { return }
         guard case .body(let body) = next("request"), let d = peer else { return }
         let typ = (try? readToken(d.token).fields.typ) ?? ""
-        let k = bodyKind(body)
+        let k = kind(body)
         var frame: Frame?
         switch k.kind {
         case "shuffle":
@@ -275,20 +284,33 @@ final class NodeConnection {
             _ = refuse("protocol_error", "not a request: " + (k.kind == nil ? k.why : "unknown kind"))
             return
         }
-        if case .reply(let reply) = node.request(frame, kind: k.kind!, peer: d, typ: typ, cid: v.cid) { send(reply) }
+        // the node answers at once, or, for a call or cast it serves, when the request's outcome is known (the bound is
+        // then the node's call timeout, not the connection's: the connection actor's phase 16)
+        switch node.request(frame, body: body, kind: k.kind!, peer: d, typ: typ, cid: v.cid) {
+        case .reply(let reply): send(reply)
+        case .close: break
+        case .wait(let w): if let reply = w.wait() { send(reply) }
+        }
         finish()
     }
 
     // ---------------------------------------------------------------- a dialed connection
     func dial(_ addr: String, request: Bytes) -> DialOutcome {
-        guard let (host, port) = splitAddress(addr), let p = UInt16(port) else { return .failed("connect_failed") }
+        switch dialed(addr, request: request) {
+        case .failed(let event, _): return .failed(event, sent: late)
+        case let out: return out
+        }
+    }
+
+    private func dialed(_ addr: String, request: Bytes) -> DialOutcome {
+        guard let (host, port) = splitAddress(addr), let p = UInt16(port) else { return .failed("connect_failed", sent: false) }
         var sa = sockaddr_in()
         sa.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         sa.sin_family = sa_family_t(AF_INET)
         sa.sin_port = p.bigEndian
-        guard inet_pton(AF_INET, host, &sa.sin_addr) == 1 else { return .failed("connect_failed") }
+        guard inet_pton(AF_INET, host, &sa.sin_addr) == 1 else { return .failed("connect_failed", sent: false) }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return .failed("connect_failed") }
+        guard fd >= 0 else { return .failed("connect_failed", sent: false) }
         setNonBlocking(fd)
         let rc = withUnsafePointer(to: &sa) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
@@ -307,34 +329,35 @@ final class NodeConnection {
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
             if ready <= 0 || err != 0 {
                 close(fd)
-                return .failed("connect_failed")
+                return .failed("connect_failed", sent: false)
             }
         }
         guard let ssl = SSL_new(node.clientContext.ctx) else {
             close(fd)
-            return .failed("connect_failed")
+            return .failed("connect_failed", sent: false)
         }
         SSL_set_fd(ssl, fd)
         SSL_set_connect_state(ssl)
-        guard handshake(ssl, fd) else { return .failed("connect_failed") }
+        guard handshake(ssl, fd) else { return .failed("connect_failed", sent: false) }
         if let ended = admit() { return ended }
-        guard let d = peer else { return .failed("closed") }
+        guard let d = peer else { return .failed("closed", sent: false) }
         let typ = (try? readToken(d.token).fields.typ) ?? ""
         send(request)
+        late = true
         let body: Bytes
         switch next("reply") {
         case .body(let b): body = b
         case .ended(let how): return how
         }
-        switch bodyKind(body).kind {
+        switch kind(body).kind {
         case "shuffle_reply", "sample_reply":
             let e = entries(body)
             if let refused = e.refused { return refused }
             finish()
-            return .reply(e.frame, peer: d, typ: typ)
+            return .reply(e.frame, body: body, peer: d, typ: typ)
         case "done", "result":
             finish()
-            return .reply(nil, peer: d, typ: typ)
+            return .reply(nil, body: body, peer: d, typ: typ)
         default:
             return refuse("protocol_error", "the reply is not a reply frame")
         }

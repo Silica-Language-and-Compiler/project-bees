@@ -16,7 +16,7 @@ join: no sentinel is configured
 [tempus audit] admission_refused peer=1fae2ad7f75a0ded the token is not valid yet a5
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a6
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a6
-[tempus audit] closed_by_peer peer=(any) stage (any) a6
+[tempus audit] protocol_error peer=1fae2ad7f75a0ded not a request: unknown_atom a6
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a7
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a7
 exit=0

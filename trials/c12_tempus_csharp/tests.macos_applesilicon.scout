@@ -19,6 +19,17 @@ ok    codec: a frame is its body after a 4-byte length, most significant byte fi
 ok    codec: the reader's refusals
 ok    codec: TRUST's call and cast frames are the bytes the Python example writes, and its result is read
 ok    codec: the identifier of a key is its SHA-512, and OpenSSL's SHA-512 is .NET's
+ok    term profile: each of 16 terms is the bytes term_to_binary/1 writes, and those bytes are read as the term
+ok    term profile: the other encodings of a value are read as that value
+ok    term profile: a pid, a reference and a fun are carried as their own bytes
+ok    term profile: the reader's refusals, with bees_term_wire's reasons; a value with no form is not written
+ok    term profile: the Tempus profile, the default, neither writes nor reads the terms outside tempus/1, with its own reasons
+ok    term profile: TRUST's call and cast frames carry arguments of any shape; tempus/1's call frame is unchanged
+ok    term profile: TRUST's result frame with a value of any shape is read as a result; a tempus/1 frame is still read only in tempus/1's subset
+ok    trust profile: the reader refuses what a Silica bridge refuses (bees_trust_frame's skip_tag), with its reasons
+ok    trust profile: the writer and TRUST's frames refuse a pid, a bit string, an improper list and an integer beyond 255 bytes
+ok    trust profile: a tuple and a float still go through TRUST's call and result frames
+ok    trust profile: a call and a result nested 100 deep are written and read back (ruling NQ-28: a frame to 128); the Term profile still refuses 65
 ok    identities: the eight TEST ONLY certificates are Ed25519 and self-signed, and their keys, identifiers and fingerprints are those of tools/bees_tempus_ids.py
 ok    identities: each key file is the key of its seed and of its certificate, and the producer's key is the key of seed 0
 ok    identities: a certificate made here from a seed, with the dates and serial of tools/bees_tempus_certs.py, is the recorded certificate byte for byte
@@ -32,7 +43,7 @@ ok    admission cases dangerous_admit.macos_applesilicon.scout: the 20 cases get
 ok    loopback: admission both ways, a sample and its reply
 ok    loopback: a shuffle and its reply, entry for entry
 ok    loopback: a handler that answers nothing closes with no reply
-ok    loopback: a call and a cast are not sent to a peer that is no bridge; a peer with a bridge token gets them, and this extension's listener answers neither
+ok    loopback: a call and a cast are not sent to a sentinel; a tempus node and a peer with a bridge token get them, and this extension's listener answers neither
 ok    loopback: each cause of refusing a dialer's token, seen by the listener; the dialer sees only the close
 ok    loopback: the dialer refuses a listener whose token has expired or was signed by another key
 ok    loopback: key_rotated, in both directions, and before every other fault of the token
@@ -42,5 +53,5 @@ ok    loopback: a listener refuses a shuffle whose entry does not verify, and it
 ok    loopback: a listener serves several connections in order
 ok    loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection
 ok    loopback: a request this extension cannot make is refused before anything is sent
-[csharp client tests] 44 passed, 0 failed
+[csharp client tests] 55 passed, 0 failed
 exit=0

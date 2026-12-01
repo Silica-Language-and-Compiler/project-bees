@@ -1,0 +1,8 @@
+# node T's own atoms: the name of the function it offers, the atoms the trial's tuples carry, the atoms of the results
+# (the unit terms_fns is the bridge's too and names scaled), and the failure reason
+demo
+far
+pt
+mark
+scaled
+badarith

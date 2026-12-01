@@ -2,7 +2,7 @@
 
 This document is for a programmer who needs a TEMPUS client in an application, in any language. It says what the
 client has to do on the wire. It was derived from the ruled design, `development-plan/tempus-design.md`, and each
-statement was checked against the code of the BEES TEMPUS node (`src/tempus/`) and of the two example clients in this
+statement was checked against the code of the BEES node that runs TEMPUS (`src/tempus/`) and of the two example clients in this
 directory. Section numbers below, such as "design section 5", refer to that design document. Where something could
 not be checked against the code, section 14 says so.
 
@@ -25,9 +25,10 @@ its own, is a node: see [What do I need to do to write a TEMPUS node?](writing-a
   getting a token from it is your application's job.
 - A token is a short signed statement from the producer that a given public key may be a member, of a given type,
   between two times.
-- A peer type is one of `tempus_edge`, `tempus_bridge` and `tempus_sentinel`. An edge is an ordinary member. A bridge
+- A peer type is one of `tempus_edge`, `tempus_bridge` and `tempus_sentinel`. A node of type `tempus_edge` is called
+  a tempus node in this document: an ordinary member. A bridge
   is a node that is also a member of a TRUST network (TRUST is the other mode of BEES, for long-lived nodes that know
-  each other in advance) and can run functions on behalf of edges. A sentinel is a node whose address is known in
+  each other in advance) and can run functions on behalf of tempus nodes. A sentinel is a node whose address is known in
   advance, which new nodes contact first.
 - A store is one of the three lists of members a node keeps, one per peer type. A request that concerns a store
   names it by the peer type.
@@ -53,7 +54,7 @@ its own, is a node: see [What do I need to do to write a TEMPUS node?](writing-a
    through gossip will dial that address, so a client that takes part in shuffles should listen there. Section 9
    says what a client that listens must do.
 7. If your client will talk to bridges or sentinels: the list of their TEMPUS certificates that your application
-   accepts. This list is called the `tempus` whitelist. The design requires an edge to check that a peer claiming to be
+   accepts. This list is called the `tempus` whitelist. The design requires a tempus node to check that a peer claiming to be
    a bridge or a sentinel presents a certificate from that list. The list names a certificate by the SHA-512 hash of
    the certificate's DER bytes, 64 bytes. It names a certificate, not a key: a new certificate over the same key is
    another entry.
@@ -120,8 +121,8 @@ The messages:
 | entry `E` | `#{age => Integer, d => D}` | inside shuffle and sample frames |
 | sample | `#{t => sample, store => Typ, n => Integer}` | the side that dialed |
 | sample reply | `#{t => sample_reply, store => Typ, entries => [E]}` | the side that was dialed |
-| call, cast | `#{t => call or cast, ver => 1, req_id => <<bytes>>, m => Module, f => Function, a => Arity, args => List, opts => #{}}` | an edge, to a bridge |
-| result | `#{t => result, ver => 1, req_id => <<bytes>>, value => Term}` | a bridge, in answer to a call |
+| call, cast | `#{t => call or cast, ver => 1, req_id => <<bytes>>, m => Module, f => Function, a => Arity, args => List, opts => #{}}` | a tempus node, to a bridge (or, by the ruling of 2026-11-30, to a tempus node: section 8) |
+| result | `#{t => result, ver => 1, req_id => <<bytes>>, value => Term}` | the node that served the call, in answer to it |
 | done | `#{t => done}` | a test program's node only, in answer to the two test-only frames of section 8 |
 
 `Typ` is one of the atoms `tempus_edge`, `tempus_bridge` and `tempus_sentinel`.
@@ -226,7 +227,7 @@ For the person who runs the node, these are the events the node's code writes, w
 | `pop_failed` | no response where one was due, or a proof of possession that does not verify |
 | `entry_refused` | an entry of a shuffle or sample reply does not verify |
 | `shuffle_refused` | the store refused a shuffle frame |
-| `request_refused` | a `call` or `cast` sent to a node that is not a bridge |
+| `request_refused` | a `call` or `cast` sent to a node that is not a bridge (as built today: section 8) |
 | `timeout` | the connection's time bound passed while the node waited for the peer |
 | `closed_by_peer` | the peer closed while the node waited for a frame |
 | `inflight_refused` | the node already serves as many accepted connections as it is configured for |
@@ -275,7 +276,7 @@ makes these checks, and so must a client:
 
 A reply that fails any of these is treated as no reply: nothing of it is used.
 
-### call and cast, to a bridge only
+### call and cast, to a bridge (and, by the design, to a tempus node)
 
 A client with a `tempus_edge` token may ask a bridge to run a function. The frames are TRUST's request frames,
 unchanged: the module and function as atoms, the number of arguments in `a`, the arguments as a list in `args`, an
@@ -283,7 +284,15 @@ empty map in `opts`, and a `req_id` of the client's choosing. A `call` is answer
 same `req_id` and the function's return value, and then the bridge closes. A `cast` is never answered: the bridge
 closes when the outcome of the cast is known.
 
-A node that is not a bridge refuses both. A bridge runs only functions its application has exported, and only when
+Since the owner's rulings of 2026-11-30 a tempus node may serve `call` and `cast` from tempus nodes too, a function
+its own application exported, with the same frames and the same checks as a bridge (design section 7 and 17.8, OQ-26).
+The Silica node is written to do this (design milestone T9: `tempus_node_serve`; written 2026-11-30, not yet run); no
+extension's node does. A node that serves no call, which is every sentinel and every tempus node whose application
+exported nothing, closes both with no reply; its audit line is `permission_denied` with the `m:f/arity` text, as for a
+function a serving node does not permit (design NQ-25). The Silica node wrote `request_refused`, "call and cast are
+served by a bridge only", until that day, and the extensions' nodes still do until each follows. A call's and a cast's
+arguments may be nested as deep as the serving node's `term_depth_max` allows (1 to 128; 6 on a node that does not
+state it; design NQ-28). A bridge, like a tempus node that serves calls, runs only functions its application has exported, and only when
 its configuration permits the caller's peer type to call them; with no permission configured, nothing is permitted.
 The bridge also keeps a score for each peer and limits on how many requests a peer may send in an interval and have in
 progress at once. Refusals, failures and timeouts raise the score, and above the limit even a good request is refused.
@@ -413,7 +422,7 @@ library that can meet section 3, and Ed25519 signatures.
 
 Whatever the language, check the TLS library against section 3 before writing anything else. The two requirements a
 library most often lacks are the key exchange group X25519MLKEM768 and certificates whose key is Ed25519. A library
-that cannot offer both cannot connect to a TEMPUS node, and no setting of the node changes that.
+that cannot offer both cannot connect to any node running TEMPUS, and no setting of the node changes that.
 
 ### Swift
 
@@ -491,7 +500,7 @@ that cannot offer both cannot connect to a TEMPUS node, and no setting of the no
 
 ### What none of them needs
 
-- The Silica compiler and the BEES sources are needed only to run a TEMPUS node to test against. A client needs
+- The Silica compiler and the BEES sources are needed only to run a BEES node to test against. A client needs
   neither to be compiled.
 - Python and its `cryptography` package are needed only for the Python example and for the tools that make the test
   certificates and tokens.
@@ -580,7 +589,7 @@ again within the same tick.
 
 ### The join
 
-1. For each store in turn (edge, bridge, sentinel), dial a sentinel and ask for a `sample` of that store, with `n`
+1. For each store in turn (tempus, bridge, sentinel), dial a sentinel and ask for a `sample` of that store, with `n`
    equal to the store's shuffle length.
 2. Verify every entry of the reply and put each into the store with the age it came with, by merge rules 2 to 5.
 3. If the peer that answered was admitted with a `tempus_sentinel` token, put its descriptor into your sentinel store

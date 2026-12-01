@@ -281,8 +281,8 @@ def refusals(w, s, e, a, v):
         ("a shuffle of the bridge store with more entries than that store's shuffle length", x, c.shuffle("tempus_bridge", bridges), {}),
         ("a request that is no term", x, smp, {"misbehaviour": c.wrong_frame_at("request", b"hello")}),
         ("a reply frame where a request was due", x, c.shuffle_reply("tempus_edge", []), {}),
-        ("a call: neither node is a bridge", x, c.call_frame("1", "m", "f", [2, 40]), {}),
-        ("a cast: neither node is a bridge", x, c.call_frame("1", "m", "f", [], kind="cast"), {}),
+        ("a call: a node that serves no call refuses it: permission_denied", x, c.call_frame("1", "m", "f", [2, 40]), {}),
+        ("a cast: a node that serves no call refuses it: permission_denied", x, c.call_frame("1", "m", "f", [], kind="cast"), {}),
         # the cases of trials/c7_tempus_node_python that the list above does not hold
         ("a token under the old kid that has also expired", ident(208, "tempus_edge", 1400, DEAD, kid="k0", producer=other), smp, {}),
         ("a token that is not a token: its last byte is cut off", c.Identity(x.seed, x.token[:-1], DEAD), smp, {}),

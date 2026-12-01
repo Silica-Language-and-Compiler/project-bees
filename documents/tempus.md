@@ -34,4 +34,14 @@ TEMPUS answers a different question: how does a node that nobody listed prove th
 
 TEMPUS is built on top of TRUST. It reuses TRUST's transport, framing, encoding and request handling, and adds membership and admission for peers that come and go. Where an ephemeral node reaches a stable service, it does so through a bridge peer into a TRUST network, and TRUST's own rules apply there.
 
+## Calls between short-lived nodes
+
+A node of the edge group is called a tempus node. A tempus node may call a function of another tempus node, and may send it a cast, in the same way it calls a bridge: the node that is called decides what may be called (nothing, unless its configuration says otherwise), refuses what it must with no explanation on the wire, keeps a score for each caller, and bounds how much each caller may ask. Only tempus nodes call tempus nodes. Bridges, TRUST nodes and sentinels do not, and a tempus node does not call a sentinel. A tempus node finds another one in the sample its own membership view gives it; one that cannot be reached is dropped from the view and the call simply ends as closed. Nothing is tried a second time.
+
+A tempus node that serves calls runs the same code a bridge runs for this, so the lines it writes to its log carry the same names: `bridge_admitted`, `bridge_done`, `bridge_refused`, `bridge_score`, `bridge_rate`, `bridge_inflight`, `bridge_busy`, `bridge_forgot` and `bridge_table_full`. On a tempus node these words do not mean that a bridge is involved. They are the events of the part that serves calls, whichever kind of node it runs on.
+
+How deeply the arguments of a call may be nested is set by the option `term_depth_max` in the `tempus` section of the configuration, from 1 to 128. A node that serves calls must state it. The messages of the membership protocol itself are not affected by it.
+
+This part is written and has not yet been run (development-plan/tempus-progress.md).
+
 See also: trust.md (the part for stable nodes) and semp.md (how both fit together).

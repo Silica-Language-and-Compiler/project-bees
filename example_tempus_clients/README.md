@@ -3,8 +3,9 @@
 The extensions in this directory are usable examples. Use them carefully.
 
 TEMPUS is the gossip membership mode of BEES: nodes find each other by exchanging small signed records over mutually
-authenticated TLS connections. A TEMPUS client is a program that connects to a TEMPUS node as an ordinary peer and
-makes requests of it. A TEMPUS node is a member of the network, with stores of its own. An extension is code in a
+authenticated TLS connections. A TEMPUS client is a program that connects to a node running TEMPUS as an ordinary
+peer and makes requests of it. A node running TEMPUS is a member of the network, with stores of its own. It is a tempus
+node (peer type `tempus_edge`, role `edge`: an ordinary member), a sentinel or a bridge. An extension is code in a
 language other than Silica that lets an application written in that language be a client or a node.
 
 The extensions exist for two reasons. The first is to test BEES: the trials run them against Silica nodes and Silica
@@ -44,7 +45,17 @@ What is for the trials only is kept out of the library where the language allows
 where it is.
 
 Each extension has one implementation: a client half and, beneath an application, a node half that behaves as the
-Silica node does (an edge or a sentinel; none can be a bridge).
+Silica node does (a tempus node or a sentinel; none can be a bridge).
+
+Calls between tempus nodes. Since the owner's ruling of 2026-11-30 the design lets a tempus node `call` and `cast` a
+function another tempus node's application exported, with TRUST's frames and the checks a bridge makes (design
+section 7 and 17.8, OQ-26; the six questions it left, NQ-24 to NQ-29, were ruled the same day). The Silica node is
+written to serve such calls and to make them (design milestone T9: `src/tempus/bees_tempus_serve.part`,
+`tempus_node_call`; written 2026-11-30 and not yet run, trial `trials/c20_tempus_calls`). No extension's node does
+yet: each still refuses call and cast with the words "call and cast are served by a bridge only", where the Silica
+node now writes `permission_denied` and the `m:f/arity` text (design NQ-25), so the trials that compare an
+extension's node with the Silica node line by line differ at that step until the extension follows.
+`development-plan/tempus-progress.md` (the entry of 2026-11-30 on T9) lists what each extension has to change.
 
 `gossip/` runs the drivers. It starts several instances of one language's driver on this machine as one TEMPUS
 network, a network that mixes all six languages, and one that mixes the five other than Silica, and checks that the
@@ -54,8 +65,8 @@ instances discover each other. Its [README](gossip/README.md) says how to run it
 
 ### python/
 
-- `lib/bees_tempus_*.py` is the Python extension: seven modules an application imports to be a TEMPUS node (an edge or
-  a sentinel; not a bridge) or a peer that is not a node. It is written completely in Python, with its own writer and
+- `lib/bees_tempus_*.py` is the Python extension: seven modules an application imports to be a node running TEMPUS (a
+  tempus node or a sentinel; not a bridge) or a peer that is not a node. It is written completely in Python, with its own writer and
   reader for the frames, from the design document. It uses Python's `ssl` module for TLS and the `cryptography`
   package for Ed25519. The trial `trials/c7_tempus_node_python` runs its nodes and Silica nodes in one network and
   compares their audit lines case by case. Its [README](python/README.md) says what care means for it.
@@ -77,7 +88,7 @@ instances discover each other. Its [README](gossip/README.md) says how to run it
 - `lib/bees_tempus_client.part` is the active part for single connections: the code that dials, listens and runs
   admission. It is not a unit. The tool `tools/bees_tempus_gen.py` pastes it into the root unit of a client program,
   because Silica requires the place where a carrier is started to be in the root unit. Each connection it makes is
-  run by the same connection actor a BEES TEMPUS node uses (`src/tempus/dangerous_bees_tempus_conn.silica`), so the
+  run by the same connection actor every BEES node running TEMPUS uses (`src/tempus/dangerous_bees_tempus_conn.silica`), so the
   Silica example shares its admission code with the node. The Python example shares nothing with it.
 - `lib/bees_tempus_peer.part` is the gossip part. In Silica the stores, the shuffle timer and the join are BEES's own
   library (`src/tempus`), so this part does not write them again: it starts that library as an ordinary member of a
@@ -90,7 +101,7 @@ instances discover each other. Its [README](gossip/README.md) says how to run it
 ### swift/
 
 - The Swift extension is one package: `lib/TempusClient` (the wire, admission, `dial` and a listener, for a client),
-  `lib/TempusNode` (the node, matched to the Silica node: an edge or a sentinel, not a bridge), `driver/tempus-client`
+  `lib/TempusNode` (the node, matched to the Silica node: a tempus node or a sentinel, not a bridge), `driver/tempus-client`
   (the command line; its `gossip` command runs a node, as the gossip example does), `driver/tempus-node-example` (an
   application that is a node), `testing/TempusClientTesting` (test fixtures and a clock, timers and draws a test sets;
   no library depends on it, which `make test` checks) and `test/`. Its [README](swift/README.md) says what care means
@@ -105,7 +116,7 @@ instances discover each other. Its [README](gossip/README.md) says how to run it
 
 ### kotlin/
 
-- The Kotlin extension, for the Java virtual machine: a client half and a node half (`TempusNode`: an edge or a
+- The Kotlin extension, for the Java virtual machine: a client half and a node half (`TempusNode`: a tempus node or a
   sentinel that behaves as the Silica node does; the bridge role is refused) in `lib/`. `driver/Main.kt` is the
   command line; its `gossip` command runs a node, and is the Kotlin member of the gossip example. `test/` holds the
   tests and everything that is for tests only. Its [README](kotlin/README.md) says what care means for it.
@@ -123,7 +134,7 @@ instances discover each other. Its [README](gossip/README.md) says how to run it
 - The C# extension, for .NET. Its library (`lib/`) holds the client half and the node half, one implementation: it has
   no second, lighter gossip peer. `driver/` is the command line and an example application that is a node. It needs
   the .NET SDK 11 and OpenSSL 4.1.0 or later, which it calls through P/Invoke for TLS and Ed25519, because .NET's own
-  TLS and cryptography on macOS can neither load an Ed25519 key nor complete a handshake with a TEMPUS node. Its own
+  TLS and cryptography on macOS can neither load an Ed25519 key nor complete a handshake with a node running TEMPUS. Its own
   [README](csharp/README.md) says what was tried. Its driver's `gossip` command runs a node from a command line; `gossip/` and the trial
   `trials/c7_tempus_gossip` run it.
 - The trial `trials/c12_tempus_csharp` runs the client tests and then walks the client half against nodes and against
@@ -134,7 +145,7 @@ instances discover each other. Its [README](gossip/README.md) says how to run it
 ### rust/
 
 - The Rust extension is one Cargo workspace: `lib/tempus` (the one crate an application depends on: the client half
-  and the node half, an edge or a sentinel that behaves as the Silica node does; the bridge role is refused),
+  and the node half, a tempus node or a sentinel that behaves as the Silica node does; the bridge role is refused),
   `driver/tempus-client` (the command line; its `gossip` command runs a node, as the gossip example does) and `driver/tempus-node-example` (an application that is a node),
   `testing/` (test fixtures, a clock, timers and draws that a test sets by hand, and the trial's node program; the
   library does not depend on them, which `make test` checks) and `test/`.

@@ -226,9 +226,9 @@ def with_nodes(leaf, sw):
         quiet()
         sw.dial("N12 a shuffle of the sentinel store that holds an edge's entry", N_ADDR, E, now, ["shuffle", "tempus_sentinel"], gone)
         quiet()
-        sw.dial("N13 a call to a node that is not a bridge", N_ADDR, E, now, ["call", "m", "f", "2", "40"], gone)
+        sw.dial("N13 a call to a node that serves no call: it refuses it, permission_denied", N_ADDR, E, now, ["call", "m", "f", "2", "40"], gone)
         quiet()
-        sw.dial("N14 a cast to a node that is not a bridge", N_ADDR, E, now, ["cast", "m", "f"], gone)
+        sw.dial("N14 a cast to a node that serves no call: it refuses it, permission_denied", N_ADDR, E, now, ["cast", "m", "f"], gone)
         quiet()
         # what the client itself refuses of the node
         sw.dial("N15 the client's clock is past the node's token", N_ADDR, E, ["--now", "2600"], ["sample", "tempus_edge", "3"],

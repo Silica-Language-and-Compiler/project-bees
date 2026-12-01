@@ -17,7 +17,7 @@ The directory has two parts: a library, and a driver application that uses it.
 | `lib/bees_tempus_client.part` | The active part for single connections: `tempus_client_start`, `tempus_client_dial`, `tempus_client_set`, `tempus_client_answer`, `tempus_client_close`. |
 | `lib/bees_tempus_peer.part` | The gossip part: `tempus_peer_boot` and `tempus_peer_start`. |
 | `driver/peer.role` | The driver application: a thin program over `bees_tempus_peer.part` and `bees_tempus_client.part`. |
-| `driver/gs.role`, `g1.role`, `g2.role`, `g3.role` | The values of one instance each: a sentinel and three edges. |
+| `driver/gs.role`, `g1.role`, `g2.role`, `g3.role` | The values of one instance each: a sentinel and three tempus nodes (peer type `tempus_edge`). |
 | `driver/Makefile`, `driver/lib/` | The build leaf of the driver: links to the units it compiles. |
 
 ### Why two of the library's files are parts and not units
@@ -51,10 +51,30 @@ member of a network:
 own lines are printed by the library: the join, every tick, and the peer it shuffles with.
 
 The driver also starts the single-connection part, `tempus_client_start`, with the same identity. Every 700 ms it
-dials its own peer over loopback and asks for a `sample` of one store: the edge store, the sentinel store and the
+dials its own peer over loopback and asks for a `sample` of one store: the tempus store, the sentinel store and the
 bridge store in turn. For each peer in a reply that it had not seen in that store it prints
 `learned STORE ID16 HOST:PORT`. This is how a Silica application learns who its peer knows. A store is reached over
 `tempus/1` only; the node library has no call that returns one, by design.
+
+Calls between tempus nodes (design milestone T9; written 2026-11-30, not yet run). The driver makes none and serves
+none: a call or a cast sent to its peer is closed with no reply, and the peer's line is `permission_denied` with the
+`m:f/arity` text. An application that wants them uses three things:
+
+- To call: `bees_tempus_client@pick_peer(body, count, draw)` takes the descriptor of one entry from a `sample_reply`
+  of the peer's tempus store (or bridge store), and `tempus_node_call(peer, app, store, descriptor, frame, tag)` of
+  the node part has the peer dial that node under its own identity and send the one frame
+  (`bees_tempus_client@call_frame` or `cast_frame`). The application is told `(:bees, 88, result frame, "", tag, 0,
+  peer)` or `(:bees, 89, "closed", why, tag, removed, peer)`. A callee that cannot be reached is removed from the
+  store by the peer itself; nothing is repeated. `pick_bridge`, which gives an address, is for a program that has
+  only single connections.
+- To serve: paste `src/tempus/bees_tempus_serve.part` after the node part, list the units it names, generate the MFA
+  table (`tools/bees_trust_gen.py mfa --depth N`) and the spec unit (`tools/bees_tempus_gen.py spec --tempus-node`),
+  and start the node with `tempus_node_serve(app, idn, net, sz, drv, lim)` in place of `tempus_peer_start`. `lim` is
+  the record of bounds a bridge's application passes; there are no defaults.
+- `net.depth`: every program passes `term_depth_max` in `net` (1 to 128). It is the nesting limit of a call, cast or
+  result frame, and the `N` of `--depth`. The driver passes 6, which is what a configuration without the key means.
+
+`trials/c20_tempus_calls` (`roles/caller.role`, `roles/served.role`) has an application of each kind.
 
 A Silica program here reads no command line and no file. The values of one instance are compiled in, from that
 instance's role file. That is why there are four programs:
@@ -62,11 +82,11 @@ instance's role file. That is why there are four programs:
 | Program | Role | Identity | Listens on |
 | --- | --- | --- | --- |
 | `dangerous_gs` | the sentinel | `sentinel` | 127.0.0.1:24800 |
-| `dangerous_g1` | an edge | `node` | 127.0.0.1:24801 |
-| `dangerous_g2` | an edge | `other` | 127.0.0.1:24802 |
-| `dangerous_g3` | an edge | `x1` | 127.0.0.1:24803 |
+| `dangerous_g1` | a tempus node | `node` | 127.0.0.1:24801 |
+| `dangerous_g2` | a tempus node | `other` | 127.0.0.1:24802 |
+| `dangerous_g3` | a tempus node | `x1` | 127.0.0.1:24803 |
 
-Each edge is given the sentinel's address and nothing else. The identities are the TEST ONLY ones of
+Each tempus node is given the sentinel's address and nothing else. The identities are the TEST ONLY ones of
 `tools/bees_tempus_ids.py`. The tokens are valid from 1000 to 4000000000 seconds after 1970, because these programs
 read the system clock.
 
@@ -84,13 +104,13 @@ make -C example_tempus_clients/silica/driver gossip
 This builds the four programs, which takes about three minutes, and runs them together as one network for a few
 seconds. `SILICA_COMPILER=/path/to/silica-compiler` may be given on the make command line.
 [The gossip README](../gossip/README.md) says what the printed check means, and how the mixed network uses the
-sentinel and one edge of this driver beside the Python, Kotlin and Swift drivers.
+sentinel and one tempus node of this driver beside the Python, Kotlin and Swift drivers.
 
 The programs are started and stopped by the runner. None is meant to run alone.
 
 ## What it was checked against
 
-- `trials/c7_tempus_gossip` runs the four programs as one network, and runs the sentinel and one edge in a network
+- `trials/c7_tempus_gossip` runs the four programs as one network, and runs the sentinel and one tempus node in a network
   with the Python, Kotlin and Swift drivers. Both were run on the Mac and their checks are recorded.
 - The single-connection part is checked by `trials/t2_tempus_frames`, `trials/c2_tempus_clients` and
   `trials/c3_tempus_bridge`. Its files moved into `lib/` unchanged, apart from one comment line.

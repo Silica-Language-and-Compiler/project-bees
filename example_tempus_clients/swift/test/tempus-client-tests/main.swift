@@ -214,6 +214,198 @@ do {
     check("a body above the ceiling is not framed", (try? frame(Bytes(repeating: 0, count: frameMax + 1))) == nil)
 }
 
+// ---------------------------------------------------------------- B: the .term profile (the Silica codec's terms)
+do {
+    // each term against the bytes term_to_binary/1 writes for it, both ways
+    let terms: [(String, Term, String)] = [
+        ("{1,true}", .tuple([.int(1), .atom("true")]), "8368026101770474727565"),
+        ("{}", .tuple([]), "836800"),
+        ("1.5", .float(1.5), "83463ff8000000000000"),
+        ("-0.25", .float(-0.25), "8346bfd0000000000000"),
+        ("[1,2,3]", .list([.int(1), .int(2), .int(3)]), "836b0003010203"),
+        ("[1,256]", .list([.int(1), .int(256)]), "836c00000002610162000001006a"),
+        ("[1|2]", .improperList([.int(1)], tail: .int(2)), "836c0000000161016102"),
+        ("#{1 => a}", .pairs([Pair(.int(1), .atom("a"))]), "8374000000016101770161"),
+        ("#{a => 1}", .map(["a": .int(1)]), "8374000000017701616101"),
+        ("1 bsl 64", .bigInt(negative: false, magnitude: [0, 0, 0, 0, 0, 0, 0, 0, 1]), "836e0900000000000000000001"),
+        ("-(1 bsl 64)", .bigInt(negative: true, magnitude: [0, 0, 0, 0, 0, 0, 0, 0, 1]), "836e0901000000000000000001"),
+        ("<<1:3>>", .bitString([0x20], bits: 3), "834d000000010320"),
+        ("<<\"hi\">>", .binary(bytes("hi")), "836d000000026869"),
+        ("{ok,[{x,2.0}]}", .tuple([.atom("ok"), .list([.tuple([.atom("x"), .float(2.0)])])]),
+         "83680277026f6b6c000000016802770178464000000000000000" + "6a"),
+    ]
+    for (what, t, want) in terms {
+        equal("the term \(what)", hex(try etfEncode(t, profile: .term)), want)
+        equal("the term \(what) read back", try etfDecode(unhex(want)!, profile: .term), t)
+    }
+    // other encodings of the same value are read as that value
+    equal("a Latin-1 atom", try etfDecode([0x83, 0x64, 0, 2] + bytes("ab"), profile: .term), .atom("ab"))
+    equal("a small Latin-1 atom", try etfDecode([0x83, 0x73, 1, 0xE9], profile: .term), .atom("\u{E9}"))
+    equal("a list of bytes as LIST_EXT", try etfDecode(unhex("836c00000002610161026a")!, profile: .term), .list([.int(1), .int(2)]))
+    equal("STRING_EXT of length 0 is nil", try etfDecode([0x83, 0x6b, 0, 0], profile: .term), .list([]))
+    equal("a big integer that fits is an integer", try etfDecode(unhex("836e02000001")!, profile: .term), .int(256))
+    equal("LARGE_BIG_EXT", try etfDecode(unhex("836f0000000900000000000000000001")!, profile: .term),
+          .bigInt(negative: false, magnitude: [0, 0, 0, 0, 0, 0, 0, 0, 1]))
+    equal("a bit string of 8 bits is a binary", try etfDecode(unhex("834d0000000108ff")!, profile: .term), .binary([0xFF]))
+    equal("the unused bits of a bit string are cleared", try etfDecode(unhex("834d00000001033f")!, profile: .term),
+          .bitString([0x20], bits: 3))
+    equal("LARGE_TUPLE_EXT", try etfDecode(unhex("83690000000261016102")!, profile: .term),
+          .tuple([.int(1), .int(2)]))
+    let big = Term.tuple((0..<256).map { _ in .int(0) })
+    equal("a tuple of 256 is LARGE_TUPLE_EXT", Array(try etfEncode(big, profile: .term).prefix(6)), [0x83, 0x69, 0, 0, 1, 0])
+    // pids, references, ports and funs are carried as their own bytes
+    let pid = unhex("8358" + "7703614062" + "00000001" + "00000000" + "00000000")!
+    equal("a pid is carried", try etfDecode(pid, profile: .term), .opaque(Array(pid.dropFirst())))
+    equal("a carried pid is written unchanged", try etfEncode(.opaque(Array(pid.dropFirst())), profile: .term), pid)
+    let ref = unhex("835a000177036140620000000100000002")!
+    equal("a reference is carried", try etfDecode(ref, profile: .term), .opaque(Array(ref.dropFirst())))
+    let export = unhex("837177016d7701666102")!
+    equal("an export fun is carried", try etfDecode(export, profile: .term), .opaque(Array(export.dropFirst())))
+    check("bytes that are not one carried term are not written", (try? etfEncode(.opaque([0x58, 0x77]), profile: .term)) == nil)
+    // refusals
+    for (bad, why) in [(unhex("8374000000026101610161016102")!, "duplicate_field"),
+                       (unhex("83740000000268016101610168016101" + "6102")!, "duplicate_field"),
+                       (unhex("83467ff0000000000000")!, "bad_tag"),
+                       (unhex("8363")!, "unsupported"), (unhex("8350")!, "unsupported"),
+                       (unhex("834d000000010920")!, "out_of_range"), (unhex("836e010201")!, "bad_tag"),
+                       (unhex("836802")!, "truncated")] as [(Bytes, String)] {
+        equal("the .term reader refuses \(hex(bad))", refusal { _ = try etfDecode(bad, profile: .term) }, why)
+    }
+    equal("nested deeper than 64", refusal { _ = try etfDecode([0x83] + [Bytes](repeating: [0x68, 1], count: 65).flatMap { $0 } + [0x6a], profile: .term) }, "too_deep")
+    // the .trust profile nests a frame to 128 (ruling NQ-28; depths as term_depth_max counts them: the frame's map at
+    // 0), the .term profile keeps 64: a call and a result nested 100 deep are written and read back in the .trust
+    // profile; 65 is refused in the .term profile, both ways
+    do {
+        func nested(_ levels: Int) -> Term {
+            var t = Term.int(7)
+            for _ in 0..<levels { t = .list([.atom("x"), t]) }
+            return t
+        }
+        let deepValue = nested(99)  // the frame's map at 0, its value's 99 lists at 1 to 99: the 7 at 100
+        let deepResult = try resultFrame(reqId: bytes("9"), value: deepValue)
+        if case .other(let kind, let fields) = try readAny(deepResult) {
+            equal("a result nested 100 deep is read back", kind, "result")
+            equal("its value is the one written", fields["value"], deepValue)
+        } else {
+            check("a result nested 100 deep is read back", false)
+        }
+        let deepArg = nested(98)  // the map at 0, args at 1, the argument's 98 lists at 2 to 99: the 7 at 100
+        let deepCall = try callFrame(reqId: bytes("9"), module: "m", function: "f", terms: [deepArg])
+        if case .other(let kind, let fields) = try readAny(deepCall) {
+            equal("a call nested 100 deep is read back", kind, "call")
+            equal("its arguments are the ones written", fields["args"], Term.list([deepArg]))
+        } else {
+            check("a call nested 100 deep is read back", false)
+        }
+        // at the ceiling: a result nested 128 deep as term_depth_max counts (its map at 0, the 7 at 128) goes both ways
+        let ceilingValue = nested(127)
+        if case .other(_, let fields) = try readAny(try resultFrame(reqId: bytes("9"), value: ceilingValue)) {
+            equal("a result nested 128 deep is read back", fields["value"], ceilingValue)
+        } else {
+            check("a result nested 128 deep is read back", false)
+        }
+        check("a result nested 129 deep is not written", (try? resultFrame(reqId: bytes("9"), value: nested(128))) == nil)
+        func frameBytes(_ lists: Int) -> Bytes {  // {v => [[...[7]...]]}: its map at 0, the 7 at lists + 1
+            var b: Bytes = [0x83, 0x74, 0, 0, 0, 1, 0x77, 1, 0x76]
+            for _ in 0..<lists { b += [0x6c, 0, 0, 0, 1] }
+            b += [0x61, 7]
+            b += Bytes(repeating: 0x6a, count: lists)
+            return b
+        }
+        check("the .trust reader takes a frame nested 128 deep", (try? etfDecode(frameBytes(127), profile: .trust)) != nil)
+        equal("the .trust reader refuses a frame nested 129 deep", refusal { _ = try etfDecode(frameBytes(128), profile: .trust) }, "too_deep")
+        check("the .term writer refuses 65 levels", (try? etfEncode(nested(64), profile: .term)) == nil)
+        check("the .term writer takes 64 levels", (try? etfEncode(nested(63), profile: .term)) != nil)
+        equal("the .term reader refuses 65 levels", refusal { _ = try etfDecode(etfEncode(nested(64), profile: .trust), profile: .term) }, "too_deep")
+    } catch {
+        check("TRUST frames nested 100 deep", false, "\(error)")
+    }
+    check("a key twice is not written", (try? etfEncode(.pairs([Pair(.int(1), .int(1)), Pair(.int(1), .int(2))]), profile: .term)) == nil)
+    check("a float that is not finite is not written", (try? etfEncode(.float(.infinity), profile: .term)) == nil)
+    check("an improper list with a list tail is not written", (try? etfEncode(.improperList([.int(1)], tail: .list([.int(2)])), profile: .term)) == nil)
+    // the .tempus profile is unchanged: it neither writes nor reads the terms outside tempus/1
+    check("a tuple has no tempus/1 form", (try? etfEncode(.tuple([.int(1), .int(2)]))) == nil)
+    check("a float has no tempus/1 form", (try? etfEncode(.float(1.5))) == nil)
+    equal("the tempus/1 reader refuses a float", refusal { _ = try etfDecode(unhex("83463ff8000000000000")!) }, "bad_tag")
+    equal("the tempus/1 reader refuses STRING_EXT", refusal { _ = try etfDecode(unhex("836b0003010203")!) }, "bad_tag")
+    equal("the tempus/1 reader refuses a pid", refusal { _ = try etfDecode(pid) }, "unsupported")
+    // TRUST's frames with arguments and values of any shape
+    equal("a call with byte arguments in the .trust profile",
+          hex(try callFrame(reqId: bytes("1"), module: "bees_c3", function: "add", terms: [.int(2), .int(40)])),
+          "83740000000877016161027704617267736b00020228770166770361646477016d7707626565735f633377046f707473740000000077067265715f69646d0000000131770174770463616c6c77037665726101")
+    let call = try callFrame(reqId: bytes("2"), module: "m", function: "f", terms: [.tuple([.atom("pt"), .float(1.5), .int(-3)])])
+    let other = try readAny(call)
+    if case .other(let kind, let fields) = other {
+        equal("a call with a tuple argument: its kind", kind, "call")
+        equal("a call with a tuple argument: its args", fields["args"], .list([.tuple([.atom("pt"), .float(1.5), .int(-3)])]))
+    } else {
+        check("a call with a tuple argument is read", false)
+    }
+    let res = try resultFrame(reqId: bytes("2"), value: .tuple([.atom("ok"), .float(0.5)]))
+    equal("a result with a tuple value", try readAny(res),
+          .other(kind: "result", fields: ["req_id": .binary(bytes("2")), "value": .tuple([.atom("ok"), .float(0.5)]), "ver": .int(1)]))
+    equal("a result with a tuple value is still no tempus/1 frame", refusal { _ = try readBody(res, shuffleLength: 3) }, "bad_tag")
+}
+
+// ---------------------------------------------------------------- B: the .trust profile (TRUST's subset, bees_trust_frame)
+do {
+    let pid = unhex("8358" + "7703614062" + "00000001" + "00000000" + "00000000")!
+    let pidTerm = Term.opaque(Array(pid.dropFirst()))
+    let bits = Term.bitString([0x20], bits: 3)
+    let improper = Term.improperList([.int(1)], tail: .int(2))
+    let huge = Term.bigInt(negative: false, magnitude: Bytes(repeating: 0, count: 255) + [1])     // 256 bytes
+    let widest = Term.bigInt(negative: false, magnitude: Bytes(repeating: 0, count: 254) + [1])   // 255 bytes
+    // TRUST's frame writers refuse what TRUST does not carry, as arguments and as values
+    for (what, t) in [("a pid", pidTerm), ("a bit string", bits), ("an improper list", improper),
+                      ("an integer of 256 bytes", huge)] as [(String, Term)] {
+        check("a call with \(what) is not written",
+              (try? callFrame(reqId: bytes("1"), module: "m", function: "f", terms: [t])) == nil)
+        check("a result with \(what) is not written", (try? resultFrame(reqId: bytes("1"), value: t)) == nil)
+        check("a result with \(what) inside a map key is not written",
+              (try? resultFrame(reqId: bytes("1"), value: .pairs([Pair(.tuple([t]), .int(1))]))) == nil)
+        check("\(what) is not written in the .trust profile", (try? etfEncode(t, profile: .trust)) == nil)
+    }
+    check("a bit string of 8 bits is written as a binary in the .trust profile",
+          (try? etfEncode(.bitString(bytes("hi"), bits: 8), profile: .trust)) == unhex("836d000000026869")!)
+    let wide = try resultFrame(reqId: bytes("1"), value: widest)
+    equal("an integer of 255 bytes goes through a result", try readAny(wide),
+          .other(kind: "result", fields: ["req_id": .binary(bytes("1")), "value": widest, "ver": .int(1)]))
+    // the .trust reader refuses them with the Silica bridge's reasons
+    for (bad, why) in [(pid, "unsupported"), (unhex("834d000000010320")!, "unsupported"),
+                       (unhex("836c0000000161016102")!, "bad_tag"), (unhex("8368016c0000000161016102")!, "bad_tag"),
+                       (unhex("836f0000000900000000000000000001")!, "unsupported"), (unhex("8363")!, "unsupported"),
+                       (unhex("8350")!, "unsupported"), (unhex("835a000177036140620000000100000002")!, "unsupported"),
+                       (unhex("837177016d7701666102")!, "unsupported"), (unhex("836c000000016101")!, "truncated")]
+            as [(Bytes, String)] {
+        equal("the .trust reader refuses \(hex(bad))", refusal { _ = try etfDecode(bad, profile: .trust) }, why)
+    }
+    // ... and otherwise reads as the .term profile
+    equal("the .trust reader reads a map with a key that is not an atom",
+          try etfDecode(unhex("8374000000016101770161")!, profile: .trust), .pairs([Pair(.int(1), .atom("a"))]))
+    equal("the .trust reader reads STRING_EXT", try etfDecode(unhex("836b0003010203")!, profile: .trust),
+          .list([.int(1), .int(2), .int(3)]))
+    equal("the .trust reader refuses a key twice", refusal { _ = try etfDecode(unhex("8374000000026101610161016102")!, profile: .trust) },
+          "duplicate_field")
+    // a result carrying a pid, written in the .term profile, is not read as a TRUST frame
+    let resPid = try etfEncode(.map(["t": .atom("result"), "ver": .int(1), "req_id": .binary(bytes("2")), "value": pidTerm]),
+                               profile: .term)
+    equal("a result with a pid is refused by the .trust reader", refusal { _ = try etfDecode(resPid, profile: .trust) },
+          "unsupported")
+    check("a result with a pid is not read by readAny", (try? readAny(resPid)) == nil)
+    // a tuple and a float still go through
+    let res = try resultFrame(reqId: bytes("2"), value: .tuple([.atom("ok"), .float(0.5)]))
+    equal("a result with a tuple value, in the .trust profile", hex(res),
+          "83740000000477067265715f69646d00000001327701747706726573756c74770576616c7565680277026f6b463fe000000000000077037665726101")
+    let call = try callFrame(reqId: bytes("3"), module: "m", function: "f", terms: [.tuple([.atom("pt"), .float(1.5)])])
+    if case .other(let kind, let fields) = try readAny(call) {
+        equal("a call with a tuple and a float, in the .trust profile: its kind", kind, "call")
+        equal("a call with a tuple and a float, in the .trust profile: its args", fields["args"],
+              .list([.tuple([.atom("pt"), .float(1.5)])]))
+    } else {
+        check("a call with a tuple and a float is read", false)
+    }
+}
+
 // Ed25519: RFC 8032 section 7.1, test 1 (the empty message)
 do {
     let k = try SigningKey(seed: unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")!)

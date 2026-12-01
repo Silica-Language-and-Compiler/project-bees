@@ -1,0 +1,65 @@
+TEST ONLY: tick and clock frames are accepted
+clock: the system clock is read
+tempus_edge node 9200d299 listening on 127.0.0.1:26302
+store tempus_edge: capacity 4, shuffle length 3
+store tempus_bridge: capacity 4, shuffle length 2
+store tempus_sentinel: capacity 4, shuffle length 2
+join: no sentinel is configured
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a1
+[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a1
+view tempus_edge: b19edad2@0
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a2
+[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a2
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a3
+[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a3
+[tempus audit] bridge_admitted peer=1fae2ad7f75a0ded call demo:relay/1 a3
+application: demo:relay/1: the node's tempus store is asked for a sample
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a4
+[tempus audit] admitted peer=9200d2990c3e9eb7 tempus_edge, token and proof of possession a4
+application: the sample gave a tempus node; the node is asked to call demo:scale/1 there
+call: to b19edad2 at 127.0.0.1:26301 d1
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d1
+[tempus audit] admitted peer=b19edad2958934e1 tempus_edge, token and proof of possession d1
+call: b19edad2 answered d1
+application: the callee answered: its value is this request's result
+[tempus audit] bridge_done peer=1fae2ad7f75a0ded answered a3
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a5
+[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a5
+[tempus audit] bridge_admitted peer=1fae2ad7f75a0ded cast demo:pass/1 a5
+application: demo:pass/1: the node's tempus store is asked for a sample
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a6
+[tempus audit] admitted peer=9200d2990c3e9eb7 tempus_edge, token and proof of possession a6
+application: the sample gave a tempus node; the node is asked to cast demo:note/1 there
+call: to b19edad2 at 127.0.0.1:26301 d2
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d2
+[tempus audit] admitted peer=b19edad2958934e1 tempus_edge, token and proof of possession d2
+[tempus audit] closed_by_peer peer=(any) stage (any) d2
+call: b19edad2 closed, closed_by_peer d2
+application: the cast ended: closed, no reply
+[tempus audit] bridge_done peer=1fae2ad7f75a0ded the cast ran a5
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a7
+[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a7
+[tempus audit] bridge_admitted peer=1fae2ad7f75a0ded call demo:relay/1 a7
+application: demo:relay/1: the node's tempus store is asked for a sample
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a8
+[tempus audit] admitted peer=9200d2990c3e9eb7 tempus_edge, token and proof of possession a8
+application: the sample gave a tempus node; the node is asked to call demo:scale/1 there
+call: to b19edad2 at 127.0.0.1:26301 d3
+call: b19edad2 closed, connect_failed d3
+call: b19edad2 is removed from the tempus_edge store
+application: closed: the callee gave no result; the node removed it from its tempus store
+[tempus audit] user_code_error peer=1fae2ad7f75a0ded the function failed a7
+[tempus audit] bridge_score peer=1fae2ad7f75a0ded raised to 1 a7
+view tempus_edge: (empty)
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a9
+[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a9
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a10
+[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a10
+[tempus audit] bridge_admitted peer=1fae2ad7f75a0ded call demo:relay/1 a10
+application: demo:relay/1: the node's tempus store is asked for a sample
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a11
+[tempus audit] admitted peer=9200d2990c3e9eb7 tempus_edge, token and proof of possession a11
+application: the tempus store holds no tempus node: closed
+[tempus audit] user_code_error peer=1fae2ad7f75a0ded the function failed a10
+[tempus audit] bridge_score peer=1fae2ad7f75a0ded raised to 2 a10
+exit=0

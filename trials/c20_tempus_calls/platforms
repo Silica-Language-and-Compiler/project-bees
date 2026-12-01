@@ -1,0 +1,2 @@
+# c20_tempus_calls needs Python 3 with the cryptography package and an ssl module over OpenSSL 3.5 or later, beside what every TEMPUS trial needs. NO GOLDEN IS RECORDED YET on any platform: the trial was written on 2026-11-30 and has not been compiled or run. It is declared for the Mac, where its goldens are to be recorded first (make record-golden, after reading the outputs against COVERAGE.md).
+macos_applesilicon

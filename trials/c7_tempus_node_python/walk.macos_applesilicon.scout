@@ -112,14 +112,14 @@ case: a shuffle with an age of 65536
   the peer saw: closed
   both nodes: [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession N
   both nodes: [tempus audit] protocol_error peer=224c0c0c5b08df0f age is not 0 to 65535 N
-case: a call (served by a bridge only)
+case: a call to a node that serves no call: permission_denied
   the peer saw: closed
   both nodes: [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession N
-  both nodes: [tempus audit] request_refused peer=224c0c0c5b08df0f call and cast are served by a bridge only N
-case: a cast (served by a bridge only)
+  both nodes: [tempus audit] permission_denied peer=224c0c0c5b08df0f erlang:ok/1 N
+case: a cast to a node that serves no call: permission_denied
   the peer saw: closed
   both nodes: [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession N
-  both nodes: [tempus audit] request_refused peer=224c0c0c5b08df0f call and cast are served by a bridge only N
+  both nodes: [tempus audit] permission_denied peer=224c0c0c5b08df0f erlang:ok/1 N
 case: a frame of no kind
   the peer saw: closed
   both nodes: [tempus audit] admitted peer=224c0c0c5b08df0f tempus_edge, token and proof of possession N
@@ -167,7 +167,7 @@ part 3: the extension as a peer that is not a node (bees_tempus_peer.dial and Li
 a sample of Q's edge store: reply sample_reply entries=[] store=tempus_edge typ=tempus_sentinel
 a sample of Q's sentinel store, whose one entry (the Python sentinel S) verified: reply sample_reply entries=[1:e4188f0a2cee5a46] store=tempus_sentinel typ=tempus_sentinel
 a shuffle of the edge store with Q: reply shuffle_reply entries=[] store=tempus_edge typ=tempus_sentinel
-a call to Q, which is no bridge: closed at=reply
+a call to Q, which serves no call: closed at=reply
 the extension's listener, dialed by Q at Q's tick: served shuffle entries=[] store=tempus_edge sent=reply typ=tempus_sentinel; it was asked: shuffle of tempus_edge, 0 entries
 against a peer that sends a good sample reply: reply sample_reply entries=[1:12eb7f449478f2aa] store=tempus_edge typ=tempus_edge
 against a peer that sends a shuffle reply to a sample: refused at=reply typ=tempus_edge reason="the reply is not the reply of the request"

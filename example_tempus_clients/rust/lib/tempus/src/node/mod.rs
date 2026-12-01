@@ -8,19 +8,31 @@
 //! admitted peer (which carries a channel for the answer), a call of the application. Nothing else reads or writes
 //! that state. A connection runs on a thread of its own with a copy of the values it needs, taken when it was dialed
 //! or accepted (conn.rs). There is no async runtime.
+//!
+//! Calls (T9; rulings OQ-26 and NQ-24 to NQ-29 of 2026-11-30; design sections 7 and 17.8). A node made with
+//! NodeOptions::serving serves call and cast from tempus nodes with the per-peer table of serve.rs, its application
+//! answering each admitted request once (NodeEvent::Served). Any other node serves none: an admitted peer's call or
+//! cast is closed with no reply and the audit line `permission_denied` with the `m:f/arity` text (ruling NQ-25), or
+//! `protocol_error` with TRUST's words for a frame that is no well-formed request; it keeps no score. On every node a
+//! call or cast is first walked with term_depth_max. A tempus node calls with TempusNode::call: one dial, one frame,
+//! nothing repeated; a callee lost before an answer is removed from its store (ruling NQ-24).
 pub mod admit;
 pub mod clock;
 pub mod config;
 mod conn;
+pub mod serve;
 pub mod sources;
 pub mod view;
 
+use self::admit::{body_kind_with, parse_request, why_refused_with, DEPTH_CEILING};
 use self::clock::{clock_turn, ClockChoices, ClockSay, ClockState};
 use self::config::{dialable, identity_refusal, ConfigRefused, NodeIdentity, PeerType, TempusConfig};
 use self::conn::{ConnValues, DialOutcome, NodeConn};
+use self::serve::{forbidden, Export, NodeOptions, Table};
 use self::sources::{Sources, TimerPurpose};
 use self::view::{Store, TickStep, ViewEntry};
 use crate::crypto::{certificate_key, hex, sha512, SigningKey};
+use crate::etf::{etf_decode_within_as, Profile, Term, FRAME_MAX};
 use crate::frames::{self, read_token, Descriptor, Entry, Frame};
 use crate::tls::TlsContext;
 use std::collections::{HashMap, HashSet};
@@ -52,10 +64,84 @@ pub enum NodeEvent {
     Stopped(String),
     /// An accepted peer was refused. `peer_id` is the SHA-512 of the key of its TLS certificate, never the id an
     /// advert claims; `token_verified` says whether the producer's signature on its token had verified. A node that
-    /// is not a bridge keeps no score: this is for the application's own records.
+    /// serves no call keeps no score: this is for the application's own records (a node that serves calls has also
+    /// raised the peer's score in its table, ruling NQ-19). An admitted call or cast nested deeper than term_depth_max
+    /// is told here too, with the event protocol_error.
     PeerRefused { event: String, peer_id: Vec<u8>, token_verified: bool },
     /// The node could not listen on its address.
     ListenFailed(String),
+    /// An admitted call or cast of a node that serves calls: the application answers it exactly once, with the
+    /// request's result(), fail() or run(), within the call timeout (ruling NQ-29; bees_tempus_bridge's message 90).
+    Served(ServedRequest),
+    /// The callee of a call() answered: the body of its result frame (within this node's term_depth_max, from a peer
+    /// whose token has the type of the store). `tag` is the application's number for the call.
+    CallAnswered { tag: i64, body: Vec<u8> },
+    /// A call() ended with no result: no error body crosses, so `why` is this node's own word (the connection's audit
+    /// event, or why the call was not made). `removed`: the callee could not be dialed, failed the handshake or
+    /// admission, or timed out, and its entry was dropped from the store (ruling NQ-24); a close after the request was
+    /// sent (a refusal, a failed function, every cast) leaves it.
+    CallClosed { tag: i64, why: String, removed: bool },
+}
+
+/// An admitted call or cast, handed to the application of a node that serves calls (NodeEvent::Served). Answer it
+/// exactly once: result(value), fail(why) or run() (the node runs the table's function in a worker thread). There is
+/// no fourth answer. Whatever comes after the first answer, or after the call timeout, is dropped. The answers only
+/// send a message to the node's thread, so they may be given from the function that receives the node's events.
+#[derive(Clone)]
+pub struct ServedRequest {
+    /// The arguments, as decoded in TRUST's subset and checked by the function's ArgsCheck.
+    pub args: Vec<Term>,
+    /// `m:f/arity`.
+    pub mfa: String,
+    /// The function's index in NodeOptions::serving's exports.
+    pub slot: usize,
+    /// A cast is closed with no reply when its outcome is known; a call's result goes back as a result frame.
+    pub cast: bool,
+    n: u64,
+    tx: Sender<Msg>,
+}
+
+impl ServedRequest {
+    /// The value the request returns: for a call, a result frame with the request's req_id (a value outside TRUST's
+    /// subset cannot be written and counts as a failure of the function).
+    pub fn result(&self, value: Term) {
+        let _ = self.tx.send(Msg::Served(self.n, ServedAnswer::Result(value)));
+    }
+
+    /// The request failed: the connection is closed with no reply (no error body), the peer's score rises.
+    pub fn fail(&self, why: &str) {
+        let _ = self.tx.send(Msg::Served(self.n, ServedAnswer::Fail(why.to_string())));
+    }
+
+    /// The node runs the function of the table for it, in a worker thread of its own.
+    pub fn run(&self) {
+        let _ = self.tx.send(Msg::Served(self.n, ServedAnswer::Run));
+    }
+}
+
+impl std::fmt::Debug for ServedRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ServedRequest({} {}, {} args)", if self.cast { "cast" } else { "call" }, self.mfa, self.args.len())
+    }
+}
+
+/// The one of a served request's outcomes that counts is the first.
+pub(crate) enum ServedAnswer {
+    Result(Term),
+    Fail(String),
+    Run,
+    Timeout,
+    /// The worker's outcome after run().
+    Ran(Result<Term, String>),
+}
+
+/// One callee from peers of a store (TempusNode::peers), as the Silica client's pick_peer chooses it: the entry at
+/// |draw| modulo their number; None when there is none.
+pub fn pick_peer(peers: &[Descriptor], draw: i64) -> Option<&Descriptor> {
+    if peers.is_empty() {
+        return None;
+    }
+    peers.get((draw.unsigned_abs() % peers.len() as u64) as usize)
 }
 
 pub type Lines = Arc<dyn Fn(&str) + Send + Sync>;
@@ -71,6 +157,8 @@ pub(crate) enum TimerEvent {
     Tick(PeerType),
     JoinRetry(PeerType),
     ClockRead,
+    /// The call timeout of served request n.
+    CallTimeout(u64),
 }
 
 pub(crate) enum Msg {
@@ -79,10 +167,16 @@ pub(crate) enum Msg {
     Accepted(TcpStream),
     /// An accepted connection that was counted as served has ended.
     ConnEnded,
-    Dialed(usize, DialOutcome),
-    /// The one request of an admitted peer on an accepted connection (None: a call or a cast).
-    Request { frame: Option<Frame>, peer: Descriptor, typ: String, cid: usize, reply: Sender<Answer> },
+    /// A dialed connection's outcome, and whether its request had been sent.
+    Dialed(usize, DialOutcome, bool),
+    /// The one request of an admitted peer on an accepted connection (frame None: a call or a cast), with its body.
+    Request { frame: Option<Frame>, body: Vec<u8>, peer: Descriptor, typ: String, cid: usize, reply: Sender<Answer> },
     Report(NodeEvent),
+    /// The connection refused an accepted peer (ruling NQ-19): peer_id the SHA-512 of its certificate's key; the
+    /// descriptor when its token verified.
+    PeerRefused { event: String, peer_id: Vec<u8>, peer: Option<Descriptor>, cid: usize },
+    Served(u64, ServedAnswer),
+    Call { store: PeerType, callee: Descriptor, request: Vec<u8>, tag: i64 },
     ReplaceToken(Vec<u8>),
     ReplaceKey(Vec<u8>, Vec<u8>),
     Peers { store: PeerType, count: i64, reply: Sender<Vec<Descriptor>> },
@@ -98,6 +192,8 @@ pub(crate) struct Shared {
     pub(crate) client_context: TlsContext,
     /// The SHA-512 of each whitelisted certificate's DER, in the order given.
     pub(crate) whitelist: Vec<Vec<u8>>,
+    /// The atoms the program holds beyond admit::WIRE_ATOMS (NodeOptions::atoms and the exports' names).
+    pub(crate) atoms: Vec<String>,
     lines: Lines,
     line_lock: Mutex<()>,
     ended: AtomicBool,
@@ -126,16 +222,35 @@ impl TempusNode {
     /// one at a time. `events` is given what the application is told. Returns ConfigRefused, after writing the line
     /// `tempus: boot refused: WHY`, when the configuration or the identity refuses the start. Nothing runs before start().
     pub fn new(config: TempusConfig, identity: NodeIdentity, lines: Lines, events: Events) -> Result<TempusNode, ConfigRefused> {
-        TempusNode::make(config, identity, None, lines, events)
+        TempusNode::build(config, identity, None, NodeOptions::default(), lines, events)
     }
 
     /// A node whose clock, timers and random numbers are the caller's: for tests. It is refused on a listen address
     /// that is not loopback.
     pub fn with_sources(config: TempusConfig, identity: NodeIdentity, sources: Sources, lines: Lines, events: Events) -> Result<TempusNode, ConfigRefused> {
-        TempusNode::make(config, identity, Some(sources), lines, events)
+        TempusNode::build(config, identity, Some(sources), NodeOptions::default(), lines, events)
     }
 
-    fn make(config: TempusConfig, identity: NodeIdentity, given: Option<Sources>, lines: Lines, events: Events) -> Result<TempusNode, ConfigRefused> {
+    /// A node with options: the atoms its program holds, and whether it serves call and cast (a tempus node only:
+    /// ruling OQ-26). `sources` None: the machine's clock, timers and random source, as new(); Some: as
+    /// with_sources(). A node that serves is refused, with the line `serve: boot refused: WHY` (the bounds' refusal,
+    /// or "the TEMPUS identity's type is not edge"), before its configuration is judged.
+    pub fn build(config: TempusConfig, identity: NodeIdentity, sources: Option<Sources>, options: NodeOptions, lines: Lines, events: Events)
+                 -> Result<TempusNode, ConfigRefused> {
+        if let Some(serving) = &options.serving {
+            let why = serving.limits.refusal().or_else(|| {
+                if config.role != PeerType::Edge { Some("the TEMPUS identity's type is not edge".to_string()) } else { None }
+            });
+            if let Some(why) = why {
+                lines(&format!("serve: boot refused: {}", why));
+                return Err(ConfigRefused(why));
+            }
+        }
+        TempusNode::make(config, identity, sources, options, lines, events)
+    }
+
+    fn make(config: TempusConfig, identity: NodeIdentity, given: Option<Sources>, options: NodeOptions, lines: Lines, events: Events)
+            -> Result<TempusNode, ConfigRefused> {
         let refuse = |why: &str| -> ConfigRefused {
             lines(&format!("tempus: boot refused: {}", why));
             ConfigRefused(why.to_string())
@@ -173,8 +288,17 @@ impl TempusNode {
         let public_key = key.public().to_vec();
         let peer_id = sha512(&public_key);
         let whitelist = config.whitelist.iter().map(|der| sha512(der)).collect();
+        let mut atoms = options.atoms.clone();
+        if let Some(serving) = &options.serving {
+            for e in &serving.exports {
+                atoms.push(e.module.clone());
+                atoms.push(e.function.clone());
+            }
+        }
+        let serve = options.serving.map(|s| Serve { table: Table::new(s.limits), exports: Arc::new(s.exports), epoch: Instant::now(),
+                                                    pending: HashMap::new(), next: 0 });
         let shared = Arc::new(Shared { config: config.clone(), sources: given.unwrap_or_else(Sources::system), key, server_context,
-                                       client_context, whitelist, lines, line_lock: Mutex::new(()), ended: AtomicBool::new(false) });
+                                       client_context, whitelist, atoms, lines, line_lock: Mutex::new(()), ended: AtomicBool::new(false) });
         let d = Descriptor { id: peer_id.clone(), public_key: public_key.clone(), addr: identity.address.as_bytes().to_vec(), token: identity.token.clone() };
         let stores = PeerType::ALL.map(|t| {
             let s = config.store(t);
@@ -185,7 +309,7 @@ impl TempusNode {
                           address: identity.address.clone(), skew: config.clock_skew_ms / 1000, token: identity.token, kid: config.producer_kid.clone(),
                           producer_key: config.producer_key.clone(), stores, now: 0, ck: ClockState::None, live: 0, accepted: 0, dialed_count: 0,
                           own_token_told: false, join: Join::NotBegun, join_delay: config.join_retry_initial_ms, join_pending: HashSet::new(),
-                          dials: HashMap::new() };
+                          dials: HashMap::new(), serve };
         let thread = thread::spawn(move || core.run(rx));
         Ok(TempusNode { tx, shared, thread: Mutex::new(Some(thread)), peer_id, public_key })
     }
@@ -235,6 +359,16 @@ impl TempusNode {
         }
         answer.recv().unwrap_or_default()
     }
+
+    /// One call or cast to a peer of this node's tempus store (`store` Edge) or bridge store (Bridge), taken from its
+    /// peers() (pick_peer): `request` is TRUST's call or cast frame (frames::call_frame, call_frame_terms), `tag` the
+    /// application's number for it. The node dials the callee under its own identity and tells the application once:
+    /// NodeEvent::CallAnswered or NodeEvent::CallClosed (ruling NQ-24). Only a tempus node calls (ruling NQ-26), and
+    /// never a sentinel (NQ-27). The whole call is bounded by shuffle_timeout_ms, so set it above the callee's call
+    /// timeout. A result naming atoms the node does not hold is refused: list them in NodeOptions::atoms.
+    pub fn call(&self, store: PeerType, callee: &Descriptor, request: Vec<u8>, tag: i64) {
+        let _ = self.tx.send(Msg::Call { store, callee: callee.clone(), request, tag });
+    }
 }
 
 impl Drop for TempusNode {
@@ -256,6 +390,39 @@ enum Join {
 enum Dial {
     Shuffle(PeerType),
     Join(PeerType, usize),
+    /// A call of the application's to a peer of store `store` (`callee`: its id).
+    Call { store: PeerType, tag: i64, callee: Vec<u8> },
+}
+
+/// A node that serves calls: the table, the functions, the clock of the rate windows, and the requests whose answer is
+/// awaited (bees_tempus_bridge's trq, one per request), by number.
+struct Serve {
+    table: Table,
+    exports: Arc<Vec<Export>>,
+    epoch: Instant,
+    pending: HashMap<u64, Pending>,
+    next: u64,
+}
+
+struct Pending {
+    id: Vec<u8>,
+    req_id: Vec<u8>,
+    cast: bool,
+    slot: usize,
+    args: Vec<Term>,
+    cid: usize,
+    reply: Sender<Answer>,
+}
+
+/// The argument list of a request as the table's functions take it, or the decoder's word for what it refuses.
+fn decode_args(span: &[u8]) -> Result<Vec<Term>, String> {
+    let mut whole = vec![131u8];
+    whole.extend_from_slice(span);
+    match etf_decode_within_as(&whole, DEPTH_CEILING + 1, FRAME_MAX, Profile::Trust) {
+        Ok(Term::List(xs)) => Ok(xs),
+        Ok(_) => Err("bad_tag".into()),
+        Err(e) => Err(e.0),
+    }
 }
 
 /// The node's state. Owned by the node's thread.
@@ -281,6 +448,7 @@ struct Core {
     join_delay: i64,
     join_pending: HashSet<PeerType>,
     dials: HashMap<usize, Dial>,
+    serve: Option<Serve>,
 }
 
 fn id8(id: &[u8]) -> String {
@@ -315,14 +483,21 @@ impl Core {
                     }
                 }
                 Msg::Timer(TimerEvent::ClockRead) => self.read_clock(),
+                Msg::Timer(TimerEvent::CallTimeout(n)) => self.served_answer(n, ServedAnswer::Timeout),
                 Msg::Accepted(stream) => self.accepted_connection(stream),
                 Msg::ConnEnded => self.live -= 1,
-                Msg::Dialed(cid, out) => self.dialed(cid, out),
-                Msg::Request { frame, peer, typ, cid, reply } => {
-                    let answer = self.request(frame, &peer, &typ, cid);
-                    let _ = reply.send(answer);
-                }
+                Msg::Dialed(cid, out, sent) => self.dialed(cid, out, sent),
+                Msg::Request { frame, body, peer, typ, cid, reply } => match frame {
+                    Some(f) => {
+                        let answer = self.request(f, &peer, &typ, cid);
+                        let _ = reply.send(answer);
+                    }
+                    None => self.request_call(body, &peer, &typ, cid, reply),
+                },
                 Msg::Report(e) => self.tell(e),
+                Msg::PeerRefused { event, peer_id, peer, cid } => self.peer_refused(event, peer_id, peer, cid),
+                Msg::Served(n, what) => self.served_answer(n, what),
+                Msg::Call { store, callee, request, tag } => self.call(store, callee, request, tag),
                 Msg::ReplaceToken(token) => {
                     self.token = token;
                     self.own_token_told = false;
@@ -623,18 +798,18 @@ impl Core {
     fn dial(&self, cid: usize, addr: String, request: Vec<u8>, count: i64) {
         let (shared, tx, v) = (self.shared.clone(), self.tx.clone(), self.snapshot(cid, true, count));
         thread::spawn(move || {
-            let out = NodeConn::new(shared, tx.clone(), v).dial(&addr, &request);
-            let _ = tx.send(Msg::Dialed(cid, out));
+            let (out, sent) = NodeConn::new(shared, tx.clone(), v).dial(&addr, &request);
+            let _ = tx.send(Msg::Dialed(cid, out, sent));
         });
     }
 
-    fn dialed(&mut self, cid: usize, out: DialOutcome) {
+    fn dialed(&mut self, cid: usize, out: DialOutcome, sent: bool) {
         let what = match self.dials.remove(&cid) {
             Some(w) => w,
             None => return,
         };
         let (reply, failure) = match out {
-            DialOutcome::Reply(frame, peer, typ) => (Some((frame, peer, typ)), String::new()),
+            DialOutcome::Reply(frame, peer, typ, body) => (Some((frame, peer, typ, body)), String::new()),
             DialOutcome::Failed(event) => (None, event),
             DialOutcome::KeyRotated(named) => {
                 self.tell(NodeEvent::KeyRotated { kid: named, dialed: true });
@@ -643,7 +818,7 @@ impl Core {
         };
         match what {
             Dial::Shuffle(st) => {
-                let (frame, _, _) = match reply {
+                let (frame, _, _, _) = match reply {
                     Some(r) => r,
                     None => {
                         self.say(&format!("tick {}: the partner did not answer, {} d{}", st.name(), failure, cid));
@@ -666,7 +841,7 @@ impl Core {
             Dial::Join(st, x) => {
                 self.join_pending.remove(&st);
                 let (store, entries, peer, typ) = match reply {
-                    Some((Some(Frame::SampleReply { store, entries }), peer, typ)) => (store, entries, peer, typ),
+                    Some((Some(Frame::SampleReply { store, entries }), peer, typ, _)) => (store, entries, peer, typ),
                     other => {
                         let why = if other.is_none() { failure } else { "a reply that is not a sample_reply".to_string() };
                         self.say(&format!("join: the sentinel did not answer for {}, {} d{}", st.name(), why, cid));
@@ -688,7 +863,69 @@ impl Core {
                 }
                 self.join_goes_on(st, x);
             }
+            Dial::Call { store, tag, callee } => match reply {
+                Some((_, _, typ, body)) => self.call_reply(store, tag, &callee, cid, &typ, body),
+                None => {
+                    // the callee is lost (ruling NQ-24; tn_call_lost): it could not be dialed, failed the handshake or
+                    // admission before the request was sent (not this node's own signer or random source), or timed
+                    // out at any stage. A key_rotated answer, and a close after the request was sent, leave it.
+                    let rotated = failure == "key_rotated";
+                    let lost = !rotated && (failure == "timeout" || (!sent && failure != "internal_error"));
+                    self.call_closed(store, tag, &callee, cid, &failure, lost);
+                }
+            },
         }
+    }
+
+    // ---------------------------------------------------------------- calls this node makes (ruling NQ-24)
+    fn call(&mut self, store: PeerType, callee: Descriptor, request: Vec<u8>, tag: i64) {
+        let why = if self.shared.config.role != PeerType::Edge {
+            "only a tempus node calls"
+        } else if store == PeerType::Sentinel {
+            "a call goes to a tempus node or a bridge"
+        } else if !self.ck.ticks() {
+            "the node has no clock reading"
+        } else if frames::check_descriptor(&callee).is_err() {
+            "the callee's descriptor does not read"
+        } else if !dialable(&callee.addr) {
+            "the callee's address is not one this build dials"
+        } else {
+            ""
+        };
+        if !why.is_empty() {
+            self.say(&format!("call: not made: {}", why));
+            self.tell(NodeEvent::CallClosed { tag, why: why.to_string(), removed: false });
+            return;
+        }
+        self.dialed_count += 1;
+        let cid = self.dialed_count;
+        let addr = String::from_utf8_lossy(&callee.addr).into_owned();
+        self.say(&format!("call: to {} at {} d{}", id8(&callee.id), addr, cid));
+        self.dials.insert(cid, Dial::Call { store, tag, callee: callee.id.clone() });
+        self.dial(cid, addr, request, self.count(store));
+    }
+
+    /// The reply: a result within this node's term_depth_max, from a peer whose token has the type of the store.
+    fn call_reply(&mut self, store: PeerType, tag: i64, callee: &[u8], cid: usize, typ: &str, body: Vec<u8>) {
+        if typ != store.name() {
+            return self.call_closed(store, tag, callee, cid, &format!("the peer that answered is not a {}", store.name()), false);
+        }
+        let depth = self.shared.config.depth();
+        if body_kind_with(&body, depth, &self.shared.atoms).ok().as_deref() != Some("result") {
+            return self.call_closed(store, tag, callee, cid, "the reply is not a result within term_depth_max", false);
+        }
+        self.say(&format!("call: {} answered d{}", id8(callee), cid));
+        self.tell(NodeEvent::CallAnswered { tag, body });
+    }
+
+    fn call_closed(&mut self, store: PeerType, tag: i64, callee: &[u8], cid: usize, what: &str, lost: bool) {
+        self.say(&format!("call: {} closed, {} d{}", id8(callee), what, cid));
+        if lost {
+            self.say(&format!("call: {} is removed from the {} store", id8(callee), store.name()));
+            self.stores[store.index()].drop_peer(callee);
+            self.show_view(store);
+        }
+        self.tell(NodeEvent::CallClosed { tag, why: what.to_string(), removed: lost });
     }
 
     // ---------------------------------------------------------------- what connections ask of the node
@@ -696,10 +933,10 @@ impl Core {
         self.say(&format!("[tempus audit] {} peer={} {} a{}", event, hex(&peer.id[..8]), what, cid));
     }
 
-    /// The one request of an admitted peer on an accepted connection.
-    fn request(&mut self, frame: Option<Frame>, peer: &Descriptor, typ: &str, cid: usize) -> Answer {
+    /// The one shuffle or sample of an admitted peer on an accepted connection.
+    fn request(&mut self, frame: Frame, peer: &Descriptor, typ: &str, cid: usize) -> Answer {
         match frame {
-            Some(Frame::Shuffle { store, entries }) => {
+            Frame::Shuffle { store, entries } => {
                 let st = match PeerType::from_name(&store) {
                     Some(st) => st,
                     None => return Answer::Close,
@@ -717,7 +954,7 @@ impl Core {
                     }
                 }
             }
-            Some(Frame::Sample { store, n }) => {
+            Frame::Sample { store, n } => {
                 let st = match PeerType::from_name(&store) {
                     Some(st) => st,
                     None => return Answer::Close,
@@ -741,10 +978,160 @@ impl Core {
                     None => Answer::Close,
                 }
             }
-            _ => {
-                self.audit("request_refused", peer, "call and cast are served by a bridge only", cid);
-                Answer::Close
+            _ => Answer::Close,
+        }
+    }
+
+    // ---------------------------------------------------------------- call and cast served here (T9)
+    fn ms(serve: &Serve) -> i64 {
+        serve.epoch.elapsed().as_millis() as i64
+    }
+
+    /// The connection refused an accepted peer (ruling NQ-19): a node that serves calls raises its score, as the table
+    /// actor does (83); every node tells its application.
+    fn peer_refused(&mut self, event: String, peer_id: Vec<u8>, peer: Option<Descriptor>, cid: usize) {
+        let verified = peer.is_some();
+        let shared = self.shared.clone();
+        let now = self.now;
+        if let Some(serve) = self.serve.as_mut() {
+            let exp = peer.as_ref().map(|d| read_token(&d.token).map(|t| t.fields.exp).unwrap_or(0));
+            let id = peer.as_ref().map(|d| d.id.clone()).unwrap_or_else(|| peer_id.clone());
+            let ms = Core::ms(serve);
+            serve.table.conn_refused(&event, &id, exp, now, ms, cid, &|l: &str| shared.say(l));
+        }
+        self.tell(NodeEvent::PeerRefused { event, peer_id, token_verified: verified });
+    }
+
+    /// A call or a cast (tn_rq_call). First the frame is walked with the node's term_depth_max (ruling NQ-28): the
+    /// connection let it through under the ceiling only. A frame nested deeper is refused with the connection's own
+    /// words, and a node that serves calls scores it as it scores the connection's refusals. Then: a node that serves
+    /// calls judges it with its table; a node that serves none refuses it (ruling NQ-25): permission_denied with the
+    /// m:f/arity text, or protocol_error with TRUST's words for a frame that is no well-formed request; nothing is
+    /// scored and no forbidden guard is applied.
+    fn request_call(&mut self, body: Vec<u8>, peer: &Descriptor, typ: &str, cid: usize, reply: Sender<Answer>) {
+        let shared = self.shared.clone();
+        let depth = shared.config.depth();
+        if body_kind_with(&body, depth, &shared.atoms).is_err() {
+            let why = why_refused_with(&body, depth, &shared.atoms);
+            self.audit("protocol_error", peer, &format!("not a request: {}", why), cid);
+            let _ = reply.send(Answer::Close);
+            let now = self.now;
+            if let Some(serve) = self.serve.as_mut() {
+                let exp = read_token(&peer.token).map(|t| t.fields.exp).unwrap_or(0);
+                let ms = Core::ms(serve);
+                serve.table.conn_refused("protocol_error", &peer.id, Some(exp), now, ms, cid, &|l: &str| shared.say(l));
+            }
+            self.tell(NodeEvent::PeerRefused { event: "protocol_error".into(), peer_id: peer.id.clone(), token_verified: true });
+            return;
+        }
+        match self.serve.take() {
+            None => {
+                match parse_request(&body, depth, &shared.atoms) {
+                    Ok(r) => self.audit("permission_denied", peer, &r.mfa(), cid),
+                    Err(what) => self.audit("protocol_error", peer, &what, cid),
+                }
+                let _ = reply.send(Answer::Close);
+            }
+            Some(mut serve) => {
+                self.serve_request(&mut serve, &body, peer, typ, cid, reply);
+                self.serve = Some(serve);
             }
         }
+    }
+
+    /// The table's checks of 17.4 step 1 (bees_tempus_bridge's request, rated, checked, slotted, admit).
+    fn serve_request(&mut self, serve: &mut Serve, body: &[u8], peer: &Descriptor, typ: &str, cid: usize, reply: Sender<Answer>) {
+        let shared = self.shared.clone();
+        let say = |l: &str| shared.say(l);
+        let exp = read_token(&peer.token).map(|t| t.fields.exp).unwrap_or(0);
+        let ms = Core::ms(serve);
+        let p = match serve.table.request(&peer.id, exp, self.now, ms, cid, &say) {
+            Some(p) => p,
+            None => {
+                let _ = reply.send(Answer::Close);
+                return;
+            }
+        };
+        // the walk here has the ceiling: the node's own term_depth_max was applied before (request_call)
+        let r = match parse_request(body, DEPTH_CEILING, &shared.atoms) {
+            Ok(r) => r,
+            Err(what) => {
+                serve.table.refuse(p, "protocol_error", &what, 1, cid, &say);
+                let _ = reply.send(Answer::Close);
+                return;
+            }
+        };
+        let mfa = r.mfa();
+        let permitted = PeerType::from_name(typ).map(|t| shared.config.spec(t).permits(&r.module, &r.function, r.arity)).unwrap_or(false);
+        let slot = serve.exports.iter().position(|e| e.module == r.module && e.function == r.function && e.arity == r.arity);
+        let checked: Result<(usize, Vec<Term>), (&str, String)> = if forbidden(&r.module, &r.function) {
+            Err(("forbidden_mfa", mfa.clone()))
+        } else if !permitted {
+            Err(("permission_denied", mfa.clone()))
+        } else {
+            match slot {
+                None => Err(("permission_denied", format!("{} is not in the program", mfa))),
+                Some(k) => match decode_args(&r.args).and_then(|xs| (serve.exports[k].check)(&xs[..]).map(|_| xs)) {
+                    Ok(xs) => Ok((k, xs)),
+                    Err(why) => Err(("protocol_error", format!("{}: args refused {}", mfa, why))),
+                },
+            }
+        };
+        let (slot, args) = match checked {
+            Ok(x) => x,
+            Err((event, what)) => {
+                serve.table.refuse(p, event, &what, 1, cid, &say);
+                let _ = reply.send(Answer::Close);
+                return;
+            }
+        };
+        serve.table.admitted(p, &format!("{} {}", if r.cast { "cast" } else { "call" }, mfa), cid, &say);
+        serve.next += 1;
+        let n = serve.next;
+        serve.pending.insert(n, Pending { id: peer.id.clone(), req_id: r.req_id.clone(), cast: r.cast, slot, args: args.clone(), cid, reply });
+        self.after(serve.table.limits.call_timeout_ms, TimerPurpose::CallTimeout(n), TimerEvent::CallTimeout(n));
+        self.tell(NodeEvent::Served(ServedRequest { args, mfa, slot, cast: r.cast, n, tx: self.tx.clone() }));
+    }
+
+    fn served_answer(&mut self, n: u64, what: ServedAnswer) {
+        if let Some(mut serve) = self.serve.take() {
+            self.served_outcome(&mut serve, n, what);
+            self.serve = Some(serve);
+        }
+    }
+
+    /// A served request's first outcome (bees_tempus_bridge's trq and outcome): the counts, the score, the answer to
+    /// the connection. A cast is closed with no reply when its outcome is known.
+    fn served_outcome(&mut self, serve: &mut Serve, n: u64, what: ServedAnswer) {
+        let (how, value) = match what {
+            ServedAnswer::Run => {
+                if let Some(p) = serve.pending.get(&n) {
+                    let (run, args, tx) = (serve.exports[p.slot].run.clone(), p.args.clone(), self.tx.clone());
+                    // a failure of the function fails only its worker; the call timeout still bounds the request
+                    thread::spawn(move || {
+                        let out = run(&args[..]);
+                        let _ = tx.send(Msg::Served(n, ServedAnswer::Ran(out)));
+                    });
+                }
+                return;
+            }
+            ServedAnswer::Result(v) | ServedAnswer::Ran(Ok(v)) => (0u8, Some(v)),
+            ServedAnswer::Fail(_) | ServedAnswer::Ran(Err(_)) => (1u8, None),
+            ServedAnswer::Timeout => (2u8, None),
+        };
+        let p = match serve.pending.remove(&n) {
+            Some(p) => p,
+            None => return,
+        };
+        let (how, body) = match (how, value) {
+            (0, Some(v)) if !p.cast => match frames::result_frame(&p.req_id, &v) {
+                Ok(b) => (0u8, b),
+                Err(_) => (1u8, Vec::new()),
+            },
+            (h, _) => (h, Vec::new()),
+        };
+        let shared = self.shared.clone();
+        serve.table.outcome(&p.id, !body.is_empty(), how, p.cid, &|l: &str| shared.say(l));
+        let _ = p.reply.send(if body.is_empty() { Answer::Close } else { Answer::Reply(body) });
     }
 }

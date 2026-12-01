@@ -113,7 +113,7 @@ fn main() -> int64 {
         _: atom <- bees_reporter@start();
         a: actor_ref <- spawn({ cl: actor_ref_of_word(0), known: "", turn: 1 }, gapp, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         idn: $NI$ <- { id: hx(tempus_ids@id_hex(me_id())), pub: hx(tempus_ids@pub_hex(me_id())), seed: hx(tempus_ids@seed_hex(me_id())), addr: at(port()), token: hx(token()), typ: typ() };
-        net: $NN$ <- { listen: concat("listen:", num(port())), spec: tempus_spec(tempus_ids@certfile(me_id()), tempus_ids@keyfile(me_id())), sents: sents(), wl: tempus_ids@fp_hex(2), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 3000, mst: "3000", max: inflight(), skew: tempus_ids@skew(), j0: 500, j1: 2000, back: 1, blim: 0, fail: 1, every: 1000 };
+        net: $NN$ <- { listen: concat("listen:", num(port())), spec: tempus_spec(tempus_ids@certfile(me_id()), tempus_ids@keyfile(me_id())), sents: sents(), wl: tempus_ids@fp_hex(2), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 3000, mst: "3000", max: inflight(), skew: tempus_ids@skew(), j0: 500, j1: 2000, back: 1, blim: 0, fail: 1, every: 1000, depth: 6 };
         sz: $NZ$ <- { k1: 8, c1: count(), t1: t_edge(), k2: 8, c2: count(), t2: t_bridge(), k3: 8, c3: count(), t3: t_sentinel() };
         n: actor_ref <- tempus_peer_start(a, idn, net, sz);
         ci: $CI$ <- { id: idn.id, pub: idn.pub, seed: idn.seed, seed2: "", addr: idn.addr, token: idn.token, listen: "", spec: net.spec, wl: net.wl, kid: net.kid, ppub: net.ppub, now: 1500, skew: net.skew, count: count(), ms: 3000, mst: "3000" };

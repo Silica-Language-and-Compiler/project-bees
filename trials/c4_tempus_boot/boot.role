@@ -7,7 +7,7 @@ fn hx(s: string) -> string { tempus_ids@unhex(s) }
 fn main() -> int64 {
     sequence proc[device_io]
         idn: $NI$ <- { id: hx(tempus_ids@id_hex(0)), pub: hx(tempus_ids@pub_hex(0)), seed: hx(tempus_ids@seed_hex(0)), addr: "127.0.0.1:24300", token: hx(tempus_ids@tok_hex(0, tok())), typ: 1 };
-        net: $NN$ <- { listen: listen(), spec: tempus_spec(tempus_ids@certfile(0), tempus_ids@keyfile(0)), sents: "", wl: tempus_ids@fp_hex(2), kid: tempus_ids@kid(), ppub: ppub(), ms: 2000, mst: "2000", max: 2, skew: tempus_ids@skew(), j0: 200, j1: 800, back: back(), blim: 0, fail: 2, every: 1000 };
+        net: $NN$ <- { listen: listen(), spec: tempus_spec(tempus_ids@certfile(0), tempus_ids@keyfile(0)), sents: "", wl: tempus_ids@fp_hex(2), kid: tempus_ids@kid(), ppub: ppub(), ms: 2000, mst: "2000", max: 2, skew: tempus_ids@skew(), j0: 200, j1: 800, back: back(), blim: 0, fail: 2, every: 1000, depth: 6 };
         sz: $NZ$ <- { k1: cap1(), c1: count1(), t1: 1000, k2: 4, c2: 2, t2: 1000, k3: 4, c3: 2, t3: 1000 };
         none: actor_ref <- actor_ref_of_word(0);
         drv: $NT$ <- { driven: test(), ext: none, draws: "0,1,2,3" };
