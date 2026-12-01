@@ -9,13 +9,15 @@
 //     whitelist=PEM_FILE,... (optional)  edge=CAPACITY/SHUFFLE_LENGTH/TICK_MS  bridge=...  sentinel=...
 //     shuffle_timeout_ms=N  inflight_max=N  clock_skew_ms=N  clock_back=follow|hold|stop  clock_back_limit_s=N (with stop)
 //     clock_fail=continue|pause  clock_read_ms=N  join_retry_initial_ms=N  join_retry_max_ms=N
+//     term_depth_max=N (optional: the nesting limit of a call or cast frame, 1 to 128; 6 without it)
+// This node serves no call (every spec none) and makes none; README.md shows a node that does both.
 // It prints the node's lines and what the application is told, and ends when its standard input says `exit` or ends.
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 use tempus::crypto::{certificate_der, unhex};
 use tempus::node::clock::{ClockBack, ClockFail};
-use tempus::node::config::{NodeIdentity, PeerType, Sentinel, StoreConfig, TempusConfig};
+use tempus::node::config::{NodeIdentity, PeerType, Sentinel, Spec, StoreConfig, TempusConfig};
 use tempus::node::{NodeEvent, TempusNode};
 
 fn fail(text: &str) -> ! {
@@ -72,6 +74,8 @@ fn main() {
         clock_back: back, clock_back_limit_s: given.get("clock_back_limit_s").map(|_| number("clock_back_limit_s")),
         clock_fail, clock_read_ms: number("clock_read_ms"),
         join_retry_initial_ms: number("join_retry_initial_ms"), join_retry_max_ms: number("join_retry_max_ms"),
+        edge_spec: Spec::None, bridge_spec: Spec::None, sentinel_spec: Spec::None,
+        term_depth_max: given.get("term_depth_max").map(|_| number("term_depth_max")),
     };
     let identity = NodeIdentity { seed: file(&need("seed_file")), certificate_der: certificate(&need("cert_file")), token: file(&need("token_file")),
                                   address: need("address") };
@@ -81,7 +85,8 @@ fn main() {
         NodeEvent::KeyRotated { kid, .. } => say(&format!("application: told that a peer answered key_rotated, its current kid is {}", String::from_utf8_lossy(&kid))),
         NodeEvent::ClockNotRead(text) | NodeEvent::Stopped(text) => say(&format!("application: told that {}", text)),
         NodeEvent::ListenFailed(text) => say(&format!("application: told that the node does not listen: {}", text)),
-        NodeEvent::Listening { .. } | NodeEvent::View { .. } | NodeEvent::Joined | NodeEvent::PeerRefused { .. } => {}
+        NodeEvent::Listening { .. } | NodeEvent::View { .. } | NodeEvent::Joined | NodeEvent::PeerRefused { .. } | NodeEvent::Served(_)
+        | NodeEvent::CallAnswered { .. } | NodeEvent::CallClosed { .. } => {}
     });
     let node = match TempusNode::new(config, identity, Arc::new(|line: &str| say(line)), events) {
         Ok(n) => n,

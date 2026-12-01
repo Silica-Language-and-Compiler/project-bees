@@ -12,6 +12,8 @@ ok    configuration: the bounds of tools/test_bees_tempus_conf.py, with its word
 ok    configuration: sentinels are required unless the node is the first sentinel
 ok    configuration: the clock's choices are closed sets, and the limit belongs to stop alone
 ok    configuration: the bridge role is refused, and a role outside the set
+ok    configuration: term_depth_max is 1 to 128, required when a spec is not none, and 6 without the key (ruling NQ-28)
+ok    configuration: on a tempus node only edge_spec may be other than none, on a sentinel none of the three (rulings NQ-26, NQ-27)
 ok    start refusals: a good set of values is not refused
 ok    start refusals: the fault of trials/c4_tempus_boot dangerous_capacity is refused with the Silica node's line (3 goldens)
 ok    start refusals: the fault of trials/c4_tempus_boot dangerous_shuffle is refused with the Silica node's line (3 goldens)
@@ -23,5 +25,13 @@ ok    the node's entry check, dangerous_admit.linux_aarch64.scout: the verdict a
 ok    the node's entry check, dangerous_admit.linux_x86_64.scout: the verdict and the reason the Silica node gave, on every descriptor case
 ok    the node's entry check, dangerous_admit.macos_applesilicon.scout: the verdict and the reason the Silica node gave, on every descriptor case
 ok    the node's reader: a frame of the test unit names an atom a production node does not hold
-[csharp node tests] 25 passed, 0 failed
+ok    the node's walk: every frame is walked before its kind is read, with the Silica node's reasons
+ok    calls: a node that serves no call reads the request and names it M:F/A, or says with TRUST's words what is wrong (ruling NQ-25)
+ok    calls: the nesting limit: tempus/1 keeps 6, a call, cast or result is walked with term_depth_max under the ceiling 128 (ruling NQ-28)
+ok    calls: the forbidden guard, the specs and the bounds' words
+ok    calls: the table's checks in the bridge's order, with its events and words (the table actor of a node that serves calls)
+ok    calls: the table's bounds in total and in time, its size, its expiry, and the connections' refusals (ruling NQ-19)
+ok    calls: the caller's rules: a lost callee is removed, a close after the request was sent is not, and the pick (ruling NQ-24)
+ok    calls: a node that serves calls is refused at its start for its bounds or a role other than edge, with one line, and nothing starts
+[csharp node tests] 35 passed, 0 failed
 exit=0

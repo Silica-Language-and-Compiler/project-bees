@@ -223,6 +223,37 @@ fn the_nodes_structure_check() {
     assert_eq!(body_kind(&no_t), Err("unknown kind".to_string()));
 }
 
+/// The walk every frame goes through before its kind is looked at (bees_trust_frame@check, as structure_reason of the
+/// Python extension copies it). The bodies are literal bytes, the same in the four extensions' node tests; each
+/// verdict is the one the Python extension's structure_reason gives for the same bytes.
+#[test]
+fn the_nodes_walk_frame_by_frame() {
+    let kind = |h: &str| body_kind(&unhex(h).unwrap());
+    let refused = |w: &str| -> Result<String, String> { Err(w.to_string()) };
+    // #{t => call | cast, args => [{1, 1.5}]}: a tuple and a float pass the walk; the node then refuses the request
+    assert_eq!(kind("837400000002770174770463616c6c7704617267736c0000000168026101463ff80000000000006a"), Ok("call".to_string()), "a call whose args hold a tuple and a float");
+    assert_eq!(kind("8374000000027701747704636173747704617267736c0000000168026101463ff80000000000006a"), Ok("cast".to_string()), "a cast whose args hold a tuple and a float");
+    // #{t => call, args => [{nosuch}]}
+    assert_eq!(kind("837400000002770174770463616c6c7704617267736c00000001680177066e6f737563686a"), refused("unknown_atom"), "an atom no node holds, inside a tuple");
+    // #{t => call, args => [Pid]}
+    assert_eq!(kind("837400000002770174770463616c6c7704617267736c0000000158770d6e6f6e6f6465406e6f686f73740000000000000000000000006a"), refused("unsupported"), "a pid");
+    // #{t => call, args => [1 | 2]}
+    assert_eq!(kind("837400000002770174770463616c6c7704617267736c0000000161016102"), refused("bad_tag"), "an improper list");
+    // #{t => [[[[[[1]]]]]]}: the integer is nested 7 deep
+    assert_eq!(kind("8374000000017701746c000000016c000000016c000000016c000000016c000000016c0000000161016a6a6a6a6a6a"), refused("too_deep"), "nesting 7");
+    assert_eq!(kind("837400000001770174770474696d65"), refused("unknown_atom"), "a t that names an atom no node holds");
+    assert_eq!(kind("837400000001770174770a7a7a7a7a7a7a7a7a7a"), refused("truncated"), "an atom that runs past the body");
+    // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/1's
+    // subset only and refuses the float as bad_tag, the word the node then writes (as the Python node does)
+    let sample_float = unhex("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000").unwrap();
+    assert_eq!(tempus::node::admit::structure_reason(&sample_float), "", "a sample whose n is a float passes the walk");
+    assert_eq!(body_kind(&sample_float), Ok("sample".to_string()), "a sample whose n is a float");
+    match read_body(&sample_float, 3) {
+        Ok(f) => panic!("the sample decoder read a float: {:?}", f),
+        Err(e) => assert_eq!(e.0, "bad_tag", "the sample decoder's word for a float"),
+    }
+}
+
 #[test]
 fn the_wire_atoms_are_those_of_the_two_atom_files() {
     let mut want: Vec<String> = Vec::new();

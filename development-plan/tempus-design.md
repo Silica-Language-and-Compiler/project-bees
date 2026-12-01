@@ -3,6 +3,9 @@
 Status: design, first written 2026-11-18; redrafted the same day after the owner ruled on all 25 open questions (section 14
 keeps the questions and the rulings as the record). Built: T0 (the pure view logic), T1 (the store logic and actor), T2 and
 C1 (the frames, in Silica and in Python). Progress and what is verified: [tempus-progress.md](tempus-progress.md).
+Amended 2026-11-30 by the owner's ruling that tempus nodes call and cast each other (OQ-26 in section 14; sections 7, 17
+and 18) and, the same day, by the rulings on the six questions that followed it (NQ-24 to NQ-29, section 18); that
+part is milestone T9, written in Silica on 2026-11-30 and not yet compiled or run (tempus-progress.md).
 
 TEMPUS is the half of SEMP for nodes that come and go. TRUST, the half for stable nodes, is built in BEES (N3, N4). This
 document says what TEMPUS requires and how BEES builds it. By the owner's ruling (OQ-1) sections 3 to 8 are the first
@@ -22,6 +25,15 @@ Every statement carries one of three marks.
 
 Where the SEMP sources and the rulings are silent, no rule is invented: the point is a new open question in section 18,
 with options and a recommendation, and nothing that depends on it is built.
+
+Names (owner's ruling of 2026-11-30, OQ-26). A node of peer type `tempus_edge` is called a tempus node: "tempus to
+tempus", "a tempus node calls a bridge". Its store, the store of type `tempus_edge`, is the tempus store. The wire atom
+`tempus_edge`, the configuration value `edge` of `role`, the keys `edge` and `edge_spec`, code identifiers and file and
+trial names keep their spelling. "A node running TEMPUS" means any node of the three types: a tempus node, a bridge or a
+sentinel. "Edge" for a peer type remains only in quotations of the SEMP sources and in the questions and rulings of
+sections 14 and 18 written before that day, which are the record; there it means a tempus node. Other uses of the word
+are unrelated and unchanged: the native edge (`native/tempus/`, the C functions behind `dangerous_` units), the random
+edge, the carrier and link edges of a root unit, and the subcommand `edge` of the generators.
 
 ## 1. What the SEMP sources contain about TEMPUS
 
@@ -113,8 +125,9 @@ else in this design is either a BEES ruling or a proposal.
 No wire message, no encoding of any field, no transport, no port, no ALPN; no default or bound for capacity, shuffle length
 or tick; how the other entries of a shuffle are chosen, what the partner answers, what happens when a shuffle fails; how a
 node joins or leaves; how a node of one type learns peers of another type; the token's format and signature algorithm; how
-`peer_id` is derived; how verifiers learn the producer's key; what a sentinel returns; what a TEMPUS node may ask of a TRUST
-node or the reverse; whether suspicion, quarantine, the whitelist or TRUST's reconnect token apply. Each is in section 14.
+`peer_id` is derived; how verifiers learn the producer's key; what a sentinel returns; what a node running TEMPUS may ask of
+a TRUST node or the reverse; whether suspicion, quarantine, the whitelist or TRUST's reconnect token apply. Each is in
+section 14.
 
 ### 2.6 What BEES has already ruled
 
@@ -143,13 +156,21 @@ node or the reverse; whether suspicion, quarantine, the whitelist or TRUST's rec
   an Ed25519 signature (OQ-7); `peer_id` is the SHA-512 of the public key (OQ-8); 32-byte nonce, both directions, every
   connection (OQ-9); one `key_rotated` frame, the producer key from configuration (OQ-10); no defaults for capacity,
   shuffle length and tick (OQ-11); a failed shuffle drops the partner and puts the sent entries back, sent entries fill room
-  after a merge, no scoring of edges (OQ-12); TEMPUS and TRUST relate as section 7 says (OQ-13); a SEMP node runs TRUST,
-  TEMPUS or both (OQ-14); every TEMPUS node is reachable (OQ-15); an explicit clock-skew allowance (OQ-16); no admission
+  after a merge, no scoring of tempus nodes (OQ-12); TEMPUS and TRUST relate as section 7 says (OQ-13); a SEMP node runs
+  TRUST, TEMPUS or both (OQ-14); every node running TEMPUS is reachable (OQ-15); an explicit clock-skew allowance (OQ-16); no admission
   stand-in, admission and TLS before any networked trial (OQ-17); all of TEMPUS now, not after 1.0 (OQ-18, changing D12's
   placement); both clients are wire-only TEMPUS peers (OQ-19); the test-only tick and clock frames in a unit only a
   test program lists in its build (OQ-20, as ruled again on 2026-11-20; first behind a flag `control_test_only`); compiled-in client scenarios first (OQ-21); a bridge is a node that is both, with two keys (OQ-22); the bridge
   forwards nothing, scores and bounds each peer (OQ-23); the application picks a bridge, BEES does not retry (OQ-24); the
   bridge's bounds are the bridge application's (OQ-25).
+- The owner's ruling of 2026-11-30 (OQ-26): a tempus node may `call` and `cast` an MFA that another tempus node's
+  application exported, with TRUST's frames, under the model a tempus node calling a bridge already has; it replaces the
+  row "edge to edge: shuffle only" of section 7 and the words "edges do not call each other" of OQ-13's ruling. The
+  six questions it left were ruled the same day (NQ-24 to NQ-29, section 18): a caller finds a tempus node by a sample
+  of its own tempus store and a lost callee is removed; a node that serves no call refuses with `permission_denied`;
+  bridges, TRUST nodes and sentinels still do not call tempus nodes, and tempus nodes do not call sentinels; the
+  nesting limit of call, cast and result frames is `tempus.term_depth_max` under a literal ceiling of 128; the bounds
+  of a tempus node that serves calls are its application's, as a bridge's. Milestone T9.
 
 ## 3. The view and the shuffle (built: T0)
 
@@ -198,7 +219,7 @@ them, removes them from its view and merges what it received (3.4).
 4. In a store that is not of the node's own type, the partner that answered re-enters the view at age 0, by the rules of
    steps 2 and 3 (it was just reached) `[B: NQ-15]`. The reason: in such a store the node's own entry is not sent
    (3.2 step 5), so the partner cannot hold the node and nothing else would bring the link back; without this step the
-   store loses one entry at every shuffle and a sentinel or a bridge forgets its edges. In the store of the node's own
+   store loses one entry at every shuffle and a sentinel or a bridge forgets its tempus nodes. In the store of the node's own
    type the partner is not put back: there the partner holds the node's fresh entry, which is Cyclon's exchange.
 5. If there is room afterwards, entries that were sent are put back, in the order they were sent `[B: OQ-12]`. After a
    shuffle that failed the partner is never put back, in any store (section 10).
@@ -219,7 +240,7 @@ literals in the trial's source: an explicit test-only input.
 `prefer_sent` (3.4 step 2, NQ-16). Step 4 of 3.4 (NQ-15) is in the store's steps, `src/tempus/bees_tempus_store.silica`,
 which knows whether a store is of the node's own type; `trials/t1_tempus_store` (part 3 of entry `steps`) shows a store
 of another type keeping its three entries through twelve answered ticks, and `tools/test_bees_tempus_store.py` runs the
-independent model for 500 rounds of a sentinel among edges. Trial:
+independent model for 500 rounds of a sentinel among tempus nodes. Trial:
 `trials/t0_tempus_view`: 78 lines of hand-worked cases (the expected answer is in a comment beside each) and a run of eight
 nodes for ten rounds (80 exchanges, capacity 4, shuffle length 3) with the invariants checked after every exchange.
 `tools/test_bees_tempus_view.py` computes every line again with an independent Python model of the rules
@@ -278,7 +299,7 @@ arbitrary bytes (not text) behaves as on text; T2 checks it with 64-byte identit
 - Where Ed25519 comes from: OpenSSL on the hosted platforms (checked 2026-11-18: OpenSSL 4.1.0 at
   `/opt/homebrew/opt/openssl` signs and verifies Ed25519). The boards' Mbed TLS has none (checked the same day in the local
   ESP-IDF copy, Mbed TLS 4.1.0: only the TLS signature-scheme constant and the PSA identifiers, no implementation), so the
-  boards are not TEMPUS nodes in the first build `[B: NQ-6]`.
+  boards do not run TEMPUS in the first build `[B: NQ-6]`.
 
 ## 5. Wire messages
 
@@ -301,7 +322,7 @@ are only key names and the closed sets below; all are used in BEES's code, so ev
 | entry `E` | `#{age => 0..65535, d => D}` | inside shuffle frames |
 | sample | `#{t => sample, store => Typ, n => 1..shuffle_length}` | any admitted peer; a joiner to a sentinel (section 6) |
 | sample reply | `#{t => sample_reply, store => Typ, entries => [E]}` | then close |
-| call, cast, result | TRUST's frames, unchanged `[B: D36, OQ-13]` | edge to bridge (sections 7 and 17) |
+| call, cast, result | TRUST's frames, unchanged `[B: D36, OQ-13]` | a tempus node to a bridge (sections 7 and 17), or to a tempus node `[B: OQ-26]` |
 | done | `#{t => done}` | the answer to the two frames of the test unit below, then close |
 
 The frames of the test unit. They are no part of `tempus/1` as the library of `src/tempus` reads it: no unit there
@@ -365,21 +386,30 @@ Sources: bridges "bridge to separate TRUST overlays/instances"; "Application log
 logic" `[B: inter-nodal-modes 5]`; "TEMPUS decides who may be a member. TRUST decides what a member may do"
 `[B: documents/semp.md]`.
 
-Ruled `[B: OQ-13, OQ-14, OQ-22]`. A SEMP node runs TRUST, TEMPUS or both; "bridge" below is a node that runs both, with
-TEMPUS role `bridge`:
+Ruled `[B: OQ-13, OQ-14, OQ-22; the first row OQ-26]`. A SEMP node runs TRUST, TEMPUS or both; "bridge" below is a node
+that runs both, with TEMPUS role `bridge`; "tempus node" is a node of peer type `tempus_edge` (section 0):
 
 | Who asks whom | Allowed | Security properties that apply |
 | --- | --- | --- |
-| edge to edge | shuffle only | TLS 1.3 both sides; producer token and proof of possession in place of the whitelist; no pins (an edge is not known in advance); no reconnect token; no suspicion state per edge `[B: OQ-2, OQ-12]` |
-| edge to sentinel | admission, `sample`; shuffle of the edge's sentinel store | as above, and the sentinel's TEMPUS certificate must be in the edge's `tempus` whitelist `[B: OQ-3]` |
-| edge to bridge | `call` and `cast` of an MFA, TRUST's frames; shuffle of the edge's bridge store | as above, the bridge's TEMPUS certificate in the edge's `tempus` whitelist; on the bridge the per-peer score and bounds (17.5), the forbidden guard `[B: N3]`, then a permission spec per peer type (`none` by default) in place of the per-fingerprint whitelist entry; call timeout; no error body |
-| bridge to TRUST node | plain TRUST: `trpc` under the bridge's TRUST certificate | all of TRUST: mutual TLS, pin, whitelist, reconnect token, suspicion and quarantine `[B: D36, D43, D10]`. The TRUST node sees the bridge, never the edge |
+| tempus node to tempus node | shuffle of the tempus store; `sample` `[B: NQ-7]`; `call` and `cast` of an MFA the receiving tempus node's application exported, TRUST's frames `[B: OQ-26]` | TLS 1.3 both sides; producer token and proof of possession in place of the whitelist; no pins (a tempus node is not known in advance); no reconnect token; no suspicion state per tempus node for its shuffles `[B: OQ-2, OQ-12]`. For a call or a cast, on the receiving tempus node, as on a bridge `[B: OQ-26]`: the per-peer score and bounds (17.5), the forbidden guard `[B: N3]`, then the permission spec of peer type `tempus_edge` (`edge_spec`, `none` by default); call timeout; no error body |
+| tempus node to sentinel | admission, `sample`; shuffle of the tempus node's sentinel store; no `call` or `cast` `[B: NQ-27]` | as above, and the sentinel's TEMPUS certificate must be in the tempus node's `tempus` whitelist `[B: OQ-3]` |
+| tempus node to bridge | `call` and `cast` of an MFA, TRUST's frames; shuffle of the tempus node's bridge store | as above, the bridge's TEMPUS certificate in the tempus node's `tempus` whitelist; on the bridge the per-peer score and bounds (17.5), the forbidden guard `[B: N3]`, then a permission spec per peer type (`none` by default) in place of the per-fingerprint whitelist entry; call timeout; no error body |
+| bridge to TRUST node | plain TRUST: `trpc` under the bridge's TRUST certificate | all of TRUST: mutual TLS, pin, whitelist, reconnect token, suspicion and quarantine `[B: D36, D43, D10]`. The TRUST node sees the bridge, never the tempus node |
 | TRUST node to bridge | plain TRUST | all of TRUST |
-| TRUST node to edge, bridge to edge | not provided | an edge may be gone or unreachable; an application that needs it has the edge poll |
+| TRUST node to tempus node, bridge to tempus node, sentinel to tempus node | not provided `[B: OQ-13; NQ-26: OQ-26 does not change it]` | a tempus node may be gone or unreachable; an application that needs it has the tempus node poll |
 | bridge to bridge, sentinel to sentinel | shuffle only | TLS both sides, token and proof of possession; each lists the others' TEMPUS certificates in its `tempus` whitelist `[B: OQ-3]` |
 
-BEES forwards nothing by itself: an edge's call runs a function the bridge's application exported, and that function may
-call onward with `trpc` `[S: R:364 "application logic"]`.
+The first row replaces the row "edge to edge: shuffle only" that OQ-13 ruled "as section 7" on 2026-11-18; section 14
+keeps that ruling's words as the record, with the part OQ-26 replaces marked. A call between tempus nodes is the call a
+tempus node makes to a bridge, served by the other tempus node's application instead: what is the same and what stays
+the bridge's own is in 17.8.
+
+BEES forwards nothing by itself: a tempus node's call runs a function the receiving node's application exported (a
+bridge's or, under OQ-26, a tempus node's), and that function may call onward: on a bridge with `trpc` `[S: R:364
+"application logic"]`; on a tempus node only with a call of its own to another tempus node or a bridge, which its
+application's code makes `[B: NQ-24]` (`tempus_node_call`, section 9). A tempus node has no TRUST side, so nothing it
+serves reaches TRUST except through a bridge.
+
 
 ## 8. Bounds
 
@@ -399,15 +429,20 @@ before decode sees the bytes `[B: D47]`. The numbers are `[P]`, details of the s
 | `n` of `sample` | 1 to the configured `shuffle_length` | after decode |
 | entries in one frame | the configured `shuffle_length`; ceiling 64 | decode `max_length` ceiling, then the configured value |
 | frame | ceiling 131072 bytes: 64 entries of at most about 1.5 KiB | `wireframe@unframe`, then decode `max_bytes` |
-| nesting | 4 (frame map, list, entry map, descriptor map) | decode `max_depth` |
+| nesting | 4 (frame map, list, entry map, descriptor map), and at most 6 for the whole frame in the structural walk of `bees_tempus_frame@kind`, a literal: every `tempus/1` frame. A `call`, `cast` or `result` frame (TRUST's): the configured `term_depth_max` for the whole frame, ceiling 128 (TRUST's), on every node running TEMPUS `[B: NQ-28]` | decode `max_depth`; for TRUST's frames the walk of `bees_trust_frame@check`: `bees_tempus_frame@kind` walks with 6 and, only when that walk says `too_deep`, again with the ceiling 128, and takes the frame only when its `t` is `call`, `cast` or `result`; the node then walks a `call` or `cast` with its configured value before anything is decoded (`bees_tempus_frame@kind_at` in `tn_rq_call`), and a `result` its own call brought back likewise. The generated MFA table's `decode` of `args` has the same value as a literal (`tools/bees_trust_gen.py mfa --depth`) |
 | view | the configured `capacity`; ceiling 256 per store | `bees_tempus_view@merge` evicts; `valid` checks |
 | accepted connections at once | configured `inflight_max`; ceiling 64 | the listener refuses beyond it |
-| time for a whole connection | configured `shuffle_timeout_ms`: ONE bound from the dial (on the accepting side, from the accept) to the close, not one per stage `[B: NQ-14]` | one deadline, fixed at the dial or the accept (`tempus_dial`, `tempus_conn` in `src/tempus/bees_tempus_link.part`; the listener for an accepted link); the carrier's connect budget, the link's handshake timer and the connection actor's timer each get what is left of it. While the node itself works on an admitted request (a tick frame's shuffle, a bridge's call) the connection waits for the node, which always answers: that wait is bounded by the node's own bounds (the shuffle's connection, the bridge's call timeout), not by this one |
+| time for a whole connection | configured `shuffle_timeout_ms`: ONE bound from the dial (on the accepting side, from the accept) to the close, not one per stage `[B: NQ-14]` | one deadline, fixed at the dial or the accept (`tempus_dial`, `tempus_conn` in `src/tempus/bees_tempus_link.part`; the listener for an accepted link); the carrier's connect budget, the link's handshake timer and the connection actor's timer each get what is left of it. While the node itself works on an admitted request (a tick frame's shuffle, a call served by a bridge or a tempus node) the connection waits for the node, which always answers: that wait is bounded by the node's own bounds (the shuffle's connection, the call timeout), not by this one |
+
 | `ms` and `later` of the test unit's `clock` | -1 (no time) or 0 to 2^53; `wait` 1 to 60000 | after decode, in the test unit (`bees_tempus_test@dec_clock`); the library has no such frame |
 
 Memory, worst case, at the ceilings: three stores of 256 entries of about 1.5 KiB are about 1.2 MiB; 64 connections with one
 frame each are about 8 MiB; the sent entries of one shuffle in flight per store are 64 entries. Nothing is kept per peer
-outside the views: no suspicion table and no token cache for edges, because the number of edges is unbounded.
+outside the views: no suspicion table and no token cache for tempus nodes, because the number of tempus nodes is unbounded.
+The one exception is a node that serves calls, a bridge and, under OQ-26, a tempus node: its per-peer score table of
+17.5 is bounded by the application's table size under a literal ceiling of 4096 entries, and an entry dies with its
+token.
+
 
 ## 9. Actors and their messages in Silica
 
@@ -457,7 +492,50 @@ own token is not valid any more (the check is admission's own, `bees_tempus_admi
 peer would admit the node), when a dialed peer answered `key_rotated`, when the system clock could not be read, and when the node stopped because the system clock went back by
 more than its limit; it
 passes a new token or a new producer key as a message (NQ-5). The connection actor tells the node of every refusal of
-an accepted peer whose identity it knows (NQ-19; 17.5); only a bridge does anything with that.
+an accepted peer whose identity it knows (NQ-19; 17.5); only a node that serves calls does anything with that: a
+bridge and, under OQ-26, a tempus node started with `tempus_node_serve`.
+
+A request's way through the node, as built: `tn_request` in `bees_tempus_node.part` takes the one request of an accepted
+connection by its kind (`bees_tempus_frame@kind`): a shuffle and a sample go to the store, a `call` or `cast` to
+`tn_rq_call`. `tn_rq_call` first walks the frame with the node's configured `term_depth_max`
+(`bees_tempus_frame@kind_at`; a frame nested deeper is refused `protocol_error`, "not a request: too_deep", and a node
+that serves calls scores it as it scores the connection actor's refusals, NQ-19). Then a node that serves calls hands
+the frame to its table actor (message 82; `bees_tempus_bridge.silica`), and a node that serves none refuses it
+`[B: NQ-25]`: the audit line `permission_denied` with the `m:f/arity` text, as the table actor refuses an MFA its spec
+does not permit (a frame that is no well-formed request: `protocol_error` with what is wrong). Such a node has no score
+table, so nothing is scored. Until 2026-11-30 the line was `request_refused`, "call and cast are served by a bridge
+only".
+
+What OQ-26 changed there (milestone T9; written 2026-11-30) `[B: OQ-26, NQ-25, NQ-29]`, in the least code that keeps
+one implementation: a tempus node (role `edge`) that its application started with a call table hands a `call` or `cast`
+to that table actor exactly as a bridge does, and the table actor is the bridge's own (`bees_tempus_bridge.silica`: the
+per-peer table, score, bounds, guard, per-type spec, the MFA table's type check, the per-request worker), unchanged but
+for one number: its own walk of the request (`parse_req`) is given the ceiling 128 where it had the literal 32, because
+the configured walk is now in front of it (NQ-28). The start is a second function beside `tempus_bridge_start`,
+`tempus_node_serve(app, idn, net, sz, tst, lim)` in `src/tempus/bees_tempus_serve.part`, which takes the same `lim`
+(NQ-29) and refuses `idn.typ` other than 1; it has no TRUST side, so the answer "one TRUST call"
+(`tempus_bridge_onward`) does not exist for it. It returns the node's actor (a bridge's start returns the table actor),
+because a tempus node's application also calls out. A tempus node started with `tempus_node_start` alone, and every
+sentinel, refuses call and cast with the words of NQ-25. The connection actor's refusals of an admitted peer (NQ-19) go
+to the table actor of a tempus node that serves calls as they go to a bridge's. Whether a node serves calls is a value
+of the node's state set by the start function (`serve`), not its type: a node of type bridge started with
+`tempus_node_start` alone serves none either.
+
+The caller's side (T9) `[B: NQ-24]`: `tempus_node_call(node, app, st, pd, req, tag)` in `bees_tempus_node.part`. The
+application of a tempus node asks its node for a sample of its tempus store (`st` 1) or its bridge store (`st` 2) over
+`tempus/1`, as any admitted peer does (16.1), picks an entry (`bees_tempus_client@pick_peer` gives the entry's
+descriptor by a draw of the application's), and hands the node the descriptor and the request frame. The node dials
+the callee under its own identity (the connection actor of every dial: TLS, adverts, both proofs), sends the one frame,
+and tells the application once: `(:bees, 88, the result frame, "", tag, 0, node)`, or `(:bees, 89, "closed", why, tag,
+removed, node)`. A callee that could not be dialed, failed the handshake or admission, or timed out is removed from
+that store as a dead partner is (the store adapter's drop, one line), and nothing is repeated; a callee that closed
+after the request was sent (a refusal, a failed function, and every cast: no error body) is alive and stays. The node
+makes the call only when it is a tempus node (NQ-26: a bridge or a sentinel calls no tempus node; a `st` of 3 is
+refused: NQ-27) and has a clock reading. The reply must come from a peer whose token has the type of the store, and be
+a `result` within the caller's `term_depth_max`; anything else is `closed`. The bound of the whole call on the caller's
+side is its `shuffle_timeout_ms` (section 8: one bound for a connection), so a caller sets it above the callee's call
+timeout.
+
 
 ## 10. Failure handling
 
@@ -472,6 +550,10 @@ an accepted peer whose identity it knows (NQ-19; 17.5); only a bridge does anyth
   the refresh (section 6).
 - `key_rotated`: the node reports to the application, which fetches a new token `[S: R:400]`.
 - A failed random request or a failed signature call: the tick is skipped, audited.
+- A call to a bridge or, under OQ-26, to a tempus node that cannot be reached, closes early or times out: the call
+  returns `closed`, the callee's entry is removed from the caller's store as a dead partner's is, and nothing is repeated
+  `[B: OQ-24 for a bridge; NQ-24 for a tempus node]`. A callee that closed after the request was sent is not removed:
+  with no error body the caller cannot tell a refusal from a failure, and a node that refuses is alive.
 - The clock (the system clock's readings, or, for an externally driven node, its driver's: section 4 and 16.3) `[S: ruling NQ-22, both rulings of 2026-11-20]`. What the
   node does with a reading that fails after a good one, and with a reading earlier than its time, are two choices of the
   configuration, `clock_fail` and `clock_back`; how often the clock is read is `clock_read_ms`; none has a default
@@ -558,7 +640,7 @@ nothing here has a built-in default `[B: OQ-11, OQ-16, D39 R6, the redial ruling
 | Option | Type | Default | Bounds | Note |
 | --- | --- | --- | --- | --- |
 | `role` | `edge`, `bridge`, `sentinel` | none: required | closed set | the node's own type, and the `typ` its token must carry |
-| `listen_address`, `port` | string, integer | none: required | as TRUST's | every TEMPUS node listens `[B: OQ-15]` |
+| `listen_address`, `port` | string, integer | none: required | as TRUST's | every node running TEMPUS listens `[B: OQ-15]` |
 | `sentinels` | list of `{Host, Port, CertName}` | none: required unless the node is the first sentinel | 1 to 16 | `[B: OQ-6]`; `CertName` names an entry of the `tempus` whitelist |
 | `edge`, `bridge`, `sentinel` | each `{capacity, shuffle_length, tick_ms}` | none: required | capacity 1 to 256; shuffle_length 1 to 64 and at most capacity; tick_ms 100 to 3600000 | one per store `[S: R:377; B: OQ-11]` |
 | `producer_key` | `{Kid, PublicKey}` | none: required | `Kid` 1 to 64 bytes, key 32 bytes | the one current key `[B: OQ-10]`; the application passes a new one to the running node as it passes a new token `[B: NQ-5]` |
@@ -572,14 +654,15 @@ nothing here has a built-in default `[B: OQ-11, OQ-16, D39 R6, the redial ruling
 | `clock_fail` | `continue`, `pause` | none: required | closed set | what a reading that fails after a good one does (section 10) `[B: NQ-22]` |
 | `clock_read_ms` | integer | none: required | 100 to 60000 | how often the system clock is read |
 | `join_retry_initial_ms`, `join_retry_max_ms` | integers | none: required | 100 to 3600000 | section 6 |
-| `edge_spec`, `bridge_spec`, `sentinel_spec` | `none`, `any`, or the per-module list, as `whitelist_default_spec` | `none` | closed forms | what an admitted peer of that type may call here `[B: OQ-13]` |
+| `edge_spec`, `bridge_spec`, `sentinel_spec` | `none`, `any`, or the per-module list, as `whitelist_default_spec` | `none` | closed forms | what an admitted peer of that type may call here `[B: OQ-13]`; on a tempus node, `edge_spec` is what other tempus nodes may call `[B: OQ-26]`, and `bridge_spec` and `sentinel_spec` must be `none` there `[B: NQ-26]`; on a sentinel all three must be `none` `[B: NQ-27]` |
+| `term_depth_max` | integer | none: required when the node serves calls (one of the three specs is not `none`); without the key the node is passed 6, the literal of `tempus/1`, which is no default of the key: such a node takes a `call`, `cast` or `result` frame exactly as it takes every other frame | 1 to 128, a literal ceiling (TRUST's) | the nesting limit of a whole `call`, `cast` or `result` frame, and the `max_depth` of the generated MFA table's `decode` of `args`; the frames of `tempus/1` keep the literal 6 `[B: NQ-28, D47's pattern]` |
 
 There is no `control_test_only` key (owner's ruling of 2026-11-20 on OQ-20). The key existed until that day and turned
 the test-only frames on in any node. Now no configuration can: the frames are in a unit a production build does not
 contain (16.3). `tools/bees_tempus_conf.py` refuses a file that holds the key, with either value, and says where the
 test frames went. A test program needs no key: its own source starts its node externally driven.
 
-The four clock values are required of every TEMPUS node. A test program's node uses three of them (`clock_back`, its
+The four clock values are required of every node running TEMPUS. A test program's node uses three of them (`clock_back`, its
 limit and `clock_fail` judge the readings its driver gives it; `clock_read_ms` is not used, because it has no clock
 actor). The node is passed the
 choices as numbers (`clock_back` 1 follow, 2 hold, 3 stop; `clock_fail` 1 continue, 2 pause) in the same record as
@@ -587,8 +670,30 @@ choices as numbers (`clock_back` 1 follow, 2 hold, 3 stop; `clock_fail` 1 contin
 The node does not look at the limit unless the choice is `stop`.
 
 Not configuration: the bridge's per-peer bounds (17.5) are values the bridge application passes when it starts the node
-`[B: OQ-25]`; the node's own token is passed and replaced by the application at run time (section 6). There is no
-`plaintext_test_only` for TEMPUS: no admission stand-in exists `[B: OQ-17]`.
+`[B: OQ-25]`, and so are those of a tempus node that serves calls `[B: NQ-29]`; the node's own token is passed and
+replaced by the application at run time (section 6). There is no `plaintext_test_only` for TEMPUS: no admission stand-in
+exists `[B: OQ-17]`.
+
+How a tempus node gets its MFA table and its permission specs (OQ-26; T9) `[B: OQ-26, NQ-26 to NQ-28]`: as a bridge
+gets them (17.6), by the same two generators. The MFA table, the functions other tempus nodes may name with their
+argument types, is written by `tools/bees_trust_gen.py mfa` from the application's manifest; for a tempus node it names
+the functions that node exports to tempus nodes and nothing else, and it is given the node's `term_depth_max` with
+`--depth N` (a tempus node has no TRUST configuration to read it from; on a bridge `--depth` replaces the TRUST side's
+value in the table, so that the walk and the decode agree: NQ-28). The per-type specs are the unit `bees_tempus_spec`,
+written by `tools/bees_tempus_gen.py spec` from a spec file whose line `type tempus_edge SPEC` is what tempus nodes may
+call (nothing when the line is missing). On a tempus node the file has no other line that permits anything: an `entry
+N` line would give a whitelisted peer, which on a tempus node is a bridge or a sentinel, its own spec (NQ-4), and those
+may call nothing there (NQ-26); `spec --tempus-node` refuses an `entry` line and a `type tempus_bridge` or `type
+tempus_sentinel` line other than `none`. The root unit is written by `tools/bees_tempus_gen.py edge` as for any tempus
+node, with `--part bees_tempus_node.part --part bees_tempus_serve.part` and `--use bees_tempus_bridge`.
+`tools/bees_tempus_conf.py` accepts the three spec keys under every role; it refuses `bridge_spec` and `sentinel_spec`
+other than `none` under `role` `edge`, any of the three other than `none` under `role` `sentinel` (NQ-26, NQ-27), and a
+node that serves calls without `term_depth_max` (NQ-28). A tempus node that exports nothing needs neither unit and is
+started as before.
+
+The node is passed `term_depth_max` as `net.depth` with its other values, and its boot check refuses a value outside 1
+to 128 (`bees_tempus_node@boot_why`); a program whose configuration has no such key passes 6.
+
 
 ## 12. What trials can test
 
@@ -601,6 +706,7 @@ Not configuration: the bridge's per-peer bounds (17.5) are values the bridge app
 | TLS (T5) | as `trials/n4_trust_tls` | fixtures |
 | nodes (T3), clients (C2, C3), bridge (T6), the clock on running nodes (`trials/t6_tempus_clock`) | processes over TLS on loopback, test programs (externally driven nodes with the test unit, 16.3): ticks and the clock come from client frames, draws from a test-only list passed at start | fixed ports from the port table; a legitimate ordering race is post-processed in the Makefile as `trials/n2_mesh` does |
 | properties (in-degree spread, removal of a dead node within a known number of ticks) | T1's driver with a fixed draw table | bounded and exact for that table, not statistical |
+| calls between tempus nodes (T9, OQ-26) | processes over TLS on loopback, as T6: tempus nodes that serve calls among tempus nodes that do not, a sentinel, a peer admitted as a tempus node, as a bridge and as a sentinel (`trials/c20_tempus_calls`: the Python extension's test support drives; node A's application makes the calls between nodes). A call to a bridge is unchanged: C3's and C19's goldens | as T6's: test programs, fixed ports, the driver's frames; each call from node to node is started by a request to the calling node, so the nodes' lines have one order |
 
 Not testable by a deterministic trial: uniformity of sampling at scale, behaviour under real churn, real clock skew, the
 real timer tick. They are measurements (a soak, as `trials/n2_soak`), reported, not goldens.
@@ -619,16 +725,20 @@ The order follows OQ-17 (admission and TLS before any networked node trial) and 
 | 5 | T5 | Mutual TLS 1.3 with ALPN `tempus/1` and self-signed Ed25519 certificates; the `tempus` whitelist | as N4.1 | built 2026-11-18: the engine's three additions (`trials/t5_tempus_tls`), the TEMPUS link and the connection actor's admission with the channel binding and the whitelist (`trials/t5_tempus_link`, two processes over TLS on loopback) |
 | 6 | T3 | Nodes over TLS on loopback: listener, connection actors, join through a sentinel, test-only ticks and clock (then `control_test_only`, since 2026-11-20 the test unit of 16.3); a three-node trial | goldens for join, shuffle, a dead partner, a hostile peer | built 2026-11-18: the node part (`src/tempus/bees_tempus_node.part`), the store adapters (`bees_tempus_node.silica.in`), the draw converter (`dangerous_bees_tempus_draws.silica`), `trials/t3_tempus_nodes` (three nodes and the Python client; port block 23800); NQ-11 to NQ-14 are open and built provisionally |
 | 7 | C2 | Both clients as TEMPUS peers on the wire (dialing and listening); the thin Silica app; the rows of 16.2 that need no bridge | each such row has a trial from each client | built 2026-11-18, goldens 2026-11-19: `example_tempus_clients/silica/lib/bees_tempus_client.part`, `trials/c2_tempus_clients` (port block 23900) with `COVERAGE.md`; rows 12 "no proof", 18 "closes after the advert" and 20 from the Python client only (16.4) |
-| 8 | T6 | The bridge node (section 17): TRUST and TEMPUS in one program, two keys, per-type spec, per-peer score and bounds from the application | goldens with an edge client, two bridges and a TRUST node | built 2026-11-19: `src/tempus/bees_tempus_bridge.silica` (the per-peer table and the per-request actor), `bees_tempus_bridge.part` (`tempus_bridge_start`, `tempus_bridge_onward`), the node's call and cast going to the bridge's table (`bees_tempus_node.part`), `tools/bees_tempus_gen.py bridge` and `spec`; `src/trust` unchanged; NQ-18 to NQ-20 |
+| 8 | T6 | The bridge node (section 17): TRUST and TEMPUS in one program, two keys, per-type spec, per-peer score and bounds from the application | goldens with a client admitted as a tempus node, two bridges and a TRUST node | built 2026-11-19: `src/tempus/bees_tempus_bridge.silica` (the per-peer table and the per-request actor), `bees_tempus_bridge.part` (`tempus_bridge_start`, `tempus_bridge_onward`), the node's call and cast going to the bridge's table (`bees_tempus_node.part`), `tools/bees_tempus_gen.py bridge` and `spec`; `src/trust` unchanged; NQ-18 to NQ-20 |
 | 9 | C3 | The clients against the bridge: the rest of 16.2 | every row of 16.2 has a trial from each client | built 2026-11-19: `trials/c3_tempus_bridge` (port block 24200) with `COVERAGE.md`; rows 29 and 33 and the quarantine of 17.7 from the Python client only |
 | 10 | T7 | Configuration: the `tempus` section and the three `mode` spellings through the `(:store)` carrier, validation, the packer | when D46's store reader exists for TRUST | in part 2026-11-19: the node's boot refusals from its arguments (`tempus_node_boot`, `bees_tempus_node@boot_why`, `trials/c4_tempus_boot`, port block 24300), `tools/bees_tempus_conf.py` (the mode spellings and the `tempus` section, with tests); the store-carrier conversion waits on D46's reader (NQ-21) |
-| 11 | T8 | Churn and soak measurements (hosted platforms; the boards are not TEMPUS nodes in the first build, NQ-6) | numbers recorded | not started |
+| 11 | T8 | Churn and soak measurements (hosted platforms; the boards do not run TEMPUS in the first build, NQ-6) | numbers recorded | not started |
+| 12 | T9 | Calls between tempus nodes (OQ-26): a tempus node serves `call` and `cast` from tempus nodes with the bridge's table actor (section 9, 17.8), started by `tempus_node_serve`; its MFA table and specs from the two existing generators (section 11); the refusal words of a node that serves no call (NQ-25); the caller finds a tempus node by a sample of its tempus store, and `tempus_node_call` removes a lost callee (NQ-24); `tools/bees_tempus_conf.py`'s refusals of `bridge_spec` and `sentinel_spec` on a tempus node (NQ-26, NQ-27); `term_depth_max` (NQ-28); rows 38 to 43 of 16.2 | goldens for each row of 16.2 from 38 to 43 from each client, with what a call to a bridge does unchanged (C3's and the extension bridge trials' goldens do not change); the goldens that showed the old refusal words re-recorded; the extensions' nodes are not part of it (each extension follows the list in tempus-progress.md) | written 2026-11-30, NOT compiled or run: `src/tempus/bees_tempus_serve.part` (`tempus_node_serve`), `bees_tempus_node.part` (`tn_rq_call`, `tempus_node_call`, `net.depth`), `bees_tempus_frame@kind_at`, the generators and `bees_tempus_conf.py`, `trials/c20_tempus_calls` (port block 26300; no golden recorded). NQ-24 to NQ-29 ruled 2026-11-30. Open: rows 38 to 43 from the Silica client as a caller, rows 39 and 40 in full on a tempus node (the call timeout, the rate and in-flight bounds: the table actor is the one C3 shows) |
+
 
 ## 14. Open questions for the project owner
 
 Each has the options and a recommendation. A question the owner has ruled on carries a line beginning "RULED"; the others are not decided.
 
 Rulings so far (2026-11-18): OQ-1 (a), OQ-2 (a), OQ-3 (a), OQ-4 (a), OQ-5 (a), OQ-6 (join a, leave a), OQ-7 (b), OQ-8 (a), OQ-9 (as recommended), OQ-10 (1a, 2a), OQ-11 (a), OQ-12 (a), OQ-13 (as section 7), OQ-14 (owner's own answer: a node can be both TEMPUS and TRUST), OQ-15 (a), OQ-16 (a), OQ-17 (b), OQ-18 (all TEMPUS now, in parallel), OQ-19 (owner's own answer, see there), OQ-20 (a), OQ-21 (c then a), OQ-22 (a node that is both, with two keys), OQ-23 (a, b and c; not d), OQ-24 (a), OQ-25 (owner's own answer: set by the bridge application, not BEES). All 25 are ruled; the follow-ups to OQ-19 are recorded there.
+Ruling of 2026-11-30: OQ-26 (owner's own ruling, not asked: tempus nodes call and cast each other; it replaces part of
+OQ-13's ruling, marked there).
 
 OQ-1. Which document is the TEMPUS specification? The reference has only the README section. Options: (a) this document's
 sections 3 to 8 become the first TEMPUS wire specification, `tempus/1`, and are offered back to SEMP; (b) the owner writes
@@ -725,6 +835,8 @@ ruling: an edge calls MFAs on a bridge with TRUST's frames; what an edge may cal
 default; the bridge never forwards by itself; nothing calls into an edge; edges do not call each other. Recommendation: as
 section 7.
 RULED 2026-11-18 (owner): as section 7: an edge calls MFAs on a bridge with TRUST's frames under a per-type permission spec, `none` by default; the bridge never forwards by itself; nothing calls into an edge; edges do not call each other.
+SUPERSEDED IN PART 2026-11-30 by OQ-26: "edges do not call each other", and with it the row "edge to edge: shuffle only" of section 7 as it stood, no longer hold: a tempus node (an edge in the words above) may call and cast an MFA another tempus node exported. "Nothing calls into an edge" no longer holds for a call from a tempus node; for a call from a bridge or a TRUST node it stands (NQ-26). The rest of this ruling stands.
+
 
 OQ-14. How is a TEMPUS node configured, given that a node is a BEAM-mode node or a SEMP node? Options: (a) `mode` gains the
 value `tempus` for an edge (no TRUST listener); bridges and sentinels are `mode trust` nodes with a `tempus` section and a
@@ -808,7 +920,16 @@ of the scoring table). The sources give none. Recommendation: explicit configura
 ceilings in the code, as for the other TEMPUS options.
 RULED 2026-11-18 (owner): neither option. The owner's answer: "Set by the bridge application, not BEES." The bridge's bounds (rate per peer, requests in flight, scoring-table size) are values the bridge application chooses and passes to BEES; BEES has no defaults and no configuration options of its own for them. Whether BEES keeps literal ceilings above the application's values (the D47 pattern for decoded sizes) is for the redraft of section 17 to state.
 
-## 15. Edits this design needs in existing files (not made, except the port table)
+OQ-26. May one tempus node call or cast a function of another tempus node? Not asked as a question: the owner ruled it
+on 2026-11-30. Until then section 7, as ruled under OQ-13, had "edge to edge: shuffle only", and OQ-13's ruling said
+"edges do not call each other": a function exported over TEMPUS could be reached only on a bridge. OQ-14 (a SEMP node
+runs TRUST, TEMPUS or both) and OQ-22 (a bridge is a node that is both, with two keys) are not changed by it.
+RULED 2026-11-30 (owner, relayed by the coordinator): TEMPUS-to-TEMPUS communication is allowed. One tempus node (peer type `tempus_edge`) may `call` and `cast` an MFA that another tempus node's application exported, using TRUST's call, cast and result frames, exactly the model a tempus node calling a bridge uses today: the receiver's per-peer-type permission spec (`none` by default), the forbidden guard, the per-peer score and the in-flight and rate bounds (17.5), the call timeout, no error body, TLS 1.3 on both sides with the producer token and proof of possession, no pins. It supersedes the row "edge to edge: shuffle only" of section 7 (rulings OQ-13, OQ-14, OQ-22). And: in the documents, nodes of type `tempus_edge` are called "tempus nodes", not "edges"; the wire atom `tempus_edge`, the store name, configuration keys, code identifiers and file and trial names stay as they are.
+What follows from it, written in sections 0, 2.6, 7 to 13, 16 and 17 (17.8 above all): section 7's first row;
+ the parts of OQ-13's ruling it replaces (marked under OQ-13); the design of T9. What it left open, NQ-24 to NQ-29 in section 18, the owner ruled the same day.
+
+## 15. Edits
+ this design needs in existing files (not made, except the port table)
 
 - `development-plan/roadmap.md`: D12's row and the "Post-1.0" list: TEMPUS is no longer after 1.0 (OQ-18); a decision row
   for the 25 rulings of 2026-11-18, pointing here; a row each for the new questions of section 18 when ruled.
@@ -819,8 +940,11 @@ RULED 2026-11-18 (owner): neither option. The owner's answer: "Set by the bridge
 - `development-plan/mvp.md` section 5: rows for T0 to T8 and C1 to C3 in the order of section 13.
 - `development-plan/silica-defects.md`: the `len()` entry (SD-48, text in tempus-progress.md); the coordinator adds it.
 - `documents/tempus.md`, `documents/semp.md`, `README.md`: "planned for after the first release" is no longer true
-  (OQ-18); a sentence that every TEMPUS node must be reachable in the first build (OQ-15); a sentence that the producer's
-  issuance is the final limit on hostile edges (17.5).
+  (OQ-18); a sentence that every node running TEMPUS must be reachable in the first build (OQ-15); a sentence that the
+  producer's issuance is the final limit on hostile tempus nodes (17.5); a sentence that tempus nodes may call and cast
+  functions of each other, as of a bridge, and that bridges and TRUST nodes still do not call into them (OQ-26). Made
+  on 2026-11-30 instead, in `development-plan/`: inter-nodal-modes section 5 and tempus-progress.md (OQ-26).
+
 - `Makefile` (top level): `python3 tools/test_bees_tempus_view.py`, `test_bees_tempus_store.py` and
   `test_bees_tempus_client.py` in the tools-test list.
 - For T4, the build wiring of the TEMPUS native edge (the C is written and self-tested: `native/tempus/`):
@@ -843,8 +967,9 @@ RULED 2026-11-18 (owner): neither option. The owner's answer: "Set by the bridge
 
 Decided by the owner `[B: requirement of 2026-11-18; OQ-19 with its follow-ups; OQ-20; OQ-21]`:
 
-1. A client that can drive a TEMPUS node is required, written in Silica, and a second one written completely in Python.
-2. "Drive is to be the full behavior": both clients must be able to exercise every behaviour of a TEMPUS node. A behaviour
+1. A client that can drive a node running TEMPUS is required, written in Silica, and a second one written completely in
+   Python.
+2. "Drive is to be the full behavior": both clients must be able to exercise every behaviour of a node running TEMPUS. A behaviour
    neither client can reach is a gap in the design. Trials use the clients to cover the list.
 3. Both clients are wire only. Each is an ordinary TEMPUS peer: its own Ed25519 key, a producer token, a self-signed
    certificate, mutual TLS 1.3 over TCP, and the same frames a node sends. Neither drives a node by actor messages, and
@@ -863,7 +988,8 @@ Decided by the owner `[B: requirement of 2026-11-18; OQ-19 with its follow-ups; 
 An admitted peer, in two positions:
 
 - Dialing: it connects to the node, is admitted, and sends one request: `shuffle`, `sample`, `call`, `cast`, or, to a
-  test program's node, `tick` or `clock`.
+  test program's node, `tick` or `clock`. A `call` or `cast` goes to a bridge or, under OQ-26, to a tempus node that
+  serves calls; sent to any other node it is refused (`permission_denied`, NQ-25).
 - Listening: as an ordinary peer it has a listen address (OQ-15), so the node dials it: for the node's own shuffles when
   the client's entry is the oldest, and, when the client's token says `tempus_sentinel`, for the node's join. The client
   then sees exactly the frames the node writes and chooses what to answer.
@@ -876,7 +1002,7 @@ view the way any peer does, by shuffling entries whose descriptors verify.
 What a client can observe is what the wire shows: the frames it receives, a close, a timeout. What only the node knows (its
 whole view after a step, the reason of a refusal) is in the node's own output, which every trial records as that node's
 golden beside the client's. There is no test-only frame that returns a node's whole view: trials read the node's own output for what a client cannot
-observe `[B: NQ-1]`. The clients work against any TEMPUS node; trials use the bridge node as the node under test wherever
+observe `[B: NQ-1]`. The clients work against any node running TEMPUS; trials use the bridge node as the node under test wherever
 the row allows `[B: NQ-2]`.
 
 ### 16.2 The behaviour list, and how each client causes and observes each item
@@ -915,14 +1041,22 @@ Both clients have the same operations, so one column serves both. "Node output" 
 | 27 | Draws come from the platform's secure source | not caused by a client: a test node takes a list of draws at start (3.5) | two runs of a trial give the same frames | T3 |
 | 28 | Boot refusals of a bad `tempus` configuration | not a running node: the trial starts it | boot lines, as `trials/n3_trust` boot_missing | T7 |
 | 29 | A node learns bridges: its bridge store fills and stays fresh (17.3) | clients with bridge tokens listen; `tick` on the bridge store | the listening clients are dialed; `sample` on the bridge store | C3 |
-| 30 | An application gets a bridge to use `[B: OQ-24]` | the edge node's compiled-in scenario asks; a client asks by `sample` | one of the live bridges | C3 |
-| 31 | A call crosses a bridge and the answer returns | the client, admitted as an edge, sends `call` to the bridge | the `result`; the TRUST node's output shows the request came under the bridge's TRUST certificate | C3 |
+| 30 | An application gets a bridge to use `[B: OQ-24]` | the tempus node's compiled-in scenario asks; a client asks by `sample` | one of the live bridges | C3 |
+| 31 | A call crosses a bridge and the answer returns | the client, admitted as a tempus node, sends `call` to the bridge | the `result`; the TRUST node's output shows the request came under the bridge's TRUST certificate | C3 |
 | 32 | Several bridges: any of them serves | the client calls through each in turn | the same result from each | C3 |
 | 33 | A bridge is lost: its entry goes and another is used `[B: OQ-24]` | the trial stops one bridge; the client calls, then samples again | `closed` once; the entry is gone from later samples; the next call succeeds through the other | C3 |
-| 34 | The bridge refuses an edge that misbehaves, without touching TRUST `[B: OQ-23]` | the client sends forbidden, unpermitted and malformed requests until the bridge's limit | closed with no reply each time; then even a good request is refused; bridge output; the TRUST node's output shows the bridge's suspicion unchanged | C3 |
+| 34 | The bridge refuses a tempus node that misbehaves, without touching TRUST `[B: OQ-23]` | the client sends forbidden, unpermitted and malformed requests until the bridge's limit | closed with no reply each time; then even a good request is refused; bridge output; the TRUST node's output shows the bridge's suspicion unchanged | C3 |
 | 35 | The bridge's rate and in-flight bounds per peer, set by the bridge application `[B: OQ-25]` | the client sends faster than the bound; holds more calls open than the bound | the excess is refused; another admitted client is still served | C3 |
 | 36 | The TRUST side of a bridge is plain TRUST | the trial's TRUST node does; not a TEMPUS client operation | the TRUST trials' own lines | T6 |
 | 37 | Test-only frames on a node built without the test unit (16.3) | the client sends `tick` and `clock` to an ordinary node | closed with no reply; node output: `protocol_error ... not a request`, as for any frame of no kind | C2 (node O, `tick`), `trials/t6_tempus_clock` (node P, whose build lists no unit of the test unit: `tick` and both `clock` forms) |
+| 38 | A tempus node serves `call` and `cast` from a tempus node: the function its application exported runs and the `result` returns; a cast is closed when its outcome is known `[B: OQ-26; NQ-20's rule]` | the client, admitted as a tempus node, sends `call` and `cast` to a tempus node started to serve calls | the `result`; a close with no reply for the cast; node output | T9: `trials/c20_tempus_calls` (K1, K2), from the Python extension's test support |
+| 39 | The refusals on a tempus node, as on a bridge: the forbidden guard, `edge_spec` (`none` by default), a function not in the MFA table, argument types, the call timeout; no error body `[B: OQ-26]` | the client sends each | closed with no reply; node output | T9: `trials/c20_tempus_calls` (the guard, the spec, a function not in the table, argument types); the call timeout not driven there |
+| 40 | The per-peer score and the rate and in-flight bounds on a tempus node, set by its application `[B: OQ-26, NQ-29]` | as rows 34 and 35, at a tempus node | the excess refused; another client still served; at the limit even a good request refused | T9: the score lines of `trials/c20_tempus_calls`; the bounds themselves not driven there (the table actor is the one C3 drives) |
+| 41 | A tempus node that serves no call, and a sentinel, refuse call and cast `[B: NQ-25, NQ-27]` | the client sends `call` to a tempus node started without a call table, and to a sentinel | closed with no reply; node output, with the words of NQ-25 | T9: `trials/c20_tempus_calls` (N1 to N3) |
+| 42 | A peer that is not a tempus node may call nothing on a tempus node `[B: NQ-26]` | the client, admitted with a bridge or a sentinel token, sends `call` to a tempus node that serves calls | closed with no reply; node output (the spec's refusal) | T9: `trials/c20_tempus_calls` (X1, X2) |
+| 43 | An application finds a tempus node to call, and a lost one is removed `[B: NQ-24]` | the tempus node's application samples its tempus store and calls one (`tempus_node_call`); the trial stops the callee and the application calls again | the result; then `closed` once and the entry gone from later samples | T9: `trials/c20_tempus_calls` (K1, K2, L1 to L3) |
+| 44 | The nesting limit of a call frame is the node's `term_depth_max`; a `tempus/1` frame keeps 6 `[B: NQ-28]` | the client sends a call nested to depth 7, to the node's limit and one beyond it, a `sample` nested to depth 7, and a call nested to depth 7 to a node whose limit is 6 | closed with no reply; node output: within the limit the frame passes the walk (the table's type check then refuses the arguments), beyond it and for the `sample` `not a request: too_deep` | T9: `trials/c20_tempus_calls` (D1 to D5) |
+
 
 Rows 27, 28 and 36 are not reachable by a TEMPUS client by their nature (they happen before or outside a running node's
 `tempus/1` interface); trials cover them directly. Rows whose observation rests on node output are read from the node's golden
@@ -1064,7 +1198,7 @@ sentinel's insert of the asking peer (NQ-13).
   `src/tempus` and the node part, as admission already is for the single-connection part. `tempus_peer_start` starts
   that library not externally driven and without the test unit.
 - `example_tempus_clients/gossip/` runs instances of the drivers as one network on one machine
-  (`trials/c7_tempus_gossip`): four instances of each driver, a Silica sentinel with one edge of each language, and
+  (`trials/c7_tempus_gossip`): four instances of each driver, a Silica sentinel with one tempus node of each language, and
   that network without Silica. All six were run and recorded on the Mac on 2026-11-20. The Silica driver's
   application learns who its peer knows by asking it for samples over loopback, through the single-connection part.
 
@@ -1074,6 +1208,13 @@ Decided by the owner `[B: requirement of 2026-11-18, relayed by the coordinator]
 'bridge' node or nodes to the TRUST part of the system." A SEMP system that has a TEMPUS part therefore has one or more
 bridge nodes connecting it to its TRUST part. This section replaces nothing in section 7; it adds the detail.
 
+Since the owner's ruling of 2026-11-30 (OQ-26) the bridge is no longer the only node that serves `call` and `cast`: a
+tempus node may serve them to other tempus nodes, by the model of 17.4 and 17.5. What stays the bridge's own: the
+onward path to TRUST (the answer "one TRUST call", `tempus_bridge_onward`, and the TRUST side that makes it), the TRUST
+identity with its key and certificate (17.2), being reachable by TRUST nodes, and the defence of a TRUST network
+against what tempus nodes do (17.5's purpose; a tempus node that serves calls has the same defences for its own sake).
+17.8 says what a tempus node that serves calls shares with a bridge and what it lacks.
+
 ### 17.1 What the sources say
 
 - `tempus_bridge` peers are non-ephemeral, "longer-lived peers that bridge to separate TRUST overlays/instances. They
@@ -1081,8 +1222,8 @@ bridge nodes connecting it to its TRUST part. This section replaces nothing in s
   `[S: R:363-364]`
 - Every TEMPUS server keeps a `tempus_bridge` store beside the other two `[S: R:375-376]`.
 - The comparison table: "TEMPUS load balanced without external tools" `[S: R:453]`. It does not say what is balanced; with
-  several bridges, uniform sampling of the bridge store spreads edges over them, which may be what is meant (not stated).
-- Nothing else: not what a bridge is in TRUST's terms, not what crosses it, not how an edge picks one, not what protects
+  several bridges, uniform sampling of the bridge store spreads tempus nodes over them, which may be what is meant (not stated).
+- Nothing else: not what a bridge is in TRUST's terms, not what crosses it, not how a tempus node picks one, not what protects
   TRUST. BEES's own earlier text: "a `tempus_bridge` peer is also a TRUST node with a whitelisted certificate. Bridging is
   application logic" `[B: inter-nodal-modes 5]`; "when it needs a stable service it goes through a bridge peer. The bridge
   peer is part of a TRUST network, and from that point TRUST's rules apply" `[B: documents/semp.md]`.
@@ -1091,8 +1232,8 @@ bridge nodes connecting it to its TRUST part. This section replaces nothing in s
 
 A bridge is a SEMP node that runs both TRUST and TEMPUS, with TEMPUS role `bridge` `[B: OQ-14, OQ-22]`. The rule that no
 node is both a BEAM-mode node and a SEMP node is untouched `[B: D36, README]`. It is not a third role and not a special
-program: it is the TRUST node as built (listener, whitelist, pins, tokens, suspicion: `src/trust/`) and the TEMPUS node of
-this design (a second listener with ALPN `tempus/1`, the three stores, admission) in one program.
+program: it is the TRUST node as built (listener, whitelist, pins, tokens, suspicion: `src/trust/`) and the node running
+TEMPUS of this design (a second listener with ALPN `tempus/1`, the three stores, admission) in one program.
 
 It has two identities with two keys `[B: OQ-22]`:
 
@@ -1104,39 +1245,41 @@ It has two identities with two keys `[B: OQ-22]`:
 | Presented on | the TRUST listener and `trpc` calls | the `tempus/1` listener and its own shuffles |
 
 Neither key is ever used on the other side, and nothing on the wire links the two identities: a TRUST node cannot tell
-which TEMPUS peer its bridge is, and an edge never sees the TRUST certificate.
+which TEMPUS peer its bridge is, and a tempus node never sees the TRUST certificate.
 
-### 17.3 How TEMPUS nodes find and choose a bridge
+### 17.3 How nodes running TEMPUS find and choose a bridge
 
 Ruled `[B: OQ-5, OQ-24]`. A node's bridge store is filled at join (the sentinel's `sample` answer) and kept fresh by shuffling
 it with bridges. An application asks its node for bridges (`sample` on the bridge store) and calls one. With several
-bridges every edge holds a random subset, so load spreads without a balancer. A bridge that does not answer is removed
+bridges every tempus node holds a random subset, so load spreads without a balancer. A bridge that does not answer is removed
 from the view like any dead partner; the call that found it dead returns `closed`, and the application calls again
 through another. If the bridge store is empty the node asks a sentinel again. BEES repeats no request by itself. The
 library has one function that picks one bridge by a random draw, for applications that want no policy of their own.
+A tempus node that calls another tempus node (OQ-26) finds it the same way, in its tempus store `[B: NQ-24]`, and
+`tempus_node_call` (section 9) makes the call and removes a callee that is lost, from either store.
 
 ### 17.4 What crosses, and what is checked on each side
 
 | Step | Direction | Checks |
 | --- | --- | --- |
-| 1 | edge to bridge, TEMPUS side: TLS, adverts, proof of possession, then one `call` or `cast` frame (TRUST's frame format) | on the bridge: TLS 1.3 and ALPN; the edge's producer token and proof (section 4); the bridge's per-peer score, rate and in-flight bounds (17.5); frame bounds; the forbidden guard; the per-type permission spec, `none` by default; the MFA table's type check of `args`. On the edge: the bridge's TEMPUS certificate in the edge's `tempus` whitelist `[B: OQ-3]`, the bridge's token (`typ` is `tempus_bridge`) and proof |
-| 2 | on the bridge: the admitted request is handed to the bridge's application as one message, after all of BEES's checks, and the application answers it exactly once `[B: NQ-18]`: with a value, with a failure, with "run the MFA function" (BEES runs the function the application exported, in a per-request worker `[B: N3]`), or with one TRUST call of its own making whose result becomes the answer (`tempus_bridge_onward`). A TRUST MFA function is synchronous and `trpc` answers by a message, which is why the application is asked and the function is not called directly | call timeout, whichever answer the application chooses; a failure of the function fails only its worker `[B: D2]`; the edge's identity is never passed on |
+| 1 | tempus node to bridge, TEMPUS side: TLS, adverts, proof of possession, then one `call` or `cast` frame (TRUST's frame format) | on the bridge: TLS 1.3 and ALPN; the tempus node's producer token and proof (section 4); the bridge's per-peer score, rate and in-flight bounds (17.5); frame bounds; the forbidden guard; the per-type permission spec, `none` by default; the MFA table's type check of `args`. On the tempus node: the bridge's TEMPUS certificate in the tempus node's `tempus` whitelist `[B: OQ-3]`, the bridge's token (`typ` is `tempus_bridge`) and proof |
+| 2 | on the bridge: the admitted request is handed to the bridge's application as one message, after all of BEES's checks, and the application answers it exactly once `[B: NQ-18]`: with a value, with a failure, with "run the MFA function" (BEES runs the function the application exported, in a per-request worker `[B: N3]`), or with one TRUST call of its own making whose result becomes the answer (`tempus_bridge_onward`). A TRUST MFA function is synchronous and `trpc` answers by a message, which is why the application is asked and the function is not called directly | call timeout, whichever answer the application chooses; a failure of the function fails only its worker `[B: D2]`; the tempus node's identity is never passed on |
 | 3 | bridge to TRUST node, if that function calls `trpc`: plain TRUST | all of TRUST, under the bridge's TRUST certificate: mutual TLS 1.3, the bridge pins the server, the server's whitelist entry for the bridge and its permission spec, reconnect token, suspicion and quarantine of the bridge `[B: D36, D43, D10]` |
-| 4 | the result returns: TRUST `result` to the bridge, the function's return value as `result` to the edge | no error body at either hop `[S: R:17, R:46]`; the edge learns only `closed` |
+| 4 | the result returns: TRUST `result` to the bridge, the function's return value as `result` to the tempus node | no error body at either hop `[S: R:17, R:46]`; the tempus node learns only `closed` |
 | 5 | TRUST node to bridge: plain TRUST calls of functions the bridge exports to TRUST peers | TRUST's, unchanged |
-| not provided | TRUST node or bridge to an edge | OQ-13 |
+| not provided | TRUST node or bridge to a tempus node | OQ-13; unchanged by OQ-26 `[B: NQ-26]` |
 
-Nothing an edge sends is passed to a TRUST node as it arrived: the bridge's function builds the onward request. The TRUST
+Nothing a tempus node sends is passed to a TRUST node as it arrived: the bridge's function builds the onward request. The TRUST
 node's whitelist entry for the bridge should name only the functions the bridge needs, as for any TRUST peer.
 
-An edge's `cast` is closed, with no reply, when its outcome is known (it ran, failed or timed out), not when it is
-admitted as TRUST does `[B: NQ-20]`: the bridge's lines about a cast then come before its close, and the edge sees the
+A tempus node's `cast` is closed, with no reply, when its outcome is known (it ran, failed or timed out), not when it is
+admitted as TRUST does `[B: NQ-20]`: the bridge's lines about a cast then come before its close, and the tempus node sees the
 same either way.
 
 ### 17.5 Keeping ephemeral nodes from weakening TRUST
 
 Ruled `[B: OQ-23, OQ-25]`. The risk, observed from how TRUST is built: a TRUST node scores the certificate it sees, which is
-the bridge's TRUST certificate, and a quarantine lasts until an operator's reset `[B: D10]`. So an edge that could make the
+the bridge's TRUST certificate, and a quarantine lasts until an operator's reset `[B: D10]`. So a tempus node that could make the
 bridge send bad requests could take the bridge out of the TRUST network. The defences are at the bridge, before anything
 reaches TRUST:
 
@@ -1160,7 +1303,7 @@ reaches TRUST:
   its token expires, and an expiry the producer did not sign is not to be believed (ruling NQ-23). The score limit is
   not a constant of BEES: the bridge application passes it when it starts the node, with the other limits below.
 - A rate bound and an in-flight bound per peer, and an in-flight bound for the whole TEMPUS side.
-- TRUST's wire is unchanged: the edge's identity is not passed onward by BEES.
+- TRUST's wire is unchanged: the tempus node's identity is not passed onward by BEES.
 
 The numbers are the bridge application's `[B: OQ-25]`: it passes, when it starts the node, the score limit, the table size,
 the requests per peer per interval and the interval, the requests in flight per peer, and the requests in flight in total.
@@ -1173,6 +1316,11 @@ expires first is dropped, and that is audited.
 
 What this cannot do: stop an attacker who can get many valid tokens. The producer's issuance (attestation, `[S: R:405]`)
 is that limit.
+
+A tempus node that serves calls (OQ-26) keeps the same score, bounds and ceilings `[B: OQ-26]`. There they protect that
+node and its application, not a TRUST network: nothing a tempus node serves reaches TRUST except through a bridge,
+whose own checks apply to it as to any caller.
+
 
 ### 17.6 What the bridge needs from the existing TRUST code
 
@@ -1213,7 +1361,7 @@ From reading `src/trust/` and spikes/N3-trust.md, to be confirmed when T5 and T6
 
 Confirmed in T6 (2026-11-19): `src/trust` is used unchanged. A bridge program is the root unit `tools/bees_trust_gen.py
 edge` writes from the TRUST side's `bees.config`, with the TEMPUS link, node and bridge parts and the roles pasted after it
-(`tools/bees_tempus_gen.py bridge`); the generated MFA table (`bees_trust_gen.py mfa`) lists the functions edges may name,
+(`tools/bees_tempus_gen.py bridge`); the generated MFA table (`bees_trust_gen.py mfa`) lists the functions tempus nodes may name,
 `bees_trust_frame@parse_req`, `bees_trust_guard@forbidden` and `bees_trust_work@twork` are reused as they are, and the
 per-type specs are a unit of their own (`bees_tempus_gen.py spec`, `bees_tempus_spec@permitted`; a whitelisted peer's entry
 line replaces its type's, NQ-4). The bridge's TRUST side calls out with `trpc_call` (a plain TRUST client: pins, token,
@@ -1223,17 +1371,51 @@ suspicion at the server); `tempus_bridge_onward` gives it the application's requ
 
 ### 17.7 Trials
 
-T6 and C3's trial has two bridges and one TRUST node, driven by both clients admitted as edges (rows 24, 25, 29 to 36 of 16.2): a call
-through each bridge; one bridge stopped and the call repeated through the other; a hostile edge refused at the bridge
+T6 and C3's trial has two bridges and one TRUST node, driven by both clients admitted as tempus nodes (rows 24, 25, 29 to 36 of 16.2): a call
+through each bridge; one bridge stopped and the call repeated through the other; a hostile tempus node refused at the bridge
 while the TRUST node's score of the bridge stays where it was; the rate bound; and the bridge quarantined at the TRUST
-node by the trial itself, to show that edges then see `closed` and nothing else.
+node by the trial itself, to show that tempus nodes then see `closed` and nothing else.
+
+### 17.8 Calls between tempus nodes (owner's rulings of 2026-11-30; T9)
+
+Ruled `[B: OQ-26]`: a tempus node may `call` and `cast` an MFA another tempus node's application exported, with TRUST's
+frames, under the model of a tempus node calling a bridge. Step by step, against 17.4:
+
+| Step | Direction | Checks |
+| --- | --- | --- |
+| 1 | tempus node to tempus node: TLS, adverts, proof of possession, then one `call` or `cast` frame | on the callee, as on a bridge `[B: OQ-26]`: TLS 1.3 and ALPN `tempus/1`; the caller's producer token and proof (section 4); the per-peer score, rate and in-flight bounds (17.5); frame bounds, the nesting limit `term_depth_max` `[B: NQ-28]`; the forbidden guard; the spec of peer type `tempus_edge` (`edge_spec`), `none` by default; the MFA table's type check of `args`. On the caller: the callee's token (`typ` is `tempus_edge`) and proof; no whitelist and no pin, because a tempus node is not known in advance `[B: OQ-3, OQ-26]` |
+| 2 | on the callee: the admitted request is handed to its application as one message, which answers it exactly once, as on a bridge `[B: NQ-18's form, NQ-29]`: with a value, with a failure, or with "run the MFA function" (a per-request worker). There is no fourth answer: a tempus node has no TRUST side, so `tempus_bridge_onward` does not exist for it. Its application may make a call of its own to another tempus node or to a bridge and answer with a value when that returns | call timeout, whichever answer the application chooses; a failure of the function fails only its worker `[B: D2]`; the caller's identity is never passed on |
+| 3 | the result returns: the function's return value as `result` to the caller; a `cast` is closed with no reply when its outcome is known `[B: OQ-26; NQ-20's rule]` | no error body `[S: R:17]`; the caller learns only `closed` |
+| not provided | a bridge, a TRUST node or a sentinel calling a tempus node; a tempus node calling a sentinel | `[B: NQ-26, NQ-27]` |
+
+The same as on a bridge `[B: OQ-26, NQ-29]`: the table actor of `bees_tempus_bridge.silica` (section 9); the score rule
+of 17.5 with NQ-19 and NQ-23; the literal ceilings of 17.5; the numbers passed by the application when it starts the
+node, with no defaults and no `bees.config` options (NQ-29); the MFA table and the spec unit from the two generators of
+17.6 (section 11). The table actor's audit events keep their names on a tempus node (`bridge_admitted`,
+`bridge_refused`, `bridge_score`, `bridge_done` and the others): they are the events of the one table actor, whichever
+node runs it, and `documents/tempus.md` says so `[B: NQ-29]`. What it lacks: the onward TRUST call, a TRUST identity,
+and a `tempus` whitelist entry of its own at its callers (OQ-3 lists only bridges and sentinels), so a caller knows a
+tempus node only by its token and its proof.
+
+Ruled `[B: NQ-24 to NQ-28]`. How a caller finds a tempus node: a sample of its own tempus store; a callee that cannot
+be dialed, fails the handshake or admission, or times out is removed like a dead partner, the call returns `closed`,
+nothing is repeated (NQ-24; `tempus_node_call`, section 9). What a node that serves no call answers: it closes, and its
+line is `permission_denied` with the `m:f/arity` text; it has no score table, so nothing is scored (NQ-25). Bridges,
+TRUST nodes and sentinels do not call tempus nodes: on a tempus node `bridge_spec` and `sentinel_spec` must be `none`,
+and a call from a peer admitted as a bridge or a sentinel is refused by the spec (NQ-26). Tempus nodes do not call
+sentinels (NQ-27). The nesting limit of a call, cast or result frame is the configured `tempus.term_depth_max` under
+the literal ceiling 128, also the depth of the generated MFA table's decode; `tempus/1` frames keep the literal 6
+(NQ-28).
+
 
 ## 18. New open questions after the rulings
 
 NQ-1 to NQ-10 were all ruled by the owner on 2026-11-18 and NQ-11 to NQ-20 on 2026-11-19 (the lines beginning "RULED");
 the sections above state the results as `[B: NQ-n]`, and all of them are built (tempus-progress.md, the entry of
 2026-11-19 on the rulings NQ-11 to NQ-20). Where a question's text below says "Provisional behaviour, built", it is the
-question as it was asked: the line beginning "RULED" under it is what holds now. Open: NQ-21.
+question as it was asked: the line beginning "RULED" under it is what holds now. NQ-24 to NQ-29, which follow the
+ruling OQ-26 of 2026-11-30, were ruled by the owner the same day. Open: NQ-21.
+
 
 None of these blocks T1, T2, C1 or T4. Each says what it blocks.
 
@@ -1475,3 +1657,85 @@ Blocks: nothing.
 RULED (owner, 2026-11-20): (a), and the score limit must be a value that can be configured. It is: the bridge application
 passes `score_limit` (with the table size, the rate and the in-flight bounds) when it starts the node (OQ-25), and
 `bees_tempus_bridge@lim_why` refuses a value below 0; BEES holds no constant for it.
+
+NQ-24 to NQ-29 follow the owner's ruling of 2026-11-30 (OQ-26: tempus nodes call and cast each other). Each blocked T9
+only. All six were ruled by the owner on 2026-11-30 (relayed by the coordinator); the sections above state the results
+as `[B: NQ-n]`.
+
+NQ-24. How does a tempus node find a tempus node to call? OQ-24 rules it for bridges: the application picks one from a
+sample of its bridge store, a failed call returns `closed` and removes that bridge's entry, BEES does not retry. A
+tempus node is not known in advance and is not in any whitelist (OQ-3). Options: (a) the same as for a bridge, from the
+caller's own tempus store: its application asks its node for a sample of the tempus store and calls one (the client
+library's `pick_bridge(body, count, draw)` reads any sample reply and serves for this despite its name); a callee that
+cannot be dialed, fails the handshake or admission, or times out is removed from the store like a dead partner
+(section 10) and the call returns `closed`; nothing is repeated; (b) the application names the callee's address,
+learned by its own means; (c) a sentinel answers a request for tempus nodes that export a given function (a new frame,
+and every node would have to advertise its exports in gossip). Recommendation: (a): it is OQ-24's rule on the store
+that already holds tempus nodes, and it needs no new frame. Two consequences to state: a tempus store holds nodes that
+serve no call, so a caller may reach one and be refused (NQ-25); and since no error body is sent, a callee that refused
+or failed after the request (a close after admission) is not removed, only one that could not be reached or admitted,
+because the caller cannot tell a refusal from a failure and a refusing node is alive. (b) stays possible for any
+application, since the caller only needs an address and the callee's token and proof. Blocks: T9.
+RULED 2026-11-30 (owner, relayed by the coordinator): option (a): a tempus node finds a callee by sampling its own tempus store; a callee that cannot be dialed, fails the handshake or admission, or times out is removed like a dead partner, the call returns `closed`, and nothing is repeated.
+
+NQ-25. What does a node that serves no call answer to `call` and `cast`? As built, every node that is not a bridge
+refuses them with the audit line `request_refused` and the words "call and cast are served by a bridge only"
+(`tn_rq_call` in `bees_tempus_node.part`), which OQ-26 makes untrue. This concerns a tempus node started without a call
+table and every sentinel. Options: (a) keep the line and the words; (b) the line a node gives for a function it does not
+permit, as the bridge's table actor refuses an MFA its spec does not permit: `permission_denied` with the `m:f/arity`
+text; a node with no exported function permits nothing, so it is the same case; (c) new words, for example
+`request_refused`, "this node serves no call or cast". Recommendation: (b): the peer sees the same close with no reply in
+every case `[S: R:17]`, and the node's own line then says what is true without a second form. Such a node has no score
+table, so nothing is scored; a peer that sends calls to it is still bounded by `inflight_max` and the connection's
+timeout. Blocks: T9 (the node's line changes; the goldens that show the old words change with it, which T9 lists).
+RULED 2026-11-30 (owner, relayed by the coordinator): option (b): a node that serves no call (no table, or the MFA not permitted) closes with `permission_denied` and the `m:f/arity` text, as the bridge's table actor refuses an unpermitted MFA; such a node has no score table, so nothing is scored.
+
+NQ-26. Do bridges, TRUST nodes and sentinels call tempus nodes? OQ-13 ruled "nothing calls into an edge", and section 7
+had "TRUST node to edge, bridge to edge: not provided"; OQ-26 names only a tempus node calling a tempus node. Options:
+(a) unchanged: only a peer of type `tempus_edge` may call a tempus node; on a tempus node `bridge_spec` and
+`sentinel_spec` must be `none`, and a call from a bridge or a sentinel is refused by the spec (`permission_denied`); a
+TRUST node has no way to reach a tempus node at all; (b) a bridge may call a tempus node under `bridge_spec`, as a
+tempus node calls it (a bridge is also a node running TEMPUS, with a token and a proof); (c) TRUST nodes reach tempus
+nodes through a bridge's application, built on (b). Recommendation: (a): it is outside the ruling's scope; a tempus node
+may be gone or unreachable, and an application that needs it has the tempus node poll, as section 7 says. Blocks: T9's
+configuration check (section 11).
+RULED 2026-11-30 (owner, relayed by the coordinator): option (a): bridges and TRUST nodes still do not call tempus nodes; on a tempus node `bridge_spec` and `sentinel_spec` must be `none`.
+
+NQ-27. May a tempus node call a sentinel? Section 7 lets a tempus node ask a sentinel for admission, `sample` and
+shuffles only. Options: (a) unchanged: sentinels serve no call, and a sentinel refuses `call` and `cast` as NQ-25 says;
+(b) a sentinel serves calls as a tempus node does under OQ-26. Recommendation: (a): a sentinel is an admission guardian
+whose certificate every node lists in its `tempus` whitelist; functions served there would widen what an attacker can
+reach on the one kind of node every joiner must trust, and the ruling does not ask for it. Blocks: nothing; it fixes
+what row 41 of 16.2 shows.
+RULED 2026-11-30 (owner, relayed by the coordinator): option (a): tempus nodes do not call sentinels.
+
+NQ-28. The nesting limit of a call or cast frame on a node running TEMPUS. As built, every request frame of `tempus/1`,
+TRUST's call and cast frames included, is walked by `bees_tempus_frame@kind` with `bees_trust_frame@check(body, 6,
+131072)`: at most 6 levels for the whole frame, a literal, so a call's `args` (a list inside the frame map) keeps a few
+levels for the terms it carries (inferred from the walk, not measured). On a TRUST listener the same frames are walked
+with `term_depth_max` (configured, default 32, 1 to 128, `bees-config-file.md`), which also sets the generated MFA
+table's `decode` depth for `args`; on a bridge, the MFA table is generated from the TRUST side's configuration, so its
+decode allows more than the walk in front of it lets through. OQ-26 makes the question wider: any tempus node that serves
+calls takes such frames. Options: (a) keep 6 for every node running TEMPUS: simple, and call arguments stay shallow;
+(b) a `tempus.term_depth_max`, required when the node serves calls, 1 to a literal ceiling of 128 (TRUST's), used as the
+walk's depth for `call` and `cast` frames only (the gossip frames keep their exact depths of section 8), and passed to
+`tools/bees_trust_gen.py mfa` for the node's MFA table so that the walk and the decode agree (the walk's depth is a run-time
+argument; the decode's is a literal of the generated table, D47); (c) on a bridge the TRUST side's `term_depth_max`, on a
+tempus node a new option: two sources for one bound; (d) raise the literal for call and cast frames to TRUST's ceiling,
+128, with no option. Recommendation: (b): it is D47's pattern, one configured value under a literal ceiling, and it makes
+a call to a tempus node and a call to a TRUST node take the same arguments; until ruled, 6 stays. Blocks: T9's frame
+bounds only.
+RULED 2026-11-30 (owner, relayed by the coordinator): option (b): a `tempus.term_depth_max` configuration key under a literal ceiling of 128 (D47's pattern), used for call and cast frames and for the generated MFA table; `tempus/1` frames keep the literal 6.
+As written for T9 (details this specification adds, `[P]`): the key is required when the node serves calls (one of its three specs is not `none`) and optional otherwise; a program whose configuration has no key passes the node 6, so that such a node takes a call frame exactly as before. A `result` frame is bounded as a call and a cast are, by the value of the node that reads it. Depth is counted as `bees_trust_frame@check` counts it: a value of the frame's map is at depth 1.
+
+NQ-29. The bounds of a tempus node that serves calls. OQ-25 ruled that a bridge's bounds are the bridge application's
+values, with no defaults and no `bees.config` options, and 17.5 keeps literal ceilings above them. Options: (a) the same
+for a tempus node: its application passes the same record when it starts the node to serve calls (score limit, table
+size, requests per peer per interval and the interval, requests in flight per peer and in total, the call timeout),
+each refused above 17.5's ceiling, no defaults; (b) `tempus` options in `bees.config`. Recommendation: (a): one rule for
+every node that serves calls. One more point, recorded with it: the table actor writes its audit events as
+`bridge_admitted`, `bridge_refused`, `bridge_rate` and so on; reused unchanged on a tempus node, those words would name a
+bridge. Recommendation: keep the event names (they are what C3's and the extension bridge trials' goldens show) and say
+in `documents/tempus.md` that on a tempus node the `bridge_` events are those of the same table actor; the other choice,
+role-neutral names, changes those goldens. Blocks: T9.
+RULED 2026-11-30 (owner, relayed by the coordinator): as recommended: the application of a tempus node that serves calls passes the same bounds record a bridge gets (no defaults, 17.5's ceilings); the table actor's audit events keep their `bridge_*` names; `documents/tempus.md` says so.

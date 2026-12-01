@@ -32,12 +32,20 @@ refusal, never a guess. This module reads no file but the certificates of the te
     join_retry_initial_ms, join_retry_max_ms
                             100 to 3600000; the maximum not below the initial
     edge_spec, bridge_spec, sentinel_spec
-                            optional, and only "none": what an admitted peer of that type may call here. Only a bridge
-                            serves calls.
+                            optional, "none" when absent (design 17.4): what an admitted peer of that type may call
+                            here when the node serves calls (bees_tempus_node.Serving). "none", "any", or the
+                            per-module form of tools/bees_conf.py's parse_spec: a dict {module: "any" | "all" |
+                            [(function, arity), ...]} or a list [(module, "any" | "all" | [(function, arity), ...])].
+                            On a tempus node (role edge) only edge_spec may be other than none (ruling NQ-26); on a
+                            sentinel all three must be none (ruling NQ-27).
+    term_depth_max          1 to 128: the nesting limit of a whole call, cast or result frame (ruling NQ-28 of
+                            2026-11-30); required when one of the three specs is not none. Without the key the node is
+                            given 6, the literal of every tempus/1 frame (no default of the key: such a node takes a
+                            call frame exactly as it takes every other frame). The frames of tempus/1 keep 6.
 
 Refused by name: control_test_only (no configuration turns the test frames on; they are in no part of the extension),
-and whitelist_file (TRUST's file of permission specs: it says what a peer may call, which concerns a bridge only, and
-this extension does not read it).
+and whitelist_file (TRUST's file of permission specs: it says what a TRUST peer may call on a bridge, and this
+extension runs no bridge and does not read it; what tempus nodes may call here is edge_spec).
 """
 import os
 import re
@@ -58,13 +66,17 @@ REQUIRED = ("role", "listen_address", "port", "edge", "bridge", "sentinel", "pro
             "identity_certfile", "shuffle_timeout_ms", "inflight_max", "clock_skew_ms", "join_retry_initial_ms",
             "join_retry_max_ms", "clock_back", "clock_fail", "clock_read_ms")
 SPECS = ("edge_spec", "bridge_spec", "sentinel_spec")
-KEYS = REQUIRED + ("clock_back_limit_s", "sentinels", "whitelist_cert_dir") + SPECS
+SPEC_TYPE = {"edge_spec": "tempus_edge", "bridge_spec": "tempus_bridge", "sentinel_spec": "tempus_sentinel"}
+TERM_DEPTH = (1, 128)          # the literal ceiling is TRUST's (src/tempus/bees_tempus_frame.silica: depth_max)
+TERM_DEPTH_TEMPUS_1 = 6        # the literal of a tempus/1 frame's walk: what a node without the key is given
+KEYS = REQUIRED + ("clock_back_limit_s", "sentinels", "whitelist_cert_dir", "term_depth_max") + SPECS
 REMOVED = {
     "control_test_only": "no such key any more: the test-only tick and clock frames are not in the library; a test "
                          "program lists the test unit (src/tempus_test/bees_tempus_test.silica) in its build, and no "
                          "configuration turns them on (ruling of 2026-11-20 on OQ-20)",
-    "whitelist_file": "not read by the Python extension: it gives what each whitelisted peer may call, and only a "
-                      "bridge serves calls; give the certificates in whitelist_cert_dir",
+    "whitelist_file": "not read by the Python extension: it gives what each whitelisted TRUST peer may call on a "
+                      "bridge, and this extension runs no bridge; give the certificates in whitelist_cert_dir (what "
+                      "tempus nodes may call here is edge_spec)",
 }
 _IPV4 = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})")
 
@@ -172,6 +184,71 @@ def _sentinels(v, names):
     return out
 
 
+class PermissionSpec:
+    """A permission spec (tools/bees_conf.py parse_spec; design 17.4): "none" permits nothing, "any" every function the
+    node exports (the forbidden guard still applies), a module map permits, per module, every function ("any") or the
+    listed (function, arity) pairs. An empty map permits nothing but is not none, as in tools/bees_tempus_conf.py."""
+
+    def __init__(self, kind, modules=None):
+        self.kind, self.modules = kind, dict(modules or {})
+
+    @property
+    def is_none(self):
+        return self.kind == "none"
+
+    def permits(self, m, f, a):
+        """whether m:f/a is permitted (bees_tempus_spec@permitted)"""
+        if self.kind != "list":
+            return self.kind == "any"
+        if m not in self.modules:
+            return False
+        fas = self.modules[m]
+        return fas == "any" or (f, a) in fas
+
+    def __repr__(self):
+        return "PermissionSpec(%s)" % (self.kind if self.kind != "list" else repr(self.modules))
+
+
+NONE_SPEC = PermissionSpec("none")
+
+
+def parse_spec(v, key):
+    """A spec value as tools/bees_conf.py parse_spec reads it, with its words"""
+    if isinstance(v, str) and v in ("none", "any"):
+        return PermissionSpec(v)
+    if isinstance(v, (list, tuple)):
+        entries = []
+        for it in v:
+            if not isinstance(it, (list, tuple)) or len(it) != 2 or not isinstance(it[0], str) or not it[0]:
+                raise ConfigRefused(key, "a spec entry is {Module, any} or {Module, [{Fun, Arity}]}")
+            entries.append((it[0], it[1]))
+    elif isinstance(v, dict):
+        entries = list(v.items())
+        for k, _ in entries:
+            if not isinstance(k, str) or not k:
+                raise ConfigRefused(key, "a spec map's keys are module atoms")
+    else:
+        raise ConfigRefused(key, "a spec is none, any, a list [{Module, any | [{Fun, Arity}]}] or a map "
+                                 "#{Module => all | [{Fun, Arity}]}")
+    out = {}
+    for mod, val in entries:
+        if mod in out:
+            raise ConfigRefused(key, "module %s named twice" % mod)
+        if isinstance(val, str) and val in ("any", "all"):
+            out[mod] = "any"
+        elif isinstance(val, (list, tuple)):
+            fas = []
+            for fa in val:
+                if (not isinstance(fa, (list, tuple)) or len(fa) != 2 or not isinstance(fa[0], str) or not fa[0]
+                        or isinstance(fa[1], bool) or not isinstance(fa[1], int) or not 0 <= fa[1] <= 255):
+                    raise ConfigRefused(key, "a function entry is {Fun, Arity} with 0 =< Arity =< 255")
+                fas.append((fa[0], fa[1]))
+            out[mod] = fas
+        else:
+            raise ConfigRefused(key, "a module's value is any, all or a list of {Fun, Arity}")
+    return PermissionSpec("list", out)
+
+
 class NodeConfig:
     """A checked configuration. Read its values; build one with node_config()."""
 
@@ -181,6 +258,15 @@ class NodeConfig:
     @property
     def typ(self):
         return TYPE_OF_ROLE[self.role]
+
+    def spec(self, typ):
+        """the spec judged for an admitted peer of this type (a peer type, "tempus_edge" and so on)"""
+        return {"tempus_edge": self.edge_spec, "tempus_bridge": self.bridge_spec}.get(typ, self.sentinel_spec)
+
+    @property
+    def depth(self):
+        """the nesting limit of a call, cast or result frame: term_depth_max, or 6 when the configuration has none"""
+        return self.term_depth_max if self.term_depth_max is not None else TERM_DEPTH_TEMPUS_1
 
 
 def node_config(values):
@@ -234,9 +320,24 @@ def node_config(values):
     else:
         v["sentinels"] = []
     for k in SPECS:
-        if k in values and values[k] != "none":
-            raise ConfigRefused(k, "only none: what a peer may call is served by a bridge only, and the Python "
-                                "extension runs no bridge")
+        v[k] = parse_spec(values[k], k) if k in values else NONE_SPEC
+    # rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
+    for k in SPECS:
+        if v[k].is_none:
+            continue
+        if v["role"] == "sentinel":
+            raise ConfigRefused(k, "on a sentinel only none: a sentinel serves no call (ruling NQ-27)")
+        if v["role"] == "edge" and k != "edge_spec":
+            raise ConfigRefused(k, "on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a "
+                                "tempus node (ruling NQ-26)")
+    # ruling NQ-28: the nesting limit of call, cast and result frames; required of a node that serves calls
+    if "term_depth_max" in values:
+        v["term_depth_max"] = _int(values["term_depth_max"], "term_depth_max", *TERM_DEPTH)
+    elif any(not v[k].is_none for k in SPECS):
+        raise ConfigRefused("term_depth_max", "required when the node serves calls (edge_spec, bridge_spec or "
+                            "sentinel_spec is not none; no default)")
+    else:
+        v["term_depth_max"] = None
     # The node's clock is in whole seconds. How the Silica node's configuration turns clock_skew_ms into the seconds
     # its node takes is not built there yet (it waits on the store reader, NQ-21); here it is the whole seconds in it.
     v["clock_skew_s"] = v["clock_skew_ms"] // 1000

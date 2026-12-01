@@ -14,6 +14,8 @@ public enum TimerPurpose: Sendable, Hashable {
     case joinRetry
     /// The next reading of the clock.
     case clockRead
+    /// The call timeout of one call or cast a serving node admitted (its number, in the order admitted from 1).
+    case callTimeout(Int)
 }
 
 public protocol NodeClockSource: Sendable {

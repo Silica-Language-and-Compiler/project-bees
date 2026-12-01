@@ -381,8 +381,8 @@ class Walk:
         self.same("a shuffle of the edge store with an entry of a bridge", self.dialer(d, c.shuffle("tempus_edge", [b1.entry(0)])))
         aged = c.etf_encode({A_("t"): A_("shuffle"), A_("store"): A_("tempus_edge"), A_("entries"): [{A_("age"): 65536, A_("d"): d.descriptor()}]})
         self.same("a shuffle with an age of 65536", self.dialer(d, aged))
-        self.same("a call (served by a bridge only)", self.dialer(d, c.call_frame("r1", "erlang", "ok", [1])))
-        self.same("a cast (served by a bridge only)", self.dialer(d, c.call_frame("r2", "erlang", "ok", [1], kind="cast")))
+        self.same("a call to a node that serves no call: permission_denied", self.dialer(d, c.call_frame("r1", "erlang", "ok", [1])))
+        self.same("a cast to a node that serves no call: permission_denied", self.dialer(d, c.call_frame("r2", "erlang", "ok", [1], kind="cast")))
         self.same("a frame of no kind", self.dialer(d, c.etf_encode({A_("t"): A_("hello")})))
         self.same("a reply where a request is due", self.dialer(d, c.sample_reply("tempus_edge", [])))
         self.same("a request with bytes after it", self.dialer(d, smp, misbehaviour=raw(smp + b"\x00")))
@@ -435,8 +435,8 @@ class Walk:
         T.check(out.what == "reply" and out.kind == "shuffle_reply", "the extension's shuffle with Q: " + out.line())
         say("a shuffle of the edge store with Q: %s" % show(out))
         out = dial(Q, cd.call_frame("r1", "erlang", "ok", [1]))
-        T.check(out.what == "closed", "the extension's call to Q, which is no bridge: " + out.line())
-        say("a call to Q, which is no bridge: %s" % show(out))
+        T.check(out.what == "closed", "the extension's call to Q, which serves no call: " + out.line())
+        say("a call to Q, which serves no call: %s" % show(out))
         T.quiet()
         # listening: Q holds this peer in its edge store (the samples above put it there) and dials it at its next tick.
         # The listener was given no certificate of Q in advance.

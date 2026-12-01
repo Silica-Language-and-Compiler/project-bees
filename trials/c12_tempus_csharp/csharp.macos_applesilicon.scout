@@ -24,7 +24,7 @@ C6 a token under an old kid: key_rotated at=challenge kid=6b31 peer=b19edad29589
 C7 a sample of 9 where K's shuffle length is 3: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 C8 an edge's entry offered to the sentinel store: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 C9 four entries where K's shuffle length is 3: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
-C10 a call, to a peer that is not a bridge: refused at=request peer=b19edad2958934e1 typ=tempus_edge reason="the peer is not a bridge"
+C10 a call, to a tempus node that serves no call: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 C11 this client's clock at 2600: K's token has expired: refused at=advert peer=b19edad2958934e1 reason="the token has expired"
 C12 this client's clock at 500: K's token is not valid yet: refused at=advert peer=b19edad2958934e1 reason="the token is not valid yet"
 C13 K's certificate in this client's whitelist, K's token an edge's: refused at=advert peer=b19edad2958934e1 reason="a certificate of the tempus whitelist with a tempus_edge token"
@@ -109,7 +109,7 @@ Q2 shuffle, own entry at age 0: reply shuffle_reply entries=[] store=tempus_edge
 Q3 sample: reply sample_reply entries=[0:1fae2ad7f75a0ded] store=tempus_edge peer=b19edad2958934e1 typ=tempus_edge
 Q4 a token that ended at 3000 seconds after 1970: closed at=challenge peer=b19edad2958934e1 typ=tempus_edge
 Q5 a token that begins at 3900000000 seconds after 1970: closed at=challenge peer=b19edad2958934e1 typ=tempus_edge
-Q6 a cast, to a peer that is not a bridge: refused at=request peer=b19edad2958934e1 typ=tempus_edge reason="the peer is not a bridge"
+Q6 a cast, to a tempus node that serves no call: closed at=reply peer=b19edad2958934e1 typ=tempus_edge
 Q7 the command line, dial: reply sample_reply entries=[0:1fae2ad7f75a0ded] store=tempus_edge peer=b19edad2958934e1 typ=tempus_edge
 Q8 the command line, listen: served shuffle entries=[0:224c0c0c5b08df0f] store=tempus_edge sent=reply peer=224c0c0c5b08df0f typ=tempus_edge; the peer: reply shuffle_reply entries=[0:1fae2ad7f75a0ded] store=tempus_edge peer=1fae2ad7f75a0ded typ=tempus_edge
 [c12] the C# client's walk passed

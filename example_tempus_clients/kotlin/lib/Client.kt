@@ -87,9 +87,16 @@ class Outcome(val what: String, val stage: String, val reason: String = "", val 
 fun show(t: Term): String = when (t) {
     is TAtom -> t.name
     is TInt -> t.value.toString()
+    is TBigInt -> (if (t.negative) "-" else "") + "0x" + hex(t.magnitude.reversedArray())
+    is TFloat -> t.value.toString()
     is TBin -> hex(t.bytes)
+    is TBitString -> hex(t.bytes) + ":" + t.bits
+    is TTuple -> "(" + t.items.joinToString(",") { show(it) } + ")"
     is TList -> "[" + t.items.joinToString(",") { show(it) } + "]"
+    is TImproperList -> "[" + t.items.joinToString(",") { show(it) } + "|" + show(t.tail) + "]"
     is TMap -> "{" + t.fields.keys.sorted().joinToString(",") { "$it=${show(t.fields.getValue(it))}" } + "}"
+    is TPairs -> "{" + t.pairs.joinToString(",") { show(it.key) + "=" + show(it.value) } + "}"
+    is TOpaque -> "#" + hex(t.bytes)
 }
 
 /** One request of a client. */
@@ -98,16 +105,21 @@ sealed class Request {
     class Sample(val store: String, val n: Int) : Request()
     /** offers entries of the named store and asks for some in return */
     class Shuffle(val store: String, val entries: List<Entry>) : Request()
-    /** asks a bridge to run a function and return its value */
-    class Call(val reqId: ByteArray, val module: String, val function: String, val args: List<Term>) : Request()
-    /** asks a bridge to run a function; there is no reply */
-    class Cast(val reqId: ByteArray, val module: String, val function: String, val args: List<Term>) : Request()
+    /**
+     * asks a bridge, or a tempus node that serves calls, to run a function and return its value. profile TEMPUS (the
+     * default) writes the arguments in tempus/1's subset (requestFrame); TRUST writes any term of TRUST's subset, as
+     * term_to_binary writes it (termRequestFrame): tuples, floats, maps with any keys, nesting to the callee's
+     * term_depth_max (at most 128, the ceiling, which this extension's TRUST writer allows)
+     */
+    class Call(val reqId: ByteArray, val module: String, val function: String, val args: List<Term>, val profile: EtfProfile = EtfProfile.TEMPUS) : Request()
+    /** asks a bridge, or a tempus node that serves calls, to run a function; there is no reply. profile as for Call */
+    class Cast(val reqId: ByteArray, val module: String, val function: String, val args: List<Term>, val profile: EtfProfile = EtfProfile.TEMPUS) : Request()
 
     fun body(): ByteArray = when (this) {
         is Sample -> sample(store, n)
         is Shuffle -> shuffle(store, entries)
-        is Call -> requestFrame("call", reqId, module, function, args)
-        is Cast -> requestFrame("cast", reqId, module, function, args)
+        is Call -> if (profile == EtfProfile.TRUST) termRequestFrame("call", reqId, module, function, args) else requestFrame("call", reqId, module, function, args)
+        is Cast -> if (profile == EtfProfile.TRUST) termRequestFrame("cast", reqId, module, function, args) else requestFrame("cast", reqId, module, function, args)
     }
 }
 
@@ -189,7 +201,7 @@ internal sealed class Read {
 }
 
 /** A TLS connection with ONE deadline for all of it. */
-internal class Conn(val socket: SSLSocket, val deadline: Long) {
+internal class Conn(val socket: SSLSocket, var deadline: Long) {
     var framesRead = 0
     var open = true
     var advert: Descriptor? = null
@@ -200,6 +212,13 @@ internal class Conn(val socket: SSLSocket, val deadline: Long) {
         if (left <= 0) throw SocketTimeoutException()
         socket.soTimeout = left.toInt().coerceAtLeast(1)
     }
+
+    /**
+     * A new deadline, ms from now. A node calls it when it has answered an admitted request: while the node worked on
+     * it the bound was the node's (a call's timeout can be longer than the connection's), and the answer and the
+     * close then get a bound of their own, as the Silica connection actor sends the node's answer whenever it comes.
+     */
+    fun extend(ms: Long) { deadline = System.nanoTime() + ms * 1_000_000 }
 
     fun send(data: ByteArray) {
         try {
@@ -389,9 +408,9 @@ fun dial(addr: String, me: Identity, verifier: Verifier, request: Request, setti
     // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's TLS
     // refusal shows as an alert on the first read, reported as tls_failed at "advert".
     admit(conn, me, verifier, certificate, settings.shuffleLength, random)?.let { return it }
-    // a call or a cast goes to a bridge only: a peer admitted with a bridge token, which the whitelist rule ties to a
-    // certificate of this client's tempus whitelist
-    if ((request is Request.Call || request is Request.Cast) && conn.typ != "tempus_bridge") return conn.end("refused", "request", "the peer is not a bridge")
+    // a call or a cast goes to a bridge or a tempus node, never to a sentinel (design sections 7 and 17.8, NQ-27): a
+    // sentinel serves no call. A tempus node that serves no call closes (permission_denied, NQ-25).
+    if ((request is Request.Call || request is Request.Cast) && conn.typ == "tempus_sentinel") return conn.end("refused", "request", "a sentinel serves no call")
     conn.send(frame(requestBody))
     val read = conn.read()
     if (read is Read.Oversize) return conn.end("refused", "reply", "a frame above the ceiling")

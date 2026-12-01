@@ -109,7 +109,8 @@ fn good_config() -> TempusConfig {
                    edge: StoreConfig { capacity: 4, shuffle_length: 3, tick_ms: 1000 }, bridge: s, sentinel: s, producer_kid: b"k1".to_vec(),
                    producer_key: fixture_key(0).public().to_vec(), whitelist: vec![], shuffle_timeout_ms: 2000, inflight_max: 4, clock_skew_ms: 10000,
                    clock_back: ClockBack::Follow, clock_back_limit_s: None, clock_fail: ClockFail::Pause, clock_read_ms: 1000,
-                   join_retry_initial_ms: 200, join_retry_max_ms: 800 }
+                   join_retry_initial_ms: 200, join_retry_max_ms: 800, edge_spec: Spec::None, bridge_spec: Spec::None, sentinel_spec: Spec::None,
+                   term_depth_max: None }
 }
 
 fn refused(what: &str, part: &str, change: impl Fn(&mut TempusConfig)) {
@@ -313,10 +314,11 @@ fn a_node_in_this_process_served_by_hand() {
     }
     assert_eq!(node.peers(PeerType::Edge, 2).len(), 2, "the application gets peers of a store");
     assert_eq!(node.peers(PeerType::Bridge, 2).len(), 0);
-    // a call: no bridge
+    // a call: a node that serves no call refuses it as an unpermitted function (ruling NQ-25), and keeps no score
     let out = dial(&at, &edge(64), &verifier, &frames::call_frame("call", b"1", "m", "f", &[1]).unwrap(), client_options());
     assert_eq!((out.what.as_str(), out.stage.as_str()), ("closed", "reply"));
-    wait_for(&m, "request_refused peer=");
+    wait_for(&m, "[tempus audit] permission_denied peer=1fae2ad7f75a0ded m:f/1 a");
+    assert!(!m.lines.lock().unwrap().iter().any(|l| l.contains("bridge_score") || l.contains("request_refused")));
     // a raw tick frame: a frame of no kind to a node that holds no test atom
     let tick = tempus::etf::etf_encode(&tempus::etf::Term::map(vec![("t", tempus::etf::Term::atom("tick")), ("store", tempus::etf::Term::atom("tempus_edge"))])).unwrap();
     let out = dial(&at, &edge(64), &verifier, &tick, client_options());

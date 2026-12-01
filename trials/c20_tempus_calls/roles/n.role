@@ -1,0 +1,5 @@
+// C20 trial: node N, a tempus node (TEMPUS identity 5, "x2") started without a call table: it serves no call (NQ-25)
+fn me() -> int64 { 5 }
+fn typ() -> int64 { 1 }
+fn tokv() -> int64 { 6 }
+fn port() -> string { "26303" }

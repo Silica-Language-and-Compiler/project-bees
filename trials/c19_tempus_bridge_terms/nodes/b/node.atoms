@@ -1,0 +1,12 @@
+# the bridge's own atoms: the names of the functions it exports to edges and of the one it calls on node T, the atoms the
+# trial's tuples carry (pt, mark; an atom this list does not hold is refused as unknown_atom: the trial sends `nope`),
+# the atoms of the results, and the failure reason
+demo
+scale
+mid
+onward
+far
+pt
+mark
+scaled
+badarith

@@ -53,7 +53,7 @@ namespace Bees.Tempus
             public override string Kind => Name;
         }
         public sealed class Sample : Body { public string Store; public int N; public override string Kind => "sample"; }
-        /// <summary>TRUST's answer to a call.</summary>
+        /// <summary>TRUST's answer to a call. Value is any term of TRUST's subset (read in the Trust profile).</summary>
         public sealed class Result : Body { public byte[] ReqId; public Term Value; public override string Kind => "result"; }
     }
 
@@ -113,14 +113,39 @@ namespace Bees.Tempus
 
         /// <summary>
         /// TRUST's request frame, which an edge sends to a bridge: kind is "call" or "cast". The arguments are terms of
-        /// this codec's subset. `a` is the number of arguments.
+        /// tempus/1's subset, written as the Python example writes them (a list of integers is LIST_EXT). `a` is the
+        /// number of arguments.
         /// </summary>
-        public static byte[] RequestFrame(string kind, byte[] reqId, string module, string function, IReadOnlyList<Term> args)
+        public static byte[] RequestFrame(string kind, byte[] reqId, string module, string function, IReadOnlyList<Term> args) =>
+            Request(kind, reqId, module, function, args, EtfProfile.Tempus);
+
+        /// <summary>
+        /// TRUST's request frame with arguments of any shape in TRUST's subset: tuples, floats, maps with any keys,
+        /// integers of up to 255 bytes of magnitude, and so on (the bridge's MFA table checks them against the types its
+        /// manifest declares). Written in the Trust profile, as term_to_binary writes it: a list of integers 0..255 is
+        /// STRING_EXT. An argument TRUST does not carry (an integer beyond 255 bytes, a bit string, an improper list, a
+        /// pid, a reference, a port or a fun) throws ArgumentException.
+        /// </summary>
+        public static byte[] TermRequestFrame(string kind, byte[] reqId, string module, string function, IReadOnlyList<Term> args) =>
+            Request(kind, reqId, module, function, args, EtfProfile.Trust);
+
+        static byte[] Request(string kind, byte[] reqId, string module, string function, IReadOnlyList<Term> args, EtfProfile profile)
         {
             if (kind != "call" && kind != "cast") throw new ArgumentException("the kind is call or cast");
             if (reqId.Length < 1 || reqId.Length > ReqIdMax) throw new ArgumentException("req_id is 1 to 16 bytes");
             return Etf.Encode(new TMap(("t", new TAtom(kind)), ("ver", new TInt(1)), ("req_id", new TBin(reqId)), ("m", new TAtom(module)),
-                ("f", new TAtom(function)), ("a", new TInt(args.Count)), ("args", new TList(args)), ("opts", new TMap())));
+                ("f", new TAtom(function)), ("a", new TInt(args.Count)), ("args", new TList(args)), ("opts", new TMap())), profile);
+        }
+
+        /// <summary>
+        /// TRUST's result frame: the answer to a call, value a term of any shape in TRUST's subset (Trust profile); a value
+        /// outside it (an integer beyond 255 bytes, a bit string, an improper list, a pid, a reference, a port or a fun)
+        /// throws ArgumentException.
+        /// </summary>
+        public static byte[] ResultFrame(byte[] reqId, Term value)
+        {
+            if (reqId.Length < 1 || reqId.Length > ReqIdMax) throw new ArgumentException("req_id is 1 to 16 bytes");
+            return Etf.Encode(new TMap(("t", new TAtom("result")), ("ver", new TInt(1)), ("req_id", new TBin(reqId)), ("value", value)), EtfProfile.Trust);
         }
 
         // ---------------------------------------------------------------- what a peer reads
@@ -153,11 +178,27 @@ namespace Bees.Tempus
 
         /// <summary>
         /// A body as a message, every bound checked; Refused(reason) otherwise. shuffleLength is the most entries one
-        /// frame may hold, and the most a sample may ask for.
+        /// frame may hold, and the most a sample may ask for. A tempus/1 frame is read only in tempus/1's subset.
+        /// TRUST's result is read in the Trust profile when tempus/1's subset does not hold it, so its value may be any
+        /// term of TRUST's subset (tuples, floats, and so on), never a big integer beyond 255 bytes, a bit string, an
+        /// improper list, a pid, a reference, a port or a fun.
         /// </summary>
         public static Body ReadBody(byte[] body, int shuffleLength)
         {
-            if (!(Etf.Decode(body) is TMap m)) throw new Refused("bad_tag");
+            TMap m;
+            try
+            {
+                if (!(Etf.Decode(body) is TMap tm)) throw new Refused("bad_tag");
+                m = tm;
+            }
+            catch (Refused first)
+            {
+                Term any;
+                try { any = Etf.Decode(body, profile: EtfProfile.Trust); }
+                catch (Refused) { throw first; }
+                if (!(any is TMap trust) || !(trust.Get("t") is TAtom tk) || tk.Name != "result") throw first;
+                m = trust;
+            }
             if (!(m.Get("t") is TAtom ta)) throw new Refused("unknown kind");
             string kind = ta.Name;
             switch (kind)

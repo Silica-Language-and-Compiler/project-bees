@@ -18,10 +18,21 @@
 // peers and ticks its three stores. idn, net and sz are those of tempus_node_start (src/tempus/bees_tempus_node.part):
 //   idn   { id, pub, seed, addr, token, typ }: the TEMPUS identity, the address other peers dial, the producer's token,
 //         the peer's own type (1 edge, 2 bridge, 3 sentinel)
-//   net   { listen, spec, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every }
+//   net   { listen, spec, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every, depth }
+//         (depth: term_depth_max, the nesting limit of a call, cast or result frame, 1 to 128; 6 when the
+//         configuration has no such key: ruling NQ-28 of 2026-11-30)
 //   sz    { k1, c1, t1, k2, c2, t2, k3, c3, t3 }: capacity, shuffle length and tick_ms of the edge, bridge and sentinel store
 // What the application is told, and what it may cast to the peer (a new token, a new producer key), is what the node
 // part says for a node's application.
+//
+// Calls between tempus nodes (T9; rulings OQ-26 and NQ-24 to NQ-29 of 2026-11-30). A peer started here serves no
+// call: a call or a cast sent to it is closed with no reply (its line: permission_denied m:f/arity). It may CALL a
+// tempus node or a bridge of its stores: tempus_node_call(peer, app, store, descriptor, frame, tag) of the node part,
+// with the descriptor bees_tempus_client@pick_peer takes from a sample. An application that also SERVES calls pastes
+// src/tempus/bees_tempus_serve.part after the node part and starts its node with tempus_node_serve (not externally
+// driven: drv { driven: false, ext: its own actor, draws: "" }), lists the units that part names, and generates its
+// MFA table and its spec unit (tools/bees_trust_gen.py mfa --depth, tools/bees_tempus_gen.py spec --tempus-node).
+// This part is not changed for it, so that a program that serves nothing does not have to list those units.
 //
 // How the application learns who the peer knows: it asks, as any admitted peer may, with a `sample` request to the
 // peer's own listen address (bees_tempus_client.part: tempus_client_dial). There is no other way into a store, by

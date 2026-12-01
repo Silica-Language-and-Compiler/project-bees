@@ -1,0 +1,25 @@
+C20: calls between tempus nodes; the driver is admitted as a tempus node (P), a bridge (X) and a sentinel (Z)
+G1 P shuffles node B's entry into node A's tempus store -> a sample of it gives 127.0.0.1:26301
+K1 call demo:relay([(pt,1.5,3)]) at node A, whose application has its node call demo:scale/1 at the tempus node a sample of its tempus store gave -> the peer got the result (scaled,4.5); node A: bridge_admitted call demo:relay/1 | application: demo:relay/1: the node's tempus store is asked for a sample | application: the sample gave a tempus node; the node is asked to call demo:scale/1 there | the node's call to B answered | bridge_done answered; node B: bridge_admitted call demo:scale/1 | [calls] scale got pt, n 3 | bridge_done answered
+K2 cast demo:pass([7]) at node A, whose application has its node cast demo:note/1 at node B -> the peer saw the connection closed, no reply; node A: bridge_admitted cast demo:pass/1 | application: demo:pass/1: the node's tempus store is asked for a sample | the node's cast to B: closed, closed_by_peer | application: the cast ended: closed, no reply | bridge_done the cast ran; node B: bridge_admitted cast demo:note/1 | [calls] note got 7 | bridge_done the cast ran
+K3 call demo:scale([(pt,0.5,-4)]) at node B -> the peer got the result (scaled,-2.0); node B: bridge_admitted call demo:scale/1 | [calls] scale got pt, n -4 | bridge_done answered
+K4 cast demo:note([9]) at node B -> the peer saw the connection closed, no reply; node B: bridge_admitted cast demo:note/1 | [calls] note got 9 | bridge_done the cast ran
+P1 call erlang:apply() at node B: the forbidden guard -> the peer saw the connection closed, no reply; node B: forbidden_mfa erlang:apply/0 | bridge_score raised to 1 by forbidden_mfa
+P2 call demo:secret([1]) at node B: in its MFA table, not in its spec for tempus_edge -> the peer saw the connection closed, no reply; node B: permission_denied demo:secret/1 | bridge_score raised to 2 by permission_denied
+P3 call demo:gone([1]) at node B: in its spec, not in the program -> the peer saw the connection closed, no reply; node B: permission_denied demo:gone/1 is not in the program | bridge_score raised to 3 by permission_denied
+P4 call demo:scale([3]) at node B: an integer where the tuple is declared -> the peer saw the connection closed, no reply; node B: protocol_error demo:scale/1: args refused unsupported | bridge_score raised to 4 by protocol_error
+N1 call erlang:ok([1]) at node N, a tempus node started without a call table -> the peer saw the connection closed, no reply; node N: permission_denied erlang:ok/1
+N2 cast erlang:ok([1]) at node N -> the peer saw the connection closed, no reply; node N: permission_denied erlang:ok/1
+N3 call erlang:ok([1]) at node S, a sentinel -> the peer saw the connection closed, no reply; node S: permission_denied erlang:ok/1
+X1 call demo:scale([(pt,1.5,3)]) at node B by a peer admitted as a bridge -> the peer saw the connection closed, no reply; node B: permission_denied demo:scale/1 | bridge_score raised to 1 by permission_denied
+X2 the same call by a peer admitted as a sentinel -> the peer saw the connection closed, no reply; node B: permission_denied demo:scale/1 | bridge_score raised to 1 by permission_denied
+D1 call demo:scale at node B (term_depth_max 12), the integer at depth 7 of the frame: it passes the walk; a tuple of one element where three are declared -> the peer saw the connection closed, no reply; node B: protocol_error demo:scale/1: args refused bad_tag | bridge_score raised to 5 by protocol_error
+D2 the integer at depth 12: it passes the walk -> the peer saw the connection closed, no reply; node B: protocol_error demo:scale/1: args refused bad_tag | bridge_score raised to 6 by protocol_error
+D3 the integer at depth 13: beyond term_depth_max -> the peer saw the connection closed, no reply; node B: protocol_error not a request: too_deep | bridge_score raised to 7 by protocol_error
+D4 a sample whose n is an integer at depth 7 of the frame, at node B: a frame of tempus/1 keeps the limit 6 -> the peer saw the connection closed, no reply; node B: protocol_error not a request: too_deep | bridge_score raised to 8 by protocol_error
+D5 call erlang:ok at node N (term_depth_max 6), the integer at depth 7 -> the peer saw the connection closed, no reply; node N: protocol_error not a request: too_deep
+L1 node B is stopped; call demo:relay([(pt,1.5,3)]) at node A -> the peer saw the connection closed, no reply; node A: bridge_admitted call demo:relay/1 | the node's call to B: closed, connect_failed | B is removed from the tempus_edge store | application: closed: the callee gave no result; the node removed it from its tempus store | user_code_error the function failed
+L2 a sample of node A's tempus store -> no entry: node B is not in it
+L3 call demo:relay again at node A: nothing is repeated, and its tempus store holds no tempus node -> the peer saw the connection closed, no reply; node A: bridge_admitted call demo:relay/1 | application: the tempus store holds no tempus node: closed | user_code_error the function failed
+done
+exit=0

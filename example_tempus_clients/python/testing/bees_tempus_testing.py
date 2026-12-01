@@ -33,9 +33,10 @@ import time
 
 import bees_tempus_codec as _codec
 from bees_tempus_admission import Verifier as _Verifier, certificate_key, fingerprint  # noqa: F401
-from bees_tempus_codec import (AGE_MAX, ENTRIES_MAX, FRAME_MAX, TYPES, Atom, Refused, _bin, _check_keys, _entries,  # noqa: F401
-                               _typ, advert, call_frame, challenge, check_descriptor, descriptor, done, etf_decode,
-                               etf_encode, frame, key_rotated, peer_id, read_token, response, sample, sample_reply,
+from bees_tempus_codec import (AGE_MAX, ENTRIES_MAX, FRAME_MAX, TEMPUS, TERM, TRUST, TYPES, Atom, BitString, ImproperList,  # noqa: F401
+                               Opaque, Pairs, Refused, _bin, _check_keys, _entries, _typ, advert, call_frame,
+                               call_frame_terms, challenge, check_descriptor, descriptor, done, etf_decode, etf_encode,
+                               frame, key_rotated, peer_id, read_token, response, result_frame, sample, sample_reply,
                                shuffle, shuffle_reply)
 from bees_tempus_peer import (ALPN, LINGER, OUTCOMES, Outcome, Wire as _Conn, _ed25519, _raw_public, _show,  # noqa: F401
                               _ssl_reason, result_value)
@@ -272,15 +273,16 @@ class Verifier(_Verifier):
 
 def read_any(body, shuffle_length=ENTRIES_MAX):
     """(kind, fields) of any body: a tempus/1 frame by read_body; a map whose `t` is no tempus/1 kind (TRUST's result,
-    call, cast) with its fields as decoded, unchecked; else ("undecoded", {"why": reason}). PROVISIONAL for TRUST's
-    frames: this reader has no tuples or floats, so a TRUST frame carrying them is "undecoded" (its bytes are still in
-    the outcome's `body`); C3 decides what the client reads of them."""
+    call, cast) with its fields as decoded, unchecked; else ("undecoded", {"why": reason}). A TRUST frame is read in
+    the TRUST profile, so its args or value may be any term of TRUST's subset (tuples, floats, and so on) and a frame
+    holding anything else (a pid, a bit string, an improper list, an integer beyond 255 bytes) is undecoded; a
+    tempus/1 frame, and the test-only tick and clock, are still read only in tempus/1's subset."""
     try:
         return read_body(body, shuffle_length)
     except Refused as why:
         first = str(why)
     try:
-        m = etf_decode(body)
+        m = etf_decode(body, profile=TRUST)
     except Refused:
         return "undecoded", {"why": first}
     t = m.get(Atom("t")) if isinstance(m, dict) else None

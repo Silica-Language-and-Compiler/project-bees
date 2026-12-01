@@ -1,0 +1,2 @@
+# c20_tempus_calls needs Python 3 with the cryptography package and an ssl module over OpenSSL 3.5 or later, beside what every TEMPUS trial needs. Mac goldens are recorded (passing on 2026-12-01, silica-999898); no Linux golden is recorded yet. To do: run it on both Linux hosts, record the goldens, and add the two platform ids here.
+macos_applesilicon

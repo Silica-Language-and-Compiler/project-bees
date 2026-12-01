@@ -11,6 +11,12 @@ bridge: a bridge is also a member of a TRUST network, and this extension has no 
     node.set_token(new_token_bytes)                         # at half of the token's lifetime
     node.stop()
 
+Calls between tempus nodes (owner's rulings of 2026-11-30, OQ-26 and NQ-24 to NQ-29). A tempus node made with
+serving=Serving(exports, ServeLimits(...)) serves call and cast from tempus nodes, with the Silica table actor's
+per-peer table, checks and audit lines (their `bridge_` names kept, NQ-29); each admitted request is told to the
+application as Event("served"). Any other node, and every sentinel, refuses call and cast with permission_denied.
+A tempus node calls with node.call(store, pick_peer(node.sample(store, n), draw), request, tag).
+
 What the node does is what the BEES TEMPUS node does (src/tempus/bees_tempus_node.part, the Silica library), and this
 file is written after it, decision for decision: it reads its clock, listens when the first reading has come, joins
 through its sentinels with one sample request per store, ticks each store on its own timer and shuffles with the
@@ -38,8 +44,9 @@ import threading
 import time
 
 from bees_tempus_admission import Verifier, token_rules
-from bees_tempus_codec import (Atom, ENTRIES_MAX, Refused, TYPES, frame, kind_of, read_body, read_token, sample,
-                               sample_reply, shuffle, shuffle_reply, structure_reason)
+from bees_tempus_codec import (ATOM_CHARS_MAX, DEPTH_CEILING, Atom, ENTRIES_MAX, NODE_ATOMS, Refused, TYPES,
+                               check_descriptor, frame, kind_at, kind_of, parse_request, peer_id, read_body, read_token, request_args,
+                               result_frame, sample, sample_reply, shuffle, shuffle_reply, why_refused, why_refused_at)
 from bees_tempus_peer import ROTATED_TEXT, Ended, Identity, TlsRefused, Wire, admit, read_frame, tls_available, tls_open
 from bees_tempus_store import Store
 
@@ -162,6 +169,11 @@ class Event:
                         Only a new node, started by the application, ends it.
       listen_failed     text: the node could not open its listen address
       view              store, entries: a store's view after a change, as a list of (peer id, descriptor, age)
+      served            request: a ServedCall, an admitted call or cast of a node made with `serving`; the application
+                        answers it exactly once (result, fail or run) within the call timeout
+      call_answered     tag, body: a call() was answered: the result frame's body (bees_tempus_codec.read_any reads it)
+      call_closed       tag, why, removed: a call() or cast ended with no result (every cast ends so): why is this
+                        node's own word; removed, the callee was lost and dropped from its store (ruling NQ-24)
     """
 
     def __init__(self, name, **values):
@@ -220,7 +232,311 @@ def _own_token_why(token, typ, pub):
 
 class _Snapshot:
     """What one connection needs of the node, taken when the connection begins (the Silica node's cfg record)."""
-    __slots__ = ("identity", "verifier", "count", "deadline")
+    __slots__ = ("identity", "verifier", "count", "deadline", "atoms")
+
+
+# ---------------------------------------------------------------- calls between tempus nodes (T9)
+# Owner's rulings of 2026-11-30 (OQ-26, NQ-24 to NQ-29; development-plan/tempus-design.md sections 7, 9 and 17.8).
+# Serving: a node made with `serving` (a tempus node only) takes call and cast from tempus nodes with the per-peer
+# table, the order of checks and the audit lines of the Silica table actor (src/tempus/bees_tempus_bridge.silica, tbr),
+# which a Silica bridge and a Silica tempus node that serves (src/tempus/bees_tempus_serve.part) both run. The events
+# keep their `bridge_` names on a tempus node (ruling NQ-29): they are the events of that one table. A node made
+# without `serving` serves none: an admitted peer's call or cast is closed with no reply and one audit line,
+# permission_denied with the m:f/arity text, or protocol_error with TRUST's words for a frame that is no well-formed
+# request (ruling NQ-25); it keeps no score and applies no forbidden guard. On every node a call or cast is first
+# walked with term_depth_max (ruling NQ-28). Calling: Node.call, the Silica node's tempus_node_call (ruling NQ-24).
+class ServeLimits:
+    """The bounds of a node that serves calls, as a bridge's application passes them (ruling NQ-29): no defaults, each
+    refused outside its literal bounds (design 17.5). All are integers:
+      score_limit        a peer whose score is above it is refused (0 or more)
+      table_size         the entries of the per-peer table, 1 to 4096
+      rate, rate_interval_ms   requests per peer in one interval (1 to 1000000) and the interval (1 to 3600000 ms)
+      inflight_per_peer, inflight_total   requests in flight per peer and in all, each 1 to 64
+      call_timeout_ms    1 to 3600000: the application's answer, or the function's, must come within it"""
+    FIELDS = ("score_limit", "table_size", "rate", "rate_interval_ms", "inflight_per_peer", "inflight_total",
+              "call_timeout_ms")
+
+    def __init__(self, *, score_limit, table_size, rate, rate_interval_ms, inflight_per_peer, inflight_total,
+                 call_timeout_ms):
+        self.score_limit, self.table_size, self.rate, self.rate_interval_ms = score_limit, table_size, rate, rate_interval_ms
+        self.inflight_per_peer, self.inflight_total, self.call_timeout_ms = inflight_per_peer, inflight_total, call_timeout_ms
+        for name in self.FIELDS:
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise ValueError("%s is an integer" % name)
+
+    def refusal(self):
+        """why the start is refused, or "": bees_tempus_bridge@lim_why, the same checks in the same order and words"""
+        if self.score_limit < 0:
+            return "score_limit is below 0"
+        if not 1 <= self.table_size <= 4096:
+            return "table_size is not 1 to 4096"
+        if not 1 <= self.rate <= 1000000:
+            return "rate is not 1 to 1000000"
+        if not 1 <= self.rate_interval_ms <= 3600000:
+            return "rate_interval_ms is not 1 to 3600000"
+        if not 1 <= self.inflight_per_peer <= 64:
+            return "inflight_per_peer is not 1 to 64"
+        if not 1 <= self.inflight_total <= 64:
+            return "inflight_total is not 1 to 64"
+        if not 1 <= self.call_timeout_ms <= 3600000:
+            return "call_timeout_ms is not 1 to 3600000"
+        return ""
+
+
+class Export:
+    """One function a tempus node exports: what the MFA table (tools/bees_trust_gen.py mfa) is in a Silica program.
+      module, function, arity   the name callers give (m:f/arity)
+      check   check(args) -> None when the arguments (a list, decoded in TRUST's subset) have the declared types, else
+              the reason, an atom's spelling such as "bad_variant" (bees_trust_mfa@check_args); it must return soon
+      run     run(args) -> the value; run by the node in a thread of its own when the application answers run(). It
+              fails by raising, which fails only that request: the caller sees the connection close (no error body)
+      atoms   atoms the arguments and the value may hold, beside the module's and the function's names: a node refuses
+              a frame that names an atom it does not hold (unknown_atom), as a Silica program refuses one outside its
+              atoms files"""
+
+    def __init__(self, module, function, arity, check, run, atoms=()):
+        if not module or not function or not isinstance(module, str) or not isinstance(function, str):
+            raise ValueError("a module and a function are atoms")
+        if isinstance(arity, bool) or not isinstance(arity, int) or not 0 <= arity <= 255:
+            raise ValueError("an arity is 0 to 255")
+        self.module, self.function, self.arity, self.check, self.run = module, function, arity, check, run
+        self.atoms = frozenset(atoms)
+
+    @property
+    def mfa(self):
+        return "%s:%s/%d" % (self.module, self.function, self.arity)
+
+    def __repr__(self):
+        return "Export(%s)" % self.mfa
+
+
+class Serving:
+    """What a node needs to serve call and cast from tempus nodes: its exports and its bounds. The spec judged is the
+    configuration's of the peer's type (edge_spec; on a tempus node the other two are none), the nesting limit its
+    term_depth_max."""
+
+    def __init__(self, exports, limits):
+        self.exports, self.limits = list(exports), limits
+
+
+class ServeRefused(BootRefused):
+    """A node that serves calls was not started: the text is what follows "serve: boot refused: " in its line."""
+
+
+class ServedCall:
+    """One admitted call or cast of a node that serves calls, told to the application as Event("served", request=...)
+    (the Silica table actor's message 90). The application answers it exactly once, from any thread; a second answer
+    is ignored, and the call timeout bounds whichever it chooses:
+      result(value)  a call's result (a cast's end): a value the application computed, or one a call of its own
+                     brought back. For a call it is written as TRUST's result frame (TRUST profile) before the answer
+                     counts: a value that profile cannot carry raises ValueError, and the application may answer again
+      fail(why)      the request failed: the connection closes with no reply (no error body crosses)
+      run()          the node runs the exported function in a thread of its own
+    There is no fourth answer: a tempus node has no TRUST side. kind is "call" or "cast"; export, args and mfa say what
+    was called."""
+
+    def __init__(self, node, n, kind, export, args, req_id):
+        self._node, self._n, self._req_id = node, n, req_id
+        self.kind, self.export, self.args = kind, export, args
+        self._answered = False
+        self._lock = threading.Lock()
+
+    @property
+    def mfa(self):
+        return self.export.mfa
+
+    def _first(self):
+        with self._lock:
+            if self._answered:
+                return False
+            self._answered = True
+            return True
+
+    def _body(self, value):
+        return result_frame(self._req_id, value) if self.kind == "call" else b""
+
+    def result(self, value):
+        body = self._body(value)
+        if self._first():
+            self._node._post(lambda: self._node._served_outcome(self._n, 0, body))
+
+    def fail(self, why=""):
+        if self._first():
+            self._node._post(lambda: self._node._served_outcome(self._n, 1, b""))
+
+    def run(self):
+        if not self._first():
+            return
+
+        def work():
+            try:
+                how, body = 0, self._body(self.export.run(list(self.args)))
+            except Exception:                    # the function failed: only this request fails (D2)
+                how, body = 1, b""
+            self._node._post(lambda: self._node._served_outcome(self._n, how, body))
+        threading.Thread(target=work, daemon=True).start()
+
+    def __repr__(self):
+        return "ServedCall(%s %s)" % (self.kind, self.mfa)
+
+
+def pick_peer(descriptors, draw):
+    """The descriptor at |draw| modulo their number, None when there is none: how an application picks a callee from
+    Node.sample with no policy of its own (as the Silica client library's pick_peer does). The draw is the application's."""
+    if not descriptors:
+        return None
+    return descriptors[abs(draw) % len(descriptors)]
+
+
+# the forbidden guard (src/trust/bees_trust_guard.silica, list for list): SEMP's default deny map and BEES's own
+# namespaces, every arity
+_BANNED_PREFIXES = ("trust_", "semp_", "tempus_", "bees_", "trpc")
+_BANNED_MODULES = frozenset((
+    "unicode", "erl_parse", "erl_scan", "erl_eval", "epp", "compile", "code", "rpc", "erpc", "trpc", "erl_ddll", "os",
+    "file", "filelib", "filename", "disk_log", "dets", "mnesia", "gen_tcp", "gen_udp", "ssl", "inet", "inet_tcp",
+    "inet_udp", "ssh", "inets", "httpd", "httpc", "socket", "http_uri", "init", "persistent_term", "global", "net_adm",
+    "net_kernel", "pg", "sys", "dbg", "logger", "gen_server", "gen_statem", "gen_fsm", "gen_event", "supervisor",
+    "supervisor_bridge", "application", "ets", "prim_file", "prim_inet", "erl_prim_loader", "zip", "erl_tar", "zlib",
+    "re", "io", "io_lib", "timer"))
+_BANNED_ERLANG = frozenset((
+    "list_to_atom", "list_to_existing_atom", "binary_to_atom", "binary_to_existing_atom", "binary_to_term", "load_nif",
+    "open_port", "port_command", "ports", "port_info", "port_control", "halt", "system_flag", "garbage_collect", "apply",
+    "spawn", "spawn_link", "spawn_monitor", "spawn_opt", "send", "exit", "trace", "trace_pattern", "system_monitor",
+    "system_profile", "loaded", "preloaded", "process_flag", "group_leader", "process_info", "processes", "register",
+    "unregister", "registered", "whereis", "set_cookie", "system_info", "statistics", "send_after", "start_timer",
+    "cancel_timer"))
+
+
+def forbidden_mfa(m, f):
+    """True when no peer may call m:f whatever a spec says (bees_trust_guard@forbidden)"""
+    return m.startswith(_BANNED_PREFIXES) or m in _BANNED_MODULES or (m == "erlang" and f in _BANNED_ERLANG)
+
+
+class _PeerEntry:
+    """one peer of the table: its id, its token's exp, its score, its rate window (start in ms, requests in it), its
+    requests in flight"""
+    __slots__ = ("id", "exp", "sc", "w0", "wn", "inf")
+
+    def __init__(self, pid, exp, ms):
+        self.id, self.exp, self.sc, self.w0, self.wn, self.inf = pid, exp, 0, ms, 0, 0
+
+
+class _Table:
+    """The per-peer table of a node that serves calls (design 17.5; tbr), on the node's thread. The order of the
+    entries is the Silica table's (a new one at the end), which decides the order of the bridge_forgot lines and which
+    of equal expiries is dropped first. The score follows TRUST's rule: +1 on a refusal, a failure or a timeout, -1 on
+    success, floor 0."""
+
+    def __init__(self, limits, say):
+        self.limits, self.say = limits, say
+        self.entries, self.tot = [], 0
+
+    def audit(self, pid, event, what, cid):
+        self.say("[tempus audit] %s peer=%s %s %s" % (event, bytes(pid)[:8].hex(), what, cid))   # cid: "aN"
+
+    def find(self, pid):
+        return next((e for e in self.entries if e.id == pid), None)
+
+    def prune(self, now, cid):
+        """the entries whose token has expired and that have nothing in flight leave, one line each, from the last"""
+        for e in reversed(self.entries):
+            if now >= e.exp and e.inf == 0:
+                self.audit(e.id, "bridge_forgot", "its token has expired", cid)
+        self.entries = [e for e in self.entries if not (now >= e.exp and e.inf == 0)]
+
+    def entry_of(self, pid, exp, ms, cid):
+        p = self.find(pid)
+        if p is not None:
+            p.exp = max(p.exp, exp)
+            return p
+        if len(self.entries) >= self.limits.table_size:
+            o = None
+            for h in self.entries:
+                if o is None or h.exp < o.exp:
+                    o = h
+            self.audit(o.id, "bridge_table_full", "dropped: its token expires first", cid)
+            self.entries.remove(o)
+        p = _PeerEntry(pid, exp, ms)
+        self.entries.append(p)
+        return p
+
+    def refuse(self, p, event, what, up, cid):
+        p.sc += up
+        self.audit(p.id, event, what, cid)
+        if up > 0:
+            self.audit(p.id, "bridge_score", "raised to %d by %s" % (p.sc, event), cid)
+
+    def request(self, pid, exp, now, ms, cid):
+        """the checks up to the rate (request, rated): the peer's entry with the request counted in its window, or
+        None when it was refused here (the line is written; the caller closes)"""
+        lim = self.limits
+        self.prune(now, cid)
+        p = self.entry_of(pid, exp, ms, cid)
+        if p.sc > lim.score_limit:
+            self.refuse(p, "bridge_refused", "score %d is above the limit %d" % (p.sc, lim.score_limit), 0, cid)
+            return None
+        if self.tot >= lim.inflight_total:
+            self.refuse(p, "bridge_busy", "the bridge's requests in flight are at their bound", 0, cid)
+            return None
+        if p.inf >= lim.inflight_per_peer:
+            self.refuse(p, "bridge_inflight", "the peer's requests in flight are at their bound", 1, cid)
+            return None
+        if ms - p.w0 >= lim.rate_interval_ms:
+            p.w0, p.wn = ms, 0
+        if p.wn >= lim.rate:
+            self.refuse(p, "bridge_rate", "more than %d requests in %d ms" % (lim.rate, lim.rate_interval_ms), 1, cid)
+            return None
+        p.wn += 1
+        return p
+
+    def admitted(self, p, what, cid):
+        self.audit(p.id, "bridge_admitted", what, cid)
+        p.inf += 1
+        self.tot += 1
+
+    def outcome(self, pid, answered, how, cid):
+        """a request's outcome: how 0 success, 1 the function failed, 2 the call timeout"""
+        p = self.find(pid)
+        old = p.sc if p is not None else 0
+        sc = max(old - 1, 0) if how == 0 else old + 1
+        event, what = {0: ("bridge_done", "answered" if answered else "the cast ran"),
+                       1: ("user_code_error", "the function failed"),
+                       2: ("timeout", "the call took longer than call_timeout_ms")}[how]
+        self.audit(pid, event, what, cid)
+        if sc != old:
+            self.audit(pid, "bridge_score", ("lowered to %d" if how == 0 else "raised to %d") % sc, cid)
+        if p is not None:
+            p.sc, p.inf = sc, max(p.inf - 1, 0)
+        self.tot = max(self.tot - 1, 0)
+
+    def conn_refused(self, event, pid, exp, now, ms, cid):
+        """the node's connection refused this peer (ruling NQ-19; conn_refused): exp is the token's exp when the
+        peer's token verified, else None; only then may a peer the table does not hold get an entry"""
+        self.prune(now, cid)
+        if not pid or (self.find(pid) is None and exp is None):
+            return
+        p = self.entry_of(pid, exp, ms, cid) if exp is not None else self.find(pid)
+        p.sc += 1
+        self.audit(pid, "bridge_score", "raised to %d by %s" % (p.sc, event), cid)
+
+
+class _Served:
+    """a request whose answer is awaited (the Silica trq)"""
+    __slots__ = ("id", "cid", "reply")
+
+    def __init__(self, pid, cid, reply):
+        self.id, self.cid, self.reply = pid, cid, reply
+
+
+def _token_exp(d):
+    try:
+        return read_token(d[Atom("token")])[0]["exp"]
+    except (Refused, KeyError, TypeError):
+        return 0
+
+
+_NOT_SCORED = ("key_rotated", "key_rotated_received", "closed_by_peer", "internal_error")
 
 
 class Node:
@@ -233,13 +549,39 @@ class Node:
       log        a function of one line of text, for the node's own lines and its audit lines; when it is not given
                  the lines go to standard output, as the Silica node's do
       clock, timers, random    for tests only: see the module's text. An application passes none of them.
+      atoms      the atoms the application's program holds beyond the 68 of a production node (NODE_ATOMS), as a
+                 Silica program lists them in its atoms file: the names of the functions it calls and the atoms their
+                 arguments and results carry. A frame naming an atom the node does not hold is refused as unknown_atom
+                 before its kind is looked at. The names of `serving`'s exports, and their atoms, are held anyway.
+      serving    a Serving: the node serves call and cast from tempus nodes (role edge only; ruling OQ-26), each
+                 admitted one told to the application as Event("served", request=ServedCall). None: it serves none
+                 and refuses every call and cast with permission_denied (ruling NQ-25). A node that serves is refused,
+                 with the line "serve: boot refused: WHY" and ServeRefused, before anything else is judged.
     """
 
-    def __init__(self, config, *, token, address, on_event, log=None, clock=None, timers=None, random=None):
+    def __init__(self, config, *, token, address, on_event, log=None, clock=None, timers=None, random=None, atoms=(),
+                 serving=None):
         self.c = config
         self._on_event = on_event
         self._log = log if log is not None else self._stdout
         self._log_lock = threading.Lock()
+        if serving is not None:
+            why = serving.limits.refusal() or ("" if config.role == "edge" else "the TEMPUS identity's type is not edge")
+            if why:
+                self._say("serve: boot refused: " + why)
+                raise ServeRefused(why)
+        held = set(NODE_ATOMS)
+        for a in atoms:
+            if not isinstance(a, str) or not 1 <= len(a) <= ATOM_CHARS_MAX:
+                raise ValueError("an atom is a name of 1 to 255 characters")
+            held.add(a)
+        for e in (serving.exports if serving is not None else ()):
+            held.update((e.module, e.function))
+            held.update(e.atoms)
+        self.atoms = frozenset(held)
+        self._exports = {(e.module, e.function, e.arity): e for e in serving.exports} if serving is not None else {}
+        self._table = _Table(serving.limits, self._say) if serving is not None else None
+        self._served, self._served_n = {}, 0
         self.clock = clock if clock is not None else SystemClock()
         self.timers = timers if timers is not None else ThreadTimers()
         self.random = random if random is not None else SecureRandom()
@@ -363,6 +705,47 @@ class Node:
                 if self._stopping:
                     raise RuntimeError("the node is not running")
 
+    def _ask(self, function):
+        """function's answer, computed on the node's thread"""
+        if self._thread is None or self._stopping:
+            raise RuntimeError("the node is not running")
+        answer = queue.Queue()
+        self._post(lambda: answer.put(function()))
+        while True:
+            try:
+                return answer.get(timeout=0.2)
+            except queue.Empty:
+                if self._stopping:
+                    raise RuntimeError("the node is not running")
+
+    def sample(self, store, n):
+        """Up to n descriptors of one store (at most its shuffle length), drawn as the node draws a tempus/1 sample it
+        is asked for: how an application finds a callee, with pick_peer (ruling NQ-24; the Silica application asks its
+        own node over tempus/1). Empty when the store is empty or no draws can be had. It waits for the node's thread:
+        do not call it from the on_event function."""
+        if store not in TYPES:
+            raise ValueError("store is a peer type")
+
+        def take():
+            out = self.stores[store].sample(n)
+            self._refill(store, "reply")
+            return [d for (_i, d, _a) in out] if out else []
+        return self._ask(take)
+
+    def call(self, store, callee, request, tag):
+        """One call or cast to a peer of this node's tempus store ("tempus_edge") or bridge store ("tempus_bridge"),
+        the Silica node's tempus_node_call (ruling NQ-24): callee is the descriptor (from sample and pick_peer),
+        request TRUST's call or cast frame (bees_tempus_codec.call_frame_terms), tag the application's number for it.
+        The node dials the callee under its own identity, sends the one frame, repeats nothing, and tells the
+        application once: Event("call_answered", tag, body) with the result frame's body (within term_depth_max, from
+        a peer whose token has the store's type), or Event("call_closed", tag, why, removed): no error body crosses,
+        so why is this node's own word; removed says the callee could not be dialed, failed the handshake or
+        admission, or timed out, and its entry was dropped from the store as a dead partner's is. Only a tempus node
+        calls (ruling NQ-26), never a sentinel (NQ-27). The whole call is bounded by shuffle_timeout_ms: set it above
+        the callee's call timeout. A result naming atoms the node does not hold is refused: list them in `atoms`."""
+        request = bytes(request)
+        self._post(lambda: self._call(store, callee, request, tag))
+
     # ---- the node's thread
     def _post(self, function):
         self._box.put(function)
@@ -410,7 +793,7 @@ class Node:
         s = _Snapshot()
         s.identity = Identity.__new__(Identity)
         s.identity.__dict__.update(self.identity.__dict__)
-        s.verifier, s.count, s.deadline = self._verifier(), count, deadline
+        s.verifier, s.count, s.deadline, s.atoms = self._verifier(), count, deadline, self.atoms
         return s
 
     def _max_count(self):
@@ -550,10 +933,10 @@ class Node:
                 wire.close()
                 return
             peer = admit(wire, link, snap.identity, snap.verifier, nonce,
-                         lambda d: self._audit("key_rotated", d, ROTATED_TEXT, cid))
+                         lambda d: self._audit("key_rotated", d, ROTATED_TEXT, cid), snap.atoms)
             self._audit("admitted", peer.d, self._how(peer), cid)
             body = read_frame(wire, "request", peer.d, True)
-            kind = kind_of(body)
+            kind = kind_of(body, snap.atoms)
             fields = None
             if kind == "shuffle":
                 try:
@@ -565,7 +948,7 @@ class Node:
                 except Refused as why:
                     raise Ended("entry_refused", str(why), "request", peer.d, proved=True)
             elif kind not in ("sample", "call", "cast"):
-                raise Ended("protocol_error", "not a request: %s" % (structure_reason(body) or "unknown kind"),
+                raise Ended("protocol_error", "not a request: %s" % why_refused(body, snap.atoms),
                             "request", peer.d, proved=True)
         except Ended as why:
             if why.event == "key_rotated":
@@ -575,11 +958,18 @@ class Node:
             else:
                 self._audit("key_rotated", why.peer, why.what, cid)
                 self._post(lambda: self._tell("key_rotated", kid=why.kid, dialed=False))
+            if self._table is not None and why.event not in _NOT_SCORED and len(getattr(link, "cert_pub", b"") or b"") == 32:
+                # ruling NQ-19: a node that serves calls raises the score of a peer its connection refused. The id is
+                # the SHA-512 of the key of the peer's TLS certificate, never the advert's word; the descriptor goes
+                # with it only once the peer's token verified
+                event, pid, d = why.event, peer_id(link.cert_pub), (why.peer if why.proved else None)
+                self._post(lambda: self._peer_refused(event, pid, d, cid))   # bound here: `why` ends with this block
             wire.close()
             return
         answer = queue.Queue()
-        self._post(lambda: answer.put(self._request(kind, body, fields, peer, cid)))
-        while True:                              # the node always answers; a node that is being stopped does not
+        self._post(lambda: self._request(kind, body, fields, peer, cid, answer.put))
+        while True:                              # the node always answers (a served call by its call timeout at the
+                                                 # latest); a node that is being stopped does not
             try:
                 reply = answer.get(timeout=0.2)
                 break
@@ -599,14 +989,163 @@ class Node:
     def _closed(self):
         self.live -= 1
 
-    # ---- an admitted peer's request (the node's thread): the reply body, or None to close with no reply
-    def _request(self, kind, body, fields, peer, cid):
-        if kind == "shuffle":
-            return self._rq_shuffle(fields, peer, cid)
-        if kind == "sample":
-            return self._rq_sample(body, peer, cid)
-        self._audit("request_refused", peer.d, "call and cast are served by a bridge only", cid)
-        return None
+    # ---- an admitted peer's request (the node's thread): reply(the reply body, or None to close with no reply), once
+    def _request(self, kind, body, fields, peer, cid, reply):
+        try:
+            if kind == "shuffle":
+                reply(self._rq_shuffle(fields, peer, cid))
+            elif kind == "sample":
+                reply(self._rq_sample(body, peer, cid))
+            else:
+                self._rq_call(body, peer, cid, reply)
+        except Exception:
+            reply(None)                          # the connection is not left waiting for a fault of this module
+            raise
+
+    def _ms(self):
+        return int(time.monotonic() * 1000)
+
+    def _rq_call(self, body, peer, cid, reply):
+        """A call or a cast (tn_rq_call). First the frame is walked with the node's term_depth_max (ruling NQ-28): the
+        connection let it through under the ceiling only. A frame nested deeper is refused with the connection's own
+        words, and a node that serves calls scores it as it scores the connection's refusals (tn_rq_deep). Then a
+        node that serves calls judges it with its table; a node that serves none refuses it (tn_rq_unserved; ruling
+        NQ-25): permission_denied with the m:f/arity text, or protocol_error with TRUST's words for a frame that is no
+        well-formed request; nothing is scored and no forbidden guard is applied."""
+        depth = self.c.depth
+        if not kind_at(body, depth, self.atoms):
+            self._audit("protocol_error", peer.d, "not a request: " + why_refused_at(body, depth, self.atoms), cid)
+            reply(None)
+            if self._table is not None:
+                self._table.conn_refused("protocol_error", peer.d[Atom("id")], _token_exp(peer.d), self.now, self._ms(), cid)
+            return
+        if self._table is None:
+            try:
+                r = parse_request(body, depth, self.atoms)
+            except Refused as why:
+                self._audit("protocol_error", peer.d, str(why), cid)
+            else:
+                self._audit("permission_denied", peer.d, r.mfa, cid)
+            reply(None)
+            return
+        self._rq_served(body, peer, cid, reply)
+
+    def _rq_served(self, body, peer, cid, reply):
+        """the table's checks (bees_tempus_bridge's request, rated, checked, slotted, admit), in that order"""
+        t = self._table
+        pid = peer.d[Atom("id")]
+        p = t.request(pid, _token_exp(peer.d), self.now, self._ms(), cid)
+        if p is None:
+            reply(None)
+            return
+        try:
+            # the walk here has the ceiling: the node's own term_depth_max was applied before (_rq_call)
+            r = parse_request(body, DEPTH_CEILING, self.atoms)
+        except Refused as why:
+            t.refuse(p, "protocol_error", str(why), 1, cid)
+            reply(None)
+            return
+        fn, args, refusal = self._exports.get((r.m, r.f, r.a)), None, None
+        if forbidden_mfa(r.m, r.f):
+            refusal = ("forbidden_mfa", r.mfa)
+        elif not self.c.spec(peer.typ).permits(r.m, r.f, r.a):
+            refusal = ("permission_denied", r.mfa)
+        elif fn is None:
+            refusal = ("permission_denied", r.mfa + " is not in the program")
+        else:
+            try:
+                args = request_args(r)
+                try:
+                    bad = fn.check(args)
+                except Exception:
+                    bad = "the type check failed"
+            except Refused as why:
+                bad = str(why)
+            if bad:
+                refusal = ("protocol_error", "%s: args refused %s" % (r.mfa, bad))
+        if refusal is not None:
+            t.refuse(p, refusal[0], refusal[1], 1, cid)
+            reply(None)
+            return
+        t.admitted(p, "%s %s" % (r.kind, r.mfa), cid)
+        self._served_n += 1
+        n = self._served_n
+        self._served[n] = _Served(pid, cid, reply)
+        self._later(t.limits.call_timeout_ms, lambda: self._served_outcome(n, 2, b""), "call timeout")
+        self._tell("served", request=ServedCall(self, n, r.kind, fn, args, r.req_id))
+
+    def _served_outcome(self, n, how, body):
+        """a served request's first outcome (trq, outcome): how 0 success (body: a call's result frame, empty for a
+        cast), 1 failed, 2 the call timeout; the counts, the score, the answer to the connection"""
+        rq = self._served.pop(n, None)
+        if rq is None:
+            return
+        self._table.outcome(rq.id, bool(body), how, rq.cid)
+        rq.reply(body if how == 0 and body else None)
+
+    def _peer_refused(self, event, pid, d, cid):
+        """ruling NQ-19 (the Silica table's 83): the connection refused an accepted peer; its score rises by one"""
+        if self._table is None:
+            return
+        if d is not None:
+            self._table.conn_refused(event, d[Atom("id")], _token_exp(d), self.now, self._ms(), cid)
+        else:
+            self._table.conn_refused(event, pid, None, self.now, self._ms(), cid)
+
+    # ---- a call or cast the application asked for (ruling NQ-24; tn_call)
+    def _call_why(self, store, callee):
+        if self.c.typ != "tempus_edge":
+            return "only a tempus node calls"
+        if store not in ("tempus_edge", "tempus_bridge"):
+            return "a call goes to a tempus node or a bridge"
+        if not clock_ticks(self.state):
+            return "the node has no clock reading"
+        try:
+            check_descriptor(callee)
+        except (Refused, KeyError, TypeError, AttributeError):
+            return "the callee's descriptor does not read"
+        if not dialable(callee[Atom("addr")]):
+            return "the callee's address is not one this build dials"
+        return ""
+
+    def _call(self, store, callee, request, tag):
+        why = self._call_why(store, callee)
+        if why:
+            self._say("call: not made: " + why)
+            self._tell("call_closed", tag=tag, why=why, removed=False)
+            return
+        self.dialed += 1
+        cid = "d%d" % self.dialed
+        addr, pid = callee[Atom("addr")].decode("ascii"), callee[Atom("id")]
+        self._say("call: to %s at %s %s" % (peer8(pid), addr, cid))
+        self._dial(addr, request, cid, self.c.stores[store]["shuffle_length"],
+                   lambda what, value, peer, sent: self._called(store, tag, pid, cid, what, value, peer, sent))
+
+    def _called(self, store, tag, pid, cid, what, value, peer, sent):
+        if what == "reply":
+            if peer.typ != store:
+                self._call_closed(store, tag, pid, cid, "the peer that answered is not a " + store, False)
+            elif kind_at(value, self.c.depth, self.atoms) != "result":
+                self._call_closed(store, tag, pid, cid, "the reply is not a result within term_depth_max", False)
+            else:
+                self._say("call: %s answered %s" % (peer8(pid), cid))
+                self._tell("call_answered", tag=tag, body=value)
+            return
+        # the callee is lost (tn_call_lost): it could not be dialed, failed the handshake or admission before the
+        # request was sent (not this node's own signer or random source), or timed out at any stage. A key_rotated
+        # answer, and a close after the request was sent (a refusal, a failed function, every cast), leave it.
+        lost = value != "key_rotated" and (value == "timeout" or (not sent and value != "internal_error"))
+        self._call_closed(store, tag, pid, cid, value, lost)
+
+    def _call_closed(self, store, tag, pid, cid, why, lost):
+        self._say("call: %s closed, %s %s" % (peer8(pid), why, cid))
+        if lost:
+            self._say("call: %s is removed from the %s store" % (peer8(pid), store))
+            s = self.stores[store]
+            before = list(s.view)
+            s.drop(pid)
+            self._changed(store, before)
+        self._tell("call_closed", tag=tag, why=why, removed=lost)
 
     def _rq_shuffle(self, fields, peer, cid):
         typ = fields["store"]
@@ -702,7 +1241,7 @@ class Node:
         addr = addr.decode("ascii")
         self._say("%s at %s %s" % (head, addr, cid))
         body = shuffle(typ, [(age, dd) for (_i, dd, age) in buffer])
-        self._dial(addr, body, cid, self.stores[typ].count, lambda what, value, peer: self._shuffle_done(typ, cid, what, value))
+        self._dial(addr, body, cid, self.stores[typ].count, lambda what, value, peer, sent: self._shuffle_done(typ, cid, what, value))
 
     def _shuffle_failed(self, typ):
         s = self.stores[typ]
@@ -749,7 +1288,8 @@ class Node:
         count = self.stores[typ].count
         self._say("join: asking the sentinel at %s for %s %s" % (addr, typ, cid))
         self.join_pending.add(typ)
-        self._dial(addr, sample(typ, count), cid, count, lambda what, value, peer: self._join_done(store, x, cid, what, value, peer))
+        self._dial(addr, sample(typ, count), cid, count,
+                   lambda what, value, peer, sent: self._join_done(store, x, cid, what, value, peer))
 
     def _join_done(self, store, x, cid, what, value, peer):
         typ = TYPES[store - 1]
@@ -804,21 +1344,24 @@ class Node:
         if self.state != STOPPED:
             self._join(store, 1)
 
-    # ---- a dialed connection: `done(what, value, peer)` runs on the node's thread with ("reply", body, Admitted) or
-    # ("failed", the event, None)
+    # ---- a dialed connection: `done(what, value, peer, sent)` runs on the node's thread with ("reply", body, Admitted)
+    # or ("failed", the event, None); sent says whether the request had been sent (a callee that fails after it is not
+    # lost: ruling NQ-24)
     def _dial(self, addr, request, cid, count, done):
         snap = self._snapshot(count, time.monotonic() + self.c.shuffle_timeout_ms / 1000.0)
         self._spawn(lambda: self._dialing(addr, request, cid, snap, done))
 
     def _dialing(self, addr, request, cid, snap, done):
+        state = {"sent": False}
         try:
-            what, value, peer = self._dialing_in(addr, request, cid, snap)
+            what, value, peer = self._dialing_in(addr, request, cid, snap, state)
         except Exception as exc:                 # a fault of this module, never the peer's doing
             self._say("tempus: internal error on %s: %s: %s" % (cid, type(exc).__name__, exc))
             what, value, peer = "failed", "internal_error", None
-        self._post(lambda: done(what, value, peer))
+        sent = state["sent"]
+        self._post(lambda: done(what, value, peer, sent))
 
-    def _dialing_in(self, addr, request, cid, snap):
+    def _dialing_in(self, addr, request, cid, snap, state):
         host, _, port = addr.rpartition(":")
         try:
             sock = socket.create_connection((host, int(port)), timeout=max(0.001, snap.deadline - time.monotonic()))
@@ -835,11 +1378,12 @@ class Node:
                 wire.close()
                 return "failed", "internal_error", None
             peer = admit(wire, link, snap.identity, snap.verifier, nonce,
-                         lambda d: self._audit("key_rotated", d, ROTATED_TEXT, cid))
+                         lambda d: self._audit("key_rotated", d, ROTATED_TEXT, cid), snap.atoms)
             self._audit("admitted", peer.d, self._how(peer), cid)
             wire.send(frame(request))
+            state["sent"] = True
             body = read_frame(wire, "reply", peer.d, True)
-            kind = kind_of(body)
+            kind = kind_of(body, snap.atoms)
             if kind in ("shuffle_reply", "sample_reply"):
                 try:
                     _k, fields = read_body(body, snap.count)

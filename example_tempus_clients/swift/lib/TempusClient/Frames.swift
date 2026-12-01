@@ -191,22 +191,37 @@ public func sample(store: String, n: Int64) throws -> Bytes {
 
 public func done() throws -> Bytes { try etfEncode(.map(["t": .atom("done")])) }
 
-/// TRUST's request frame as a bridge reads it (design 17.4): `kind` is "call" or "cast"; `args` are the arguments, each
-/// a term of this client's subset: an integer, a byte string (`.binary`), an atom, a list, a tuple or a map (no floats).
-/// The bridge decodes them with the types its export line declares (requirement 5.10). A `call` is answered with a
-/// `result` frame carrying the same `reqId`; a `cast` is never answered.
-public func callFrame(kind: String = "call", reqId: Bytes, module: String, function: String, args: [Term]) throws -> Bytes {
+/// TRUST's request frame as a bridge reads it (design 17.4): `kind` is "call" or "cast"; `args` is a list of integers,
+/// written as LIST_EXT (the bytes the Python example writes). A `call` is answered with a `result` frame carrying the
+/// same `reqId`; a `cast` is never answered.
+public func callFrame(kind: String = "call", reqId: Bytes, module: String, function: String, args: [Int64]) throws -> Bytes {
+    try request(kind, reqId, module, function, args.map { .int($0) }, .tempus)
+}
+
+/// TRUST's request frame with arguments of any shape in TRUST's subset: integers of up to 255 bytes of magnitude,
+/// floats, atoms, binaries, byte lists, proper lists, tuples and maps with any keys (the bridge's MFA table checks them
+/// against the types its manifest declares). Written in the `.trust` profile, as term_to_binary writes it: a list of
+/// integers 0..255 is STRING_EXT. An integer of more than 255 bytes, a bit string, an improper list, a pid, a
+/// reference, a port or a fun has no TRUST form: Unencodable.
+public func callFrame(kind: String = "call", reqId: Bytes, module: String, function: String, terms: [Term]) throws -> Bytes {
+    try request(kind, reqId, module, function, terms, .trust)
+}
+
+private func request(_ kind: String, _ reqId: Bytes, _ module: String, _ function: String, _ args: [Term],
+                     _ profile: ETFProfile) throws -> Bytes {
     guard kind == "call" || kind == "cast" else { throw Unencodable("a request to a bridge is a call or a cast") }
     guard reqId.count >= 1, reqId.count <= 16 else { throw Unencodable("req_id is 1 to 16 bytes") }
     return try etfEncode(.map(["t": .atom(kind), "ver": .int(1), "req_id": .binary(reqId), "m": .atom(module),
                                "f": .atom(function), "a": .int(Int64(args.count)), "args": .list(args),
-                               "opts": .map([:])]))
+                               "opts": .map([:])]), profile: profile)
 }
 
-/// callFrame with integer arguments only. Disfavoured, so that an empty `args: []` takes the [Term] form (the same frame).
-@_disfavoredOverload
-public func callFrame(kind: String = "call", reqId: Bytes, module: String, function: String, args: [Int64]) throws -> Bytes {
-    try callFrame(kind: kind, reqId: reqId, module: module, function: function, args: args.map { Term.int($0) })
+/// TRUST's result frame: the answer to a `call`, `value` a term of any shape in TRUST's subset (the `.trust` profile;
+/// no integer of more than 255 bytes, bit string, improper list, pid, reference, port or fun).
+public func resultFrame(reqId: Bytes, value: Term) throws -> Bytes {
+    guard reqId.count >= 1, reqId.count <= 16 else { throw Unencodable("req_id is 1 to 16 bytes") }
+    return try etfEncode(.map(["t": .atom("result"), "ver": .int(1), "req_id": .binary(reqId), "value": value]),
+                         profile: .trust)
 }
 
 /// The body with its 4-byte length, most significant byte first, as it travels.
@@ -273,14 +288,15 @@ public func readBody(_ body: Bytes, shuffleLength: Int) throws -> Frame {
 }
 
 /// Any body: a tempus/1 frame by readBody; a map whose `t` is an atom that is no tempus/1 kind (TRUST's result, call,
-/// cast) with its fields as decoded, unchecked; otherwise Refused with readBody's reason. A TRUST frame may carry tuples
-/// (a result's value often does, OI-19) and they are read; one that carries a float cannot be decoded by this client's
-/// subset and is refused; its bytes are still in the Outcome.
+/// cast) with its fields as decoded, unchecked; otherwise Refused with readBody's reason. A TRUST frame is read in the
+/// `.trust` profile, so its args or value may be any term of TRUST's subset (tuples, floats, maps with any keys, and so
+/// on) but no integer of more than 255 bytes, bit string, improper list, pid, reference, port or fun, as a Silica
+/// bridge reads it; a tempus/1 frame is still read only in tempus/1's subset.
 public func readAny(_ body: Bytes, shuffleLength: Int = entriesMax) throws -> Frame {
     do {
         return try readBody(body, shuffleLength: shuffleLength)
     } catch let first as Refused {
-        guard let t = try? etfDecode(body, tuples: true), case .map(var m) = t, case .atom(let kind)? = m["t"],
+        guard let t = try? etfDecode(body, profile: .trust), case .map(var m) = t, case .atom(let kind)? = m["t"],
               !kinds.contains(kind) else { throw first }
         m["t"] = nil
         return .other(kind: kind, fields: m)

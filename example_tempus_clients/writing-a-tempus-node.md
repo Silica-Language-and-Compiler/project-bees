@@ -1,13 +1,13 @@
 # What do I need to do to write a TEMPUS node?
 
-This document is for a programmer who needs an application, in any language, to be a TEMPUS node. It builds on [What
+This document is for a programmer who needs an application, in any language, to be a node running TEMPUS. It builds on [What
 do I need to do to write a TEMPUS client?](writing-a-tempus-client.md) and does not repeat it. Read that document
 first: everything it requires of a client is also required of a node, because a node is a peer in both positions on
 every connection. This document adds what a node does beyond that: it keeps stores, joins, shuffles on its own timers,
 answers other members, reads a clock, and tells its application what happened.
 
 The authority for what a node does is the ruled design, `development-plan/tempus-design.md`. "Design section 3" below
-means a section of that document. Every statement here was checked against the code of the BEES TEMPUS node, the
+means a section of that document. Every statement here was checked against the code of the BEES node that runs TEMPUS, the
 Silica library in `src/tempus/`, and where a file is named in brackets that is where it was checked. The node of the
 Python extension (the modules `python/lib/bees_tempus_*.py`) was written from this list, and the trial
 `trials/c7_tempus_node_python` runs its nodes and Silica nodes in one network; where that trial shows a statement, the
@@ -31,7 +31,8 @@ frame and audit line. A node needs these as well:
 - The shuffle length of a store is the greatest number of entries one frame of that store may carry.
 - The partner of a tick is the entry the node shuffles with at that tick.
 - A draw is one random number used for one choice. A node takes its draws from a secure random source.
-- The node's own type is the peer type of its token: `tempus_edge` for an edge, `tempus_sentinel` for a sentinel.
+- The node's own type is the peer type of its token: `tempus_edge` for a tempus node, `tempus_sentinel` for a sentinel.
+  This document calls a node of peer type `tempus_edge` (role `edge`) a tempus node.
 - A store of the node's own type is the store whose type is the node's own type. The other two are stores of another
   type.
 - To join is to become known to the network: a starting node asks a sentinel for entries of each store.
@@ -41,16 +42,22 @@ frame and audit line. A node needs these as well:
 
 ## 2. Which roles a node can have
 
-The design has three roles: edge, sentinel and bridge (design section 11).
+The design has three roles: `edge`, sentinel and bridge (design section 11). A node of role `edge` is a tempus node.
 
-- An edge is an ordinary member. It needs at least one sentinel in its configuration.
+- A tempus node is an ordinary member. It needs at least one sentinel in its configuration.
 - A sentinel is a member whose address and certificate other nodes know in advance. New nodes join through it. A
   sentinel may have sentinels of its own, or none: the first sentinel of a network has none. A sentinel is not also a
-  member of TRUST, so an extension without TRUST can be one. The Silica node treats a sentinel differently from an
-  edge in exactly one place: when it answers a sample (section 9).
-- A bridge is also a member of a TRUST network and runs functions for edges. An extension without a TRUST
+  member of TRUST, so an extension without TRUST can be one. The Silica node treats a sentinel differently from a
+  tempus node in exactly one place: when it answers a sample (section 9).
+- A bridge is also a member of a TRUST network and runs functions for tempus nodes. An extension without a TRUST
   implementation cannot be a bridge and must refuse a configuration that asks for it. Section 17 says what a bridge
   would need.
+
+Since the owner's ruling of 2026-11-30 the design also lets a tempus node run functions its application exported for
+other tempus nodes, with the same frames and checks as a bridge but with no TRUST side (design section 7, OQ-26).
+The Silica node is written to do this (design milestone T9; written 2026-11-30, not yet run), and no extension does:
+section 17 says what it needs. A node that does not do it refuses a call and a cast with the audit event
+`permission_denied` and the `m:f/arity` text (design NQ-25), not with `request_refused` as before that day.
 
 ## 3. What a node must have before it starts
 
@@ -77,7 +84,7 @@ refuses the start.
 | Value | Bounds | Meaning |
 | --- | --- | --- |
 | `role` | `edge`, `sentinel`, `bridge` | the node's own type; its token must carry the same type |
-| `listen_address`, `port` | port 1 to 65535 | where the node listens. Every TEMPUS node listens. |
+| `listen_address`, `port` | port 1 to 65535 | where the node listens. Every node running TEMPUS listens. |
 | `sentinels` | 1 to 16, each a host, a port and the name of a whitelist entry | required unless the role is `sentinel` |
 | `edge`, `bridge`, `sentinel` | each: `capacity` 1 to 256; `shuffle_length` 1 to 64 and at most the capacity; `tick_ms` 100 to 3600000 | one set per store |
 | `producer_key` | a `kid` of 1 to 64 bytes and a key of 32 bytes | the producer's one current key |
@@ -223,7 +230,7 @@ tick (section 12) does nothing.
 
 A node with no sentinel in its configuration writes `join: no sentinel is configured` and is done.
 
-Otherwise it asks one sentinel for each store, one store after another, in the order edge, bridge, sentinel. Each
+Otherwise it asks one sentinel for each store, one store after another, in the order tempus, bridge, sentinel. Each
 request is one connection: admission, then `sample` for that store with `n` equal to that store's shuffle length.
 
 When the sentinel answers with a `sample_reply`:
@@ -302,11 +309,16 @@ A served connection runs admission (section 10) and then reads one request:
   store (5.6). When the node's role is sentinel, it then puts the asking peer into its store of the asking peer's
   type, at age 0, whoever asks and whichever store was asked. The sample is taken first and the insert follows, so a
   node that joins is not answered with itself the first time.
-- `call` and `cast`: a node that is not a bridge refuses both. Which refusal depends on the frame's atoms, because
-  the structure check of section 10 comes before the frame's kind is looked at. A `call` or `cast` that names an atom
-  the node does not hold, for example a module or function name as an atom, is refused with the audit event
-  `protocol_error` and the text `not a request: unknown_atom`. Only a `call` or `cast` whose atoms are all held gets
-  the audit event `request_refused`.
+- `call` and `cast`: a node that serves no call refuses both (a tempus node may serve them, section 17; the Silica
+  node is written to, design milestone T9). Which refusal depends on the frame, because the structure check of
+  section 10 comes before the frame's kind is looked at. A `call` or `cast` that names an atom the node does not hold,
+  for example a module or function name as an atom, is refused with the audit event `protocol_error` and the text
+  `not a request: unknown_atom`; one nested deeper than the node's `term_depth_max` (6 when its configuration does
+  not state it) with `not a request: too_deep`. One that is no well-formed TRUST request gets `protocol_error` with
+  TRUST's words (for example `args is not a list of a elements`). Every other `call` or `cast` gets the audit event
+  `permission_denied` and the text `m:f/arity`, for example `erlang:ok/1` (design NQ-25, ruled 2026-11-30). Until
+  that day the Silica node wrote `request_refused` and "call and cast are served by a bridge only"; an extension's
+  node that still does differs from the Silica node at this step.
 - anything else, including the test-only `tick` and `clock` frames: refused, with the audit event `protocol_error`
   and the text `not a request: ` followed by the reason.
 
@@ -377,7 +389,7 @@ is a list of the cases with the Silica node's exact line for each.
 - A frame longer than 131072 bytes is refused from its length alone, before any byte of its body is kept.
 - The bounds on fields and on entries in a frame are those of the client document's section 4.
 - `inflight_max` bounds the accepted connections served at once (section 9).
-- A node keeps nothing for a peer outside its views: no table of peers seen, no cache of tokens. The number of edges
+- A node keeps nothing for a peer outside its views: no table of peers seen, no cache of tokens. The number of tempus nodes
   is not bounded, so any such table would be a way to exhaust a node.
 
 ## 12. The clock
@@ -490,11 +502,20 @@ the code for this document, see section 18):
 - a TRUST implementation in the same language: TRUST's mutual TLS with pinned certificates, its whitelist with
   permission specs, its reconnect token, its suspicion and quarantine rules, and its request frames;
 - two identities in one program: a TRUST certificate key and a separate TEMPUS identity key;
-- serving `call` and `cast` from edges: the forbidden-module guard, a permission spec per peer type, a call timeout,
-  no error body;
+- serving `call` and `cast` from tempus nodes: the forbidden-module guard, a permission spec per peer type, a call
+  timeout, no error body;
 - a per-peer table with a score, a limit, a rate bound and a bound on requests in progress, sized by values the bridge
   application passes. On a bridge every refusal of an accepted peer whose identity is known raises that peer's score,
   and a new entry is made only after the token's signature verified.
+
+A tempus node that serves `call` and `cast` from other tempus nodes, as the design allows since 2026-11-30 (OQ-26),
+needs the last two items: the guard, a permission spec per peer type (`none` by default), a call timeout, no error
+body, and the per-peer table with the bounds its application passes (design NQ-29). It needs no TRUST implementation
+and no second identity. It also needs the nesting limit of a call frame, `term_depth_max` (1 to 128, required of a
+node that serves calls; the frames of `tempus/1` keep 6; design NQ-28), and `bridge_spec` and `sentinel_spec` must be
+`none` on it (design NQ-26). Written in the Silica node (design milestone T9: `src/tempus/bees_tempus_serve.part`; not
+yet run), in no extension. To call another tempus node, a node takes it from a sample of its own tempus store and
+removes one that cannot be reached (design NQ-24; `tempus_node_call` in `src/tempus/bees_tempus_node.part`).
 
 ## 18. What is open, and what was not verified
 

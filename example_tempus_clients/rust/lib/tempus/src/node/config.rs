@@ -57,6 +57,63 @@ pub struct Sentinel {
     pub port: i64,
 }
 
+/// What one module of a permission spec permits: every function of it, or the functions listed with their arities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModuleSpec {
+    Any,
+    Functions(Vec<(String, i64)>),
+}
+
+/// A permission spec (the forms of tools/bees_conf.py's parse_spec; design 17.4): what a peer of one type may call on
+/// a node that serves calls. `None` permits nothing; `Any` everything the node's table holds; `Modules` the modules
+/// listed, each wholly or by function and arity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spec {
+    None,
+    Any,
+    Modules(Vec<(String, ModuleSpec)>),
+}
+
+impl Spec {
+    /// True when the spec permits m:f/a (bees_tempus_spec@permitted, as tools/bees_tempus_gen.py writes it).
+    pub fn permits(&self, m: &str, f: &str, a: usize) -> bool {
+        match self {
+            Spec::None => false,
+            Spec::Any => true,
+            Spec::Modules(list) => list.iter().any(|(module, what)| module == m && match what {
+                ModuleSpec::Any => true,
+                ModuleSpec::Functions(fs) => fs.iter().any(|(function, arity)| function == f && *arity == a as i64),
+            }),
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        *self == Spec::None
+    }
+
+    /// What parse_spec refuses in a spec's form: a module named twice, an arity outside 0 to 255.
+    fn refusal(&self, key: &str) -> Option<String> {
+        if let Spec::Modules(list) = self {
+            for (k, (module, what)) in list.iter().enumerate() {
+                if list[..k].iter().any(|(m, _)| m == module) {
+                    return Some(format!("tempus.{}: module {} named twice", key, module));
+                }
+                if let ModuleSpec::Functions(fs) = what {
+                    if fs.iter().any(|(_, a)| !(0..=255).contains(a)) {
+                        return Some(format!("tempus.{}: a function entry is {{Fun, Arity}} with 0 =< Arity =< 255", key));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The nesting limit of a call, cast or result frame of a node whose configuration has no term_depth_max: the literal
+/// of every tempus/1 frame, so that such a node takes a call frame exactly as it takes every other frame (ruling NQ-28).
+/// It is no default of the key: a node that serves calls must state the key.
+pub const TERM_DEPTH_TEMPUS_1: i64 = 6;
+
 /// A configuration, or an identity, that the node refuses to start with. The text is what an operator reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigRefused(pub String);
@@ -96,6 +153,16 @@ pub struct TempusConfig {
     pub clock_read_ms: i64,
     pub join_retry_initial_ms: i64,
     pub join_retry_max_ms: i64,
+    /// What a peer of each type may call (rulings OQ-26, NQ-26, NQ-27 of 2026-11-30): on a tempus node (role edge) only
+    /// edge_spec may be other than Spec::None; on a sentinel all three must be Spec::None. bees.config's keys of these
+    /// names are none when absent; here every field is given. A spec is judged only by a node started to serve calls
+    /// (TempusNode::build with NodeOptions::serving); a node that serves none refuses every call and cast.
+    pub edge_spec: Spec,
+    pub bridge_spec: Spec,
+    pub sentinel_spec: Spec,
+    /// tempus.term_depth_max (ruling NQ-28): the nesting limit of a whole call, cast or result frame, 1 to 128. Required
+    /// when a spec is not Spec::None; None otherwise means TERM_DEPTH_TEMPUS_1 (6).
+    pub term_depth_max: Option<i64>,
 }
 
 fn bound(key: &str, v: i64, lo: i64, hi: i64) -> Option<String> {
@@ -115,6 +182,19 @@ impl TempusConfig {
             PeerType::Bridge => self.bridge,
             PeerType::Sentinel => self.sentinel,
         }
+    }
+
+    pub fn spec(&self, t: PeerType) -> &Spec {
+        match t {
+            PeerType::Edge => &self.edge_spec,
+            PeerType::Bridge => &self.bridge_spec,
+            PeerType::Sentinel => &self.sentinel_spec,
+        }
+    }
+
+    /// The nesting limit of call, cast and result frames: term_depth_max, or 6 when it is not stated.
+    pub fn depth(&self) -> usize {
+        self.term_depth_max.unwrap_or(TERM_DEPTH_TEMPUS_1).max(1) as usize
     }
 
     /// True when the listen address is a loopback address.
@@ -187,7 +267,31 @@ impl TempusConfig {
                 return Some(why);
             }
         }
-        None
+        const SPECS: [(&str, PeerType); 3] = [("edge_spec", PeerType::Edge), ("bridge_spec", PeerType::Bridge), ("sentinel_spec", PeerType::Sentinel)];
+        for (key, t) in SPECS {
+            if let Some(why) = self.spec(t).refusal(key) {
+                return Some(why);
+            }
+        }
+        // rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
+        for (key, t) in SPECS {
+            if self.spec(t).is_none() {
+                continue;
+            }
+            if self.role == PeerType::Sentinel {
+                return Some(format!("tempus.{}: on a sentinel only none: a sentinel serves no call (ruling NQ-27)", key));
+            }
+            if self.role == PeerType::Edge && t != PeerType::Edge {
+                return Some(format!("tempus.{}: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)", key));
+            }
+        }
+        // ruling NQ-28: the nesting limit of call, cast and result frames; required of a node that serves calls
+        match self.term_depth_max {
+            Some(depth) => bound("term_depth_max", depth, 1, 128),
+            None if SPECS.iter().any(|(_, t)| !self.spec(*t).is_none()) =>
+                Some("tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)".into()),
+            None => None,
+        }
     }
 }
 

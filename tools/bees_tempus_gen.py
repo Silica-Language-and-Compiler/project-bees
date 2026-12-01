@@ -7,7 +7,17 @@
                                                   a bridge's root unit (T6): TRUST_ROOT is the root unit
                                                   tools/bees_trust_gen.py edge wrote for NAME (carrier edge, TRUST link and
                                                   node edge); the TEMPUS link edge, the parts and the roles follow it
-    bees_tempus_gen.py spec SPEC_FILE OUT_FILE    the unit bees_tempus_spec (T6): a bridge's per-type permission specs
+    bees_tempus_gen.py spec [--tempus-node] SPEC_FILE OUT_FILE
+                                                  the unit bees_tempus_spec (T6, T9): the per-type permission specs of
+                                                  a node that serves calls. --tempus-node: the file is a tempus node's
+                                                  (role edge): only `type tempus_edge` may permit anything (ruling
+                                                  NQ-26 of 2026-11-30: a bridge or a sentinel calls nothing on a tempus
+                                                  node); an `entry` line, and a `type tempus_bridge` or `type
+                                                  tempus_sentinel` line other than none, are refused
+
+A tempus node that serves calls (T9; design 17.8) has no generator of its own: its root unit is `edge` with
+`--part bees_tempus_node.part --part bees_tempus_serve.part --use bees_tempus_bridge` (tempus_node_serve), its MFA table
+is `tools/bees_trust_gen.py mfa --depth N` and its specs are `spec --tempus-node`.
 
 The unit is: the `use` lines; `module NAME;`; src/shim/bees_tcp_edge.part (carrier_new); src/tempus/bees_tempus_link.part
 (the TEMPUS link edge); any further parts named with --part (a file name of src/tempus, or a path from the BEES root,
@@ -46,7 +56,7 @@ NC = ("{ app: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangero
       "listen: string, spec: string, mst: string, id: string, pub: string, addr: string, draws: string, typ: int64, skew: int64, max: int64, "
       "back: int64, blim: int64, fail: int64, "
       "k1: int64, c1: int64, k2: int64, c2: int64, k3: int64, c3: int64, ms: uint64, t1: uint64, t2: uint64, t3: uint64, "
-      "j0: uint64, j1: uint64, driven: boolean, ext: actor_ref }")
+      "j0: uint64, j1: uint64, driven: boolean, ext: actor_ref, depth: int64, serve: boolean }")
 NV = ("{ up: boolean, rc: actor_ref, a1: actor_ref, a2: actor_ref, a3: actor_ref, now: int64, ck: int64, mtok: string, kid: string, "
       "ppub: string, live: int64, na: int64, nd: int64, stop: boolean, jst: int64, jd: uint64, q: $PL$ }")
 NS = "{ c: $NC$, v: $NV$ }"
@@ -54,7 +64,7 @@ NB = "{ op: int64, s1: string, s2: string, n: int64, m: int64, who: actor_ref }"
 RQ = "{ body: string, pd: string, cid: int64, m: int64, who: actor_ref }"
 NI = "{ id: string, pub: string, seed: string, addr: string, token: string, typ: int64 }"
 NN = ("{ listen: string, spec: string, sents: string, wl: string, kid: string, ppub: string, ms: uint64, mst: string, "
-      "max: int64, skew: int64, j0: uint64, j1: uint64, back: int64, blim: int64, fail: int64, every: uint64 }")
+      "max: int64, skew: int64, j0: uint64, j1: uint64, back: int64, blim: int64, fail: int64, every: uint64, depth: int64 }")
 NZ = "{ k1: int64, c1: int64, t1: uint64, k2: int64, c2: int64, t2: uint64, k3: int64, c3: int64, t3: uint64 }"
 NT = "{ driven: boolean, ext: actor_ref, draws: string }"
 # the client (C2): example_tempus_clients/silica/lib/bees_tempus_client.part says what each is
@@ -198,11 +208,13 @@ def spec_value(v, where):
     return " or ".join(alts) if alts else "false"
 
 
-def spec(src, out):
+def spec(src, out, tempus_node=False):
     """the unit bees_tempus_spec: permitted(wm, m, f, a), wm = 4 * (whitelist index + 1) + the peer's type as the node
     gives it. A peer in the tempus whitelist with an `entry` line is judged by that line (ruling NQ-4: the whitelist
     entry's spec replaces the per-type spec); any other by its type's line; a type with no line permits nothing (17.4:
-    none by default). SPEC_FILE lines: `type tempus_edge SPEC`, `entry N SPEC`, `#` comments."""
+    none by default). SPEC_FILE lines: `type tempus_edge SPEC`, `entry N SPEC`, `#` comments.
+    tempus_node: the file of a tempus node (ruling NQ-26): a whitelisted peer there is a bridge or a sentinel, which
+    may call nothing on a tempus node, so an `entry` line and a bridge or sentinel type line other than none are refused."""
     types, entries = {}, {}
     for n, raw in enumerate(open(src), 1):
         line = raw.split("#", 1)[0].strip()
@@ -215,8 +227,14 @@ def spec(src, out):
         if mt.group(1) == "type":
             if mt.group(2) not in TYPE_CODE:
                 raise SystemExit("%s: no such peer type %r" % (where, mt.group(2)))
+            if tempus_node and mt.group(2) != "tempus_edge" and mt.group(3).strip() != "none":
+                raise SystemExit("%s: on a tempus node only none for %s: a bridge or a sentinel calls nothing on a "
+                                 "tempus node (ruling NQ-26)" % (where, mt.group(2)))
             types[TYPE_CODE[mt.group(2)]] = spec_value(mt.group(3), where)
         else:
+            if tempus_node:
+                raise SystemExit("%s: an entry line on a tempus node: a whitelisted peer there is a bridge or a "
+                                 "sentinel, which calls nothing on a tempus node (ruling NQ-26)" % where)
             entries[int(mt.group(2))] = spec_value(mt.group(3), where)
     text = "// Generated by tools/bees_tempus_gen.py spec from %s. Do not edit.\n" % os.path.basename(src)
     text += "module bees_tempus_spec;\nuse bees_atoms;\n\nexport permitted/4;\n\n"
@@ -253,6 +271,8 @@ def main(argv):
         return bridge(argv[2:])
     if len(argv) == 4 and argv[1] == "spec":
         return spec(argv[2], argv[3])
+    if len(argv) == 5 and argv[1] == "spec" and argv[2] == "--tempus-node":
+        return spec(argv[3], argv[4], True)
     if len(argv) == 4 and argv[1] == "unit":
         return unit(argv[2], argv[3])
     print(__doc__)

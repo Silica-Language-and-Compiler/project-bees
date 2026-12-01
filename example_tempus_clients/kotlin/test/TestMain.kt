@@ -199,6 +199,186 @@ private fun codec() {
     }
 }
 
+// ---------------------------------------------------------------- group 2b: the TERM profile (the Silica codec's terms)
+/** the reason a block was refused with, or null when it was not */
+private fun refusal(block: () -> Unit): String? = try {
+    block()
+    null
+} catch (e: Refused) {
+    e.why
+}
+
+/** the block must be refused as the caller's fault: a value with no form in the profile asked for */
+private fun unencodable(what: String, block: () -> Unit) {
+    try {
+        block()
+    } catch (e: IllegalArgumentException) {
+        return
+    }
+    throw AssertionError("$what: written")
+}
+
+private fun ints(vararg n: Long): List<Term> = n.map { TInt(it) }
+
+private val BIG = byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 1)
+private val PID = unhex("8358" + "7703614062" + "00000001" + "00000000" + "00000000")
+
+private fun termProfile() {
+    val term = EtfProfile.TERM
+    check("codec, TERM profile: each term against the bytes term_to_binary/1 writes for it, both ways") {
+        val terms = listOf(
+            Triple("{1,true}", TTuple(listOf(TInt(1), TAtom("true"))), "8368026101770474727565"),
+            Triple("{}", TTuple(emptyList()), "836800"),
+            Triple("1.5", TFloat(1.5), "83463ff8000000000000"),
+            Triple("-0.25", TFloat(-0.25), "8346bfd0000000000000"),
+            Triple("[1,2,3]", TList(ints(1, 2, 3)), "836b0003010203"),
+            Triple("[1,256]", TList(ints(1, 256)), "836c00000002610162000001006a"),
+            Triple("[1|2]", TImproperList(ints(1), TInt(2)), "836c0000000161016102"),
+            Triple("#{1 => a}", TPairs(listOf(TPair(TInt(1), TAtom("a")))), "8374000000016101770161"),
+            Triple("#{a => 1}", TMap(mapOf("a" to TInt(1))), "8374000000017701616101"),
+            Triple("1 bsl 64", TBigInt(false, BIG), "836e0900000000000000000001"),
+            Triple("-(1 bsl 64)", TBigInt(true, BIG), "836e0901000000000000000001"),
+            Triple("<<1:3>>", TBitString(byteArrayOf(0x20), 3), "834d000000010320"),
+            Triple("<<\"hi\">>", TBin("hi".toByteArray()), "836d000000026869"),
+            Triple("{ok,[{x,2.0}]}", TTuple(listOf(TAtom("ok"), TList(listOf(TTuple(listOf(TAtom("x"), TFloat(2.0))))))),
+                "83680277026f6b6c000000016802770178464000000000000000" + "6a"),
+        )
+        for ((what, t, want) in terms) {
+            eq(hex(etfEncode(t, term)), want, "the term $what")
+            eq(etfDecode(unhex(want), profile = term), t, "the term $what read back")
+        }
+    }
+    check("codec, TERM profile: other encodings of the same value are read as that value") {
+        eq(etfDecode(unhex("83640002") + "ab".toByteArray(), profile = term), TAtom("ab"), "a Latin-1 atom")
+        eq(etfDecode(unhex("837301e9"), profile = term), TAtom("é"), "a small Latin-1 atom")
+        eq(etfDecode(unhex("836c00000002610161026a"), profile = term), TList(ints(1, 2)), "a list of bytes as LIST_EXT")
+        eq(etfDecode(unhex("836b0000"), profile = term), TList(emptyList()), "STRING_EXT of length 0 is nil")
+        eq(etfDecode(unhex("836e02000001"), profile = term), TInt(256), "a big integer that fits is an integer")
+        eq(etfDecode(unhex("836f0000000900000000000000000001"), profile = term), TBigInt(false, BIG), "LARGE_BIG_EXT")
+        eq(etfDecode(unhex("834d0000000108ff"), profile = term), TBin(unhex("ff")), "a bit string of 8 bits is a binary")
+        eq(etfDecode(unhex("834d00000001033f"), profile = term), TBitString(byteArrayOf(0x20), 3), "the unused bits of a bit string are cleared")
+        eq(etfDecode(unhex("83690000000261016102"), profile = term), TTuple(ints(1, 2)), "LARGE_TUPLE_EXT")
+        eq(hex(etfEncode(TTuple(List(256) { TInt(0) }), term).copyOf(6)), "836900000100", "a tuple of 256 is LARGE_TUPLE_EXT")
+    }
+    check("codec, TERM profile: pids, references, ports and funs are carried as their own bytes") {
+        val pidTerm = TOpaque(PID.copyOfRange(1, PID.size))
+        eq(etfDecode(PID, profile = term), pidTerm, "a pid is carried")
+        eq(hex(etfEncode(pidTerm, term)), hex(PID), "a carried pid is written unchanged")
+        val ref = unhex("835a000177036140620000000100000002")
+        eq(etfDecode(ref, profile = term), TOpaque(ref.copyOfRange(1, ref.size)), "a reference is carried")
+        val export = unhex("837177016d7701666102")
+        eq(etfDecode(export, profile = term), TOpaque(export.copyOfRange(1, export.size)), "an export fun is carried")
+        unencodable("bytes that are not one carried term") { etfEncode(TOpaque(unhex("5877")), term) }
+    }
+    check("codec, TERM profile: the reader's refusals and the writer's") {
+        for ((bad, why) in listOf("8374000000026101610161016102" to "duplicate_field",
+                "83740000000268016101610168016101" + "6102" to "duplicate_field",
+                "83467ff0000000000000" to "bad_tag",
+                "8363" to "unsupported", "8350" to "unsupported",
+                "834d000000010920" to "out_of_range", "836e010201" to "bad_tag",
+                "836802" to "truncated")) {
+            eq(refusal { etfDecode(unhex(bad), profile = term) }, why, "the TERM reader refuses $bad")
+        }
+        eq(refusal { etfDecode(unhex("83" + "6801".repeat(65) + "6a"), profile = term) }, "too_deep", "nested deeper than 64")
+        unencodable("a key twice") { etfEncode(TPairs(listOf(TPair(TInt(1), TInt(1)), TPair(TInt(1), TInt(2)))), term) }
+        unencodable("a float that is not finite") { etfEncode(TFloat(Double.POSITIVE_INFINITY), term) }
+        unencodable("an improper list with a list tail") { etfEncode(TImproperList(ints(1), TList(ints(2))), term) }
+    }
+    check("codec: the TEMPUS profile is unchanged: it neither writes nor reads the terms outside tempus/1") {
+        unencodable("a tuple") { etfEncode(TTuple(ints(1, 2))) }
+        unencodable("a float") { etfEncode(TFloat(1.5)) }
+        eq(refusal { etfDecode(unhex("83463ff8000000000000")) }, "bad_tag", "the tempus/1 reader refuses a float")
+        eq(refusal { etfDecode(unhex("836b0003010203")) }, "bad_tag", "the tempus/1 reader refuses STRING_EXT")
+        eq(refusal { etfDecode(PID) }, "unsupported", "the tempus/1 reader refuses a pid")
+    }
+    check("codec: TRUST's frames with arguments and values of any shape") {
+        eq(hex(termRequestFrame("call", "1".toByteArray(), "bees_c3", "add", ints(2, 40))),
+            "83740000000877016161027704617267736b00020228770166770361646477016d7707626565735f633377046f707473740000000077067265715f69646d0000000131770174770463616c6c77037665726101",
+            "a call with byte arguments in the TRUST profile")
+        val arg = TTuple(listOf(TAtom("pt"), TFloat(1.5), TInt(-3)))
+        val call = etfDecode(termRequestFrame("call", "2".toByteArray(), "m", "f", listOf(arg)), profile = term) as TMap
+        eq(call.fields["t"], TAtom("call"), "a call with a tuple argument: its kind")
+        eq(call.fields["args"], TList(listOf(arg)), "a call with a tuple argument: its args")
+        val value = TTuple(listOf(TAtom("ok"), TFloat(0.5)))
+        val res = resultFrame("2".toByteArray(), value)
+        val r = readBody(res, 3) as Body.Result
+        eq(String(r.reqId) to r.value, "2" to value, "a result with a tuple value")
+        eq(refusal { etfDecode(res) }, "bad_tag", "a result with a tuple value is no term of tempus/1's subset")
+        // only TRUST's result is read in the TRUST profile: a tempus/1 frame that carries a tuple is still refused
+        val sample = etfEncode(TMap(mapOf("t" to TAtom("sample"), "store" to TAtom("tempus_edge"), "n" to TTuple(ints(1)))), term)
+        eq(refusal { readBody(sample, 3) }, "bad_tag", "a sample whose n is a tuple")
+    }
+    val trust = EtfProfile.TRUST
+    val pidTerm = TOpaque(PID.copyOfRange(1, PID.size))
+    val bigTerm = TBigInt(false, ByteArray(256).also { it[255] = 1 })
+    check("codec, TRUST profile: TRUST's frames carry TRUST's subset only, as a Silica bridge does") {
+        val outside = listOf("a pid" to pidTerm, "a bit string" to TBitString(byteArrayOf(0x20), 3),
+            "an improper list" to TImproperList(ints(1), TInt(2)), "an integer of 256 bytes" to bigTerm)
+        for ((what, t) in outside) {
+            unencodable("a call with $what") { termRequestFrame("call", "1".toByteArray(), "m", "f", listOf(t)) }
+            unencodable("a result with $what") { resultFrame("1".toByteArray(), t) }
+            unencodable("$what in a tuple, in the TRUST profile") { etfEncode(TTuple(listOf(t)), trust) }
+            unencodable("$what as a map key, in the TRUST profile") { etfEncode(TPairs(listOf(TPair(t, TInt(1)))), trust) }
+        }
+        eq(hex(etfEncode(TBitString(unhex("6869"), 8), trust)), "836d000000026869", "a bit string of 8 bits is a binary")
+        eq(hex(etfEncode(TBigInt(false, BIG), trust)), "836e0900000000000000000001", "an integer of 9 bytes is SMALL_BIG_EXT")
+        for ((bad, why) in listOf(hex(PID) to "unsupported", "834d000000010320" to "unsupported",
+                "836c0000000161016102" to "bad_tag", "836f0000000900000000000000000001" to "unsupported",
+                "8363" to "unsupported", "8350" to "unsupported", "836c000000016101" to "truncated",
+                "836801" + hex(PID).substring(2) to "unsupported",
+                "836c000000016101" + "6c00000001610261" + "03" to "bad_tag")) {
+            eq(refusal { etfDecode(unhex(bad), profile = trust) }, why, "the TRUST reader refuses $bad")
+        }
+        // the TRUST reader is the TERM reader inside the subset: the same values, limits and reasons
+        eq(etfDecode(unhex("8374000000016101770161"), profile = trust), TPairs(listOf(TPair(TInt(1), TAtom("a")))), "a map with an integer key")
+        eq(etfDecode(unhex("836e0900000000000000000001"), profile = trust), TBigInt(false, BIG), "SMALL_BIG_EXT")
+        eq(etfDecode(unhex("836c00000002610161026a"), profile = trust), TList(ints(1, 2)), "a proper list")
+        eq(refusal { etfDecode(unhex("83467ff0000000000000"), profile = trust) }, "bad_tag", "a float that is not finite")
+        eq(refusal { etfDecode(unhex("8374000000026101610161016102"), profile = trust) }, "duplicate_field", "a key twice")
+        eq(refusal { etfDecode(unhex("83" + "6801".repeat(129) + "6a"), profile = trust) }, "too_deep", "nested deeper than a frame's 128")
+        // a tuple and a float still go both ways
+        val arg = TTuple(listOf(TAtom("pt"), TFloat(1.5), TInt(-3)))
+        val call = etfDecode(termRequestFrame("call", "3".toByteArray(), "m", "f", listOf(arg)), profile = trust) as TMap
+        eq(call.fields["args"], TList(listOf(arg)), "a call with a tuple argument, read in the TRUST profile")
+        val value = TTuple(listOf(TAtom("ok"), TFloat(0.5)))
+        val res = resultFrame("2".toByteArray(), value)
+        eq(hex(res), "83740000000477067265715f69646d00000001327701747706726573756c74770576616c7565680277026f6b463fe000000000000077037665726101",
+            "a result with a tuple value")
+        eq(etfDecode(res, profile = trust), etfDecode(res, profile = term), "the result read in both profiles")
+        eq((readBody(resultFrame("4".toByteArray(), TFloat(-0.25)), 3) as Body.Result).value, TFloat(-0.25), "a result with a float value")
+        // a result that carries a pid is written by the TERM profile only, and this client refuses it
+        val pidResult = etfEncode(TMap(mapOf("t" to TAtom("result"), "ver" to TInt(1), "req_id" to TBin("5".toByteArray()), "value" to pidTerm)), term)
+        eq(refusal { readBody(pidResult, 3) }, "unsupported", "a result whose value is a pid")
+        eq(refusal { etfDecode(pidResult, profile = trust) }, "unsupported", "a result whose value is a pid, in the TRUST profile")
+    }
+    check("codec: the TRUST profile nests a frame to 128 (ruling NQ-28), the TERM profile keeps 64") {
+        // depths as term_depth_max counts them: the frame's map at 0, its values at 1
+        fun nested(levels: Int): Term {
+            var t: Term = TInt(7)
+            repeat(levels) { t = TList(listOf(TAtom("x"), t)) }
+            return t
+        }
+        val deepValue = nested(99)  // the value's 99 lists at 1 to 99: the 7 at 100
+        eq((readBody(resultFrame("9".toByteArray(), deepValue), 3) as Body.Result).value, deepValue, "a result nested 100 deep is read back")
+        eq(readResult(resultFrame("9".toByteArray(), deepValue)).value, deepValue, "a result nested 100 deep, as a node that called reads it")
+        val deepArg = nested(98)  // args at 1, the argument's 98 lists at 2 to 99: the 7 at 100
+        val call = etfDecode(termRequestFrame("call", "9".toByteArray(), "m", "f", listOf(deepArg)), profile = trust) as TMap
+        eq(call.fields["args"], TList(listOf(deepArg)), "a call nested 100 deep is read back")
+        // at the ceiling: a result nested 128 deep goes both ways; one nested 129 deep is neither written nor read
+        val ceiling = nested(127)
+        eq((readBody(resultFrame("9".toByteArray(), ceiling), 3) as Body.Result).value, ceiling, "a result nested 128 deep is read back")
+        unencodable("a result nested 129 deep") { resultFrame("9".toByteArray(), nested(128)) }
+        // {v => [[...[7]...]]}: its map at 0, the 7 at lists + 1
+        fun frameHex(lists: Int) = "83" + "7400000001" + "770176" + "6c00000001".repeat(lists) + "6107" + "6a".repeat(lists)
+        eq(etfDecode(unhex(frameHex(127)), profile = trust) is TMap, true, "the TRUST reader takes a frame nested 128 deep")
+        eq(refusal { etfDecode(unhex(frameHex(128)), profile = trust) }, "too_deep", "the TRUST reader refuses a frame nested 129 deep")
+        // the TERM profile still refuses 65, both ways
+        unencodable("65 levels in the TERM profile") { etfEncode(nested(64), term) }
+        eq(etfEncode(nested(63), term).isNotEmpty(), true, "64 levels in the TERM profile are written")
+        eq(refusal { etfDecode(etfEncode(nested(64), trust), profile = term) }, "too_deep", "the TERM reader refuses 65 levels")
+    }
+}
+
 // ---------------------------------------------------------------- group 3: the TEST ONLY identities and tokens
 private fun identities(root: Path) {
     val certs = Certs(root)
@@ -357,11 +537,14 @@ private fun loopback(root: Path) {
         eq(out.line(), "closed at=reply peer=${edge.descriptor().id8()} typ=tempus_edge")
         eq(served.sent, "close")
     }
-    check("loopback: a call and a cast are not sent to a peer that is no bridge; a peer with a bridge token gets them, and this client's listener answers neither") {
+    check("loopback: a call and a cast are not sent to a sentinel; a tempus node and a peer with a bridge token get them, and this client's listener answers neither") {
         for (rq in listOf(Request.Call("r1".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), Request.Cast("r2".toByteArray(), "demo", "note", listOf(TInt(7))))) {
-            val (out, served) = exchange(rq)
-            eq(Triple(out.what, out.stage, out.reason), Triple("refused", "request", "the peer is not a bridge"))
+            val (out, served) = exchange(rq, listener = sentinel, dialVerifier = verifier(whitelist = setOf(sentinelFp)))
+            eq(Triple(out.what, out.stage, out.reason), Triple("refused", "request", "a sentinel serves no call"))
             eq(served.what to served.stage, "closed" to "request")
+            val (out1, served1) = exchange(rq)
+            eq(out1.what to out1.stage, "closed" to "reply")
+            eq(served1.what to served1.reason, "refused" to "unknown kind")
             val bridge = certs.identity("bridge", "tempus_bridge", 1000, 2000, advertised)
             val (out2, served2) = exchange(rq, listener = bridge, dialVerifier = verifier(whitelist = setOf(fingerprint(certs.cert("bridge")))))
             eq(out2.what to out2.stage, "closed" to "reply")
@@ -470,6 +653,7 @@ fun main(argv: Array<String>) {
     }
     framesGolden(root)
     codec()
+    termProfile()
     identities(root)
     admissionCases(root)
     loopback(root)

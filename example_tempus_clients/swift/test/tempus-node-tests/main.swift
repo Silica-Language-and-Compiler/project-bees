@@ -377,6 +377,40 @@ func atomTests(_ root: String) {
     same(word(.map(["t": .atom("sample"), "store": .atom("no_such_atom"), "n": .int(1)])), "unknown_atom", "a value that is an atom no node holds")
 }
 
+// ---------------------------------------------------------------- the structure check, frame by frame
+/// The walk every frame goes through before its kind is looked at (bees_trust_frame@check, as structure_reason of the
+/// Python extension copies it). The bodies are literal bytes, the same in the four extensions' node tests; each
+/// verdict is the one the Python extension's structure_reason gives for the same bytes.
+func walkTests() {
+    func kind(_ hex: String) -> String {
+        guard let b = unhex(hex) else { return "not hex" }
+        let k = bodyKind(b)
+        return k.kind ?? "refused: " + k.why
+    }
+    // #{t => call | cast, args => [{1, 1.5}]}: a tuple and a float pass the walk; the node then refuses the request
+    same(kind("837400000002770174770463616c6c7704617267736c0000000168026101463ff80000000000006a"), "call", "a call whose args hold a tuple and a float")
+    same(kind("8374000000027701747704636173747704617267736c0000000168026101463ff80000000000006a"), "cast", "a cast whose args hold a tuple and a float")
+    // #{t => call, args => [{nosuch}]}
+    same(kind("837400000002770174770463616c6c7704617267736c00000001680177066e6f737563686a"), "refused: unknown_atom", "an atom no node holds, inside a tuple")
+    // #{t => call, args => [Pid]}
+    same(kind("837400000002770174770463616c6c7704617267736c0000000158770d6e6f6e6f6465406e6f686f73740000000000000000000000006a"),
+         "refused: unsupported", "a pid")
+    // #{t => call, args => [1 | 2]}
+    same(kind("837400000002770174770463616c6c7704617267736c0000000161016102"), "refused: bad_tag", "an improper list")
+    // #{t => [[[[[[1]]]]]]}: the integer is nested 7 deep
+    same(kind("8374000000017701746c000000016c000000016c000000016c000000016c000000016c0000000161016a6a6a6a6a6a"), "refused: too_deep", "nesting 7")
+    same(kind("837400000001770174770474696d65"), "refused: unknown_atom", "a t that names an atom no node holds")
+    same(kind("837400000001770174770a7a7a7a7a7a7a7a7a7a"), "refused: truncated", "an atom that runs past the body")
+    // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/1's
+    // subset only and refuses the float as bad_tag, the word the node then writes (as the Python node does)
+    let sampleFloat = unhex("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000") ?? []
+    same(structureReason(sampleFloat), "", "a sample whose n is a float passes the walk")
+    same(kind("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000"), "sample", "a sample whose n is a float")
+    var said = "read"
+    do { _ = try readBody(sampleFloat, shuffleLength: 3) } catch { said = "\(error)" }
+    same(said, "bad_tag", "the sample decoder's word for a float")
+}
+
 // ---------------------------------------------------------------- three nodes of this library as one network
 /// What each node of the network below was told of its views: every identity seen per store, and whether every view
 /// was sound (within its capacity, no peer twice, never the node itself).
@@ -456,6 +490,288 @@ func networkTests() {
     }
 }
 
+// ---------------------------------------------------------------- calls (T9: rulings NQ-24 to NQ-29 of 2026-11-30)
+/// A call frame whose one argument holds an integer nested `depth` deep in the whole frame (the frame's map is 0).
+func nestedCall(_ depth: Int, kind: String = "call", m: String = "m", f: String = "f") -> Bytes {
+    var t = Term.int(1000)                  // not a byte: a list of it is no string ext
+    for _ in 0..<max(depth - 2, 0) { t = .list([t]) }
+    return (try? callFrame(kind: kind, reqId: [1], module: m, function: f, terms: [t])) ?? []
+}
+
+/// The nesting limit of call, cast and result frames (NQ-28), bees_tempus_frame@kind_at and why_refused_at.
+func depthTests() {
+    func k(_ b: Bytes, _ d: Int) -> String { let r = kindAt(b, depth: d); return r.kind ?? "refused: " + r.why }
+    same(k(nestedCall(6), 6), "call", "a call nested 6 under the limit 6")
+    same(k(nestedCall(7), 6), "refused: too_deep", "a call nested 7 under the limit 6")
+    same(k(nestedCall(7), 12), "call", "a call nested 7 under the limit 12")
+    same(k(nestedCall(12), 12), "call", "a call nested 12 under the limit 12")
+    same(k(nestedCall(13), 12), "refused: too_deep", "a call nested 13 under the limit 12")
+    same(k(nestedCall(4, kind: "cast"), 3), "refused: too_deep", "a cast nested 4 under the limit 3")
+    same(k(nestedCall(3, kind: "cast"), 3), "cast", "a cast nested 3 under the limit 3")
+    same(k(nestedCall(41), 40), "refused: too_deep", "a call nested 41 under the limit 40")
+    // the connection's reading takes TRUST's frames up to the ceiling, tempus/1's frames at 6
+    same(bodyKind(nestedCall(40)).kind ?? "refused", "call", "the connection passes a call nested 40")
+    let deepSample = (try? etfEncode(.map(["t": .atom("sample"), "store": .atom("tempus_edge"),
+                                           "n": .list([.list([.list([.list([.list([.list([.int(1)])])])])])])]))) ?? []
+    same(k(deepSample, 128), "refused: too_deep", "a sample nested 7 stays refused under any limit")
+    same(bodyKind(deepSample).why, "too_deep", "the connection's word for a sample nested 7")
+    // a result is held to the limit as a call is (the caller's reading of its answer)
+    let deepResult = (try? resultFrame(reqId: [1], value: .list([.list([.list([.list([.list([.list([.int(1000)])])])])])]))) ?? []
+    same(k(deepResult, 6), "refused: too_deep", "a result nested 7 under the limit 6")
+    same(k(deepResult, 7), "result", "a result nested 7 under the limit 7")
+}
+
+/// TRUST's request check (bees_trust_frame@parse_req), its words in its order, and the forbidden guard.
+func requestTests() {
+    func what(_ m: [String: Term]) -> String {
+        guard let b = try? etfEncode(.map(m), profile: .trust) else { return "not encoded" }
+        let r = parseRequest(b, depth: 6)
+        return r.what.isEmpty ? "request " + r.mfa : r.what
+    }
+    let good: [String: Term] = ["t": .atom("call"), "ver": .int(1), "req_id": .binary([1]), "m": .atom("erlang"),
+                                "f": .atom("ok"), "a": .int(1), "args": .list([.int(1)]), "opts": .map([:])]
+    func with(_ k: String, _ v: Term?) -> [String: Term] { var m = good; m[k] = v; return m }
+    same(what(good), "request erlang:ok/1", "a good call")
+    same(what(with("t", .atom("cast"))), "request erlang:ok/1", "a good cast")
+    same(what(with("opts", nil)), "request erlang:ok/1", "a call with no opts")
+    same(what(with("t", .atom("result"))), "t is not call or cast, or ver is not 1", "t result")
+    same(what(with("ver", .int(2))), "t is not call or cast, or ver is not 1", "ver 2")
+    same(what(with("ver", nil)), "t is not call or cast, or ver is not 1", "no ver")
+    same(what(with("req_id", .binary([]))), "req_id missing or not 1 to 16 bytes", "an empty req_id")
+    same(what(with("req_id", .binary(Bytes(repeating: 1, count: 17)))), "req_id missing or not 1 to 16 bytes", "a req_id of 17 bytes")
+    same(what(with("m", .binary([1]))), "m or f is not an atom", "m a binary")
+    same(what(with("a", .int(256))), "a is not an arity", "a 256")
+    same(what(with("a", nil)), "a is not an arity", "no a")
+    same(what(with("a", .int(2))), "args is not a list of a elements", "a 2 with one argument")
+    same(what(with("args", .int(1))), "args is not a list of a elements", "args no list")
+    same(what(with("opts", .list([]))), "opts is not a map", "opts a list")
+    same(parseRequest(nestedCall(7), depth: 6).what, "too_deep", "the walk comes first")
+    check(forbidden("erlang", "apply") && forbidden("os", "cmd") && forbidden("bees_x", "f") && forbidden("tempus_y", "g")
+          && forbidden("trpc", "call") && !forbidden("erlang", "ok") && !forbidden("demo", "echo"), "the forbidden guard")
+    let spec = PermissionSpec.list([ModulePermission(module: "demo", functions: [FunctionArity("echo", 1)]),
+                                    ModulePermission(module: "all", functions: nil)])
+    check(spec.permits("demo", "echo", 1) && !spec.permits("demo", "echo", 2) && spec.permits("all", "x", 9)
+          && !PermissionSpec.nothing.permits("demo", "echo", 1) && PermissionSpec.anything.permits("a", "b", 0), "the spec")
+}
+
+func callConfigTests() {
+    refused("an edge spec on a sentinel", "tempus.edge_spec: on a sentinel only none: a sentinel serves no call (ruling NQ-27)") {
+        $0.role = .sentinel; $0.edgeSpec = .anything; $0.termDepthMax = 6
+    }
+    refused("a bridge spec on a tempus node",
+            "tempus.bridge_spec: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)") {
+        $0.bridgeSpec = .anything; $0.termDepthMax = 6
+    }
+    refused("a sentinel spec on a tempus node", "tempus.sentinel_spec: on a tempus node (role edge) only none") {
+        $0.sentinelSpec = .anything; $0.termDepthMax = 6
+    }
+    refused("a spec with no term_depth_max",
+            "tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)") {
+        $0.edgeSpec = .anything
+    }
+    refused("term_depth_max 0", "tempus.term_depth_max: 0 is below 1 (bounds 1 to 128; never clamped)") { $0.termDepthMax = 0 }
+    refused("term_depth_max 129", "tempus.term_depth_max: 129 is above 128 (bounds 1 to 128; never clamped)") { $0.termDepthMax = 129 }
+    var c = goodConfig()
+    c.edgeSpec = .anything
+    c.termDepthMax = 128
+    check(c.refusal() == nil, "an edge spec with term_depth_max 128 on a tempus node")
+    check(goodConfig().depth == 6, "no term_depth_max: the limit is 6")
+    // the serving start's refusals, before the configuration's (tempus_node_serve)
+    let lim = ServeLimits(scoreLimit: 3, tableSize: 4, rate: 10, rateIntervalMs: 1000, inflightPerPeer: 2, inflightTotal: 4, callTimeoutMs: 500)
+    func serve(_ what: String, _ want: String, limits: ServeLimits = lim, role: PeerType = .edge, fns: [ExportedFunction] = []) {
+        var c = goodConfig()
+        c.role = role
+        if role == .sentinel { c.sentinels = [] }
+        let lines = Lines()
+        do {
+            let me = try fixtureIdentity(32, typ: role.rawValue, nbf: 1000, exp: 2000, addr: "127.0.0.1:24300")
+            let idn = NodeIdentity(seed: fixtureSeed(32), certificateDER: me.certDER, token: me.token, address: "127.0.0.1:24300")
+            _ = try TempusNode(config: c, identity: idn, serving: Serving(limits: limits, functions: fns, requests: { _ in }),
+                               lines: { lines.add($0) }, events: { _ in })
+            check(want.isEmpty, "\(what): the node was made, wanted: \(want)")
+        } catch let e as ConfigRefused {
+            same(e.reason, want, what)
+            same(lines.all.joined(separator: "|"), "serve: boot refused: " + want, what + ", the line")
+        } catch {
+            check(false, "\(what): \(error)")
+        }
+    }
+    serve("a good serving start", "")
+    var l = lim
+    l.tableSize = 0
+    serve("table_size 0", "table_size is not 1 to 4096", limits: l)
+    l = lim
+    l.callTimeoutMs = 3600001
+    serve("call_timeout_ms 3600001", "call_timeout_ms is not 1 to 3600000", limits: l)
+    serve("a serving sentinel", "the TEMPUS identity's type is not edge", role: .sentinel)
+    let echo = ExportedFunction(module: "demo", function: "echo", arity: 1, check: { _ in nil }, run: { $0[0] })
+    serve("a function twice", "demo:echo/1 listed twice", fns: [echo, echo])
+}
+
+/// The per-peer table and the order of its checks (bees_tempus_bridge.silica, tbr), line by line.
+func tableTests() {
+    let atoms = knownAtomBytes.union(["demo", "echo", "nope", "apply"].map { Bytes($0.utf8) })
+    let echo = ExportedFunction(module: "demo", function: "echo", arity: 1,
+                                check: { if case .int = $0[0] { return nil } else { return "bad_variant" } }, run: { $0[0] })
+    let spec = PermissionSpec.list([ModulePermission(module: "demo", functions: nil)])
+    let lim = ServeLimits(scoreLimit: 2, tableSize: 2, rate: 3, rateIntervalMs: 1_000_000, inflightPerPeer: 1, inflightTotal: 2, callTimeoutMs: 500)
+    var t = ServeTable(limits: lim)
+    let a = Bytes(repeating: 0xaa, count: 64), b = Bytes(repeating: 0xbb, count: 64), c = Bytes(repeating: 0xcc, count: 64)
+    let pa = "aaaaaaaaaaaaaaaa", pb = "bbbbbbbbbbbbbbbb", pc = "cccccccccccccccc"
+    var lines: [String] = []
+    func call(_ id: Bytes, _ m: String, _ f: String, _ args: [Term], exp: Int64 = 2000, now: Int64 = 1500, cid: Int = 1,
+              permits: PermissionSpec = spec) -> String {
+        let body = (try? callFrame(reqId: [7], module: m, function: f, terms: args)) ?? []
+        let v = t.request(body, peerId: id, exp: exp, now: now, ms: 0, cid: cid, atoms: atoms, depth: 6,
+                          permits: { permits.permits($0, $1, $2) }, functions: [echo]) { lines.append($0) }
+        if case .admitted(_, let slot, let got) = v { return "admitted \(slot) \(got.count)" }
+        return "refused"
+    }
+    func said(_ want: [String], _ what: String) {
+        same(lines.joined(separator: " | "), want.joined(separator: " | "), what)
+        lines = []
+    }
+    same(call(a, "demo", "echo", [.int(5)]), "admitted 0 1", "a good call")
+    said(["[tempus audit] bridge_admitted peer=\(pa) call demo:echo/1 a1"], "a good call, its line")
+    _ = call(a, "demo", "echo", [.int(5)], cid: 2)
+    said(["[tempus audit] bridge_inflight peer=\(pa) the peer's requests in flight are at their bound a2",
+          "[tempus audit] bridge_score peer=\(pa) raised to 1 by bridge_inflight a2"], "the peer's in-flight bound")
+    t.outcome(peerId: a, how: 0, answered: true, cid: 1) { lines.append($0) }
+    said(["[tempus audit] bridge_done peer=\(pa) answered a1", "[tempus audit] bridge_score peer=\(pa) lowered to 0 a1"], "the outcome")
+    _ = call(a, "erlang", "apply", [.int(1)], cid: 3)
+    said(["[tempus audit] forbidden_mfa peer=\(pa) erlang:apply/1 a3", "[tempus audit] bridge_score peer=\(pa) raised to 1 by forbidden_mfa a3"],
+         "the forbidden guard")
+    _ = call(b, "demo", "echo", [.int(1)], cid: 4, permits: .nothing)
+    said(["[tempus audit] permission_denied peer=\(pb) demo:echo/1 a4", "[tempus audit] bridge_score peer=\(pb) raised to 1 by permission_denied a4"],
+         "the spec")
+    _ = call(b, "demo", "nope", [], cid: 5)
+    said(["[tempus audit] permission_denied peer=\(pb) demo:nope/0 is not in the program a5",
+          "[tempus audit] bridge_score peer=\(pb) raised to 2 by permission_denied a5"], "not in the program")
+    _ = call(b, "demo", "echo", [.atom("demo")], cid: 6)
+    said(["[tempus audit] protocol_error peer=\(pb) demo:echo/1: args refused bad_variant a6",
+          "[tempus audit] bridge_score peer=\(pb) raised to 3 by protocol_error a6"], "the arguments' types")
+    _ = call(b, "demo", "echo", [.int(1)], cid: 7)
+    said(["[tempus audit] bridge_refused peer=\(pb) score 3 is above the limit 2 a7"], "the score above the limit")
+    _ = call(a, "demo", "echo", [.int(1)], cid: 8)
+    said(["[tempus audit] bridge_admitted peer=\(pa) call demo:echo/1 a8"], "the third request of a")
+    t.outcome(peerId: a, how: 1, answered: false, cid: 8) { lines.append($0) }
+    said(["[tempus audit] user_code_error peer=\(pa) the function failed a8", "[tempus audit] bridge_score peer=\(pa) raised to 2 a8"],
+         "a failed function")
+    _ = call(a, "demo", "echo", [.int(1)], cid: 9)
+    said(["[tempus audit] bridge_rate peer=\(pa) more than 3 requests in 1000000 ms a9",
+          "[tempus audit] bridge_score peer=\(pa) raised to 3 by bridge_rate a9"], "the rate")
+    // the table is full (a and b, both exp 2000): a new peer drops the entry whose token expires first, the first of equals
+    _ = call(c, "demo", "echo", [.int(1)], exp: 3000, cid: 10)
+    said(["[tempus audit] bridge_table_full peer=\(pa) dropped: its token expires first a10",
+          "[tempus audit] bridge_admitted peer=\(pc) call demo:echo/1 a10"], "the table full")
+    t.outcome(peerId: c, how: 2, answered: false, cid: 10) { lines.append($0) }
+    said(["[tempus audit] timeout peer=\(pc) the call took longer than call_timeout_ms a10",
+          "[tempus audit] bridge_score peer=\(pc) raised to 1 a10"], "the call timeout")
+    t.connRefused(event: "pop_failed", peerId: c, exp: 3000, now: 1500, ms: 0, cid: 11) { lines.append($0) }
+    said(["[tempus audit] bridge_score peer=\(pc) raised to 2 by pop_failed a11"], "a connection's refusal of a held peer")
+    t.connRefused(event: "admission_refused", peerId: a, exp: nil, now: 1500, ms: 0, cid: 12) { lines.append($0) }
+    said([], "an unverified peer the table does not hold gets no entry")
+    t.connRefused(event: "admission_refused", peerId: a, exp: nil, now: 2500, ms: 0, cid: 13) { lines.append($0) }
+    said(["[tempus audit] bridge_forgot peer=\(pb) its token has expired a13"], "an expired entry leaves")
+}
+
+final class Outcomes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [CallOutcome] = []
+    private let sem = DispatchSemaphore(value: 0)
+    func add(_ o: CallOutcome) {
+        lock.lock()
+        list.append(o)
+        lock.unlock()
+        sem.signal()
+    }
+    func next(_ seconds: Double = 10) -> CallOutcome? {
+        guard sem.wait(timeout: .now() + seconds) == .success else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        return list.removeFirst()
+    }
+}
+
+/// Three tempus nodes of this library over mutual TLS 1.3 on 127.0.0.1: B serves demo:echo/1 and demo:fail/0, N
+/// serves nothing, A calls both (rulings NQ-24 and NQ-25). The sentinel they name does not exist (their joins fail,
+/// which does not touch a call).
+func callNetworkTests() {
+    do {
+        let far: Int64 = 4_000_000_000
+        let producer = try SigningKey(seed: fixtureSeed(0))
+        let probe = try fixtureIdentity(96, typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:1")
+        let ports = try (0..<4).map { _ -> Int in
+            let l = try Listener(identity: probe, verifier: Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { 1500 }, skew: 10),
+                                 timeout: 1.0) { _ in .close }
+            defer { l.start().stop() }
+            return l.port
+        }
+        let firsts: [UInt8] = [32, 64, 160]          // A, B, N
+        let ids = try (0..<3).map { k in try fixtureIdentity(firsts[k], typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:\(ports[k])") }
+        let store = StoreConfig(capacity: 4, shuffleLength: 3, tickMs: 3_600_000)
+        let logs = [Lines(), Lines(), Lines()]
+        let echo = ExportedFunction(module: "demo", function: "echo", arity: 1, check: { _ in nil }, run: { $0[0] })
+        struct Failed: Error {}
+        let fail = ExportedFunction(module: "demo", function: "fail", arity: 0, check: { _ in nil }, run: { _ in throw Failed() })
+        let lim = ServeLimits(scoreLimit: 10, tableSize: 16, rate: 100, rateIntervalMs: 1000, inflightPerPeer: 4, inflightTotal: 8, callTimeoutMs: 2000)
+        var nodes: [TempusNode] = []
+        for k in 0..<3 {
+            let config = TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: ports[k], sentinels: [Sentinel(host: "127.0.0.1", port: ports[3])],
+                                      edge: store, bridge: store, sentinel: store, producerKid: Array("k1".utf8), producerKey: producer.pub,
+                                      whitelist: [], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
+                                      clockBackLimitS: nil, clockFail: .continue, clockReadMs: 1000, joinRetryInitialMs: 60000,
+                                      joinRetryMaxMs: 60000, edgeSpec: k == 1 ? .list([ModulePermission(module: "demo", functions: nil)]) : .nothing,
+                                      termDepthMax: k == 1 ? 12 : nil, programAtoms: ["demo", "echo", "fail"])
+            let idn = NodeIdentity(seed: fixtureSeed(firsts[k]), certificateDER: ids[k].certDER, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
+            let log = logs[k]
+            let node: TempusNode
+            if k == 1 {
+                node = try TempusNode(config: config, identity: idn, serving: Serving(limits: lim, functions: [echo, fail], requests: { $0.run() }),
+                                      lines: { log.add($0) }, events: { _ in })
+            } else {
+                node = try TempusNode(config: config, identity: idn, lines: { log.add($0) }, events: { _ in })
+            }
+            node.start()
+            nodes.append(node)
+        }
+        let a = nodes[0], got = Outcomes()
+        let b = try ids[1].descriptor(), n = try ids[2].descriptor()
+        func has(_ k: Int, _ part: String) -> Bool { logs[k].all.contains { $0.contains(part) } }
+        usleep(300_000)                                 // the first clock readings
+        a.call(store: .edge, callee: b, request: try callFrame(reqId: [1], module: "demo", function: "echo", terms: [.tuple([.int(7), .float(1.5)])])) { got.add($0) }
+        if case .result(let body)? = got.next(), case .other("result", let f)? = try? readAny(body) {
+            check(f["value"] == .tuple([.int(7), .float(1.5)]) && f["req_id"] == .binary([1]), "call: the result carries the value and the req_id")
+        } else {
+            check(false, "call: a result from the serving node")
+        }
+        check(has(1, "bridge_admitted peer=") && has(1, "call demo:echo/1") && has(1, "bridge_done peer="), "call: the serving node's lines")
+        check(has(0, "call: \(hex(Array(b.id.prefix(4)))) answered d"), "call: the caller's line")
+        a.call(store: .edge, callee: b, request: try callFrame(kind: "cast", reqId: [2], module: "demo", function: "echo", terms: [.int(1)])) { got.add($0) }
+        if case .closed(_, let removed)? = got.next() { check(!removed, "cast: closed, the callee stays") } else { check(false, "cast: closed") }
+        a.call(store: .edge, callee: b, request: try callFrame(reqId: [3], module: "demo", function: "fail", terms: [])) { got.add($0) }
+        if case .closed(_, let removed)? = got.next() { check(!removed, "a failed function: closed, the callee stays") } else { check(false, "a failed function: closed") }
+        check(has(1, "user_code_error peer=") && has(1, "the function failed"), "a failed function: the serving node's line")
+        a.call(store: .edge, callee: b, request: nestedCall(13, m: "demo", f: "echo")) { got.add($0) }
+        _ = got.next()
+        check(has(1, "not a request: too_deep") && has(1, "raised to"), "a call nested 13 at a node whose limit is 12: refused and scored")
+        a.call(store: .edge, callee: n, request: try callFrame(reqId: [4], module: "m", function: "f", terms: [.int(2), .int(40)])) { got.add($0) }
+        if case .closed(_, let removed)? = got.next() { check(!removed, "a node that serves no call: closed, it stays") } else { check(false, "unserved: closed") }
+        check(has(2, "] permission_denied peer=\(hex(Array(ids[0].peerId.prefix(8)))) m:f/2 a"), "a node that serves no call: permission_denied m:f/2")
+        check(!has(2, "request_refused"), "the old words are gone")
+        a.call(store: .sentinel, callee: b, request: []) { got.add($0) }
+        same("\(got.next().map { "\($0)" } ?? "none")", "\(CallOutcome.closed(why: "a call goes to a tempus node or a bridge", removed: false))", "no call to a sentinel")
+        nodes[1].stop()
+        usleep(200_000)
+        a.call(store: .edge, callee: b, request: try callFrame(reqId: [5], module: "demo", function: "echo", terms: [.int(1)])) { got.add($0) }
+        if case .closed(_, let removed)? = got.next() { check(removed, "a callee that cannot be dialed is removed") } else { check(false, "lost: closed") }
+        check(has(0, "is removed from the tempus_edge store"), "lost: the caller's line")
+        for x in nodes { x.stop() }
+    } catch {
+        check(false, "call network tests: \(error)")
+    }
+}
+
 let args = CommandLine.arguments
 if args.count == 2 && args[1] == "model" {
     model()
@@ -464,7 +780,13 @@ if args.count == 2 && args[1] == "model" {
     configTests()
     admissionTests(args[1])
     atomTests(args[1])
+    walkTests()
+    depthTests()
+    requestTests()
+    callConfigTests()
+    tableTests()
     networkTests()
+    callNetworkTests()
     print("tempus-node-tests: \(passed) passed, \(failed) failed")
     exit(failed == 0 ? 0 : 1)
 } else {

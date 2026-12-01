@@ -6,6 +6,11 @@
 // admits peers with every check of section 4, and tells its application what the Silica node tells its own. The
 // lines it writes are the Silica node's lines, word for word, so an operator can compare the two.
 //
+// Calls between tempus nodes (T9; design 17.8; rulings OQ-26 and NQ-24 to NQ-29 of 2026-11-30). A node started with
+// Start serves no call: a call or cast is refused with permission_denied M:F/A (NQ-25). A tempus node started with
+// Serve serves the functions of its CallTable as a bridge does (Serve.cs). Every call and cast is first walked with
+// the configured term_depth_max (NQ-28). Any tempus node may call a peer of its tempus or bridge store (Call, NQ-24).
+//
 // Who owns what. All of the node's state (the three stores, the clock state, the node's token and producer key, the
 // counts of connections, the join) belongs to ONE thread, the node thread, which takes one action after another from
 // a queue that only it reads. Everything else puts an action on that queue: the timers, the acceptor, each
@@ -46,6 +51,78 @@ namespace Bees.Tempus
         public sealed class ListenFailed : NodeEvent { public string Why; }
         /// <summary>The view of one store after a step that may have changed it, in the view's order.</summary>
         public sealed class ViewChanged : NodeEvent { public string Store; public IReadOnlyList<Entry> Entries; }
+
+        /// <summary>
+        /// A call or cast another tempus node made, admitted by every check of a node that serves calls (TempusNode.Serve;
+        /// design 17.8): message 90 of the Silica node. The application answers it exactly once, from any thread: Result
+        /// (a value), Fail, or Run (BEES runs the exported function on a thread of its own). There is no fourth answer.
+        /// An answer after the call timeout, or a second answer, changes nothing. An application may make a call of its
+        /// own first (TempusNode.Call) and answer with Result when that returns.
+        /// </summary>
+        public sealed class CallRequest : NodeEvent
+        {
+            /// <summary>"call" or "cast".</summary>
+            public string Kind { get; internal set; }
+            /// <summary>"m:f/arity".</summary>
+            public string Mfa { get; internal set; }
+            public ExportedFunction Function { get; internal set; }
+            public IReadOnlyList<Term> Args { get; internal set; }
+            internal TempusNode Node;
+            internal ServedRequest Served;
+
+            /// <summary>
+            /// The answer is this value (a term of TRUST's subset: one outside it throws ArgumentException, and the request
+            /// is not answered). For a cast the value is not sent: the cast ran.
+            /// </summary>
+            public void Result(Term value)
+            {
+                byte[] reply = Kind == "call" ? Frames.ResultFrame(Served.A.ReqId, value) : null;
+                Node.Post(() => Node.Told(Served, 0, reply));
+            }
+
+            /// <summary>The request failed (why is the application's own word; no error body crosses: the peer sees the close).</summary>
+            public void Fail(string why) => Node.Post(() => Node.Told(Served, 1, null));
+
+            /// <summary>BEES runs the exported function with the arguments, on a thread of its own; its failure fails only this request.</summary>
+            public void Run()
+            {
+                var s = Served; var node = Node; string kind = Kind;
+                new Thread(() =>
+                {
+                    int how; byte[] reply = null;
+                    try
+                    {
+                        var value = s.A.Function.Run(s.A.Args);
+                        reply = kind == "call" ? Frames.ResultFrame(s.A.ReqId, value) : null;
+                        how = 0;
+                    }
+                    catch (Exception) { how = 1; }
+                    node.Post(() => node.Told(s, how, reply));
+                }) { IsBackground = true, Name = "tempus-run-a" + s.A.Cid }.Start();
+            }
+        }
+    }
+
+    /// <summary>
+    /// How a call this node made ended (TempusNode.Call; ruling NQ-24): messages 88 and 89 of the Silica node.
+    /// Answered: a result came back from a peer whose token has the store's type, within this node's term_depth_max;
+    /// Reply is its body and Result its reading (null when the body does not read as a result). Otherwise the call is
+    /// closed: Why is this node's own word for it (no error body crosses), and Removed says whether the callee was
+    /// removed from the store (it could not be dialed, failed the handshake or admission, or timed out). Nothing is repeated.
+    /// </summary>
+    public sealed class CallOutcome
+    {
+        public bool Answered { get; internal set; }
+        public byte[] Reply { get; internal set; }
+        public Body.Result Result { get; internal set; }
+        public string Why { get; internal set; } = "";
+        public bool Removed { get; internal set; }
+    }
+
+    /// <summary>A served request on its way: the admitted request, the connection that waits, and whether the table was told.</summary>
+    internal sealed class ServedRequest
+    {
+        public AdmittedRequest A; public PeerRequest R; public bool Told;
     }
 
     /// <summary>Runs an action once, later. name says what the timer is for: "clock", "tick tempus_edge", "join tempus_edge".</summary>
@@ -140,12 +217,14 @@ namespace Bees.Tempus
     internal sealed class ConnValues
     {
         public Identity Me; public byte[] Kid, ProducerKey; public long Now, Skew; public IReadOnlyList<string> Whitelist; public int Count; public long Deadline;
+        /// <summary>The atoms the node holds besides tempus/1's and TRUST's (a serving node's call table's), or null.</summary>
+        public ISet<string> Atoms;
     }
 
     /// <summary>An admitted peer's request, handed to the node thread, which sets the answer: the reply body, or null to close.</summary>
     internal sealed class PeerRequest
     {
-        public int Cid; public string Kind; public Body Body; public string Why = ""; public Descriptor Peer; public string Typ;
+        public int Cid; public string Kind; public Body Body; public byte[] Bytes; public string Why = ""; public Descriptor Peer; public string Typ;
         public readonly TaskCompletionSource<byte[]> Answer = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -153,6 +232,8 @@ namespace Bees.Tempus
     internal sealed class Dialed
     {
         public Body Reply; public bool Replied; public Descriptor Peer; public string Typ; public string Failed; public byte[] RotatedKid;
+        /// <summary>The reply's body as it came; Sent: the peer was admitted and the request sent before the end.</summary>
+        public byte[] ReplyBytes; public bool Sent;
     }
 
     public sealed class TempusNode : IDisposable
@@ -163,9 +244,42 @@ namespace Bees.Tempus
         /// first reading has come. listener is called on the node's own thread, in order; it must return soon and may
         /// call the node's methods. environment null: NodeEnvironment.System().
         /// </summary>
-        public static TempusNode Start(TempusConfig config, Identity identity, Action<TempusNode, NodeEvent> listener, NodeEnvironment environment = null)
+        /// <remarks>
+        /// A node started here serves no call and no cast (ruling NQ-25): an admitted peer's call or cast is closed with
+        /// no reply and the line "permission_denied M:F/A" (a frame that is no well-formed request: protocol_error with
+        /// what is wrong); nothing is scored. Its configured specs are not used.
+        /// </remarks>
+        public static TempusNode Start(TempusConfig config, Identity identity, Action<TempusNode, NodeEvent> listener, NodeEnvironment environment = null) =>
+            Begin(config, identity, listener, environment ?? NodeEnvironment.System(), null, null);
+
+        /// <summary>
+        /// Starts a tempus node (role edge) that serves call and cast from other tempus nodes (ruling OQ-26; design
+        /// 17.8), as a bridge serves them: the per-peer score, rate and in-flight bounds of `limits` (the application's
+        /// values, ruling NQ-29), the nesting limit term_depth_max of the configuration, the forbidden guard, the
+        /// configuration's edge_spec for a peer of type tempus_edge (a bridge or a sentinel may call nothing here:
+        /// bridge_spec and sentinel_spec are none, ruling NQ-26), the function in `table` and its argument check; then
+        /// the application is told (NodeEvent.CallRequest) and answers within limits.CallTimeoutMs. The audit events
+        /// keep their bridge_ names. ServeRefused when the limits are refused or the role is not edge (the line "serve:
+        /// boot refused: WHY"), ConfigRefused as Start.
+        /// </summary>
+        public static TempusNode Serve(TempusConfig config, Identity identity, CallTable table, ServeLimits limits, Action<TempusNode, NodeEvent> listener,
+                                       NodeEnvironment environment = null)
         {
+            if (table == null) throw new ArgumentNullException(nameof(table));
+            if (limits == null) throw new ArgumentNullException(nameof(limits));
             var env = environment ?? NodeEnvironment.System();
+            string why = limits.Why() ?? (config.Role != "edge" ? "the TEMPUS identity's type is not edge" : null);
+            if (why != null)
+            {
+                env.Log("serve: boot refused: " + why);
+                (env.Timers as IDisposable)?.Dispose();
+                throw new ServeRefused(why);
+            }
+            return Begin(config, identity, listener, env, table, limits);
+        }
+
+        static TempusNode Begin(TempusConfig config, Identity identity, Action<TempusNode, NodeEvent> listener, NodeEnvironment env, CallTable table, ServeLimits limits)
+        {
             string why = config.StartRefusal(identity);
             if (why != null)
             {
@@ -173,9 +287,20 @@ namespace Bees.Tempus
                 (env.Timers as IDisposable)?.Dispose();
                 throw new ConfigRefused(why);
             }
-            var node = new TempusNode(config, identity, listener, env);
+            var node = new TempusNode(config, identity, listener, env, table, limits);
             node.Post(node.ReadClock);
             return node;
+        }
+
+        /// <summary>
+        /// The entry draw mod n of a sample's n entries (|draw| for a negative one), or null when there is none
+        /// (bees_tempus_client@pick_peer): the one function that chooses a callee, with no policy of its own.
+        /// </summary>
+        public static Descriptor PickPeer(IReadOnlyList<Entry> sample, long draw)
+        {
+            if (sample == null || sample.Count == 0) return null;
+            long d = draw < 0 ? -draw : draw;
+            return sample[(int)(d % sample.Count)].D;
         }
 
         static readonly IReadOnlyList<string> Types = Frames.PeerTypes;
@@ -189,6 +314,12 @@ namespace Bees.Tempus
         readonly string myId;
         readonly object logLock = new object();
         internal readonly TlsContext ServerContext, ClientContext;
+        // calls (T9): term_depth_max; the atoms held besides WireAtoms (a serving node's table's); the table actor's
+        // logic and the bounds when the node serves calls (null when it serves none)
+        readonly int depth;
+        readonly ISet<string> atoms;
+        readonly ServeTable serve;
+        readonly ServeLimits limits;
 
         // ---- the node's state: read and written on the node thread only
         Identity me;
@@ -206,9 +337,13 @@ namespace Bees.Tempus
         Socket server;
         volatile bool closed;
 
-        TempusNode(TempusConfig config, Identity identity, Action<TempusNode, NodeEvent> listener, NodeEnvironment env)
+        TempusNode(TempusConfig config, Identity identity, Action<TempusNode, NodeEvent> listener, NodeEnvironment env, CallTable table, ServeLimits limits)
         {
             this.config = config; this.listener = listener; this.env = env;
+            depth = config.DepthMax;
+            atoms = table?.Atoms;
+            this.limits = limits;
+            if (table != null) serve = new ServeTable(limits, table, config.SpecOf, Say, Tls.NowMs);
             me = identity; kid = config.ProducerKid; producerKey = config.ProducerKey;
             whitelist = (config.Whitelist ?? Array.Empty<KeyValuePair<string, Certificate>>()).Select(w => w.Value.Fingerprint).ToList();
             sentinels = (config.Sentinels ?? Array.Empty<SentinelAddress>()).Select(s => s.Address).ToList();
@@ -332,7 +467,7 @@ namespace Bees.Tempus
         ConnValues Values(int count, long startMs) => new ConnValues
         {
             Me = me, Kid = kid, ProducerKey = producerKey, Now = now, Skew = config.SkewSeconds, Whitelist = whitelist, Count = count,
-            Deadline = startMs + config.ShuffleTimeoutMs
+            Deadline = startMs + config.ShuffleTimeoutMs, Atoms = atoms
         };
 
         int MaxCount() => Types.Max(t => config.Store(t).ShuffleLength);
@@ -586,7 +721,11 @@ namespace Bees.Tempus
         }
 
         // ---------------------------------------------------------------- an admitted peer's request
-        internal void Request(PeerRequest r) => Post(() => r.Answer.SetResult(Answer(r)));
+        internal void Request(PeerRequest r) => Post(() =>
+        {
+            if (r.Kind == "call" || r.Kind == "cast") CallOrCast(r);
+            else r.Answer.TrySetResult(Answer(r));
+        });
 
         /// The peer of an accepted connection answered this node's advert with key_rotated.
         internal void Rotated(byte[] named) => Post(() => Tell(new NodeEvent.KeyRotated { Kid = named, Dialed = false }));
@@ -634,8 +773,157 @@ namespace Bees.Tempus
                     return o == null ? null : Frames.SampleReply(b.Store, o.Select(e => new Entry(e.Age, e.Value)));
                 }
                 default:
-                    return Refuse(r, "request_refused", "call and cast are served by a bridge only");
+                    return null;
             }
+        }
+
+        // ---------------------------------------------------------------- a call or a cast (tn_rq_call, ruling NQ-25, NQ-28)
+        // First the frame is walked with term_depth_max: the connection let it through under the literal ceiling only. A
+        // frame nested deeper is refused as one that is not a request, and a node that serves calls scores it as it scores
+        // its connections' refusals (ruling NQ-19). Then a node that serves calls hands it to its table; a node that
+        // serves none refuses it: permission_denied with the m:f/arity text (TRUST's words for a frame that is no
+        // well-formed request), and nothing is scored.
+        void CallOrCast(PeerRequest r)
+        {
+            if (NodeChecks.KindAt(r.Bytes, depth, atoms, out string deep) == null)
+            {
+                Refuse(r, "protocol_error", "not a request: " + deep);
+                r.Answer.TrySetResult(null);
+                serve?.ConnRefused("protocol_error", null, r.Peer, r.Cid, now);
+                return;
+            }
+            if (serve == null)
+            {
+                var q = NodeChecks.ParseRequest(r.Bytes, depth, atoms);
+                r.Answer.TrySetResult(q.Code != 0 ? Refuse(r, "protocol_error", q.What) : Refuse(r, "permission_denied", q.Mfa));
+                return;
+            }
+            var a = serve.Request(r.Bytes, r.Peer, r.Typ, r.Cid, now);
+            if (a == null) { r.Answer.TrySetResult(null); return; }
+            var s = new ServedRequest { A = a, R = r };
+            env.Timers.After(limits.CallTimeoutMs, "call timeout a" + r.Cid, () => Post(() => Told(s, 2, null)));
+            Tell(new NodeEvent.CallRequest { Kind = a.Kind, Mfa = a.Mfa, Function = a.Function, Args = a.Args, Node = this, Served = s });
+        }
+
+        // the request's outcome, told once (how 0 answered, 1 failed, 2 timeout); the connection sends the reply or closes
+        internal void Told(ServedRequest s, int how, byte[] reply)
+        {
+            if (s.Told) return;
+            s.Told = true;
+            s.R.Answer.TrySetResult(serve.Outcome(s.A, how, reply));
+        }
+
+        // Ruling NQ-19: a connection refused an accepted peer (id alone, or its verified descriptor). Only a node that serves calls scores it.
+        internal void PeerRefused(string ev, byte[] id, Descriptor verified, int cid)
+        {
+            if (serve == null) return;
+            Post(() => serve.ConnRefused(ev, id, verified, cid, now));
+        }
+
+        // ---------------------------------------------------------------- calling (tempus_node_call, ruling NQ-24)
+        /// <summary>
+        /// One call or cast to a peer of this node's tempus store ("tempus_edge") or bridge store ("tempus_bridge"):
+        /// callee is the entry the application picked from a sample of that store (Sample, PickPeer); request is the
+        /// frame body (Frames.TermRequestFrame or RequestFrame). The node dials the callee under its own identity, sends
+        /// the one frame and reads the one reply. A callee that could not be dialed, failed the handshake or admission
+        /// (not this node's own failure, and not a key_rotated answer), or timed out is removed from that store as a dead
+        /// partner is; a callee that closed after the request was sent (a refusal, a failed function, and every cast) is
+        /// alive and stays. Only a tempus node calls (ruling NQ-26), never a sentinel (NQ-27). The whole call is bounded
+        /// by shuffle_timeout_ms, so a caller sets it above the callee's call timeout. The lines are the Silica node's:
+        /// "call: to ID8 at ADDR dN", "call: ID8 answered dN", "call: ID8 closed, WHY dN", "call: ID8 is removed from
+        /// the STORE store", "call: not made: WHY".
+        /// </summary>
+        public Task<CallOutcome> Call(string store, Descriptor callee, byte[] request)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            var o = new TaskCompletionSource<CallOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var req = (byte[])request.Clone();
+            Post(() => StartCall(store, callee, req, o));
+            return o.Task;
+        }
+
+        string CallWhy(string store, Descriptor callee)
+        {
+            if (config.Role != "edge") return "only a tempus node calls";
+            if (store != "tempus_edge" && store != "tempus_bridge") return "a call goes to a tempus node or a bridge";
+            if (!ClockState.Ticks(ck)) return "the node has no clock reading";
+            try { if (callee == null) return "the callee's descriptor does not read"; Frames.ReadDescriptor(callee.Term()); }
+            catch (Refused) { return "the callee's descriptor does not read"; }
+            if (!Addresses.Dialable(callee.AddrText())) return "the callee's address is not one this build dials";
+            return null;
+        }
+
+        void StartCall(string store, Descriptor callee, byte[] req, TaskCompletionSource<CallOutcome> o)
+        {
+            string why = CallWhy(store, callee);
+            if (why != null)
+            {
+                Say("call: not made: " + why);
+                o.TrySetResult(new CallOutcome { Why = why });
+                return;
+            }
+            dialed += 1;
+            int cid = dialed;
+            string addr = callee.AddrText();
+            var id = callee.Id;
+            Say("call: to " + Peer8(id) + " at " + addr + " d" + cid);
+            Dial(addr, req, cid, Values(config.Store(store).ShuffleLength, Tls.NowMs()), d => Called(store, id, cid, d, o));
+        }
+
+        // the reply: a result within this node's term_depth_max, from a peer whose token has the type of the store
+        void Called(string store, byte[] id, int cid, Dialed d, TaskCompletionSource<CallOutcome> o)
+        {
+            if (d.Replied)
+            {
+                if (d.Typ != store) { CallClosed(store, id, cid, "the peer that answered is not a " + store, false, o); return; }
+                if (d.ReplyBytes == null || NodeChecks.KindAt(d.ReplyBytes, depth, atoms, out _) != "result")
+                {
+                    CallClosed(store, id, cid, "the reply is not a result within term_depth_max", false, o);
+                    return;
+                }
+                Say("call: " + Peer8(id) + " answered d" + cid);
+                o.TrySetResult(new CallOutcome { Answered = true, Reply = d.ReplyBytes, Result = ReadResult(d.ReplyBytes, depth) });
+                return;
+            }
+            string what = d.RotatedKid != null ? "key_rotated" : d.Failed;
+            CallClosed(store, id, cid, what, CallLost(d), o);
+        }
+
+        /// <summary>
+        /// Whether a callee is lost (tn_call_lost): the connection failed and it timed out at any stage, or it failed
+        /// before the request was sent and not by this node's own failure (internal_error). A key_rotated answer is not.
+        /// </summary>
+        internal static bool CallLost(Dialed d) => !d.Replied && CallLost(d.Failed, d.Sent, d.RotatedKid != null);
+
+        /// <summary>
+        /// The rule of a lost callee (ruling NQ-24; tn_call_lost): failed is the connection's event, sent whether the
+        /// request had been sent, rotated whether the callee answered key_rotated.
+        /// </summary>
+        public static bool CallLost(string failed, bool sent, bool rotated) => !rotated && (failed == "timeout" || (!sent && failed != "internal_error"));
+
+        void CallClosed(string store, byte[] id, int cid, string what, bool lost, TaskCompletionSource<CallOutcome> o)
+        {
+            Say("call: " + Peer8(id) + " closed, " + what + " d" + cid);
+            if (lost)
+            {
+                Say("call: " + Peer8(id) + " is removed from the " + store + " store");
+                stores[store].Drop(Hex.Of(id));
+                Show(store);
+            }
+            o.TrySetResult(new CallOutcome { Why = what, Removed = lost });
+        }
+
+        // a result read in TRUST's profile down to term_depth_max; null when it does not read as one
+        static Body.Result ReadResult(byte[] body, int depthMax)
+        {
+            try
+            {
+                if (!(Etf.Decode(body, depthMax + 1, Etf.FrameMax, EtfProfile.Trust) is TMap m)) return null;
+                if (m.Fields.Count != 4 || !(m.Get("t") is TAtom t) || t.Name != "result" || !new TInt(1).Equals(m.Get("ver"))) return null;
+                if (!(m.Get("req_id") is TBin rid) || rid.Bytes.Length < 1 || rid.Bytes.Length > Frames.ReqIdMax || !m.Has("value")) return null;
+                return new Body.Result { ReqId = rid.Bytes, Value = m.Get("value") };
+            }
+            catch (Refused) { return null; }
         }
     }
 }

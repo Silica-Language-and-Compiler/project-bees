@@ -8,7 +8,9 @@
 // same answer. Group 2, the clock: every line of the golden of trials/t0_tempus_clock is computed again. Group 3, the
 // configuration: the refusals of tools/test_bees_tempus_conf.py that a value can show, and the start refusals of
 // trials/c4_tempus_boot with their texts. Group 4, the node's own judgement of an entry on the cases of
-// trials/t4_tempus_admission. No Silica program runs and nothing listens. Every line printed is the same on every run.
+// trials/t4_tempus_admission. Group 5, calls between tempus nodes (T9): the request check and words of a node that
+// serves no call, the nesting limit, the guard, the specs and the bounds, the table of a node that serves calls line by
+// line, the caller's rule of a lost callee, and the start refusals of Serve. No Silica program runs and nothing listens. Every line printed is the same on every run.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -157,6 +159,7 @@ namespace Bees.Tempus.Tests
                 new TempusConfig(role, addr, port, sentinels ?? one, edge ?? store, small, small, T.B(kid), new byte[keyBytes],
                     new[] { new KeyValuePair<string, Certificate>("s1", sentinelCert) }, timeout, inflight, skew, back, limit, fail, read, jinit, jmax);
             var noSentinels = new SentinelAddress[0];
+            var me0 = certs.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
             void Refused(TempusConfig c, string part)
             {
                 string why = c.Refusal() ?? throw new Exception("not refused, wanted \"" + part + "\"");
@@ -199,6 +202,37 @@ namespace Bees.Tempus.Tests
             {
                 Refused(Conf(role: "bridge"), "bridge needs mode tempus-trust");
                 Refused(Conf(role: "client"), "expected one of edge, bridge, sentinel");
+            });
+            // calls between tempus nodes (T9): the specs and term_depth_max, with the words of tools/bees_tempus_conf.py
+            TempusConfig ConfS(string role, PermissionSpec e, PermissionSpec b, PermissionSpec s, int? depth) =>
+                new TempusConfig(role, "127.0.0.1", 24300, role == "sentinel" ? noSentinels : one, store, small, small, T.B("k1"), new byte[32],
+                    new[] { new KeyValuePair<string, Certificate>("s1", sentinelCert) }, 2000, 2, 10000, "follow", null, "pause", 1000, 200, 800,
+                    edgeSpec: e, bridgeSpec: b, sentinelSpec: s, termDepthMax: depth);
+            T.Check("configuration: term_depth_max is 1 to 128, required when a spec is not none, and 6 without the key (ruling NQ-28)", () =>
+            {
+                T.Eq(ConfS("edge", null, null, null, null).Refusal(), null);
+                T.Eq(ConfS("edge", null, null, null, null).DepthMax, 6);
+                T.Eq(ConfS("edge", null, null, null, 7).DepthMax, 7);
+                T.Eq(ConfS("edge", PermissionSpec.Any, null, null, 12).Refusal(), null);
+                T.Eq(ConfS("edge", PermissionSpec.Any, null, null, null).Refusal(),
+                    "tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)");
+                T.Eq(ConfS("edge", null, null, null, 129).Refusal(), "tempus.term_depth_max: 129 is above 128 (bounds 1 to 128; never clamped)");
+                T.Eq(ConfS("edge", null, null, null, 0).Refusal(), "tempus.term_depth_max: 0 is below 1 (bounds 1 to 128; never clamped)");
+                T.Eq(Boot.Why(1, 64, me0.Pub, 32, me0.Token, 2, 32, 2, 2000, 200, 800, 10, 128, new[] { store, small, small }, 1, 0, 2, 1000, 129), "term_depth_max is not 1 to 128");
+                T.Eq(Boot.Why(1, 64, me0.Pub, 32, me0.Token, 2, 32, 2, 2000, 200, 800, 10, 128, new[] { store, small, small }, 1, 0, 2, 1000, 128), null);
+            });
+            T.Check("configuration: on a tempus node only edge_spec may be other than none, on a sentinel none of the three (rulings NQ-26, NQ-27)", () =>
+            {
+                T.Eq(ConfS("edge", null, PermissionSpec.Any, null, 6).Refusal(),
+                    "tempus.bridge_spec: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)");
+                T.Eq(ConfS("edge", null, null, PermissionSpec.Any, 6).Refusal(),
+                    "tempus.sentinel_spec: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)");
+                T.Eq(ConfS("sentinel", PermissionSpec.Any, null, null, 6).Refusal(), "tempus.edge_spec: on a sentinel only none: a sentinel serves no call (ruling NQ-27)");
+                T.Eq(ConfS("sentinel", null, null, PermissionSpec.Any, 6).Refusal(), "tempus.sentinel_spec: on a sentinel only none: a sentinel serves no call (ruling NQ-27)");
+                // an empty list permits nothing and is still a spec, as the reader of bees.config takes `[]`
+                var empty = PermissionSpec.Modules(new (string, IEnumerable<(string, int)>)[0]);
+                T.Eq(empty.IsNone, false);
+                T.Eq(ConfS("edge", empty, null, null, null).Refusal().StartsWith("tempus.term_depth_max: required"), true);
             });
             // the start refusals of the Silica node (trials/c4_tempus_boot): the same fault gives the same line
             string leaf = Path.Combine(root, "trials", "c4_tempus_boot");
@@ -279,6 +313,278 @@ namespace Bees.Tempus.Tests
                 T.Eq(NodeChecks.KindOf(Etf.Encode(new TMap(("t", new TAtom("done")))), out why), "done");
                 T.Eq(NodeChecks.KindOf(Frames.Sample("tempus_edge", 1), out why), "sample");
             });
+            // The walk every frame goes through before its kind is looked at (bees_trust_frame@check, as
+            // structure_reason of the Python extension copies it). The literal bodies are the same in the four
+            // extensions' node tests; each verdict is the one the Python extension's structure_reason gives for the
+            // same bytes.
+            T.Check("the node's walk: every frame is walked before its kind is read, with the Silica node's reasons", () =>
+            {
+                string Kind(string hex) { string k = NodeChecks.KindOf(Hex.Parse(hex), out string w); return k ?? "refused: " + w; }
+                // #{t => call | cast, args => [{1, 1.5}]}: a tuple and a float pass the walk; the node then refuses the request
+                T.Eq(Kind("837400000002770174770463616c6c7704617267736c0000000168026101463ff80000000000006a"), "call", "a call whose args hold a tuple and a float");
+                T.Eq(Kind("8374000000027701747704636173747704617267736c0000000168026101463ff80000000000006a"), "cast", "a cast whose args hold a tuple and a float");
+                // #{t => call, args => [{nosuch}]}
+                T.Eq(Kind("837400000002770174770463616c6c7704617267736c00000001680177066e6f737563686a"), "refused: unknown_atom", "an atom no node holds, inside a tuple");
+                // #{t => call, args => [Pid]}
+                T.Eq(Kind("837400000002770174770463616c6c7704617267736c0000000158770d6e6f6e6f6465406e6f686f73740000000000000000000000006a"),
+                     "refused: unsupported", "a pid");
+                // #{t => call, args => [1 | 2]}
+                T.Eq(Kind("837400000002770174770463616c6c7704617267736c0000000161016102"), "refused: bad_tag", "an improper list");
+                // #{t => [[[[[[1]]]]]]}: the integer is nested 7 deep
+                T.Eq(Kind("8374000000017701746c000000016c000000016c000000016c000000016c000000016c0000000161016a6a6a6a6a6a"), "refused: too_deep", "nesting 7");
+                T.Eq(Kind("837400000001770174770474696d65"), "refused: unknown_atom", "a t that names an atom no node holds");
+                T.Eq(Kind("837400000001770174770a7a7a7a7a7a7a7a7a7a"), "refused: truncated", "an atom that runs past the body");
+                // the same, from the library's own Term-profile request frames
+                var tuple = new TTuple(new TAtom("ok"), new TFloat(1.5));
+                T.Eq(NodeChecks.KindOf(Frames.TermRequestFrame("call", T.B("1"), "erlang", "error", new Term[] { tuple }), out string why), "call");
+                T.Eq(why, "unknown kind");
+                T.Eq(NodeChecks.KindOf(Frames.TermRequestFrame("cast", T.B("2"), "erlang", "error", new Term[] { tuple, new TInt(-1) }), out why), "cast");
+                T.Eq(NodeChecks.KindOf(Frames.TermRequestFrame("cast", T.B("3"), "erlang", "error", new Term[] { new TTuple(new TAtom("pt")) }), out why), null);
+                T.Eq(why, "unknown_atom");
+                var pid = new TOpaque(Hex.Parse("58" + "7703614062" + "00000001" + "00000000" + "00000000"));
+                // TRUST's frame writer refuses a pid, so this frame is written in the Term profile, as a hostile peer could
+                var pidCall = Etf.Encode(new TMap(("t", new TAtom("call")), ("args", new TList(pid))), EtfProfile.Term);
+                T.Eq(NodeChecks.KindOf(pidCall, out why), null);
+                T.Eq(why, "unsupported");
+                // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads
+                // tempus/1's subset only and refuses the float as bad_tag, the word the node then writes (as the Python
+                // node does)
+                var sampleFloat = Hex.Parse("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000");
+                T.Eq(NodeChecks.StructureReason(sampleFloat), "", "a sample whose n is a float passes the walk");
+                T.Eq(NodeChecks.KindOf(sampleFloat, out why), "sample", "a sample whose n is a float");
+                string said = "read";
+                try { Frames.ReadBody(sampleFloat, 3); } catch (Refused e) { said = e.Why; }
+                T.Eq(said, "bad_tag", "the sample decoder's word for a float");
+            });
+        }
+
+        // ---------------------------------------------------------------- group 5: calls between tempus nodes (T9)
+        // The words, the order of the checks and the audit lines of the Silica node (src/tempus/bees_tempus_node.part:
+        // tn_rq_call, tn_rq_unserved, tn_rq_deep, tn_call; src/tempus/bees_tempus_bridge.silica: tbr; and
+        // src/tempus/bees_tempus_frame.silica: kind, kind_at, why_refused_at), on values: nothing listens.
+        // A value whose deepest term, the atom ok, is at depth d of the frame when the value is at depth 1: d - 1 lists.
+        // Written as bytes, so that a frame nested deeper than the ceiling can be written too.
+        static string Nest(int d) => string.Concat(Enumerable.Repeat("6c00000001", d - 1)) + "77026f6b" + string.Concat(Enumerable.Repeat("6a", d - 1));
+
+        // #{t => call, args => ...}: enough for the walk, which is all KindAt reads
+        static byte[] DeepCall(int d) => Hex.Parse("837400000002" + "770174" + "770463616c6c" + "770461726773" + Nest(d));
+
+        static void Calls(string root)
+        {
+            T.Check("calls: a node that serves no call reads the request and names it M:F/A, or says with TRUST's words what is wrong (ruling NQ-25)", () =>
+            {
+                // the frames of trials/c13_tempus_node_csharp's walk: c.call_frame(b"r1", "erlang", "ok", [1]) and its cast
+                var call = NodeChecks.ParseRequest(Frames.RequestFrame("call", T.B("r1"), "erlang", "ok", new Term[] { new TInt(1) }), 6, null);
+                T.Eq(call.Code, 0); T.Eq(call.Kind, "call"); T.Eq(call.Mfa, "erlang:ok/1");
+                var cast = NodeChecks.ParseRequest(Frames.RequestFrame("cast", T.B("r2"), "erlang", "ok", new Term[] { new TInt(1) }), 6, null);
+                T.Eq(cast.Kind, "cast"); T.Eq(cast.Mfa, "erlang:ok/1");
+                T.Eq(NodeChecks.ParseRequest(Frames.RequestFrame("call", T.B("1"), "m", "f", new Term[] { new TInt(2), new TInt(40) }), 6, null).Mfa, "m:f/2");
+                T.Eq(NodeChecks.ParseRequest(Frames.RequestFrame("cast", T.B("1"), "m", "f", new Term[0]), 6, null).Mfa, "m:f/0");
+                string What(params (string, Term)[] fields) => NodeChecks.ParseRequest(Etf.Encode(new TMap(fields)), 6, null).What;
+                TBin rid = new TBin(T.B("r1"));
+                T.Eq(What(("t", new TAtom("call")), ("req_id", rid), ("m", new TAtom("m")), ("f", new TAtom("f")), ("a", new TInt(0)), ("args", new TList())),
+                     "t is not call or cast, or ver is not 1");
+                T.Eq(What(("t", new TAtom("result")), ("ver", new TInt(1)), ("req_id", rid)), "t is not call or cast, or ver is not 1");
+                T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", new TBin(new byte[17])), ("m", new TAtom("m")), ("f", new TAtom("f")), ("a", new TInt(0)), ("args", new TList())),
+                     "req_id missing or not 1 to 16 bytes");
+                T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", rid), ("m", new TBin(T.B("m"))), ("f", new TAtom("f")), ("a", new TInt(0)), ("args", new TList())),
+                     "m or f is not an atom");
+                T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", rid), ("m", new TAtom("m")), ("f", new TAtom("f")), ("a", new TInt(256)), ("args", new TList())),
+                     "a is not an arity");
+                T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", rid), ("m", new TAtom("m")), ("f", new TAtom("f")), ("args", new TList())),
+                     "a is not an arity");
+                T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", rid), ("m", new TAtom("m")), ("f", new TAtom("f")), ("a", new TInt(2)), ("args", new TList(new TInt(1)))),
+                     "args is not a list of a elements");
+                T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", rid), ("m", new TAtom("m")), ("f", new TAtom("f")), ("a", new TInt(0)), ("args", new TList()), ("opts", new TInt(1))),
+                     "opts is not a map");
+                T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", rid), ("m", new TAtom("m")), ("f", new TAtom("f")), ("a", new TInt(0)), ("args", new TList()), ("opts", new TMap())),
+                     "request");
+            });
+            T.Check("calls: the nesting limit: tempus/1 keeps 6, a call, cast or result is walked with term_depth_max under the ceiling 128 (ruling NQ-28)", () =>
+            {
+                string K(byte[] b, int d) { string k = NodeChecks.KindAt(b, d, null, out string w); return k ?? "refused: " + w; }
+                T.Eq(K(DeepCall(6), 6), "call", "depth 6 under 6");
+                T.Eq(K(DeepCall(7), 6), "refused: too_deep", "depth 7 under 6");
+                T.Eq(K(DeepCall(7), 12), "call", "depth 7 under 12");
+                T.Eq(K(DeepCall(12), 12), "call", "depth 12 under 12");
+                T.Eq(K(DeepCall(13), 12), "refused: too_deep", "depth 13 under 12");
+                T.Eq(K(DeepCall(128), 128), "call", "depth 128 under the ceiling");
+                T.Eq(K(DeepCall(129), 128), "refused: too_deep", "depth 129");
+                T.Eq(K(DeepCall(3), 2), "refused: too_deep", "depth 3 under 2: a limit below 6");
+                T.Eq(K(DeepCall(2), 2), "call", "depth 2 under 2");
+                T.Eq(NodeChecks.KindOf(DeepCall(40), out _), "call", "the connection's walk takes a call under the ceiling");
+                T.Eq(NodeChecks.WhyRefusedAt(DeepCall(13), 12, null), "too_deep");
+                // a frame of tempus/1 nested 7 is refused at any limit: #{t => sample, store => tempus_edge, n => [[[[[[ok]]]]]]}
+                Term n = new TAtom("ok");
+                for (int i = 0; i < 6; i++) n = new TList(n);
+                var sample = Etf.Encode(new TMap(("t", new TAtom("sample")), ("store", new TAtom("tempus_edge")), ("n", n)));
+                T.Eq(K(sample, 128), "refused: too_deep", "a sample nested 7");
+                T.Eq(K(sample, 6), "refused: too_deep", "a sample nested 7 under 6");
+                // #{t => result, value => ...}, the atom at depth 11
+                var result = Hex.Parse("837400000002" + "770174" + "7706726573756c74" + "770576616c7565" + Nest(11));
+                T.Eq(K(result, 12), "result", "a result nested 11 under 12");
+                T.Eq(K(result, 6), "refused: too_deep", "the same result under 6");
+                // an atom the node does not hold, then one it holds because its call table names it
+                var demo = Frames.TermRequestFrame("call", T.B("r1"), "demo", "relay", new Term[] { new TInt(1) });
+                T.Eq(K(demo, 6), "refused: unknown_atom");
+                var held = new CallTable(new[] { new ExportedFunction("demo", "relay", 1, null, x => x[0]) }).Atoms;
+                T.Eq(NodeChecks.KindAt(demo, 6, held, out _), "call");
+            });
+            T.Check("calls: the forbidden guard, the specs and the bounds' words", () =>
+            {
+                T.Eq(ForbiddenGuard.Forbidden("erlang", "apply"), true); T.Eq(ForbiddenGuard.Forbidden("erlang", "ok"), false);
+                T.Eq(ForbiddenGuard.Forbidden("os", "anything"), true); T.Eq(ForbiddenGuard.Forbidden("bees_x", "f"), true);
+                T.Eq(ForbiddenGuard.Forbidden("tempus_x", "f"), true); T.Eq(ForbiddenGuard.Forbidden("demo", "relay"), false);
+                var spec = PermissionSpec.Modules(new (string, IEnumerable<(string, int)>)[] { ("demo", new[] { ("relay", 1) }), ("calc", null) });
+                T.Eq(spec.Permits("demo", "relay", 1), true); T.Eq(spec.Permits("demo", "relay", 2), false); T.Eq(spec.Permits("demo", "pass", 1), false);
+                T.Eq(spec.Permits("calc", "add", 2), true); T.Eq(PermissionSpec.None.Permits("demo", "relay", 1), false); T.Eq(PermissionSpec.Any.Permits("x", "y", 0), true);
+                T.Eq(new ServeLimits(-1, 1, 1, 1, 1, 1, 1).Why(), "score_limit is below 0");
+                T.Eq(new ServeLimits(0, 4097, 1, 1, 1, 1, 1).Why(), "table_size is not 1 to 4096");
+                T.Eq(new ServeLimits(0, 1, 1000001, 1, 1, 1, 1).Why(), "rate is not 1 to 1000000");
+                T.Eq(new ServeLimits(0, 1, 1, 3600001, 1, 1, 1).Why(), "rate_interval_ms is not 1 to 3600000");
+                T.Eq(new ServeLimits(0, 1, 1, 1, 65, 1, 1).Why(), "inflight_per_peer is not 1 to 64");
+                T.Eq(new ServeLimits(0, 1, 1, 1, 1, 0, 1).Why(), "inflight_total is not 1 to 64");
+                T.Eq(new ServeLimits(0, 1, 1, 1, 1, 1, 0).Why(), "call_timeout_ms is not 1 to 3600000");
+                T.Eq(new ServeLimits(0, 4096, 1000000, 3600000, 64, 64, 3600000).Why(), null);
+            });
+
+            var certs = new Certs(root);
+            var a = certs.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300").Descriptor();
+            var b = certs.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:24301").Descriptor();
+            string A8 = a.Id8(), B8 = b.Id8();
+            var fns = new CallTable(new[]
+            {
+                new ExportedFunction("demo", "relay", 1, args => args[0] is TInt ? null : "bad_variant", args => args[0]),
+                new ExportedFunction("demo", "pass", 1, null, args => args[0]),
+            }, new[] { "apply", "nosuch" });
+            byte[] Req(string m, string f, Term arg) => Frames.TermRequestFrame("call", T.B("r1"), m, f, new[] { arg });
+            var five = new TInt(5);
+            var reply = Frames.ResultFrame(T.B("r1"), five);
+
+            T.Check("calls: the table's checks in the bridge's order, with its events and words (the table actor of a node that serves calls)", () =>
+            {
+                var lines = new List<string>();
+                var demoAny = PermissionSpec.Modules(new (string, IEnumerable<(string, int)>)[] { ("demo", null) });
+                var st = new ServeTable(new ServeLimits(3, 4, 10, 1000, 1, 4, 2000), fns, t => t == "tempus_edge" ? demoAny : PermissionSpec.None, lines.Add, () => 0);
+                var r1 = st.Request(Req("demo", "relay", five), a, "tempus_edge", 1, 1500);
+                T.Eq(r1 != null && r1.Kind == "call" && r1.Mfa == "demo:relay/1" && r1.Args.Count == 1 && five.Equals(r1.Args[0]), true, "admitted");
+                T.Eq(st.Outcome(r1, 0, reply), reply);
+                var r2 = st.Request(Req("demo", "relay", five), a, "tempus_edge", 2, 1500);
+                T.Eq(st.Request(Req("demo", "relay", five), a, "tempus_edge", 3, 1500), null);
+                T.Eq(st.Outcome(r2, 1, null), null);
+                T.Eq(st.Request(Req("demo", "nosuch", five), a, "tempus_edge", 4, 1500), null);
+                var noVer = Etf.Encode(new TMap(("t", new TAtom("call")), ("req_id", new TBin(T.B("r1"))), ("m", new TAtom("demo")), ("f", new TAtom("relay")),
+                    ("a", new TInt(1)), ("args", new TList(five))));
+                T.Eq(st.Request(noVer, a, "tempus_edge", 5, 1500), null);
+                T.Eq(st.Request(Req("demo", "relay", five), a, "tempus_edge", 6, 1500), null);
+                T.Eq(st.Request(Req("erlang", "apply", new TAtom("ok")), b, "tempus_edge", 7, 1500), null);
+                T.Eq(st.Request(Req("demo", "relay", new TAtom("ok")), b, "tempus_edge", 8, 1500), null);
+                T.Eq(st.Request(Req("demo", "relay", five), b, "tempus_bridge", 9, 1500), null);
+                T.Eq(st.ScoreOf(a.Id), 4L); T.Eq(st.ScoreOf(b.Id), 3L); T.Eq(st.InFlight, 0L);
+                var want = new[]
+                {
+                    "[tempus audit] bridge_admitted peer=" + A8 + " call demo:relay/1 a1",
+                    "[tempus audit] bridge_done peer=" + A8 + " answered a1",
+                    "[tempus audit] bridge_admitted peer=" + A8 + " call demo:relay/1 a2",
+                    "[tempus audit] bridge_inflight peer=" + A8 + " the peer's requests in flight are at their bound a3",
+                    "[tempus audit] bridge_score peer=" + A8 + " raised to 1 by bridge_inflight a3",
+                    "[tempus audit] user_code_error peer=" + A8 + " the function failed a2",
+                    "[tempus audit] bridge_score peer=" + A8 + " raised to 2 a2",
+                    "[tempus audit] permission_denied peer=" + A8 + " demo:nosuch/1 is not in the program a4",
+                    "[tempus audit] bridge_score peer=" + A8 + " raised to 3 by permission_denied a4",
+                    "[tempus audit] protocol_error peer=" + A8 + " t is not call or cast, or ver is not 1 a5",
+                    "[tempus audit] bridge_score peer=" + A8 + " raised to 4 by protocol_error a5",
+                    "[tempus audit] bridge_refused peer=" + A8 + " score 4 is above the limit 3 a6",
+                    "[tempus audit] forbidden_mfa peer=" + B8 + " erlang:apply/1 a7",
+                    "[tempus audit] bridge_score peer=" + B8 + " raised to 1 by forbidden_mfa a7",
+                    "[tempus audit] protocol_error peer=" + B8 + " demo:relay/1: args refused bad_variant a8",
+                    "[tempus audit] bridge_score peer=" + B8 + " raised to 2 by protocol_error a8",
+                    "[tempus audit] permission_denied peer=" + B8 + " demo:relay/1 a9",
+                    "[tempus audit] bridge_score peer=" + B8 + " raised to 3 by permission_denied a9",
+                };
+                T.Eq(string.Join("\n", lines), string.Join("\n", want));
+            });
+            T.Check("calls: the table's bounds in total and in time, its size, its expiry, and the connections' refusals (ruling NQ-19)", () =>
+            {
+                var lines = new List<string>();
+                long ms = 0;
+                var st = new ServeTable(new ServeLimits(10, 1, 2, 1000, 2, 1, 2000), fns, t => PermissionSpec.Any, lines.Add, () => ms);
+                var r1 = st.Request(Req("demo", "relay", five), a, "tempus_edge", 1, 1500);
+                T.Eq(st.Request(Req("demo", "relay", five), a, "tempus_edge", 2, 1500), null);
+                T.Eq(st.Outcome(r1, 2, null), null);
+                var r3 = st.Request(Req("demo", "relay", five), a, "tempus_edge", 3, 1500);
+                T.Eq(st.Outcome(r3, 0, reply), reply);
+                T.Eq(st.Request(Req("demo", "relay", five), a, "tempus_edge", 4, 1500), null);
+                ms = 1000;
+                var r5 = st.Request(Req("demo", "relay", five), a, "tempus_edge", 5, 1500);
+                T.Eq(st.Outcome(r5, 0, null), null);
+                var r6 = st.Request(Req("demo", "relay", five), b, "tempus_edge", 6, 1500);
+                st.ConnRefused("pop_failed", a.Id, null, 7, 1500);
+                st.ConnRefused("pop_failed", b.Id, null, 8, 1500);
+                st.ConnRefused("admission_refused", null, a, 9, 1500);
+                T.Eq(st.Outcome(r6, 0, reply), reply);
+                st.ConnRefused("timeout", b.Id, null, 10, 2000);
+                T.Eq(st.Count, 0);
+                var want = new[]
+                {
+                    "[tempus audit] bridge_admitted peer=" + A8 + " call demo:relay/1 a1",
+                    "[tempus audit] bridge_busy peer=" + A8 + " the bridge's requests in flight are at their bound a2",
+                    "[tempus audit] timeout peer=" + A8 + " the call took longer than call_timeout_ms a1",
+                    "[tempus audit] bridge_score peer=" + A8 + " raised to 1 a1",
+                    "[tempus audit] bridge_admitted peer=" + A8 + " call demo:relay/1 a3",
+                    "[tempus audit] bridge_done peer=" + A8 + " answered a3",
+                    "[tempus audit] bridge_score peer=" + A8 + " lowered to 0 a3",
+                    "[tempus audit] bridge_rate peer=" + A8 + " more than 2 requests in 1000 ms a4",
+                    "[tempus audit] bridge_score peer=" + A8 + " raised to 1 by bridge_rate a4",
+                    "[tempus audit] bridge_admitted peer=" + A8 + " call demo:relay/1 a5",
+                    "[tempus audit] bridge_done peer=" + A8 + " the cast ran a5",
+                    "[tempus audit] bridge_score peer=" + A8 + " lowered to 0 a5",
+                    "[tempus audit] bridge_table_full peer=" + A8 + " dropped: its token expires first a6",
+                    "[tempus audit] bridge_admitted peer=" + B8 + " call demo:relay/1 a6",
+                    "[tempus audit] bridge_score peer=" + B8 + " raised to 1 by pop_failed a8",
+                    "[tempus audit] bridge_table_full peer=" + B8 + " dropped: its token expires first a9",
+                    "[tempus audit] bridge_score peer=" + A8 + " raised to 1 by admission_refused a9",
+                    "[tempus audit] bridge_done peer=" + B8 + " answered a6",
+                    "[tempus audit] bridge_forgot peer=" + A8 + " its token has expired a10",
+                };
+                T.Eq(string.Join("\n", lines), string.Join("\n", want));
+            });
+            T.Check("calls: the caller's rules: a lost callee is removed, a close after the request was sent is not, and the pick (ruling NQ-24)", () =>
+            {
+                T.Eq(TempusNode.CallLost("connect_failed", false, false), true);
+                T.Eq(TempusNode.CallLost("admission_refused", false, false), true);
+                T.Eq(TempusNode.CallLost("key_rotated_sent", false, false), true);
+                T.Eq(TempusNode.CallLost("timeout", false, false), true);
+                T.Eq(TempusNode.CallLost("timeout", true, false), true);
+                T.Eq(TempusNode.CallLost("closed_by_peer", true, false), false);
+                T.Eq(TempusNode.CallLost("protocol_error", true, false), false);
+                T.Eq(TempusNode.CallLost("internal_error", false, false), false);
+                T.Eq(TempusNode.CallLost(null, false, true), false);
+                var sample = new[] { new Entry(0, a), new Entry(3, b) };
+                T.Eq(TempusNode.PickPeer(sample, 0).Id, a.Id); T.Eq(TempusNode.PickPeer(sample, 3).Id, b.Id); T.Eq(TempusNode.PickPeer(sample, -2).Id, a.Id);
+                T.Eq(TempusNode.PickPeer(new Entry[0], 5), null);
+            });
+            T.Check("calls: a node that serves calls is refused at its start for its bounds or a role other than edge, with one line, and nothing starts", () =>
+            {
+                var store = new StoreConfig(4, 3, 1000);
+                var small = new StoreConfig(4, 2, 1000);
+                var one = new[] { new SentinelAddress("127.0.0.1", 24301, "s1") };
+                var wl = new[] { new KeyValuePair<string, Certificate>("s1", certs.Cert("sentinel")) };
+                var me = certs.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
+                var edge = new TempusConfig("edge", "127.0.0.1", 24300, one, store, small, small, T.B("k1"), new byte[32], wl, 2000, 2, 10000, "follow", null, "pause", 1000, 200, 800,
+                    edgeSpec: PermissionSpec.Any, termDepthMax: 12);
+                var sentinel = new TempusConfig("sentinel", "127.0.0.1", 24300, new SentinelAddress[0], store, small, small, T.B("k1"), new byte[32], wl, 2000, 2, 10000, "follow", null, "pause",
+                    1000, 200, 800);
+                var good = new ServeLimits(3, 16, 10, 1000, 2, 8, 2000);
+                string Refused(TempusConfig c, ServeLimits l)
+                {
+                    var lines = new Lines();
+                    try { TempusNode.Serve(c, me, fns, l, null, TestEnvironment.Of(new TestClock(1500), new ManualTimers(), new long[0], lines)); return "started"; }
+                    catch (ServeRefused e) { T.Eq(lines.Snapshot().Count, 1); T.Eq(lines.Snapshot()[0], "serve: boot refused: " + e.Why); return e.Why; }
+                }
+                T.Eq(Refused(edge, new ServeLimits(3, 0, 10, 1000, 2, 8, 2000)), "table_size is not 1 to 4096");
+                T.Eq(Refused(sentinel, good), "the TEMPUS identity's type is not edge");
+            });
         }
 
         public static int Run(string root, string cases)
@@ -287,6 +593,7 @@ namespace Bees.Tempus.Tests
             ClockGolden(root);
             Configuration(root);
             Admission(root);
+            Calls(root);
             Console.WriteLine("[csharp node tests] " + T.Passed + " passed, " + T.Failed + " failed");
             return T.Failed == 0 ? 0 : 1;
         }

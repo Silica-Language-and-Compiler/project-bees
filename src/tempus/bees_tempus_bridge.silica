@@ -4,6 +4,14 @@
 // the table actor here (tbr), started by tempus_bridge_start (src/tempus/bees_tempus_bridge.part); tbr passes the node's
 // other messages on to the bridge application.
 //
+// T9 (rulings OQ-26 and NQ-29 of 2026-11-30; design 17.8): the same table actor serves a TEMPUS NODE (role edge) that
+// its application started with tempus_node_serve (src/tempus/bees_tempus_serve.part): tempus nodes call and cast the
+// functions that node's application exported. Nothing here knows which of the two it runs on: "bridge" below, and in
+// the audit events (bridge_admitted, bridge_score, ...), then means the node that serves the call. The names are kept
+// (documents/tempus.md says so). A tempus node has no TRUST side, so tonw and tempus_bridge_onward are not for it.
+// The request's nesting was walked by the node with its configured term_depth_max before the frame came here (ruling
+// NQ-28; bees_tempus_node.part: tn_rq_call), so the walk here (parse_req) is given the literal ceiling.
+//
 // BEES forwards nothing by itself. An admitted request runs nothing until the bridge application answers it: the
 // application is handed the request (op 90) and answers it with rq_result (a value it computed, or one that came back
 // from a TRUST call it made, tempus_bridge_onward), rq_fail, or rq_run (BEES runs the program's MFA table function for it in a
@@ -222,7 +230,7 @@ fn rated(s: { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl:
         true -> refuse(s, p, "bridge_rate", concat(concat("more than ", num(s.lim.rate)), concat(" requests in ", concat(num(s.lim.ivl), " ms"))), 1, cid, who);
         false -> {
             p1: { id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 } <- { id: p.id, exp: p.exp, sc: p.sc, w0: p.w0, wn: p.wn + 1, inf: p.inf };
-            r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string } <- bees_trust_frame@parse_req(body, 32, 131072);
+            r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string } <- bees_trust_frame@parse_req(body, bees_tempus_frame@depth_max(), 131072);
             checked(s, p1, r, cid, wm, who)
         }
     }

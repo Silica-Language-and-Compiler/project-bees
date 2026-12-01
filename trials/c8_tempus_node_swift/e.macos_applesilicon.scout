@@ -104,10 +104,10 @@ tick tempus_edge: shuffle merged
 [tempus audit] protocol_error peer=958cff49930885d2 not a request: unknown kind a30
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a31
 [tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a31
-[tempus audit] request_refused peer=958cff49930885d2 call and cast are served by a bridge only a31
+[tempus audit] permission_denied peer=958cff49930885d2 m:f/2 a31
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a32
 [tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a32
-[tempus audit] request_refused peer=958cff49930885d2 call and cast are served by a bridge only a32
+[tempus audit] permission_denied peer=958cff49930885d2 m:f/0 a32
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a33
 [tempus audit] closed_by_peer peer=(any) stage (any) a33
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a34

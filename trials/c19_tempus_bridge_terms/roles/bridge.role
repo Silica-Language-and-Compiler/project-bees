@@ -1,0 +1,104 @@
+// C19 trial, the application of bridge B: a thin program that starts the TRUST side as every TRUST node starts it
+// (trust_boot, trust_start: bees.config, TEST-ONLY certificates of the N4.1 trial) and the TEMPUS side with
+// tempus_bridge_start (src/tempus/bees_tempus_bridge.part), passing the TEST-ONLY values of lib/tempus_ids.silica and the
+// limits below, and answers every admitted call or cast of an edge (design 17.4 step 2). It is the application of
+// trials/c3_tempus_bridge (roles/bridge.role) with other functions. b.role gives port(), me() (the TEMPUS identity) and
+// trust_at() (node T's address).
+// TEMPUS side: a test program's node (externally driven, by the test unit of src/tempus_test), role bridge, stores of
+// capacity 4 (shuffle length 3, 2, 2), inflight_max 4, shuffle_timeout_ms 5000. Limits (ruling OQ-25): score limit 20 and
+// 100 requests per peer per hour (the trial's one edge is refused many times and must still be served afterwards),
+// table of 4, 2 in flight per peer, 4 in total, call timeout 4000 ms.
+// What the application does with each function an edge may call (terms_fns.silica, nodes/b/edge.trust); it says so in
+// one line, so that the bridge's output shows what was decided for each admitted request:
+//   scale, mid   bees_tempus_bridge@rq_run: BEES runs the function in a per-request worker
+//   onward       tempus_bridge_onward: demo:far/1 on node T with the edge's arguments as they came (plain TRUST, B's
+//                certificate); T's result, a tuple of an atom and a float, becomes the edge's result
+// The application's state is the number of requests it was handed.
+fn region_dump_limit() -> int64 { 0 }
+fn say(s: string) -> atom {
+    sequence proc[device_io]
+        _: atom <- println(s)
+    produces pure :ok end
+}
+fn hx(s: string) -> string { tempus_ids@unhex(s) }
+fn on_call(n: int64, args: string, mt: string, rq: actor_ref) -> int64 {
+    case mt == "demo:scale/1" or mt == "demo:mid/2" of {
+        true -> {
+            sequence
+                _: atom <- say(concat(concat("application: ", mt), ": BEES runs the function in a worker"));
+                _: boolean <- bees_tempus_bridge@rq_run(rq)
+            produces pure n + 1 end
+        };
+        false -> case mt == "demo:onward/1" of {
+            true -> {
+                sequence
+                    _: atom <- say("application: demo:onward/1: demo:far/1 is called on node T with the edge's arguments");
+                    _: atom <- tempus_bridge_onward(rq, trust_at(), bees_atoms@a_demo(), bees_atoms@a_far(), 1, args)
+                produces pure n + 1 end
+            };
+            false -> { sequence _: boolean <- bees_tempus_bridge@rq_fail(rq, "no such function here") produces pure n + 1 end }
+        }
+    }
+}
+fn app_bees(n: int64, b: $NB$) -> int64 {
+    case b.op of {
+        90 -> on_call(n, b.s1, b.s2, b.who);
+        80 -> { sequence _: atom <- say(concat("application: told that the node's own token is not valid any more: ", b.s1)) produces pure n end };
+        81 -> { sequence _: atom <- say(concat("application: a peer answered key_rotated and named kid ", b.s1)) produces pure n end };
+        84 -> { sequence _: atom <- say(concat("application: the bridge did not start: ", b.s1)) produces pure n end };
+        _: int64 -> n
+    }
+}
+fn app(msg: $NM$, n: int64) -> (:no_reply, int64) {
+    n2: int64 <- case msg of {
+        (:accepted, _l: dangerous_actor_ref, _i: string) -> n;
+        (:link_up, _info: string) -> n;
+        (:rx, _s: string) -> n;
+        (:tx_credit, _n: int64) -> n;
+        (:tx_failed, _w: atom) -> n;
+        (:link_down, _w2: atom) -> n;
+        (:bees, op: int64, s1: string, sb: string, k: int64, m: int64, who: actor_ref) -> app_bees(n, { op: op, s1: s1, s2: sb, n: k, m: m, who: who })
+    };
+    (:no_reply, n2)
+}
+fn wl() -> string { concat(concat(tempus_ids@fp_hex(3), tempus_ids@fp_hex(4)), tempus_ids@fp_hex(7)) }
+fn tempus_side() -> atom {
+    sequence proc[concurrency]
+        a: actor_ref <- spawn(0, app, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        idn: $NI$ <- { id: hx(tempus_ids@id_hex(me())), pub: hx(tempus_ids@pub_hex(me())), seed: hx(tempus_ids@seed_hex(me())), addr: concat("127.0.0.1:", port()), token: hx(tempus_ids@tok_hex(me(), 13)), typ: 2 };
+        net: $NN$ <- { listen: concat("listen:", port()), spec: tempus_spec(tempus_ids@certfile(me()), tempus_ids@keyfile(me())), sents: "", wl: wl(), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 5000, mst: "5000", max: 4, skew: tempus_ids@skew(), j0: 200, j1: 800, back: 1, blim: 0, fail: 2, every: 1000, depth: 6 };
+        sz: $NZ$ <- { k1: 4, c1: 3, t1: 1000, k2: 4, c2: 2, t2: 1000, k3: 4, c3: 2, t3: 1000 };
+        x: actor_ref <- bees_tempus_test@start(tempus_ids@now());
+        drv: $NT$ <- { driven: true, ext: x, draws: "0,1,2,3" };
+        lim: $BL$ <- { slim: 20, size: 4, rate: 100, ivl: 3600000, pin: 2, tin: 4, cms: 4000 };
+        b: actor_ref <- tempus_bridge_start(a, idn, net, sz, drv, lim)
+    produces pure :ok end
+}
+// the program's failure reporter: every report to standard error (tools/bees_tempus_trial.py reads that stream apart). Not
+// bees_reporter: a bridge program is at 32 units, and a 33rd made this root unit fail E4045 at its carrier (development-plan/
+// silica-defects.md, the 2026-11-19 T6 note)
+fn reporter(report: string, st: int64) -> (:no_reply, int64) {
+    sequence proc[device_io]
+        _: atom <- println_stderr(report)
+    produces pure (:no_reply, st) end
+}
+fn start_reporter() -> atom {
+    sequence proc[concurrency]
+        r: actor_ref <- spawn(0, reporter, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: atom <- register_failure_reporter(r)
+    produces pure ok end
+}
+fn bridge_start() -> atom {
+    sequence
+        _: atom <- start_reporter();
+        _: atom <- trust_start();
+        _: atom <- tempus_side()
+    produces pure :ok end
+}
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        b: int64 <- trust_boot();
+        _: atom <- case b == 0 of { true -> bridge_start(); false -> :ok };
+        rc: int64 <- case b == 0 of { true -> wait_for_exit(); false -> 1 }
+    produces pure rc end
+}

@@ -3,7 +3,10 @@
 // A node's configuration, as a value the application builds: the keys of the `tempus` section of bees.config
 // (development-plan/tempus-design.md section 11), with the bounds and refusals of tools/bees_tempus_conf.py and the
 // start refusals of the Silica node (bees_tempus_node@boot_why). Nothing has a default: every constructor parameter
-// must be written, and a value outside its bounds is refused, never clamped.
+// must be written, and a value outside its bounds is refused, never clamped. The four exceptions are the keys the
+// design itself gives a value when they are absent (rulings of 2026-11-30, OQ-26 and NQ-26 to NQ-28): the three
+// permission specs, `none` when absent (design 17.4), and term_depth_max, which a node that serves no call may leave
+// out and is then given 6, the literal of every tempus/1 frame (tools/bees_tempus_conf.py says the same).
 package bees.tempus
 
 import java.security.cert.X509Certificate
@@ -18,6 +21,43 @@ class SentinelAddress(val host: String, val port: Int, val certName: String) {
 
 /** The start of a node was refused. why is the reason, the text after "tempus: boot refused: ". */
 class ConfigRefused(val why: String) : Exception("tempus: boot refused: $why")
+
+/** The nesting limit of every tempus/1 frame's walk, a literal; what a node whose configuration has no term_depth_max is given. */
+const val TERM_DEPTH_TEMPUS = 6
+
+/** The literal ceiling of term_depth_max, TRUST's (src/tempus/bees_tempus_frame.silica: depth_max). */
+const val TERM_DEPTH_CEILING = 128
+
+/**
+ * A permission spec (inter-nodal-modes 3.3; tools/bees_conf.py parse_spec): what a peer of one type may call on a node
+ * that serves calls. NONE permits nothing; ANY permits every function (the forbidden guard and the table of exported
+ * functions still apply); modules(...) permits, for each module named, either every function (null) or the listed
+ * functions with their arities. An empty map permits nothing but is not NONE, as in tools/bees_tempus_conf.py.
+ */
+class PermissionSpec private constructor(val kind: String, val modules: Map<String, List<Pair<String, Int>>?>) {
+    companion object {
+        val NONE = PermissionSpec("none", emptyMap())
+        val ANY = PermissionSpec("any", emptyMap())
+
+        /** For each module: null for every function of it, or the functions with their arities (0 to 255). */
+        fun modules(modules: Map<String, List<Pair<String, Int>>?>): PermissionSpec {
+            for ((m, fas) in modules) {
+                require(m.isNotEmpty()) { "a spec's module is an atom" }
+                for ((f, a) in fas.orEmpty()) require(f.isNotEmpty() && a in 0..255) { "a function entry is {Fun, Arity} with 0 =< Arity =< 255" }
+            }
+            return PermissionSpec("list", LinkedHashMap(modules))
+        }
+    }
+
+    val isNone: Boolean get() = kind == "none"
+
+    /** Whether m:f/arity is permitted (bees_tempus_spec@permitted, as tools/bees_tempus_gen.py spec writes it). */
+    fun permits(module: String, function: String, arity: Int): Boolean = when (kind) {
+        "none" -> false
+        "any" -> true
+        else -> modules.containsKey(module) && modules[module].let { fas -> fas == null || fas.any { it.first == function && it.second == arity } }
+    }
+}
 
 /**
  * The `tempus` section. The names are the section's keys in camel case.
@@ -37,6 +77,11 @@ class ConfigRefused(val why: String) : Exception("tempus: boot refused: $why")
  * clockFail         "continue" or "pause": what a reading that fails after a good one does
  * clockReadMs       how often the system clock is read
  * joinRetryInitialMs, joinRetryMaxMs   the delays between attempts to join when no sentinel answers
+ * termDepthMax      the nesting limit of a whole call, cast or result frame, 1 to 128 (ruling NQ-28); required when one
+ *                   of the three specs is not NONE; null otherwise means 6. The frames of tempus/1 keep the literal 6
+ * edgeSpec, bridgeSpec, sentinelSpec   what a peer of each type may call when the node serves calls (TempusNode.serve);
+ *                   NONE when not given (design 17.4). On a tempus node only edgeSpec may be other than NONE (ruling
+ *                   NQ-26), on a sentinel none of them (ruling NQ-27)
  */
 class TempusConfig(
     val role: String,
@@ -58,8 +103,18 @@ class TempusConfig(
     val clockReadMs: Long,
     val joinRetryInitialMs: Long,
     val joinRetryMaxMs: Long,
+    val termDepthMax: Int? = null,
+    val edgeSpec: PermissionSpec = PermissionSpec.NONE,
+    val bridgeSpec: PermissionSpec = PermissionSpec.NONE,
+    val sentinelSpec: PermissionSpec = PermissionSpec.NONE,
 ) {
     fun store(typ: String): StoreConfig = when (typ) { "tempus_edge" -> edge; "tempus_bridge" -> bridge; else -> sentinel }
+
+    /** The spec judged for a peer of this type. */
+    fun spec(typ: String): PermissionSpec = when (typ) { "tempus_edge" -> edgeSpec; "tempus_bridge" -> bridgeSpec; else -> sentinelSpec }
+
+    /** The node's nesting limit of a call, cast or result frame: termDepthMax, or 6 when the configuration has none. */
+    val depth: Int get() = termDepthMax ?: TERM_DEPTH_TEMPUS
 
     /** The node's own type as a peer type. */
     val typ: String get() = "tempus_$role"
@@ -113,6 +168,20 @@ class TempusConfig(
                 if (s.certName !in whitelist) return "tempus.sentinels: \"${s.certName}\" names no entry of the tempus whitelist"
             }
         }
+        // rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
+        val specs = listOf("edge_spec" to edgeSpec, "bridge_spec" to bridgeSpec, "sentinel_spec" to sentinelSpec)
+        for ((key, spec) in specs) {
+            if (spec.isNone) continue
+            if (role == "sentinel") return "tempus.$key: on a sentinel only none: a sentinel serves no call (ruling NQ-27)"
+            if (role == "edge" && key != "edge_spec") return "tempus.$key: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a tempus node (ruling NQ-26)"
+        }
+        // ruling NQ-28: the nesting limit of call, cast and result frames; required of a node that serves calls
+        val depthMax = termDepthMax
+        if (depthMax != null) {
+            int("term_depth_max", depthMax.toLong(), 1, TERM_DEPTH_CEILING.toLong())?.let { return it }
+        } else if (specs.any { !it.second.isNone }) {
+            return "tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)"
+        }
         return null
     }
 }
@@ -144,11 +213,12 @@ internal fun dialable(addr: String): Boolean {
  * 3 sentinel; back 1 follow, 2 hold, 3 stop; fail 1 continue, 2 pause. stores holds capacity, shuffle length and
  * tick_ms of the edge, bridge and sentinel store. The node's token is judged as far as its structure, its type and
  * its key. (The Silica node's refusal of an externally driven node on an address that is not loopback has no place
- * here: this extension has no externally driven node.)
+ * here: this extension has no externally driven node.) depth is term_depth_max, 1 to 128 (6 for a node whose
+ * configuration has none).
  */
 fun bootWhy(typ: Int, idBytes: Int, pub: ByteArray, seedBytes: Int, token: ByteArray, kidBytes: Int, producerKeyBytes: Int, inflightMax: Long,
             shuffleTimeoutMs: Long, joinInitialMs: Long, joinMaxMs: Long, skew: Long, whitelistHexChars: Int, stores: List<StoreConfig>,
-            back: Int, backLimit: Long, fail: Int, clockReadMs: Long): String? {
+            back: Int, backLimit: Long, fail: Int, clockReadMs: Long, depth: Int): String? {
     if (typ !in 1..3) return "the node's type is not edge, bridge or sentinel"
     if (idBytes != 64 || pub.size != 32 || seedBytes != 32) return "the identity is not a 64-byte peer id, a 32-byte key and a 32-byte seed"
     val t = try { readToken(token) } catch (e: Refused) { return "the node's token does not read: ${e.why}" }
@@ -170,6 +240,8 @@ fun bootWhy(typ: Int, idBytes: Int, pub: ByteArray, seedBytes: Int, token: ByteA
     if (back == 3 && backLimit < 0) return "clock_back_limit_s is below 0"
     if (fail !in 1..2) return "clock_fail is not continue (1) or pause (2)"
     if (clockReadMs < 1) return "clock_read_ms is below 1"
+    // the nesting limit of a call, cast or result frame (ruling NQ-28): a node whose configuration has none is given 6
+    if (depth < 1 || depth > TERM_DEPTH_CEILING) return "term_depth_max is not 1 to 128"
     return null
 }
 
@@ -180,5 +252,5 @@ fun startRefusal(config: TempusConfig, identity: Identity): String? {
         config.producerKid.size, config.producerKey.size, config.inflightMax.toLong(), config.shuffleTimeoutMs, config.joinRetryInitialMs,
         config.joinRetryMaxMs, config.skewSeconds, config.whitelist.size * 128, listOf(config.edge, config.bridge, config.sentinel),
         listOf("follow", "hold", "stop").indexOf(config.clockBack) + 1, config.clockBackLimitS ?: 0, listOf("continue", "pause").indexOf(config.clockFail) + 1,
-        config.clockReadMs)
+        config.clockReadMs, config.depth)
 }

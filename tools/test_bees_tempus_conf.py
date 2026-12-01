@@ -176,6 +176,47 @@ class TempusConf(unittest.TestCase):
     def test_clock_keys_given_twice(self):
         self.refused("[{mode, tempus}, %s]." % tempus(clock=CLOCK + " {clock_back, hold},"), "clock_back")
 
+    # ---- rulings of 2026-11-30 (OQ-26, NQ-26 to NQ-28): who may be called, and the nesting limit of a call frame
+    def more(self, text, role="edge", mode="tempus", **kw):
+        head = "[{mode, %s}, %s" % (mode, TRUST + ", " if mode == "tempus-trust" else "")
+        return head + "%s]." % tempus(role=role, test=",\n    " + text if text else "", **kw)
+
+    def test_term_depth_max_without_the_key(self):
+        v = T.validate(self.write(self.more("")))["tempus"]
+        self.assertEqual(v["term_depth_max"], 6)
+
+    def test_term_depth_max_bounds(self):
+        for n in (1, 6, 128):
+            self.assertEqual(T.validate(self.write(self.more("{term_depth_max, %d}" % n)))["tempus"]["term_depth_max"], n)
+        self.refused(self.more("{term_depth_max, 0}"), "tempus.term_depth_max")
+        self.refused(self.more("{term_depth_max, 129}"), "129 is above 128")
+        self.refused(self.more("{term_depth_max, deep}"), "tempus.term_depth_max")
+
+    def test_a_node_that_serves_calls_states_its_depth(self):
+        spec = "{edge_spec, [{demo, any}]}"
+        self.refused(self.more(spec), "tempus.term_depth_max: required when the node serves calls")
+        v = T.validate(self.write(self.more(spec + ", {term_depth_max, 12}")))["tempus"]
+        self.assertEqual(v["term_depth_max"], 12)
+        self.assertNotEqual(v["edge_spec"], "none")
+        self.refused(self.more("{edge_spec, any}", role="bridge", mode="tempus-trust"), "required when the node serves calls")
+        v = T.validate(self.write(self.more("{edge_spec, any}, {term_depth_max, 32}", role="bridge", mode="tempus-trust")))
+        self.assertEqual(v["tempus"]["term_depth_max"], 32)
+
+    def test_only_tempus_nodes_call_a_tempus_node(self):
+        for k in ("bridge_spec", "sentinel_spec"):
+            self.refused(self.more("{%s, any}, {term_depth_max, 12}" % k), "tempus.%s: on a tempus node (role edge) only none" % k)
+            v = T.validate(self.write(self.more("{%s, none}" % k)))["tempus"]
+            self.assertEqual(v[k], "none")
+        # a bridge may still be given all three
+        v = T.validate(self.write(self.more("{bridge_spec, any}, {sentinel_spec, any}, {term_depth_max, 6}", role="bridge",
+                                            mode="tempus-trust")))["tempus"]
+        self.assertEqual((v["bridge_spec"], v["sentinel_spec"]), ("any", "any"))
+
+    def test_a_sentinel_serves_no_call(self):
+        for k in ("edge_spec", "bridge_spec", "sentinel_spec"):
+            self.refused(self.more("{%s, any}, {term_depth_max, 12}" % k, role="sentinel", sentinels=""),
+                         "tempus.%s: on a sentinel only none" % k)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,8 @@ pub enum TimerPurpose {
     JoinRetry,
     /// The next reading of the clock.
     ClockRead,
+    /// The call timeout of one call or cast a node serves (the node's own number for the request, from 1).
+    CallTimeout(u64),
 }
 
 pub trait ClockSource: Send + Sync {

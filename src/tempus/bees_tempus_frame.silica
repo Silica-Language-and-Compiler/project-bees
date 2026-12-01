@@ -11,6 +11,15 @@
 // checks every bound of section 8. Unknown or missing keys are refused by the language (the record type is exact).
 // Every dec_ answers { ok, why, ... }: why is "" or the reason in words, for the audit line; a refused frame yields nothing else.
 //
+// The nesting limit (ruling NQ-28 of 2026-11-30; design section 8). A frame of tempus/1 is nested at most 6, a literal.
+// TRUST's frames (call, cast, result) are nested at most the node's configured term_depth_max, whose literal ceiling is
+// depth_max() (128, TRUST's). The walk runs before `t` is known, so kind(body) walks with 6 and, only when that walk
+// says too_deep, walks again with the ceiling and takes the frame only when its `t` is call, cast or result: a
+// tempus/1 frame nested deeper than 6 stays refused. kind_at(body, dmax) is the same with a configured limit in place
+// of the ceiling (dmax below 6 bounds TRUST's frames below 6): the node part calls it for every call and cast before
+// anything is decoded (src/tempus/bees_tempus_node.part: tn_rq_call) and for a result its own call brought back.
+// why_refused and why_refused_at say why kind and kind_at answered 0.
+//
 // Kinds: 1 advert, 2 pop_challenge, 3 pop_response, 4 key_rotated, 5 shuffle, 6 shuffle_reply, 7 sample, 8 sample_reply,
 // 11 done, 12 call, 13 cast, 14 result (TRUST's frames: bees_trust_frame reads them), 0 refused. 9 and 10 are not kinds
 // of this unit: they were the test-only tick and clock frames, which no unit of src/tempus reads or writes any more
@@ -31,8 +40,11 @@ use bees_trust_frame;
 use bees_tempus_view;
 
 export kind/1;
+export kind_at/2;
+export depth_max/0;
 export ext_request/1;
 export why_refused/1;
+export why_refused_at/2;
 export store_code/1;
 export desc/4;
 export desc_ok/1;
@@ -94,19 +106,41 @@ fn store_atom(s: int64) -> atom {
 fn t_of(r: (:ok, atom) | (:rejected, atom)) -> int64 {
     case r of { (:ok, a: atom) -> kind_of(a); (:rejected, _w: atom) -> 0 }
 }
-// the kind of a body, 0 when its structure is refused or its t is not a kind
-fn kind(body: string) -> int64 {
-    c: int64 <- bees_trust_frame@check(body, 6, 131072);
-    case c == 0 of {
-        false -> 0;
-        true -> {
-            sp: string <- bees_trust_frame@span(body, "t");
-            r: (:ok, atom) | (:rejected, atom) <- bees_trust_frame@dec_atom(sp);
-            t_of(r)
-        }
+// the literal ceiling of the nesting of a call, cast or result frame (TRUST's term_depth_max ceiling; ruling NQ-28)
+fn depth_max() -> int64 { 128 }
+fn rpc(k: int64) -> boolean { k == 12 or k == 13 or k == 14 }
+fn under_ceiling(dmax: int64) -> int64 { case dmax > 128 of { true -> 128; false -> dmax } }
+// the kind `t` names, after a walk passed
+fn t_kind(body: string) -> int64 {
+    sp: string <- bees_trust_frame@span(body, "t");
+    r: (:ok, atom) | (:rejected, atom) <- bees_trust_frame@dec_atom(sp);
+    t_of(r)
+}
+// a frame the walk with 6 passed: a call, cast or result is also held to a limit below 6
+fn kind_within(body: string, k: int64, dmax: int64) -> int64 {
+    case rpc(k) and dmax < 6 of {
+        false -> k;
+        true -> case bees_trust_frame@check(body, dmax, 131072) == 0 of { true -> k; false -> 0 }
     }
 }
-// why kind() answered 0, in words
+// a frame the walk with 6 refused as too deep: taken only when the walk with dmax passes and it is a call, cast or result
+fn kind_deep(body: string, dmax: int64) -> int64 {
+    case bees_trust_frame@check(body, under_ceiling(dmax), 131072) == 0 of {
+        false -> 0;
+        true -> { k: int64 <- t_kind(body); case rpc(k) of { true -> k; false -> 0 } }
+    }
+}
+// the kind of a body under the nesting limit dmax for TRUST's frames (6 for every other frame), 0 when its structure
+// is refused or its t is not a kind
+fn kind_at(body: string, dmax: int64) -> int64 {
+    c: int64 <- bees_trust_frame@check(body, 6, 131072);
+    case c == 0 of {
+        true -> kind_within(body, t_kind(body), dmax);
+        false -> case c == 6 and dmax > 6 of { true -> kind_deep(body, dmax); false -> 0 }
+    }
+}
+// the kind of a body, 0 when its structure is refused or its t is not a kind: TRUST's frames up to the literal ceiling
+fn kind(body: string) -> int64 { kind_at(body, depth_max()) }
 fn t_ext(r: (:ok, atom) | (:rejected, atom)) -> boolean {
     case r of { (:ok, a: atom) -> kind_of(a) == 0; (:rejected, _w: atom) -> false }
 }
@@ -121,13 +155,32 @@ fn ext_request(body: string) -> boolean {
         }
     }
 }
-fn why_refused(body: string) -> string {
-    c: int64 <- bees_trust_frame@check(body, 6, 131072);
+// why kind_at(body, dmax) answered 0, in words: the walk's reason, or "unknown kind". A frame of tempus/1 nested deeper
+// than 6, and a call, cast or result nested deeper than dmax, are too_deep.
+fn why_deep(body: string, dmax: int64) -> string {
+    c: int64 <- bees_trust_frame@check(body, under_ceiling(dmax), 131072);
     case c == 0 of {
-        true -> "unknown kind";
+        true -> bees_atoms@spelling(bees_trust_frame@reason(6));
         false -> bees_atoms@spelling(bees_trust_frame@reason(c))
     }
 }
+fn why_within(body: string, dmax: int64) -> string {
+    case rpc(t_kind(body)) and dmax < 6 and bees_trust_frame@check(body, dmax, 131072) != 0 of {
+        true -> bees_atoms@spelling(bees_trust_frame@reason(bees_trust_frame@check(body, dmax, 131072)));
+        false -> "unknown kind"
+    }
+}
+fn why_refused_at(body: string, dmax: int64) -> string {
+    c: int64 <- bees_trust_frame@check(body, 6, 131072);
+    case c == 0 of {
+        true -> why_within(body, dmax);
+        false -> case c == 6 and dmax > 6 of {
+            true -> why_deep(body, dmax);
+            false -> bees_atoms@spelling(bees_trust_frame@reason(c))
+        }
+    }
+}
+fn why_refused(body: string) -> string { why_refused_at(body, depth_max()) }
 fn said(w: atom) -> string { bees_atoms@spelling(w) }
 
 // ---- descriptors ----

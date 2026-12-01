@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """bees_trust_gen: build-time generators for a TRUST-mode node program (N3).
 
-    bees_trust_gen.py mfa  -o OUT_DIR [--config BEES_CONFIG] MANIFEST.trust...   write OUT_DIR/bees_trust_mfa.silica (the MFA table)
+    bees_trust_gen.py mfa  -o OUT_DIR [--config BEES_CONFIG] [--depth N] MANIFEST.trust...
+                                                            write OUT_DIR/bees_trust_mfa.silica (the MFA table)
     bees_trust_gen.py edge NAME OUT_FILE ROLE_FILE...       write a TRUST node's dangerous_ root unit
 
 The MFA table (inter-nodal-modes 1.1, 3.4: a function that was not compiled into the program does not exist). A `.trust`
@@ -27,6 +28,11 @@ max_bytes = trust.args_len_max + 1 (the version byte BEES puts before the span),
 trust.term_depth_max. They are literals in the generated decoder because the language bakes decode limits into the derived
 decoder (transport design 4.1, E2402). Without --config, or when the file is refused (the boot then refuses it too), the reader's
 defaults are used (R1: 4294967295, depth 32).
+--depth N (1 to 128): the table of a node that serves calls over TEMPUS (a bridge, or a tempus node: tempus-design.md
+17.8). max_depth is then N, the node's tempus.term_depth_max (ruling NQ-28 of 2026-11-30), whatever the TRUST
+configuration says, so that the node's walk of a call frame and this decode have one value. A tempus node has no TRUST
+configuration: it passes --depth and no --config. (The decode counts from the args list and the walk from the frame's
+map, so the decode allows one level more than the walk, which is in front of it.)
 
 The root unit: the BEES carrier edge (src/shim/bees_tcp_edge.part: carrier_new) and the TRUST node edge
 (src/shim/bees_trust_node.part: boot check, start, trpc, test helpers), then the role files; the same shape as
@@ -71,7 +77,10 @@ def parse(paths):
     return out
 
 
-def limits(cfg):
+DEPTH_CEILING = 128     # TRUST's ceiling of term_depth_max, and TEMPUS's (bees_tempus_frame@depth_max)
+
+
+def limits(cfg, tempus_depth=None):
     sys.path.insert(0, HERE)
     import bees_conf as C
     args, depth = C.BEAM_FRAME_MAX, C.TRUST_OPTS["term_depth_max"].default
@@ -81,6 +90,8 @@ def limits(cfg):
             args, depth = t["args_eff"], t["term_depth_max"]
         except C.ConfError:
             pass        # the boot verdict is bees_trust_conf's (tools/bees_config_trust.py); the node will not start
+    if tempus_depth is not None:
+        depth = tempus_depth    # --depth: the node's tempus.term_depth_max (ruling NQ-28)
     return "{ max_bytes: %d, max_depth: %d, max_length: %d }" % (args + 1, depth, args)
 
 
@@ -197,9 +208,17 @@ def gen_edge(name, out, roles):
 def main(argv):
     if len(argv) >= 4 and argv[1] == "mfa" and argv[2] == "-o":
         rest, cfg = argv[4:], None
-        if len(rest) >= 2 and rest[0] == "--config":
-            cfg, rest = rest[1], rest[2:]
-        gen_mfa(argv[3], parse(rest), limits(cfg))
+        depth = None
+        while len(rest) >= 2 and rest[0] in ("--config", "--depth"):
+            if rest[0] == "--config":
+                cfg = rest[1]
+            else:
+                if not rest[1].isdigit() or not 1 <= int(rest[1]) <= DEPTH_CEILING:
+                    print("error: --depth is not 1 to %d: %r" % (DEPTH_CEILING, rest[1]), file=sys.stderr)
+                    return 2
+                depth = int(rest[1])
+            rest = rest[2:]
+        gen_mfa(argv[3], parse(rest), limits(cfg, depth))
         mux_units(argv[3], cfg)
         return 0
     if len(argv) >= 5 and argv[1] == "edge":

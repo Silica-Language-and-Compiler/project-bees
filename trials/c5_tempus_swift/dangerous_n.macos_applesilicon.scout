@@ -65,10 +65,10 @@ tick tempus_edge: shuffle merged
 [tempus audit] entry_refused peer=1fae2ad7f75a0ded entry 0: typ is not the store's type a13
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a14
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a14
-[tempus audit] request_refused peer=1fae2ad7f75a0ded call and cast are served by a bridge only a14
+[tempus audit] permission_denied peer=1fae2ad7f75a0ded m:f/2 a14
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a15
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a15
-[tempus audit] request_refused peer=1fae2ad7f75a0ded call and cast are served by a bridge only a15
+[tempus audit] permission_denied peer=1fae2ad7f75a0ded m:f/0 a15
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a16
 [tempus audit] closed_by_peer peer=(any) stage (any) a16
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a17

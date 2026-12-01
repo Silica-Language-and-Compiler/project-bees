@@ -4,7 +4,7 @@
 //! one exception is key_rotated) and writes one audit line. A connection runs on a thread of its own, with the values
 //! of ConnValues, and blocks only on its own connection, which has ONE time bound from the dial or the accept to the
 //! close (ruling NQ-14). It reaches the node only by sending messages to the node's thread.
-use super::admit::{self, body_kind, read_frame};
+use super::admit::{self, body_kind_with, read_frame, why_refused_with, DEPTH_CEILING};
 use super::config::PeerType;
 use super::{Answer, Msg, NodeEvent, Shared};
 use crate::crypto::{hex, sha512};
@@ -32,8 +32,9 @@ pub(crate) struct ConnValues {
 }
 
 pub(crate) enum DialOutcome {
-    /// The reply (None for a reply frame that is not of tempus/1's own kinds), the admitted peer and its token's type.
-    Reply(Option<Frame>, Descriptor, String),
+    /// The reply (None for a reply frame that is not of tempus/1's own kinds: done, result), the admitted peer, its
+    /// token's type, and the reply's body as received.
+    Reply(Option<Frame>, Descriptor, String, Vec<u8>),
     /// The audit event that ended it, or connect_failed.
     Failed(String),
     KeyRotated(Vec<u8>),
@@ -50,11 +51,13 @@ pub(crate) struct NodeConn {
     token_verified: bool,
     /// True while the node counts this accepted connection as served.
     counted: bool,
+    /// A dialed connection: true once its request was sent (a callee that fails after this is not lost: ruling NQ-24).
+    sent: bool,
 }
 
 impl NodeConn {
     pub(crate) fn new(shared: Arc<Shared>, tx: Sender<Msg>, v: ConnValues) -> NodeConn {
-        NodeConn { shared, tx, v, conn: None, peer: None, cert_key: Vec::new(), listed: None, token_verified: false, counted: false }
+        NodeConn { shared, tx, v, conn: None, peer: None, cert_key: Vec::new(), listed: None, token_verified: false, counted: false, sent: false }
     }
 
     fn tag(&self) -> String {
@@ -87,8 +90,10 @@ impl NodeConn {
         self.audit(event, what);
         self.finish();
         if !self.v.dialed && self.cert_key.len() == 32 {
-            let _ = self.tx.send(Msg::Report(NodeEvent::PeerRefused { event: event.to_string(), peer_id: sha512(&self.cert_key),
-                                                                     token_verified: self.token_verified }));
+            // the descriptor goes with it only when the token verified: a node that serves calls may then give the peer
+            // an entry in its table (bees_tempus_bridge's conn_refused)
+            let peer = if self.token_verified { self.peer.clone() } else { None };
+            let _ = self.tx.send(Msg::PeerRefused { event: event.to_string(), peer_id: sha512(&self.cert_key), peer, cid: self.v.cid });
         }
         DialOutcome::Failed(event.to_string())
     }
@@ -109,6 +114,12 @@ impl NodeConn {
                 Err(DialOutcome::Failed("closed_by_peer".into()))
             }
         }
+    }
+
+    /// The kind of a body as the connection takes it: a frame of tempus/1 nested at most 6, a call, cast or result at
+    /// most the ceiling 128 (the node holds a call or cast to its own term_depth_max), naming atoms the node holds.
+    fn kind(&self, body: &[u8]) -> Result<String, String> {
+        body_kind_with(body, DEPTH_CEILING, &self.shared.atoms)
     }
 
     fn send(&mut self, body: &[u8]) {
@@ -190,7 +201,7 @@ impl NodeConn {
         let mine = self.v.advert.clone();
         self.send(&mine);
         let first = self.next("advert")?;
-        if body_kind(&first).ok().as_deref() != Some("advert") {
+        if self.kind(&first).ok().as_deref() != Some("advert") {
             return Err(self.refuse("protocol_error", "the first frame is not an advert"));
         }
         let d = match read_frame(&first, self.v.count) {
@@ -237,7 +248,7 @@ impl NodeConn {
             Err(_) => return Err(self.internal("random bytes refused")),
         }
         let second = self.next("challenge")?;
-        match body_kind(&second).ok().as_deref() {
+        match self.kind(&second).ok().as_deref() {
             Some("key_rotated") => {
                 let named = match read_frame(&second, self.v.count) {
                     Ok(Frame::KeyRotated { kid }) => kid,
@@ -267,7 +278,7 @@ impl NodeConn {
             _ => return Err(self.refuse("protocol_error", "a challenge was expected")),
         }
         let third = self.next("response")?;
-        if body_kind(&third).ok().as_deref() != Some("pop_response") {
+        if self.kind(&third).ok().as_deref() != Some("pop_response") {
             return Err(self.refuse("pop_failed", "a response was expected"));
         }
         let sig = match read_frame(&third, self.v.count) {
@@ -334,7 +345,7 @@ impl NodeConn {
             None => return self.finish(),
         };
         let typ = read_token(&d.token).map(|t| t.fields.typ).unwrap_or_default();
-        let kind = body_kind(&body);
+        let kind = self.kind(&body);
         let request = match kind.as_deref() {
             Ok("shuffle") => match self.entries(&body) {
                 Ok(f) => Some(f),
@@ -348,18 +359,17 @@ impl NodeConn {
                 }
             },
             Ok("call") | Ok("cast") => None,
-            other => {
-                // a frame of no request kind: the test-only tick and clock frames are refused here like any other
-                let why = match other {
-                    Err(why) => why.clone(),
-                    Ok(_) => "unknown kind".to_string(),
-                };
+            _ => {
+                // a frame of no request kind: the test-only tick and clock frames are refused here like any other; a
+                // result, an advert and the like are sound and no request (unknown kind), or too deep for their kind
+                let why = why_refused_with(&body, DEPTH_CEILING, &self.shared.atoms);
                 self.refuse("protocol_error", &format!("not a request: {}", why));
                 return;
             }
         };
+        // a served call waits here for the node, which always answers: by the call timeout at the latest
         let (reply_tx, reply_rx) = channel();
-        let asked = self.tx.send(Msg::Request { frame: request, peer: d, typ, cid: self.v.cid, reply: reply_tx });
+        let asked = self.tx.send(Msg::Request { frame: request, body, peer: d, typ, cid: self.v.cid, reply: reply_tx });
         if asked.is_ok() {
             if let Ok(Answer::Reply(reply)) = reply_rx.recv() {
                 self.send(&reply);
@@ -369,7 +379,13 @@ impl NodeConn {
     }
 
     // ---------------------------------------------------------------- a dialed connection
-    pub(crate) fn dial(mut self, addr: &str, request: &[u8]) -> DialOutcome {
+    /// The outcome, and whether the request had been sent when it ended.
+    pub(crate) fn dial(mut self, addr: &str, request: &[u8]) -> (DialOutcome, bool) {
+        let out = self.dial_request(addr, request);
+        (out, self.sent)
+    }
+
+    fn dial_request(&mut self, addr: &str, request: &[u8]) -> DialOutcome {
         let failed = || DialOutcome::Failed("connect_failed".into());
         let target: SocketAddr = match addr.parse() {
             Ok(a) => a,
@@ -395,21 +411,22 @@ impl NodeConn {
         };
         let typ = read_token(&d.token).map(|t| t.fields.typ).unwrap_or_default();
         self.send(request);
+        self.sent = true;
         let body = match self.next("reply") {
             Ok(b) => b,
             Err(how) => return how,
         };
-        match body_kind(&body).ok().as_deref() {
+        match self.kind(&body).ok().as_deref() {
             Some("shuffle_reply") | Some("sample_reply") => match self.entries(&body) {
                 Ok(f) => {
                     self.finish();
-                    DialOutcome::Reply(Some(f), d, typ)
+                    DialOutcome::Reply(Some(f), d, typ, body)
                 }
                 Err(refused) => refused,
             },
             Some("done") | Some("result") => {
                 self.finish();
-                DialOutcome::Reply(None, d, typ)
+                DialOutcome::Reply(None, d, typ, body)
             }
             _ => self.refuse("protocol_error", "the reply is not a reply frame"),
         }

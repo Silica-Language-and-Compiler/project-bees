@@ -22,6 +22,14 @@ What it decides:
                does) and clock_read_ms (how often the system clock is read) are required, no default.
                clock_back_limit_s (the greatest step back in seconds that stop still follows) is required under stop and
                refused under follow and hold, where it would mean nothing.
+  calls        rulings of 2026-11-30 (OQ-26, NQ-26 to NQ-28): a tempus node (role edge) may serve call and cast to
+               tempus nodes, so edge_spec may be other than none there; bridge_spec and sentinel_spec must be none on
+               a tempus node (a bridge or a sentinel calls nothing on one), and all three on a sentinel (a sentinel
+               serves no call). term_depth_max, the nesting limit of a whole call, cast or result frame and the depth
+               of the generated MFA table's decode (tools/bees_trust_gen.py mfa --depth), is 1 to 128, a literal
+               ceiling; it is required when the node serves calls (one of the three specs is not none). Without the
+               key the node is passed 6, the literal of every tempus/1 frame: that is no default of the key, it is
+               what such a node did before the key existed.
 Not here (they need D46's store reader and packer, development-plan/spikes/N0d-store-config.md): turning these values into
 the store's records and the node's arguments; file contents as bytes (N0c). The trust section of a tempus-trust file is
 validated by tools/bees_conf.py itself, given the file with mode trust and without the tempus section (until that reader
@@ -44,10 +52,14 @@ INTS = {"port": (1, 65535), "shuffle_timeout_ms": (100, 60000), "inflight_max": 
 CLOCK_BACK = ("follow", "hold", "stop")     # the node is passed 1, 2, 3 (src/tempus/bees_tempus_node.part, net.back)
 CLOCK_FAIL = ("continue", "pause")          # the node is passed 1, 2 (net.fail)
 CLOCK_BACK_LIMIT_S = (0, 86400)
+TERM_DEPTH = (1, 128)                       # the literal ceiling is TRUST's (src/tempus/bees_tempus_frame.silica: depth_max)
+TERM_DEPTH_TEMPUS_1 = 6                     # the literal of a tempus/1 frame's walk: what a node without the key is passed
+SPECS = ("edge_spec", "bridge_spec", "sentinel_spec")
 REQUIRED = ("role", "listen_address", "port", "edge", "bridge", "sentinel", "producer_key", "identity_keyfile",
             "identity_certfile", "shuffle_timeout_ms", "inflight_max", "clock_skew_ms", "join_retry_initial_ms",
             "join_retry_max_ms", "clock_back", "clock_fail", "clock_read_ms")
-KEYS = REQUIRED + ("clock_back_limit_s", "sentinels", "whitelist_file", "whitelist_cert_dir", "edge_spec", "bridge_spec", "sentinel_spec")
+KEYS = REQUIRED + ("clock_back_limit_s", "sentinels", "whitelist_file", "whitelist_cert_dir", "edge_spec", "bridge_spec", "sentinel_spec",
+                   "term_depth_max")
 # a key of earlier builds, refused by name so that the refusal says where the test frames went
 REMOVED = {"control_test_only": "no such key any more: the test-only tick and clock frames are not in the library; a test "
            "program lists the test unit (src/tempus_test/bees_tempus_test.silica) in its build, and no configuration turns "
@@ -171,8 +183,26 @@ def tempus_section(top, mode, fname):
         raise C.ConfError(line, "tempus.sentinels", "required unless the node is the first sentinel (role sentinel)", fname)
     else:
         v["sentinels"] = []
-    for k in ("edge_spec", "bridge_spec", "sentinel_spec"):
+    for k in SPECS:
         v[k] = C.parse_spec(t[k][0], "tempus." + k) if k in t else "none"
+    # rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
+    for k in SPECS:
+        if v[k] == "none":
+            continue
+        if v["role"] == "sentinel":
+            raise C.ConfError(t[k][1], "tempus." + k, "on a sentinel only none: a sentinel serves no call (ruling NQ-27)", fname)
+        if v["role"] == "edge" and k != "edge_spec":
+            raise C.ConfError(t[k][1], "tempus." + k, "on a tempus node (role edge) only none: a bridge or a sentinel "
+                              "calls nothing on a tempus node (ruling NQ-26)", fname)
+    # ruling NQ-28: the nesting limit of call, cast and result frames; required of a node that serves calls
+    serves = any(v[k] != "none" for k in SPECS)
+    if "term_depth_max" in t:
+        v["term_depth_max"] = C.want_int(t["term_depth_max"][0], "tempus.term_depth_max", *TERM_DEPTH)
+    elif serves:
+        raise C.ConfError(line, "tempus.term_depth_max", "required when the node serves calls (edge_spec, bridge_spec or "
+                          "sentinel_spec is not none; no default)", fname)
+    else:
+        v["term_depth_max"] = TERM_DEPTH_TEMPUS_1
     return v
 
 

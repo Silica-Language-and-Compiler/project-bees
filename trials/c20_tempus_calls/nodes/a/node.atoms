@@ -1,0 +1,12 @@
+# node A's own atoms: the functions it exports (relay, pass), the functions it calls on node B (scale, note), the atoms
+# the trial's tuples and results carry, and the failure reason. calls_fns.silica, one unit for both serving programs,
+# also names secret.
+demo
+relay
+pass
+scale
+note
+secret
+pt
+scaled
+badarith

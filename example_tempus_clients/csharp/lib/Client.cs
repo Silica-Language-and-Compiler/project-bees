@@ -11,6 +11,7 @@
 // and proof of possession.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -68,15 +69,27 @@ namespace Bees.Tempus
 
         public override string ToString() => Line();
 
+        /// <summary>
+        /// A term as text, for a line of output: every kind of Term, the Term profile's too (a TRUST result's value may
+        /// be any of TRUST's subset; the others are shown all the same). A tuple is (..), an improper list [..|tail], a bit string HEX:BITS, a carried pid, reference,
+        /// port or fun #HEX of its bytes, a map with keys that are not atoms {key=value,...} in its own order.
+        /// </summary>
         public static string Show(Term t)
         {
             switch (t)
             {
                 case TAtom a: return a.Name;
                 case TInt i: return i.Value.ToString();
+                case TBigInt b: return b.Value.ToString(CultureInfo.InvariantCulture);
+                case TFloat f: return f.Value.ToString("R", CultureInfo.InvariantCulture);
                 case TBin b: return Hex.Of(b.Bytes);
+                case TBitString bs: return Hex.Of(bs.Bytes) + ":" + bs.Bits;
+                case TTuple tu: return "(" + string.Join(",", tu.Items.Select(Show)) + ")";
                 case TList l: return "[" + string.Join(",", l.Items.Select(Show)) + "]";
+                case TImproperList il: return "[" + string.Join(",", il.Items.Select(Show)) + "|" + Show(il.Tail) + "]";
                 case TMap m: return "{" + string.Join(",", m.Fields.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key + "=" + Show(f.Value))) + "}";
+                case TPairs ps: return "{" + string.Join(",", ps.Pairs.Select(p => Show(p.Key) + "=" + Show(p.Value))) + "}";
+                case TOpaque op: return "#" + Hex.Of(op.Bytes);
                 default: return "?";
             }
         }
@@ -101,20 +114,31 @@ namespace Bees.Tempus
             public Shuffle(string store, IReadOnlyList<Entry> entries) { Store = store; Entries = entries; }
             public override byte[] Body() => Frames.Shuffle(Store, Entries);
         }
-        /// <summary>Asks a bridge to run a function and return its value.</summary>
+        /// <summary>
+        /// Asks a bridge to run a function and return its value. With the profile Tempus (the default) the arguments
+        /// are terms of tempus/1's subset, written as the Python example writes them; with Trust (or Term, which here
+        /// means the same: a TRUST frame is never written in the full Term profile) they may be any term of TRUST's
+        /// subset (tuples, floats, integers of up to 255 bytes, maps with any keys, ...), written as term_to_binary
+        /// writes them (Frames.TermRequestFrame). The result's value is read in the Trust profile either way.
+        /// </summary>
         public sealed class Call : Request
         {
-            public byte[] ReqId; public string Module, Function; public IReadOnlyList<Term> Args;
-            public Call(byte[] reqId, string module, string function, IReadOnlyList<Term> args) { ReqId = reqId; Module = module; Function = function; Args = args; }
-            public override byte[] Body() => Frames.RequestFrame("call", ReqId, Module, Function, Args);
+            public byte[] ReqId; public string Module, Function; public IReadOnlyList<Term> Args; public EtfProfile Profile;
+            public Call(byte[] reqId, string module, string function, IReadOnlyList<Term> args, EtfProfile profile = EtfProfile.Tempus)
+            { ReqId = reqId; Module = module; Function = function; Args = args; Profile = profile; }
+            public override byte[] Body() => Request.Frame("call", ReqId, Module, Function, Args, Profile);
         }
-        /// <summary>Asks a bridge to run a function; there is no reply.</summary>
+        /// <summary>Asks a bridge to run a function; there is no reply. The profile is the one of Call.</summary>
         public sealed class Cast : Request
         {
-            public byte[] ReqId; public string Module, Function; public IReadOnlyList<Term> Args;
-            public Cast(byte[] reqId, string module, string function, IReadOnlyList<Term> args) { ReqId = reqId; Module = module; Function = function; Args = args; }
-            public override byte[] Body() => Frames.RequestFrame("cast", ReqId, Module, Function, Args);
+            public byte[] ReqId; public string Module, Function; public IReadOnlyList<Term> Args; public EtfProfile Profile;
+            public Cast(byte[] reqId, string module, string function, IReadOnlyList<Term> args, EtfProfile profile = EtfProfile.Tempus)
+            { ReqId = reqId; Module = module; Function = function; Args = args; Profile = profile; }
+            public override byte[] Body() => Request.Frame("cast", ReqId, Module, Function, Args, Profile);
         }
+
+        static byte[] Frame(string kind, byte[] reqId, string module, string function, IReadOnlyList<Term> args, EtfProfile profile) =>
+            profile == EtfProfile.Tempus ? Frames.RequestFrame(kind, reqId, module, function, args) : Frames.TermRequestFrame(kind, reqId, module, function, args);
     }
 
     /// <summary>
@@ -301,9 +325,9 @@ namespace Bees.Tempus
             // TLS refusal shows as an alert on the first read, reported as tls_failed at "advert".
             var ended = Admit(link, me, verifier, certificate, settings.ShuffleLength);
             if (ended != null) return ended;
-            // a call or a cast goes to a bridge only: a peer admitted with a bridge token, which the whitelist rule ties
-            // to a certificate of this client's tempus whitelist
-            if ((request is Request.Call || request is Request.Cast) && link.Typ != "tempus_bridge") return link.End("refused", "request", "the peer is not a bridge");
+            // a call or a cast goes to a bridge or a tempus node, never to a sentinel (design sections 7 and 17.8,
+            // NQ-27): a sentinel serves no call. A tempus node that serves no call closes (permission_denied, NQ-25).
+            if ((request is Request.Call || request is Request.Cast) && link.Typ == "tempus_sentinel") return link.End("refused", "request", "a sentinel serves no call");
             conn.Send(Frames.Frame(requestBody));
             var bytes = conn.Read(out stop);
             if (bytes == null) return link.End(stop, "reply");

@@ -1,0 +1,14 @@
+# node B's own atoms: the names of the functions it exports to tempus nodes, the atoms the trial's tuples carry (pt), the
+# atom of the result, the failure reason, and the names of the trial's forbidden, unpermitted and missing requests
+# (held, so that the guard, the spec and the MFA table refuse them, not the atom policy)
+demo
+scale
+note
+secret
+gone
+pt
+scaled
+badarith
+apply
+relay
+pass

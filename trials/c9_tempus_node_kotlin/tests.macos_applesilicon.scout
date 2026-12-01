@@ -22,6 +22,24 @@ ok    start refusals: a node's own token must read, be of the node's type and na
 ok    the node's entry check, dangerous_admit.linux_aarch64.scout: the verdict and the reason the Silica node gave, on every descriptor case
 ok    the node's entry check, dangerous_admit.linux_x86_64.scout: the verdict and the reason the Silica node gave, on every descriptor case
 ok    the node's entry check, dangerous_admit.macos_applesilicon.scout: the verdict and the reason the Silica node gave, on every descriptor case
+ok    the node's walk: every frame is walked before its kind is read, with the Silica node's reasons
+ok    the nesting limit (NQ-28): tempus/1 frames 6, call, cast and result frames term_depth_max under the ceiling 128
+ok    TRUST's request check (bees_trust_frame@parse_req): its order and its words
+ok    the forbidden guard (bees_trust_guard), the permission spec and pickPeer
 ok    network: two edges that know only the sentinel's address come to hold each other
-25 passed, 0 failed
+ok    calls' configuration: term_depth_max is 1 to 128, required when a spec is not none, else 6
+ok    calls' configuration: bridge_spec and sentinel_spec only none on a tempus node, every spec on a sentinel (NQ-26, NQ-27)
+ok    calls' configuration: the Silica node's start refusal of term_depth_max
+ok    serving: the bounds a node that serves calls is given, with bees_tempus_bridge@lim_why's words
+ok    serving: a sentinel is refused, and refused limits, with the line serve: boot refused
+ok    calls: a sentinel, a tempus node that serves calls, one that serves none and a caller start and join; the caller holds both
+ok    calls: a call served by a tempus node: admitted, run, answered (bridge_ events, NQ-29)
+ok    calls: a cast is closed when it has run; the callee stays
+ok    calls: the table's refusals in order, each raising the caller's score
+ok    calls: term_depth_max 12 on the callee: 12 passes, 13 is refused before anything is decoded (NQ-28)
+ok    calls: a failed function and the call timeout close with no reply and raise the score
+ok    calls: a tempus node that serves no call: permission_denied m:f/arity, TRUST's words, the walk at 6 (NQ-25)
+ok    calls: a call not made, with the Silica node's words
+ok    calls: a callee that cannot be dialed is removed from the store, and the call returns closed (NQ-24)
+43 passed, 0 failed
 exit=0

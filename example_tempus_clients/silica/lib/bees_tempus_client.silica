@@ -30,6 +30,14 @@
 // count, draw) is the one library function that chooses a bridge with no policy of its own: the address of the entry
 // draw mod n of a sample_reply's n entries ("" when there is none). The draw is the application's (a random draw, or a
 // literal in a trial): this unit holds no randomness.
+// For a tempus node (T9; design 17.8, rulings OQ-26 and NQ-24 of 2026-11-30): call_frame and cast_frame are the same
+// frames, sent to a tempus node that serves calls. pick_peer(body, count, draw) reads a sample_reply as pick_bridge
+// does and gives the chosen entry's DESCRIPTOR (its ETF bytes, "" when there is none): what the node's own call
+// takes (src/tempus/bees_tempus_node.part: tempus_node_call(node, app, store, descriptor, frame, tag)), which removes
+// a callee that is lost from the node's store. An application that is a member of the network calls through its
+// node; pick_bridge's address is for a program that has only single connections (tempus_client_dial).
+// A result nested deeper than 6 (the callee's term_depth_max allows up to 128) is read by reply_kind and show as a
+// result; an application that bounds what it reads walks the body with its own limit (bees_tempus_frame@kind_at).
 // Frames that are well formed and break a bound (an age above 65535, a short id, too many entries, n out of range) are
 // made with the ordinary functions and the offending value.
 module bees_tempus_client;
@@ -62,6 +70,7 @@ export request_store/2;
 export call_frame/5;
 export cast_frame/5;
 export pick_bridge/3;
+export pick_peer/3;
 
 fn advert(id: string, pub: string, addr: string, tok: string) -> string {
     d: { addr: string, id: string, pub: string, token: string } <- bees_tempus_frame@desc(id, pub, addr, tok);
@@ -234,6 +243,24 @@ fn nth_addr(v: List[{ id: string, d: string, age: int64 }, mem(normal)], i: int6
             };
             false -> nth_addr(t, i - 1)
         }
+    }
+}
+fn nth_desc(v: List[{ id: string, d: string, age: int64 }, mem(normal)], i: int64) -> string {
+    case v of {
+        []: List[{ id: string, d: string, age: int64 }, mem(normal)] -> "";
+        [h: { id: string, d: string, age: int64 }, t: List[{ id: string, d: string, age: int64 }, mem(normal)]] -> case i == 0 of {
+            true -> h.d;
+            false -> nth_desc(t, i - 1)
+        }
+    }
+}
+// the descriptor of the entry draw mod n of a sample_reply's n entries ("" when there is none): for tempus_node_call
+fn pick_peer(body: string, count: int64, draw: int64) -> string {
+    r: { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } <- bees_tempus_frame@dec_entries(body, count);
+    n: int64 <- bees_tempus_view@size(r.entries);
+    case r.ok and n > 0 of {
+        false -> "";
+        true -> nth_desc(r.entries, (case draw < 0 of { true -> 0 - draw; false -> draw }) % n)
     }
 }
 fn pick_bridge(body: string, count: int64, draw: int64) -> string {

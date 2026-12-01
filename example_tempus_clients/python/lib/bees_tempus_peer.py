@@ -37,8 +37,9 @@ import threading
 import time
 
 from bees_tempus_admission import certificate_key, fingerprint
-from bees_tempus_codec import (Atom, ENTRIES_MAX, FRAME_MAX, Refused, advert, challenge, descriptor, frame, key_rotated,
-                               kind_of, peer_id, read_any, read_body, response)
+from bees_tempus_codec import (Atom, BitString, ENTRIES_MAX, FRAME_MAX, NODE_ATOMS, ImproperList, Opaque, Pairs, Refused,
+                               advert, challenge, descriptor, frame, key_rotated, kind_of, peer_id, read_any, read_body,
+                               response)
 
 ALPN = "tempus/1"
 GROUP_ID = 0x11EC                      # X25519MLKEM768
@@ -114,10 +115,24 @@ def _show(v):
         if Atom("id") in v and isinstance(v[Atom("id")], bytes):
             return v[Atom("id")][:8].hex()
         return "{" + ",".join("%s=%s" % (k, _show(v[k])) for k in sorted(v)) + "}"
-    if isinstance(v, tuple) and len(v) == 2 and isinstance(v[1], dict):   # an entry: (age, descriptor)
+    if (isinstance(v, tuple) and len(v) == 2 and isinstance(v[0], int) and not isinstance(v[0], bool)
+            and isinstance(v[1], dict) and Atom("id") in v[1]):   # an entry: (age, descriptor)
         return "%d:%s" % (v[0], _show(v[1]))
-    if isinstance(v, (list, tuple)):
+    if isinstance(v, tuple):                                  # a tuple of a TRUST frame
+        return "(" + ",".join(_show(x) for x in v) + ")"
+    if isinstance(v, list):
         return "[" + ",".join(_show(x) for x in v) + "]"
+    if isinstance(v, ImproperList):
+        return "[" + ",".join(_show(x) for x in v.items) + "|" + _show(v.tail) + "]"
+    if isinstance(v, Pairs):
+        return "{" + ",".join("%s=%s" % (_show(k), _show(x)) for k, x in v.pairs) + "}"
+    if isinstance(v, BitString):
+        return "%s:%d" % (v.data.hex(), v.bits)
+    if isinstance(v, Opaque):
+        return "#" + v.data.hex()
+    if isinstance(v, int) and not isinstance(v, bool) and abs(v) >= 2 ** 64:   # beyond 64 bits: its magnitude in hex
+        mag = abs(v)
+        return ("-" if v < 0 else "") + "0x" + mag.to_bytes((mag.bit_length() + 7) // 8, "big").hex()
     return str(v)
 
 
@@ -491,30 +506,32 @@ def read_frame(wire, phase, peer=None, proved=False):
     raise Ended("closed_by_peer", "stage " + phase, phase, peer, proved=proved)
 
 
-def _decoded(body, want, count, wrong, event, phase, peer, proved=False):
+def _decoded(body, want, count, wrong, event, phase, peer, proved=False, atoms=NODE_ATOMS):
     """the fields of a body that must be of kind `want`"""
     try:
         kind, fields = read_body(body, count)
     except Refused as why:
-        text = str(why) if kind_of(body) == want else wrong
+        text = str(why) if kind_of(body, atoms) == want else wrong
         raise Ended(event, text, phase, peer, proved=proved)
     if kind != want:
         raise Ended(event, wrong, phase, peer, proved=proved)
     return fields
 
 
-def admit(wire, link, identity, verifier, nonce, rotated=None):
+def admit(wire, link, identity, verifier, nonce, rotated=None, atoms=NODE_ATOMS):
     """Admission, the same at both ends (design sections 4 and 5), in the node's order: this side's advert at once; the
     peer's advert, checked (a token under another kid is answered with the one key_rotated frame, and what the peer
     still sends is then read and dropped until it closes); this side's challenge; the peer's challenge (or its
     key_rotated), answered with this side's proof; the peer's response, verified. Returns Admitted or raises Ended.
     nonce: 32 bytes from a secure random source, fresh for this connection. rotated, when given, is called with the
-    peer's descriptor when the key_rotated frame has been sent, before the wait for the peer's close."""
+    peer's descriptor when the key_rotated frame has been sent, before the wait for the peer's close. atoms: the atoms
+    the node holds (bees_tempus_codec.NODE_ATOMS and those its application uses), for the walk of each frame."""
     if len(nonce) != 32:
         raise ValueError("a nonce is 32 bytes")
     wire.send(frame(identity.advert()))
     body = read_frame(wire, "advert")
-    theirs = _decoded(body, "advert", ENTRIES_MAX, "the first frame is not an advert", "protocol_error", "advert", None)["d"]
+    theirs = _decoded(body, "advert", ENTRIES_MAX, "the first frame is not an advert", "protocol_error", "advert", None,
+                      atoms=atoms)["d"]
     try:
         fields, index = verifier.check_advert(theirs, link.cert_pub, link.cert_fp)
     except Refused as why:
@@ -527,14 +544,17 @@ def admit(wire, link, identity, verifier, nonce, rotated=None):
         raise Ended(why.event or "admission_refused", str(why), "advert", theirs)
     wire.send(frame(challenge(nonce)))
     body = read_frame(wire, "challenge", theirs, True)
-    if kind_of(body) == "key_rotated":
-        kid = _decoded(body, "key_rotated", ENTRIES_MAX, "a challenge was expected", "protocol_error", "challenge", theirs, True)["kid"]
+    if kind_of(body, atoms) == "key_rotated":
+        kid = _decoded(body, "key_rotated", ENTRIES_MAX, "a challenge was expected", "protocol_error", "challenge", theirs, True,
+                       atoms)["kid"]
         raise Ended("key_rotated_received", "the peer says this node's token is under another kid than its current one",
                     "challenge", theirs, kid, True)
-    theirs_nonce = _decoded(body, "pop_challenge", ENTRIES_MAX, "a challenge was expected", "protocol_error", "challenge", theirs, True)["nonce"]
+    theirs_nonce = _decoded(body, "pop_challenge", ENTRIES_MAX, "a challenge was expected", "protocol_error", "challenge", theirs, True,
+                            atoms)["nonce"]
     wire.send(frame(response(identity.prove(theirs_nonce))))
     body = read_frame(wire, "response", theirs, True)
-    sig = _decoded(body, "pop_response", ENTRIES_MAX, "a response was expected", "pop_failed", "response", theirs, True)["sig"]
+    sig = _decoded(body, "pop_response", ENTRIES_MAX, "a response was expected", "pop_failed", "response", theirs, True,
+                   atoms)["sig"]
     try:
         verifier.check_proof(theirs[Atom("pub")], nonce, theirs[Atom("token")], sig)
     except Refused as why:

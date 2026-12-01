@@ -1,0 +1,91 @@
+// C20 trial: the functions tempus nodes export to tempus nodes, the one unit of both serving programs. Node B offers
+// scale, note and secret (nodes/b/edge.trust; its spec permits scale and note only), node A offers relay and pass
+// (nodes/a/edge.trust). Each takes the request's args as the list its manifest line declares (decoded by the
+// language's decode in the generated bees_trust_mfa: a term of another shape is refused there, before the function
+// runs) and returns (:ok, value) or (:error, reason).
+//   scale  [(tag, f, n)] -> (:scaled, f * n)   run by BEES in a per-request worker (the application's rq_run)
+//   note   [n]           -> n                   the same; meant to be cast
+//   secret [n]           -> n                   in B's MFA table and not in its spec: never run
+//   relay  [(tag, f, n)]                        never run: node A's application answers it with a call of its own to a
+//                                               tempus node (roles/caller.role); here for the MFA table's type check
+//   pass   [n]                                  never run: node A's application answers it with a cast of its own
+// scale and note print one line, so that a cast, which has no reply, shows in the program's output that it ran.
+// The float code is that of trials/c19_tempus_bridge_terms/roles/terms_fns.silica, in the shapes the float64 code
+// generation is known to compile correctly (SD-14, SD-26, SD-51): the language has no conversion from an integer to a
+// float, so f * n is f added |n| times; n outside -1000 to 1000 fails with badarith.
+module calls_fns;
+use bees_atoms;
+use bees_trust_frame;
+
+export scale/1;
+export note/1;
+export secret/1;
+export relay/1;
+export pass/1;
+
+fn zero() -> float64 { 0.0 }
+fn is_zero(k: int64) -> boolean { k == 0 }
+fn is_neg(k: int64) -> boolean { k < 0 }
+fn in_range(k: int64) -> boolean { k >= 0 - 1000 and k <= 1000 }
+fn negated(v: float64) -> float64 { zero() - v }
+// f added n times to acc, n >= 0
+fn times(f: float64, n: int64, acc: float64) -> float64 {
+    case is_zero(n) of {
+        true -> acc;
+        false -> times(f, n - 1, acc + f)
+    }
+}
+fn product(f: float64, n: int64) -> float64 {
+    case is_neg(n) of {
+        true -> negated(times(f, 0 - n, zero()));
+        false -> times(f, n, zero())
+    }
+}
+// f * n, or 0.0 when n is out of range (the caller then answers (:error, badarith))
+fn value(f: float64, n: int64) -> float64 {
+    case in_range(n) of {
+        true -> product(f, n);
+        false -> zero()
+    }
+}
+fn line(name: string, who: atom, n: int64) -> string {
+    concat(concat(concat("[calls] ", name), concat(" got ", bees_atoms@spelling(who))), concat(", n ", bees_trust_frame@int_text(n)))
+}
+fn answer(ok: boolean, t: (atom, float64)) -> (:ok, (atom, float64)) | (:error, atom) {
+    case ok of {
+        true -> (:ok, t);
+        false -> (:error, bees_atoms@a_badarith())
+    }
+}
+// one tuple (who, f, n): the result (tag, f * n), and one line
+fn one(h: (atom, float64, int64), tag: atom, name: string) -> (:ok, (atom, float64)) | (:error, atom) {
+    sequence proc[device_io]
+        (who: atom, f: float64, n: int64) <- h;
+        v: float64 <- value(f, n);
+        t: (atom, float64) <- (tag, v);
+        _: atom <- println(line(name, who, n));
+        r: (:ok, (atom, float64)) | (:error, atom) <- answer(in_range(n), t)
+    produces pure r end
+}
+fn first(xs: List[(atom, float64, int64), mem(normal)], tag: atom, name: string) -> (:ok, (atom, float64)) | (:error, atom) {
+    case xs of {
+        []: List[(atom, float64, int64), mem(normal)] -> (:error, bees_atoms@a_badarith());
+        [h: (atom, float64, int64), _t: List[(atom, float64, int64), mem(normal)]] -> one(h, tag, name)
+    }
+}
+fn scale(xs: List[(atom, float64, int64), mem(normal)]) -> (:ok, (atom, float64)) | (:error, atom) { first(xs, bees_atoms@a_scaled(), "scale") }
+fn relay(xs: List[(atom, float64, int64), mem(normal)]) -> (:ok, (atom, float64)) | (:error, atom) { (:error, bees_atoms@a_badarith()) }
+
+fn noted(n: int64) -> (:ok, int64) | (:error, atom) {
+    sequence proc[device_io]
+        _: atom <- println(concat("[calls] note got ", bees_trust_frame@int_text(n)))
+    produces pure (:ok, n) end
+}
+fn note(xs: List[int64, mem(normal)]) -> (:ok, int64) | (:error, atom) {
+    case xs of {
+        []: List[int64, mem(normal)] -> (:error, bees_atoms@a_badarith());
+        [h: int64, _t: List[int64, mem(normal)]] -> noted(h)
+    }
+}
+fn secret(xs: List[int64, mem(normal)]) -> (:ok, int64) | (:error, atom) { (:error, bees_atoms@a_badarith()) }
+fn pass(xs: List[int64, mem(normal)]) -> (:ok, int64) | (:error, atom) { (:error, bees_atoms@a_badarith()) }

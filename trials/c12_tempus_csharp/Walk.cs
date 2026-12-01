@@ -174,8 +174,10 @@ static class Walk
         Closed("C7 a sample of 9 where K's shuffle length is 3", edge, new Request.Sample("tempus_edge", 9), wide);
         Closed("C8 an edge's entry offered to the sentinel store", edge, new Request.Shuffle("tempus_sentinel", new[] { X("x1", 0) }));
         Closed("C9 four entries where K's shuffle length is 3", edge, new Request.Shuffle("tempus_edge", new[] { edge.Entry(0), X("x1", 1), X("x2", 1), X("x3", 1) }), wide);
-        o = Step("C10 a call, to a peer that is not a bridge", Client.Dial(kAddr, edge, V(), new Request.Call(B("c10"), "demo", "add", new Term[] { new TInt(2), new TInt(3) }), settings));
-        Must(o.What == "refused" && o.Stage == "request", "C10: the call was sent to a peer that is not a bridge");
+        // a tempus node may be called (design sections 7 and 17.8): this client sends the call, and K, which serves no
+        // call, closes with no reply (permission_denied, NQ-25)
+        o = Step("C10 a call, to a tempus node that serves no call", Client.Dial(kAddr, edge, V(), new Request.Call(B("c10"), "demo", "add", new Term[] { new TInt(2), new TInt(3) }), settings));
+        Must(o.What == "closed" && o.Stage == "reply", "C10: K, which serves no call, did not close with no reply");
         o = Step("C11 this client's clock at 2600: K's token has expired", Client.Dial(kAddr, edge, V(now: 2600), sample3, settings));
         Must(o.What == "refused" && o.Stage == "advert" && o.Reason == "the token has expired", "C11");
         o = Step("C12 this client's clock at 500: K's token is not valid yet", Client.Dial(kAddr, edge, V(now: 500), sample3, settings));
@@ -306,8 +308,9 @@ static class Walk
         Must(o.What == "closed", "Q4");
         o = Q("Q5 a token that begins at 3900000000 seconds after 1970", edge.WithToken(Token(nbf: 3900000000, exp: 4000000000)), sample3);
         Must(o.What == "closed", "Q5");
-        o = Q("Q6 a cast, to a peer that is not a bridge", real, new Request.Cast(B("q6"), "demo", "note", new Term[] { new TInt(1) }));
-        Must(o.What == "refused" && o.Stage == "request", "Q6");
+        // a tempus node may be cast to: this client sends the cast, and Q, which serves no call, closes (NQ-25)
+        o = Q("Q6 a cast, to a tempus node that serves no call", real, new Request.Cast(B("q6"), "demo", "note", new Term[] { new TInt(1) }));
+        Must(o.What == "closed" && o.Stage == "reply", "Q6");
         Console.WriteLine("Q7 the command line, dial: " + Tool("cli-dial"));
         Quiet();
         Console.WriteLine("Q8 the command line, listen: " + Tool("cli-listen"));

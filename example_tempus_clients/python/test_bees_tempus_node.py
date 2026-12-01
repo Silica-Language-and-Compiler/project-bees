@@ -438,7 +438,67 @@ class Configuration(unittest.TestCase):
         self.refused("1 to 16", sentinels=[])
         self.refused("is not an IPv4 literal", sentinels=[("sentinel.example", 1, "sentinel.pem")])
         self.refused("not read by the Python extension", whitelist_file="whitelist.config")
-        self.refused("only none", edge_spec="any")
+        self.refused("tempus.term_depth_max: required when the node serves calls", edge_spec="any")
+
+    def test_who_may_be_called_and_the_nesting_limit(self):
+        # tools/test_bees_tempus_conf.py: the rulings of 2026-11-30 (OQ-26, NQ-26 to NQ-28), with the same words
+        c = config.node_config(values())
+        self.assertEqual((c.term_depth_max, c.depth), (None, 6))
+        self.assertTrue(c.edge_spec.is_none and c.bridge_spec.is_none and c.sentinel_spec.is_none)
+        for n in (1, 6, 128):
+            self.assertEqual(config.node_config(values(term_depth_max=n)).depth, n)
+        self.refused("tempus.term_depth_max: 0 is below 1 (bounds 1 to 128; never clamped)", term_depth_max=0)
+        self.refused("tempus.term_depth_max: 129 is above 128 (bounds 1 to 128; never clamped)", term_depth_max=129)
+        self.refused("tempus.term_depth_max: expected an integer", term_depth_max="deep")
+        self.refused("tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or "
+                     "sentinel_spec is not none; no default)", edge_spec=[("demo", "any")])
+        c = config.node_config(values(edge_spec=[("demo", "any")], term_depth_max=12))
+        self.assertEqual(c.depth, 12)
+        self.assertTrue(c.spec("tempus_edge").permits("demo", "anything", 3))
+        self.assertFalse(c.spec("tempus_edge").permits("other", "f", 0))
+        self.assertFalse(c.spec("tempus_bridge").permits("demo", "f", 0))
+        for k in ("bridge_spec", "sentinel_spec"):
+            self.refused("tempus.%s: on a tempus node (role edge) only none: a bridge or a sentinel calls nothing on a "
+                         "tempus node (ruling NQ-26)" % k, term_depth_max=12, **{k: "any"})
+        for k in ("edge_spec", "bridge_spec", "sentinel_spec"):
+            self.refused("tempus.%s: on a sentinel only none: a sentinel serves no call (ruling NQ-27)" % k,
+                         role="sentinel", sentinels=None, term_depth_max=12, **{k: "any"})
+        # the forms of tools/bees_conf.py's parse_spec, and its refusals
+        spec = config.node_config(values(edge_spec={"demo": [("add", 2)], "calc": "all"}, term_depth_max=6)).edge_spec
+        self.assertEqual([spec.permits(*x) for x in (("demo", "add", 2), ("demo", "add", 1), ("calc", "x", 0))],
+                         [True, False, True])
+        self.assertTrue(config.node_config(values(edge_spec="any", term_depth_max=6)).edge_spec.permits("m", "f", 0))
+        self.refused("module demo named twice", edge_spec=[("demo", "any"), ("demo", "all")], term_depth_max=6)
+        self.refused("a function entry is {Fun, Arity} with 0 =< Arity =< 255", edge_spec={"demo": [("add", 256)]},
+                     term_depth_max=6)
+        self.refused("a module's value is any, all or a list of {Fun, Arity}", edge_spec={"demo": "some"}, term_depth_max=6)
+        self.refused("a spec entry is {Module, any} or {Module, [{Fun, Arity}]}", edge_spec=["demo"], term_depth_max=6)
+        self.refused("a spec map's keys are module atoms", edge_spec={1: "any"}, term_depth_max=6)
+        self.refused("a spec is none, any, a list", edge_spec="all", term_depth_max=6)
+
+    def test_the_serve_boot_refusals(self):
+        def limits(**kw):
+            v = dict(score_limit=3, table_size=8, rate=100, rate_interval_ms=60000, inflight_per_peer=4,
+                     inflight_total=8, call_timeout_ms=5000)
+            v.update(kw)
+            return node.ServeLimits(**v)
+        self.assertEqual(limits().refusal(), "")
+        for kw, why in ((dict(score_limit=-1), "score_limit is below 0"), (dict(table_size=4097), "table_size is not 1 to 4096"),
+                        (dict(rate=0), "rate is not 1 to 1000000"), (dict(rate_interval_ms=3600001), "rate_interval_ms is not 1 to 3600000"),
+                        (dict(inflight_per_peer=65), "inflight_per_peer is not 1 to 64"),
+                        (dict(inflight_total=0), "inflight_total is not 1 to 64"),
+                        (dict(call_timeout_ms=0), "call_timeout_ms is not 1 to 3600000")):
+            self.assertEqual(limits(**kw).refusal(), why)
+        pub = t._raw_public(t.fixture_key(64))
+        tok = t.make_token(t.fixture_key(0), "k1", pub, "tempus_edge", 1000, 2000)
+        for kw, lim, why in (({}, limits(table_size=0), "table_size is not 1 to 4096"),
+                             (dict(role="sentinel", sentinels=None), limits(), "the TEMPUS identity's type is not edge")):
+            lines = []
+            with self.assertRaises(node.ServeRefused) as e:
+                node.Node(config.node_config(values(**kw)), token=tok, address="127.0.0.1:24300", on_event=lambda e: None,
+                          log=lines.append, serving=node.Serving([], lim))
+            self.assertEqual((str(e.exception), lines), (why, ["serve: boot refused: " + why]))
+            self.assertIsInstance(e.exception, node.BootRefused)
 
     def boot(self, token, **kw):
         lines = []
@@ -536,6 +596,91 @@ class Codec(unittest.TestCase):
         self.assertEqual(len(held), 68)
 
 
+    def test_the_nesting_limit_of_trusts_frames(self):
+        # bees_tempus_frame@kind_at and why_refused_at (ruling NQ-28): tempus/1 keeps 6; call, cast and result have
+        # the node's term_depth_max, under the ceiling 128
+        for d in (2, 6, 7, 100, 128):
+            self.assertEqual(codec.kind_of(raw_call(d)), "call", d)
+        self.assertEqual(codec.kind_of(raw_call(7, "cast")), "cast")
+        self.assertEqual((codec.kind_of(raw_call(129)), codec.why_refused(raw_call(129))), ("", "too_deep"))
+        self.assertEqual((codec.kind_at(raw_call(7), 6), codec.why_refused_at(raw_call(7), 6)), ("", "too_deep"))
+        self.assertEqual((codec.kind_at(raw_call(12), 12), codec.kind_at(raw_call(13), 12)), ("call", ""))
+        self.assertEqual(codec.why_refused_at(raw_call(13), 12), "too_deep")
+        # a limit below 6 binds a call too
+        self.assertEqual((codec.kind_at(raw_call(2), 2), codec.kind_at(raw_call(3), 2)), ("call", ""))
+        self.assertEqual(codec.why_refused_at(raw_call(3), 2), "too_deep")
+        # a tempus/1 frame nested deeper than 6 stays refused, whatever the limit
+        sample7 = codec.etf_encode({A("t"): A("sample"), A("store"): A("tempus_edge"), A("n"): [[[[[[1]]]]]]})
+        self.assertEqual(codec.structure_reason(sample7, depth_max=128), "")
+        self.assertEqual((codec.kind_of(sample7), codec.why_refused(sample7)), ("", "too_deep"))
+        self.assertEqual(codec.why_refused(codec.sample("tempus_edge", 2)), "unknown kind")
+        # a result its own call brought back: within the limit only
+        deep = 1
+        for _ in range(48):
+            deep = (deep,)
+        res = codec.result_frame(b"1", deep)
+        self.assertEqual((codec.kind_of(res), codec.kind_at(res, 6), codec.kind_at(res, 49)), ("result", "", "result"))
+        self.assertEqual(codec.kind_at(res, 48), "")
+        # the deeper walk's reason when both refuse: a pid at depth 9 is unsupported
+        pid = bytes.fromhex("587703614062" + "000000010000000200000003")      # NEW_PID_EXT: node a@b, 12 bytes
+        body = raw_call(9).replace(b"\x61\x01\x6a", pid + b"\x6a", 1)
+        self.assertEqual(codec.why_refused(body), "unsupported")
+
+    def test_trusts_request_check(self):
+        # bees_trust_frame@parse_req's order and words: what a node that serves no call says of a malformed request
+        def req(**over):
+            m = {A("t"): A("call"), A("ver"): 1, A("req_id"): b"r1", A("m"): A("erlang"), A("f"): A("ok"), A("a"): 1,
+                 A("args"): [1], A("opts"): {}}
+            for k, v in over.items():
+                if v is None:
+                    m.pop(A(k))
+                else:
+                    m[A(k)] = v
+            return codec.etf_encode(m)
+
+        def words(body, dmax=6):
+            try:
+                return codec.parse_request(body, dmax).mfa
+            except codec.Refused as why:
+                return str(why)
+        r = codec.parse_request(req(), 6)
+        self.assertEqual((r.kind, r.req_id, r.m, r.f, r.a, r.mfa), ("call", b"r1", "erlang", "ok", 1, "erlang:ok/1"))
+        self.assertEqual(codec.request_args(r), [1])
+        self.assertEqual(codec.parse_request(req(t=A("cast"), args=[], a=0, opts=None), 6).mfa, "erlang:ok/0")
+        for over, want in ((dict(t=A("result")), "t is not call or cast, or ver is not 1"),
+                           (dict(ver=2), "t is not call or cast, or ver is not 1"),
+                           (dict(ver=None), "t is not call or cast, or ver is not 1"),
+                           (dict(req_id=None), "req_id missing or not 1 to 16 bytes"),
+                           (dict(req_id=b"x" * 17), "req_id missing or not 1 to 16 bytes"),
+                           (dict(req_id=A("ok")), "req_id missing or not 1 to 16 bytes"),
+                           (dict(m=b"erlang"), "m or f is not an atom"),
+                           (dict(f=None), "m or f is not an atom"),
+                           (dict(a=256), "a is not an arity"),
+                           (dict(a=None), "a is not an arity"),
+                           (dict(a=2), "args is not a list of a elements"),
+                           (dict(args=b"x"), "args is not a list of a elements"),
+                           (dict(opts=1), "opts is not a map")):
+            self.assertEqual(words(req(**over)), want, over)
+        self.assertEqual(words(raw_call(7)), "too_deep")
+        self.assertEqual(words(raw_call(7), 7), "erlang:ok/1")
+        self.assertEqual(words(codec.call_frame("r", "lists", "reverse", [1])), "unknown_atom")
+        held = codec.NODE_ATOMS | {"lists", "reverse"}
+        self.assertEqual(codec.parse_request(codec.call_frame("r", "lists", "reverse", [1]), 6, held).mfa, "lists:reverse/1")
+
+
+def raw_call(d, kind="call"):
+    """TRUST's call frame for erlang:ok/1 whose one argument is 1-tuples nested so that the frame is nested d deep as the
+    node's walk counts it (the frame's map 0, args 1, the integer at d): written by hand, past every writer's limit"""
+    inner = b"\x61\x01"
+    for _ in range(d - 2):
+        inner = b"\x68\x01" + inner
+    atom = lambda name: b"\x77" + bytes([len(name)]) + name  # noqa: E731
+    pairs = [(b"a", b"\x61\x01"), (b"args", b"\x6c\x00\x00\x00\x01" + inner + b"\x6a"), (b"f", atom(b"ok")),
+             (b"m", atom(b"erlang")), (b"opts", b"\x74\x00\x00\x00\x00"), (b"req_id", b"\x6d\x00\x00\x00\x01" + b"1"),
+             (b"t", atom(kind.encode())), (b"ver", b"\x61\x01")]
+    return b"\x83\x74\x00\x00\x00\x08" + b"".join(atom(k) + v for k, v in pairs)
+
+
 # ---------------------------------------------------------------- replies
 class Replies(unittest.TestCase):
     def setUp(self):
@@ -578,8 +723,10 @@ class Replies(unittest.TestCase):
 
 # ---------------------------------------------------------------- a node, stepped by hand
 class Stepped:
-    def __init__(self, role, name, port, typ, sentinels=None, random=None, clock=1500, **kw):
+    def __init__(self, role, name, port, typ, sentinels=None, random=None, clock=1500, atoms=(), serving=None,
+                 answer=None, **kw):
         self.lines, self.events = [], []
+        self.answer = answer
         self.clock, self.timers = t.TestClock(clock), t.TestTimers()
         conf = config.node_config(values(role=role, port=port, sentinels=sentinels,
                                          identity_keyfile=os.path.join(CERTS, name + "-key.pem"),
@@ -587,9 +734,14 @@ class Stepped:
                                          producer_key=("k1", t._raw_public(t.fixture_key(0))), **kw))
         import bees_tempus_certs as certs
         token = t.make_token(t.fixture_key(0), "k1", certs.public_bytes(name), typ, 1000, 2000)
-        self.node = node.Node(conf, token=token, address="127.0.0.1:%d" % port, on_event=self.events.append,
+        self.node = node.Node(conf, token=token, address="127.0.0.1:%d" % port, on_event=self.told,
                               log=self.lines.append, clock=self.clock, timers=self.timers,
-                              random=random or t.TestRandom())
+                              random=random or t.TestRandom(), atoms=atoms, serving=serving)
+
+    def told(self, e):
+        self.events.append(e)
+        if e.name == "served" and self.answer is not None:
+            self.answer(e.request)
 
     def wait(self, text, seconds=10.0):
         until = time.monotonic() + seconds
@@ -683,6 +835,153 @@ class ANode(unittest.TestCase):
             self.assertEqual([e.name for e in s.events], ["listen_failed"])
         finally:
             busy.close()
+
+    # ---- calls between tempus nodes (T9; rulings of 2026-11-30)
+    def peer(self, first):
+        me = t.fixture_identity(first, "tempus_edge", 1000, 2000, addr="127.0.0.1:1")
+        return me, me.peer_id[:8].hex()
+
+    def nobody(self):
+        """a sentinel nobody listens for: an edge node must name one; its join fails and waits for a timer never fired"""
+        return [("127.0.0.1", self.port(), "sentinel.pem")]
+
+    def dial(self, port, me, body):
+        v = t.Verifier(t._raw_public(t.fixture_key(0)), "k1", 1500, 10)
+        return t.dial("127.0.0.1:%d" % port, me, v, body, timeout=5.0)
+
+    def test_a_node_that_serves_no_call(self):
+        # ruling NQ-25 (and NQ-27 for a sentinel): permission_denied with the m:f/arity text, or protocol_error with
+        # TRUST's words; no forbidden guard, no score. On every node the call is walked with term_depth_max first.
+        p = self.port()
+        s = self.start("sentinel", "sentinel", p, "tempus_sentinel")
+        s.wait("join: no sentinel is configured")
+        me, x = self.peer(160)
+        for body, line in ((codec.call_frame("r1", "erlang", "ok", [1]), "permission_denied peer=%s erlang:ok/1 a1"),
+                           (codec.call_frame(b"r2", "erlang", "ok", [], kind="cast"), "permission_denied peer=%s erlang:ok/0 a2"),
+                           (codec.call_frame("r3", "erlang", "ok", [1], arity=2),
+                            "protocol_error peer=%s args is not a list of a elements a3"),
+                           (raw_call(7), "protocol_error peer=%s not a request: too_deep a4"),
+                           (raw_call(6), "permission_denied peer=%s erlang:ok/1 a5")):
+            self.assertEqual(self.dial(p, me, body).what, "closed")
+            s.wait("[tempus audit] " + line % x)
+        self.assertFalse(any("request_refused" in ln or "bridge_" in ln for ln in s.lines))
+        # a sentinel calls nobody (ruling NQ-27)
+        s.node.call("tempus_edge", me.descriptor(), codec.call_frame("r", "erlang", "ok", [1]), 1)
+        s.wait("call: not made: only a tempus node calls")
+        s.settle()
+        self.assertEqual([(e.tag, e.why, e.removed) for e in s.events if e.name == "call_closed"],
+                         [(1, "only a tempus node calls", False)])
+
+    def serving(self, exports, **kw):
+        lim = dict(score_limit=3, table_size=8, rate=100, rate_interval_ms=60000, inflight_per_peer=4, inflight_total=8,
+                   call_timeout_ms=5000)
+        lim.update(kw)
+        return node.Serving(exports, node.ServeLimits(**lim))
+
+    def add(self):
+        ints = lambda args: None if all(isinstance(a, int) and not isinstance(a, bool) for a in args) else "bad_variant"  # noqa: E731
+        return node.Export("demo", "add", 2, ints, lambda args: args[0] + args[1])
+
+    def test_a_tempus_node_serves_calls(self):
+        # the Silica table actor's checks, in its order, with its bridge_ names (ruling NQ-29); the edge spec (NQ-26)
+        p = self.port()
+        b = self.start("edge", "node", p, "tempus_edge", self.nobody(), edge_spec={"demo": "any"}, term_depth_max=12,
+                       atoms=("os", "cmd", "sub"), serving=self.serving([self.add()]), answer=lambda rq: rq.run())
+        b.wait("listening on")
+        me, x = self.peer(160)
+        out = self.dial(p, me, codec.call_frame_terms(b"1", "demo", "add", [2, 40]))
+        self.assertEqual((out.what, t.result_value(out)), ("reply", 42))
+        b.wait("[tempus audit] bridge_admitted peer=%s call demo:add/2 a1" % x)
+        b.wait("[tempus audit] bridge_done peer=%s answered a1" % x)
+        self.assertEqual(self.dial(p, me, codec.call_frame_terms(b"2", "demo", "add", [1, 2], kind="cast")).what, "closed")
+        b.wait("[tempus audit] bridge_admitted peer=%s cast demo:add/2 a2" % x)
+        b.wait("[tempus audit] bridge_done peer=%s the cast ran a2" % x)
+        for k, (body, line) in enumerate((
+                (codec.call_frame_terms(b"3", "os", "cmd", [1]), "forbidden_mfa peer=%s os:cmd/1"),
+                (codec.call_frame_terms(b"4", "erlang", "ok", [1]), "permission_denied peer=%s erlang:ok/1"),
+                (codec.call_frame_terms(b"5", "demo", "sub", [1, 2]), "permission_denied peer=%s demo:sub/2 is not in the program"),
+                (codec.call_frame_terms(b"6", "demo", "add", [1.5, 2]), "protocol_error peer=%s demo:add/2: args refused bad_variant"))):
+            self.assertEqual(self.dial(p, me, body).what, "closed")
+            event = line.split()[0]
+            b.wait("[tempus audit] %s a%d" % (line % x, k + 3))
+            b.wait("[tempus audit] bridge_score peer=%s raised to %d by %s a%d" % (x, k + 1, event, k + 3))
+        self.assertEqual(self.dial(p, me, codec.call_frame_terms(b"7", "demo", "add", [2, 40])).what, "closed")
+        b.wait("[tempus audit] bridge_refused peer=%s score 4 is above the limit 3 a7" % x)
+        # another peer: a call nested deeper than term_depth_max, and a connection's refusal, raise its score (NQ-19)
+        me2, y = self.peer(192)
+        self.assertEqual(self.dial(p, me2, raw_call(13)).what, "closed")
+        b.wait("[tempus audit] protocol_error peer=%s not a request: too_deep a8" % y)
+        b.wait("[tempus audit] bridge_score peer=%s raised to 1 by protocol_error a8" % y)
+        bad = codec.etf_encode({A("t"): A("shuffle"), A("store"): A("tempus_edge"),
+                                A("entries"): [{A("age"): 70000, A("d"): me2.descriptor()}]})
+        self.assertEqual(self.dial(p, me2, bad).what, "closed")
+        b.wait("[tempus audit] protocol_error peer=%s age is not 0 to 65535 a9" % y)
+        b.wait("[tempus audit] bridge_score peer=%s raised to 2 by protocol_error a9" % y)
+        # nested 12 deep: within term_depth_max, so the walk passes and the type check refuses the arguments
+        deep = 1
+        for _ in range(10):
+            deep = (deep,)
+        self.assertEqual(self.dial(p, me2, codec.call_frame_terms(b"8", "demo", "add", [deep, 1])).what, "closed")
+        b.wait("[tempus audit] protocol_error peer=%s demo:add/2: args refused bad_variant a10" % y)
+        b.settle()
+        self.assertEqual([e.request.mfa for e in b.events if e.name == "served"], ["demo:add/2", "demo:add/2"])
+
+    def test_a_failed_function_and_the_call_timeout(self):
+        import threading
+
+        def boom(args):
+            raise RuntimeError("boom")
+        exports = [node.Export("demo", "boom", 0, lambda a: None, boom), node.Export("demo", "wait", 0, lambda a: None, boom)]
+        p = self.port()
+        b = self.start("edge", "node", p, "tempus_edge", self.nobody(), edge_spec="any", term_depth_max=6,
+                       atoms=("boom", "wait"), serving=self.serving(exports, call_timeout_ms=60000),
+                       answer=lambda rq: rq.run() if rq.export.function == "boom" else None)
+        b.wait("listening on")
+        me, x = self.peer(160)
+        self.assertEqual(self.dial(p, me, codec.call_frame_terms(b"1", "demo", "boom", [])).what, "closed")
+        b.wait("[tempus audit] user_code_error peer=%s the function failed a1" % x)
+        b.wait("[tempus audit] bridge_score peer=%s raised to 1 a1" % x)
+        got = []
+        th = threading.Thread(target=lambda: got.append(self.dial(p, me, codec.call_frame_terms(b"2", "demo", "wait", []))))
+        th.start()
+        b.wait("[tempus audit] bridge_admitted peer=%s call demo:wait/0 a2" % x)
+        self.assertEqual(b.timers.delay("call timeout"), 60000)
+        while b.timers.fire("call timeout"):
+            pass
+        b.wait("[tempus audit] timeout peer=%s the call took longer than call_timeout_ms a2" % x)
+        b.wait("[tempus audit] bridge_score peer=%s raised to 2 a2" % x)
+        th.join(10)
+        self.assertEqual(got[0].what, "closed")
+
+    def test_a_tempus_node_calls(self):
+        # ruling NQ-24: one dial, one frame; the Silica node's call: lines; a lost callee is removed
+        pa, pb = self.port(), self.port()
+        b = self.start("edge", "node", pb, "tempus_edge", self.nobody(), edge_spec={"demo": [("add", 2)]}, term_depth_max=6,
+                       serving=self.serving([self.add()]), answer=lambda rq: rq.run())
+        a = self.start("edge", "other", pa, "tempus_edge", self.nobody(), atoms=("demo", "add"))
+        a.wait("listening on")
+        b.wait("listening on")
+        self.assertEqual(a.node.sample("tempus_edge", 2), [])
+        self.assertIsNone(node.pick_peer([], 3))
+        self.assertEqual(node.pick_peer(["x", "y", "z"], -4), "y")
+        d = b.node.identity.descriptor()
+        callee = node.peer8(d[A("id")])
+        a.node.call("tempus_edge", d, codec.call_frame_terms(b"7", "demo", "add", [2, 40]), 7)
+        a.wait("call: %s answered d" % callee)
+        a.node.call("tempus_edge", d, codec.call_frame_terms(b"8", "demo", "add", [1, 2], kind="cast"), 8)
+        a.wait("call: %s closed, closed_by_peer d" % callee)
+        a.node.call("tempus_sentinel", d, codec.call_frame_terms(b"9", "demo", "add", [1, 2]), 9)
+        a.wait("call: not made: a call goes to a tempus node or a bridge")
+        b.node.stop()
+        a.node.call("tempus_edge", d, codec.call_frame_terms(b"10", "demo", "add", [1, 2]), 10)
+        a.wait("call: %s is removed from the tempus_edge store" % callee)
+        self.assertTrue(any(ln.startswith("call: to %s at 127.0.0.1:%d d" % (callee, pb)) for ln in a.lines))
+        a.settle()
+        answered = [e for e in a.events if e.name == "call_answered"]
+        self.assertEqual([(e.tag, codec.read_any(e.body)[1]["value"]) for e in answered], [(7, 42)])
+        closed = [(e.tag, e.why, e.removed) for e in a.events if e.name == "call_closed"]
+        self.assertEqual(closed[:2], [(8, "closed_by_peer", False), (9, "a call goes to a tempus node or a bridge", False)])
+        self.assertEqual((closed[2][0], closed[2][2]), (10, True))
 
     def test_no_reading_at_start(self):
         s = self.start("sentinel", "sentinel", self.port(), "tempus_sentinel", clock=None)

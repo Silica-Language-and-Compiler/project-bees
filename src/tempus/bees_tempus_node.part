@@ -10,10 +10,11 @@
 //         clock could not be read (s1: what that means for the node; told once per failure, not once per reading);
 //         87 the system clock went back by more than clock_back_limit_s under clock_back stop and the node has stopped
 //         (s1: the line): it does not tick, closes every accepted connection at once, and stays so whatever is read
-//         later, until the application starts a node again
+//         later, until the application starts a node again; 88 and 89 the outcome of a call the application asked
+//         for (tempus_node_call, below)
 //   idn   { id, pub, seed, addr, token, typ }: the TEMPUS identity (peer id, public key, private seed), the address other
 //         nodes dial, the producer's token, the node's own type (1 edge, 2 bridge, 3 sentinel)
-//   net   { listen, spec, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every }: the carrier's listen text; the engine's
+//   net   { listen, spec, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every, depth }: the carrier's listen text; the engine's
 //         credential text (tempus_spec); the sentinels as "a.b.c.d:port,..." ("" for a first sentinel); the tempus
 //         whitelist (128 hex characters per certificate); the current producer key; shuffle_timeout_ms as a number and
 //         as text; inflight_max; clock_skew in seconds; join_retry_initial_ms and join_retry_max_ms; clock_back (what a
@@ -22,6 +23,9 @@
 //         that fails after a good one does: 1 continue, 2 pause); clock_read_ms (how often the system clock is read).
 //         None of the four has a default: tempus_node_boot refuses a choice outside its set. An externally driven
 //         node is given its readings by its driver and judges each by the same choices; clock_read_ms is not used by it.
+//         depth: term_depth_max, the nesting limit of a whole call, cast or result frame (ruling NQ-28 of 2026-11-30),
+//         1 to 128; the frames of tempus/1 keep the literal 6. A program whose configuration has no term_depth_max
+//         passes 6: the node then takes a call frame exactly as it takes every other frame.
 //   sz    { k1, c1, t1, k2, c2, t2, k3, c3, t3 }: capacity, shuffle length and tick_ms of the edge, bridge and sentinel store
 //   drv   { driven, ext, draws }: a production application passes { driven: false, ext: its own actor, draws: "" }:
 //         ext and draws are then never read. driven true makes the node EXTERNALLY DRIVEN (design 16.3; owner's ruling
@@ -48,6 +52,29 @@
 // What the application may cast to the node, as (:bees, op, s1, s2, 0, 0, app):
 //   70 a new token (s1)       71 a new producer key (s1: kid, s2: the 32-byte key; ruling NQ-5)
 //
+// Calls (T9; rulings OQ-26 and NQ-24 to NQ-28 of 2026-11-30; design sections 7, 9 and 17.8).
+// Serving. A node serves call and cast only when it was started to: a bridge by tempus_bridge_start
+// (bees_tempus_bridge.part), a tempus node by tempus_node_serve (bees_tempus_serve.part). Both start it with
+// tempus_node_start_serving, whose `app` is the table actor of src/tempus/bees_tempus_bridge.silica. A node started
+// with tempus_node_start serves none: an admitted peer's call or cast is closed with no reply and one audit line,
+// permission_denied with the m:f/arity text, as the table actor refuses a function its spec does not permit (ruling
+// NQ-25); a frame that is no well-formed request gets protocol_error with what is wrong. Such a node keeps no score.
+// On every node a call or cast is first walked with net.depth (bees_tempus_frame@kind_at).
+// Calling. tempus_node_call(node, app, st, pd, req, tag): one call or cast to a peer of this node's tempus store (st 1)
+// or bridge store (st 2). pd is the callee's descriptor as an entry of a sample reply carries it (the application
+// asks its node for a sample over tempus/1, as any admitted peer does, and picks: bees_tempus_client@pick_peer); req
+// is the frame body (TRUST's call or cast frame); tag is the application's number for it. The node dials the callee
+// under its own identity and tells `app` once:
+//   (:bees, 88, the result frame's body, "", tag, 0, node)       the callee answered
+//   (:bees, 89, "closed", why, tag, removed, node)                anything else: no error body crosses, so `why` is this
+//         node's own word for it (the connection actor's event, or why the call was not made); removed 1: the callee
+//         could not be dialed, failed the handshake or admission, or timed out, and its entry was dropped from that
+//         store as a dead partner's is (ruling NQ-24); removed 0: it closed after the request was sent (a refusal, a
+//         failed function, and every cast, which has no reply) and stays. Nothing is repeated.
+// Only a tempus node calls (ruling NQ-26: a bridge or a sentinel calls no tempus node), and never a sentinel (ruling
+// NQ-27). The whole call is bounded on this side by shuffle_timeout_ms (one bound for a connection), so a caller sets
+// it above the callee's call timeout.
+//
 // The clock (ruling NQ-11). An externally driven node's clock is the readings its driver casts. Any other node reads the
 // system clock through the TEMPUS native edge (bees_tempus_wall_clock: whole seconds since 1970; an error of the
 // operating system is refused, never replaced by a made-up time). The reading is asked for by the node's clock actor
@@ -73,6 +100,8 @@
 //       it joined through), after the sample's entries are in
 //   k 2 with x 1: a sentinel's insert of the asking peer is still on its way; k 8: the sample is ready (s: the reply
 //       body, x: 1 ok) and waits for that insert, so the node's lines about one connection come before its reply
+//   k 10 the dialed connection cid of a call or cast the application asked for, to a peer of store st (x: the
+//       application's tag, who: the application's actor, s: the callee's peer id)
 fn tn_say(s: string) -> atom {
     sequence proc[device_io]
         _: atom <- println(s)
@@ -303,8 +332,84 @@ fn tn_dialed_join(c: $NC$, v: $NV$, me: actor_ref, p: $P$, s1: string, what: str
         }
     }
 }
+// ---- a call or cast the application asked for (74; ruling NQ-24)
+fn tn_tell_call(who: actor_ref, me: actor_ref, op: int64, s1: string, s2: string, tag: int64, m: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast(who, (:bees, op, s1, s2, tag, m, me) impl ActorMessage {})
+    produces pure ok end
+}
+fn tn_call_why(c: $NC$, v: $NV$, st: int64, ok: boolean, addr: string) -> string {
+    case c.typ != 1 of { true -> "only a tempus node calls"; false ->
+    case st != 1 and st != 2 of { true -> "a call goes to a tempus node or a bridge"; false ->
+    case bees_tempus_node@clock_ticks(v.ck) == false of { true -> "the node has no clock reading"; false ->
+    case ok == false of { true -> "the callee's descriptor does not read"; false ->
+    case bees_tempus_node@addr_ok(addr) == false of { true -> "the callee's address is not one this build dials"; false -> "" } } } } }
+}
+fn tn_call(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
+    pd: { ok: boolean, d: $D$ } <- bees_tempus_frame@desc_of(b.s1);
+    d: $D$ <- pd.d;
+    cid: int64 <- v.nd + 1;
+    why: string <- tn_call_why(c, v, b.m, pd.ok, d.addr);
+    case length_bytes(why) > 0 of {
+        true -> {
+            sequence
+                _: atom <- tn_say(concat("call: not made: ", why));
+                _: boolean <- tn_tell_call(b.who, me, 89, "closed", why, b.n, 0)
+            produces pure v end
+        };
+        false -> {
+            cfg: $CFG$ <- tn_cfg(c, v, me, tn_count(c, b.m));
+            p: $P$ <- { k: 10, cid: cid, st: b.m, x: b.n, who: b.who, s: d.id };
+            sequence
+                _: atom <- tn_say(concat(concat(concat("call: to ", bees_tempus_node@peer8(d.id)), concat(" at ", d.addr)), concat(" d", tn_num(cid))));
+                _: boolean <- tempus_dial(cfg, d.addr, b.s2, cid, c.spec, c.mst, c.ms);
+                v1: $NV$ <- tn_vq(v, bees_tempus_node@p_push(v.q, p))
+            produces pure tn_vc(v1, v1.live, v1.na, cid) end
+        }
+    }
+}
+// the callee is lost (ruling NQ-24): it could not be dialed, failed the handshake or admission (m 0: the request was not
+// sent; not this node's own signer or random source), or timed out at any stage. A close after the request was sent
+// is a refusal, a failed function or a cast's end: the callee is alive.
+fn tn_call_lost(op: int64, event: string, m: int64) -> boolean {
+    case op == 61 of {
+        false -> false;
+        true -> case event == "timeout" of { true -> true; false -> m == 0 and event != "internal_error" }
+    }
+}
+fn tn_call_closed(c: $NC$, v: $NV$, me: actor_ref, p: $P$, what: string, lost: boolean) -> $NV$ {
+    who8: string <- bees_tempus_node@peer8(p.s);
+    sequence
+        _: atom <- tn_say(concat(concat(concat("call: ", who8), concat(" closed, ", what)), concat(" d", tn_num(p.cid))));
+        _: atom <- case lost of { true -> tn_say(concat(concat(concat("call: ", who8), " is removed from the "), concat(tn_typ(p.st), " store"))); false -> :ok };
+        _: boolean <- case lost of { true -> tn_to(v, p.st, 48, p.s, "", 0); false -> true };
+        _: boolean <- tn_tell_call(p.who, me, 89, "closed", what, p.x, case lost of { true -> 1; false -> 0 })
+    produces pure v end
+}
+// the reply: a result within this node's term_depth_max, from a peer whose token has the type of the store
+fn tn_call_reply(c: $NC$, v: $NV$, me: actor_ref, p: $P$, body: string, m: int64) -> $NV$ {
+    case m % 4 != p.st of {
+        true -> tn_call_closed(c, v, me, p, concat("the peer that answered is not a ", tn_typ(p.st)), false);
+        false -> case bees_tempus_frame@kind_at(body, c.depth) == 14 of {
+            false -> tn_call_closed(c, v, me, p, "the reply is not a result within term_depth_max", false);
+            true -> {
+                sequence
+                    _: atom <- tn_say(concat(concat("call: ", bees_tempus_node@peer8(p.s)), concat(" answered d", tn_num(p.cid))));
+                    _: boolean <- tn_tell_call(p.who, me, 88, body, "", p.x, 0)
+                produces pure v end
+            }
+        }
+    }
+}
+fn tn_called(c: $NC$, v: $NV$, me: actor_ref, p: $P$, op: int64, s1: string, m: int64) -> $NV$ {
+    case op == 60 of {
+        true -> tn_call_reply(c, v, me, p, s1, m);
+        false -> tn_call_closed(c, v, me, p, case op == 62 of { true -> "key_rotated"; false -> s1 }, tn_call_lost(op, s1, m))
+    }
+}
 fn tn_dialed(c: $NC$, v: $NV$, me: actor_ref, op: int64, s1: string, cid: int64, pd: string, m: int64) -> $NV$ {
-    p: $P$ <- bees_tempus_node@p_cid(v.q, cid, 5, 6);
+    p0: $P$ <- bees_tempus_node@p_cid(v.q, cid, 5, 6);
+    p: $P$ <- case p0.k == 0 of { true -> bees_tempus_node@p_cid(v.q, cid, 10, 10); false -> p0 };
     v1: $NV$ <- tn_vq(v, bees_tempus_node@p_drop(v.q, p));
     what: string <- case op == 62 of { true -> "key_rotated"; false -> s1 };
     sequence
@@ -312,6 +417,7 @@ fn tn_dialed(c: $NC$, v: $NV$, me: actor_ref, op: int64, s1: string, cid: int64,
         v2: $NV$ <- case p.k of {
             5 -> tn_dialed_shuffle(v1, p, op, s1, what);
             6 -> tn_dialed_join(c, v1, me, p, case op == 60 of { true -> s1; false -> "" }, what, case op == 60 and m % 4 == 3 of { true -> pd; false -> "" });
+            10 -> tn_called(c, v1, me, p, op, s1, m);
             _: int64 -> v
         }
     produces pure v2 end
@@ -356,7 +462,7 @@ fn tn_request(c: $NC$, v: $NV$, me: actor_ref, r: $RQ$) -> $NV$ {
         7 -> tn_rq_sample(c, v, r);
         12 -> tn_rq_call(c, v, r);
         13 -> tn_rq_call(c, v, r);
-        _: int64 -> tn_refuse(v, r, "request_refused", "call and cast are served by a bridge only")
+        _: int64 -> tn_refuse(v, r, "protocol_error", concat("not a request: ", bees_tempus_frame@why_refused(r.body)))
     }
 }
 // A frame of no tempus/1 kind (68). The connection actor sends it on an externally driven node only (cfg.ext), after its
@@ -373,24 +479,51 @@ fn tn_rq_ext(c: $NC$, v: $NV$, b: $NB$) -> $NV$ {
         }
     }
 }
-// T6: on a bridge (role 2) a call or cast goes to the node's application, which on a bridge is the table actor of
-// src/tempus/bees_tempus_bridge.silica (tbr): it answers the connection actor itself, exactly once. m carries the node's
-// clock (seconds * 65536) beside the connection's whitelist index and peer type (m < 65536). Any other node refuses.
-fn tn_rq_call(c: $NC$, v: $NV$, r: $RQ$) -> $NV$ {
-    case c.typ == 2 of {
-        false -> tn_refuse(v, r, "request_refused", "call and cast are served by a bridge only");
-        true -> {
-            sequence proc[concurrency]
-                ok: boolean <- cast(c.app, (:bees, 82, r.body, r.pd, r.cid, tn_now(c, v) * 65536 + r.m, r.who) impl ActorMessage {})
-            produces pure v end
+// A call or a cast (T6, T9). First the frame is walked with the node's term_depth_max (ruling NQ-28): the connection
+// actor let it through under the literal ceiling only (bees_tempus_frame@kind). A frame nested deeper is refused as a
+// frame that is not a request, with the connection actor's own words, and a node that serves calls scores it as it
+// scores that actor's refusals (83; ruling NQ-19).
+// Then: a node that serves calls (c.serve: started by tempus_bridge_start or tempus_node_serve) hands the frame to its
+// application, which is then the table actor of src/tempus/bees_tempus_bridge.silica (tbr): it answers the connection
+// actor itself, exactly once. m carries the node's clock (seconds * 65536) beside the connection's whitelist index and
+// peer type (m < 65536). A node that serves none refuses (ruling NQ-25 of 2026-11-30): permission_denied with the
+// m:f/arity text, as tbr refuses a function its spec does not permit; nothing is scored (it has no table).
+fn tn_mfa_text(m: atom, f: atom, a: int64) -> string {
+    concat(concat(bees_atoms@spelling(m), ":"), concat(bees_atoms@spelling(f), concat("/", tn_num(a))))
+}
+fn tn_rq_unserved(c: $NC$, v: $NV$, r: $RQ$) -> $NV$ {
+    q: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string } <- bees_trust_frame@parse_req(r.body, c.depth, 131072);
+    case q.code != 0 of {
+        true -> tn_refuse(v, r, "protocol_error", q.what);
+        false -> tn_refuse(v, r, "permission_denied", tn_mfa_text(q.m, q.f, q.a))
+    }
+}
+fn tn_rq_deep(c: $NC$, v: $NV$, r: $RQ$) -> $NV$ {
+    sequence proc[concurrency]
+        _: atom <- tn_audit(r, "protocol_error", concat("not a request: ", bees_tempus_frame@why_refused_at(r.body, c.depth)));
+        _: boolean <- tn_ans(r.who, 21, "");
+        _: boolean <- case c.serve of {
+            true -> cast(c.app, (:bees, 83, "protocol_error", r.pd, r.cid, tn_now(c, v) * 65536 + 1, r.who) impl ActorMessage {});
+            false -> true
         }
+    produces pure v end
+}
+fn tn_rq_served(c: $NC$, v: $NV$, r: $RQ$) -> $NV$ {
+    sequence proc[concurrency]
+        ok: boolean <- cast(c.app, (:bees, 82, r.body, r.pd, r.cid, tn_now(c, v) * 65536 + r.m, r.who) impl ActorMessage {})
+    produces pure v end
+}
+fn tn_rq_call(c: $NC$, v: $NV$, r: $RQ$) -> $NV$ {
+    case bees_tempus_frame@kind_at(r.body, c.depth) == 0 of {
+        true -> tn_rq_deep(c, v, r);
+        false -> case c.serve of { true -> tn_rq_served(c, v, r); false -> tn_rq_unserved(c, v, r) }
     }
 }
 // Ruling NQ-19: the connection actor refused an accepted peer (67; s1 the audit event; m 1: s2 the peer's descriptor,
-// verified; m 0: s2 the peer's id alone). On a bridge the table actor is told (83) with the node's clock, as with 82,
-// and raises that peer's score; any other node keeps no score and drops it.
+// verified; m 0: s2 the peer's id alone). On a node that serves calls the table actor is told (83) with the node's
+// clock, as with 82, and raises that peer's score; any other node keeps no score and drops it.
 fn tn_refused_peer(c: $NC$, v: $NV$, b: $NB$) -> $NV$ {
-    case c.typ == 2 of {
+    case c.serve of {
         false -> v;
         true -> {
             sequence proc[concurrency]
@@ -619,7 +752,7 @@ fn tn_bees(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
     case b.op of {
         1 -> tn_timer(c, v, me, b.m, b.n, b.who);
         60 -> tn_dialed(c, v, me, b.op, b.s1, b.n, b.s2, b.m);
-        61 -> tn_dialed(c, v, me, b.op, b.s1, b.n, "", 0);
+        61 -> tn_dialed(c, v, me, b.op, b.s1, b.n, "", b.m);
         62 -> tn_dialed(c, v, me, b.op, b.s1, b.n, "", 0);
         67 -> tn_refused_peer(c, v, b);
         130 -> tn_clock_from(c, v, me, b);
@@ -628,6 +761,7 @@ fn tn_bees(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
         64 -> tn_vc(v, v.live - 1, v.na, v.nd);
         70 -> tn_token(c, v, b.s1);
         71 -> tn_key(v, b.s1, b.s2);
+        74 -> tn_call(c, v, me, b);
         // a join's retry timer: nothing is dialed after the node stopped for a step back (v.ck 4)
         72 -> case v.ck == 4 of { true -> v; false -> tn_join(c, v, me, b.n, 1) };
         120 -> tn_out(c, v, me, b.m, b.s1, b.s2);
@@ -671,7 +805,7 @@ fn tempus_node_boot(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> int64 {
         false -> 0
     }
 }
-fn tempus_node_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> actor_ref {
+fn tn_start_checked(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$, serve: boolean) -> actor_ref {
     why: string <- bees_tempus_node@boot_why(idn, net, sz, drv);
     case length_bytes(why) > 0 of {
         true -> {
@@ -680,16 +814,27 @@ fn tempus_node_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) 
                 ok: boolean <- cast(app, (:bees, 85, why, "", 0, 0, app) impl ActorMessage {})
             produces pure app end
         };
-        false -> tn_start(app, idn, net, sz, drv)
+        false -> tn_start(app, idn, net, sz, drv, serve)
     }
 }
-fn tn_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> actor_ref {
+// a node that serves no call or cast (ruling NQ-25)
+fn tempus_node_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> actor_ref { tn_start_checked(app, idn, net, sz, drv, false) }
+// a node that serves call and cast: `app` is the table actor of src/tempus/bees_tempus_bridge.silica. Not for an
+// application: tempus_bridge_start (bees_tempus_bridge.part) and tempus_node_serve (bees_tempus_serve.part) call it.
+fn tempus_node_start_serving(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> actor_ref { tn_start_checked(app, idn, net, sz, drv, true) }
+// one call or cast of the application's to a peer of the node's tempus store (st 1) or bridge store (st 2): see the top
+fn tempus_node_call(node: actor_ref, app: actor_ref, st: int64, pd: string, req: string, tag: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast(node, (:bees, 74, pd, req, tag, st, app) impl ActorMessage {})
+    produces pure ok end
+}
+fn tn_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$, serve: boolean) -> actor_ref {
     sequence proc[concurrency]
         e: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_tempus_edge@ted, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         r: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_trust_edge@trnd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         sg: actor_ref <- tempus_signer(e, idn.seed);
         q: $PL$ <- bees_tempus_node@p_none();
-        c: $NC$ <- { app: app, sig: sg, edge: e, rnd: r, wl: net.wl, sents: net.sents, listen: net.listen, spec: net.spec, mst: net.mst, id: idn.id, pub: idn.pub, addr: idn.addr, draws: drv.draws, typ: idn.typ, skew: net.skew, max: net.max, back: net.back, blim: net.blim, fail: net.fail, k1: sz.k1, c1: sz.c1, k2: sz.k2, c2: sz.c2, k3: sz.k3, c3: sz.c3, ms: net.ms, t1: sz.t1, t2: sz.t2, t3: sz.t3, j0: net.j0, j1: net.j1, driven: drv.driven, ext: drv.ext };
+        c: $NC$ <- { app: app, sig: sg, edge: e, rnd: r, wl: net.wl, sents: net.sents, listen: net.listen, spec: net.spec, mst: net.mst, id: idn.id, pub: idn.pub, addr: idn.addr, draws: drv.draws, typ: idn.typ, skew: net.skew, max: net.max, back: net.back, blim: net.blim, fail: net.fail, k1: sz.k1, c1: sz.c1, k2: sz.k2, c2: sz.c2, k3: sz.k3, c3: sz.c3, ms: net.ms, t1: sz.t1, t2: sz.t2, t3: sz.t3, j0: net.j0, j1: net.j1, driven: drv.driven, ext: drv.ext, depth: net.depth, serve: serve };
         v: $NV$ <- { up: false, rc: app, a1: app, a2: app, a3: app, now: 0, ck: 0, mtok: idn.token, kid: net.kid, ppub: net.ppub, live: 0, na: 0, nd: 0, stop: false, jst: 0, jd: net.j0, q: q };
         n: actor_ref <- spawn({ c: c, v: v }, tnode, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         // the node listens when the first reading has come (tn_clock): from its clock actor, started here, or, when it

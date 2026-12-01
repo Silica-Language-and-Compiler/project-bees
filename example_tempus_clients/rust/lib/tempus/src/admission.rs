@@ -148,14 +148,28 @@ fn show_term(t: &Term) -> String {
     match t {
         Term::Atom(s) => s.clone(),
         Term::Int(n) => n.to_string(),
+        Term::BigInt { negative, magnitude } => {
+            let top_first: Vec<u8> = magnitude.iter().rev().copied().collect();
+            format!("{}0x{}", if *negative { "-" } else { "" }, hex(&top_first))
+        }
+        Term::Float(f) => format!("{:?}", f),
         Term::Binary(b) => hex(b),
+        Term::BitString { bytes, bits } => format!("{}:{}", hex(bytes), bits),
+        Term::Tuple(items) => format!("({})", items.iter().map(show_term).collect::<Vec<_>>().join(",")),
         Term::List(l) => format!("[{}]", l.iter().map(show_term).collect::<Vec<_>>().join(",")),
+        Term::ImproperList { items, tail } => {
+            format!("[{}|{}]", items.iter().map(show_term).collect::<Vec<_>>().join(","), show_term(tail))
+        }
         Term::Map(m) => {
             if let Some(Term::Binary(id)) = m.get("id") {
                 return hex(&id[..id.len().min(8)]);
             }
             format!("{{{}}}", m.iter().map(|(k, v)| format!("{}={}", k, show_term(v))).collect::<Vec<_>>().join(","))
         }
+        Term::Pairs(ps) => {
+            format!("{{{}}}", ps.iter().map(|(k, v)| format!("{}={}", show_term(k), show_term(v))).collect::<Vec<_>>().join(","))
+        }
+        Term::Opaque(b) => format!("#{}", hex(b)),
     }
 }
 
