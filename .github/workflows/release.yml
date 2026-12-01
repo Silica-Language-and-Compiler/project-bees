@@ -1,0 +1,102 @@
+# Release project-bees on every merge into main.
+#
+# The release is one zip, project-bees.zip, holding the library's .silica modules and
+# project-bees.md, the specification of how to use them. `silica install project-bees` fetches
+# that zip. The .md is also attached on its own. tools/release_spec.py builds both, so the
+# zip and the specification list the same modules.
+#
+# Versions: a push to main releases the newest vX.Y.Z tag with its patch number bumped (v0.1.0
+# when there is none yet). To move the minor or major number, push a tag such as v0.2.0 yourself;
+# that tag is released as is, and the next merge continues from it (v0.2.1).
+#
+# Require the Build workflow to pass before merging (branch protection): this workflow does not
+# build the library itself.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # all tags, to find the latest version
+
+      - name: Choose the version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          if [ -z "${latest}" ]; then
+            tag="v0.1.0"
+          else
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            tag="v${major}.${minor}.$((patch + 1))"
+          fi
+          if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "release ${tag} already exists" >&2
+            exit 1
+          fi
+          echo "Releasing ${tag}"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Package
+        # Asset names carry no version, so releases/latest/download/<asset> always resolves;
+        # silica install relies on that for project-bees.zip.
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.version.outputs.tag }}"
+          python3 tools/release_spec.py --version "${tag}" --stage dist/project-bees
+          (cd dist/project-bees && zip -qr ../project-bees.zip .)
+          cp dist/project-bees/project-bees.md dist/project-bees.md
+          (cd dist && sha256sum project-bees.zip > project-bees.zip.sha256)
+          listing="$(unzip -Z1 dist/project-bees.zip)"
+          grep -qx 'project-bees.md' <<< "${listing}" \
+            || { echo "project-bees.zip has no specification" >&2; exit 1; }
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.version.outputs.tag }}"
+          notes="$(mktemp)"
+          {
+            echo "## Install"
+            echo
+            echo '```bash'
+            echo "silica install project-bees          # the latest release, into ./ext/project-bees/"
+            echo "silica install project-bees -v ${tag}"
+            echo '```'
+            echo
+            echo "The specification is in project-bees.md, and in the zip."
+          } > "${notes}"
+          # On main this creates the tag at the commit that was merged. A tag made with
+          # GITHUB_TOKEN does not trigger another workflow run.
+          gh release create "${tag}" \
+            dist/project-bees.zip \
+            dist/project-bees.zip.sha256 \
+            dist/project-bees.md \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "project-bees ${tag}" \
+            --notes-file "${notes}" \
+            --generate-notes
