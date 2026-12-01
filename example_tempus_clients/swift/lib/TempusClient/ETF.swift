@@ -1,4 +1,6 @@
 // The Erlang external term format, the subset tempus/1 uses: maps with atom keys, atoms, binaries, integers, lists.
+// TRUST's call, cast and result frames may also carry tuples (OI-19): etfEncode writes them, and etfDecode reads them only
+// when asked to (`tuples: true`), so a tempus/1 frame that holds one is still refused with bad_tag.
 // Written from development-plan/tempus-design.md section 5 and example_tempus_clients/writing-a-tempus-client.md.
 // A usable example, to be used with care (README.md says what care means).
 
@@ -23,12 +25,14 @@ public indirect enum Term: Equatable, Sendable {
     case int(Int64)
     case binary(Bytes)
     case list([Term])
+    case tuple([Term])
     case map([String: Term])
 
     public var atomName: String? { if case .atom(let s) = self { return s }; return nil }
     public var intValue: Int64? { if case .int(let n) = self { return n }; return nil }
     public var bytes: Bytes? { if case .binary(let b) = self { return b }; return nil }
     public var items: [Term]? { if case .list(let l) = self { return l }; return nil }
+    public var elements: [Term]? { if case .tuple(let e) = self { return e }; return nil }
     public var fields: [String: Term]? { if case .map(let m) = self { return m }; return nil }
 }
 
@@ -78,6 +82,14 @@ private func encode(_ term: Term, into out: inout Bytes) throws {
             for x in items { try encode(x, into: &out) }
         }
         out.append(0x6a)
+    case .tuple(let items):
+        if items.count <= 255 {
+            out += [0x68, UInt8(items.count)]
+        } else {
+            out.append(0x69)
+            out += be32(items.count)
+        }
+        for x in items { try encode(x, into: &out) }
     case .map(let m):
         out.append(0x74)
         out += be32(m.count)
@@ -99,6 +111,7 @@ private struct Reader {
     let data: Bytes
     var pos: Int
     let depthMax: Int
+    let tuples: Bool
 
     mutating func take(_ n: Int) throws -> ArraySlice<UInt8> {
         guard n >= 0, pos + n <= data.count else { throw Refused("truncated") }
@@ -154,6 +167,12 @@ private struct Reader {
             for _ in 0..<n { items.append(try term(depth + 1)) }
             guard try byte() == 0x6a else { throw Refused("bad_tag") }
             return .list(items)
+        case 0x68 where tuples, 0x69 where tuples:
+            let n = tag == 0x68 ? Int(try byte()) : try u32()
+            guard n <= data.count else { throw Refused("truncated") }
+            var items: [Term] = []
+            for _ in 0..<n { items.append(try term(depth + 1)) }
+            return .tuple(items)
         case 0x74:
             let n = try u32()
             guard n <= data.count else { throw Refused("truncated") }
@@ -170,12 +189,13 @@ private struct Reader {
     }
 }
 
-/// One term from bytes that begin with the version byte 131 and hold nothing after the term.
-public func etfDecode(_ data: Bytes, depthMax: Int = 6, sizeMax: Int = frameMax) throws -> Term {
+/// One term from bytes that begin with the version byte 131 and hold nothing after the term. `tuples` false (the
+/// default, every tempus/1 frame) refuses a tuple with bad_tag; true reads it, for TRUST's frames (OI-19).
+public func etfDecode(_ data: Bytes, depthMax: Int = 6, sizeMax: Int = frameMax, tuples: Bool = false) throws -> Term {
     guard data.count <= sizeMax else { throw Refused("too_large") }
     guard data.count >= 1 else { throw Refused("truncated") }
     guard data[0] == 0x83 else { throw Refused("bad_version") }
-    var r = Reader(data: data, pos: 1, depthMax: depthMax)
+    var r = Reader(data: data, pos: 1, depthMax: depthMax, tuples: tuples)
     let term = try r.term(1)
     guard r.pos == data.count else { throw Refused("trailing_bytes") }
     return term

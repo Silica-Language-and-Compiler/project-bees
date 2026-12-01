@@ -25,7 +25,7 @@
 // of the peer id, the age, the second at which the entry's token ends), for a sample the store and n.
 // request_store(body, count) is the store a request names (0 when it names none).
 // For a bridge (C3; design 17.3 and 17.4): call_frame(req_id, m, f, arity, args) and cast_frame(...) are TRUST's request frames as
-// a bridge reads them (bees_trust_frame@enc_request; args is an ETF span of a list, bees_trust_frame@enc_args_ints);
+// a bridge reads them (bees_trust_frame@enc_request; args is an ETF span of a list, bees_trust_frame@enc_args_ints or enc_args_strs);
 // show(body, count) shows a result as `result REQ_ID value V` (V an integer or a string, else its size); pick_bridge(body,
 // count, draw) is the one library function that chooses a bridge with no policy of its own: the address of the entry
 // draw mod n of a sample_reply's n entries ("" when there is none). The draw is the application's (a random draw, or a
