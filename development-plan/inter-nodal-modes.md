@@ -545,34 +545,62 @@ The protocol, as the OTP release in D14 defines it:
 - a cast is the message `{'$gen_cast', Msg}`;
 - `gen_statem` uses the same two shapes.
 
-**Outbound: compiled code calls a behaviour on an OTP node.**
+Built 2026-11-24 (B3, branch `bees_gen`; trial `n2_gen` against a stock node). Two rulings of that day (roadmap D49) shape it:
+outbound calls are cast and cast back, and a `gen_server` with both halves is one name.
 
-- `bees_gen:call/3` and `bees_gen:cast/2` accept any pid or `{Name, Node}`. For a local target they follow contract
-  item 5; for a remote target they use the wire. A compiler therefore need not branch on where the target lives.
-- For a remote call, BEES starts a **per-call worker** under the node connection's supervisor. The worker is `From`:
-  it sends the `$gen_call` through the connection and waits for `{Tag, Reply}`. The calling process makes a Silica
-  `call` to the worker, so the reply comes back to it as a value.
-- Per D2, `bees_gen:call/3` fails the caller on timeout, as `gen_server:call` would exit, and a variant returns
-  `timeout` as a value. If the connection is lost while the call is pending, the caller fails with `noconnection`,
-  or the variant returns it.
-- No monitor is needed (D20): the worker lives only for the call, the connection's death ends it, and the caller's
-  Silica `call` wakes with the result either way.
-- A reply that arrives after the worker has ended is addressed to a dead pid and is dropped at delivery (§4.4), so
-  no late reply reaches the caller's mailbox.
+Declared in the manifest. As every name BEES serves or reaches, a gen_server is declared with its types in the `.wire` manifest:
 
-**Inbound: an OTP node calls a behaviour on BEES.**
+| Line | Meaning |
+| --- | --- |
+| `local <name> call <request> -> <reply> [cast <type>]` | A gen_server on this node. Its call half is registered as `<name>_call` (call-only); its cast half, when there is one, as `<name>` (cast-only). |
+| `local <name> cast <type>` | A plain process (unchanged). It also takes a `$gen_cast` of its type. |
+| `remote <name> @ <peer> gen call <request> -> <reply> reply <local> inflight <n> [cast <type>]` | A gen_server on the peer. Calls go to `<name>_call` here; answers come to `<local>`. |
+| `remote <name> @ <peer> gen cast <type>` | A gen_server on the peer that is only cast to. |
+| `remote <name> @ <peer> cast <type>` | A plain process on the peer (unchanged: `!`, no `$gen_cast` wrapper). |
 
-- The message arrives for a pid or a registered name like any other (§4.4). Delivery recognises the two shapes
-  above before handing the term on.
-- A `$gen_cast` becomes a Silica `cast` of `Msg` to the actor the pid denotes, which accepts casts (contract item 5,
-  S-31).
-- A `$gen_call` is performed by a **per-request worker** under the node connection: it makes a Silica `call` of
-  `Request` to the target's call half, reached from the exposed pid as contract item 5 specifies, and sends
-  `{Tag, Reply}` back to `From` through the connection. If the target dies during the call, the worker's `call`
-  wakes with the death result and the worker ends without replying; the OTP caller then waits out its own timeout,
-  because monitor requests are dropped (D21).
-- A pid with no call half is a plain process, and the `$gen_call` term is delivered to it unchanged, which is what
-  OTP does. Whether a pid has a call half, and how it is reached, is what contract item 5 fixes.
+The derived names (`<name>_call`, and `<name>_reply` for the reply's codec) and the reply name are atoms of the manifest, so every
+atom is still fixed at compile time.
+
+Outbound: compiled code calls a behaviour on an OTP node. Cast and cast back (ruled 2026-11-24). The first design had the caller
+make a Silica `call` to a per-call worker that waits for `{Tag, Reply}`. Silica cannot do that: a callee answers only by returning
+`(:reply, ...)` from the dispatch of the call, and nothing lets it answer from a later dispatch, so no actor can hold a Silica call
+open while it waits for a frame. So:
+
+- The caller casts `(:call, Tag, TimeoutMs, Request)` to `<name>_call`. Tag is the caller's own int64.
+- `<name>_call` is a forwarder. It passes every message to the name's pending table, an actor of the link that is not
+  registered. The table holds up to `inflight` waiting calls as scalars (call number and Tag per slot; an actor that lives as long
+  as a link holds no heap value, SD-35).
+- The table writes `{'$gen_call', {Pid, Ref}, Request}` as a `REG_SEND` to `<name>` on the peer. Pid is this node's pid number of
+  that remote name; Ref is a reference of this node whose ids hold the call's number and the name's number. It arms a timer of
+  TimeoutMs.
+- The OTP gen_server answers `Pid ! {Ref, Reply}`. That `SEND` reaches the table, which matches Ref to its slot and casts
+  `(:reply, Tag, Reply)` to the reply name.
+- A call fails with `(:failed, Tag, Reason)` to the reply name: `timeout` when its timer fires first; `max_inflight` when every
+  slot is in use; `too_large` when the request does not fit a frame; `noconnection` for every waiting call when the link is lost
+  (the reaper ends the forwarder and tells the table, which answers and ends). A reply that comes after its call stopped waiting
+  is dropped and audited.
+- `gen_server:call` is lowered by a compiler as a send followed by a receive, as it lowers every receive: the dispatch ends, and
+  the answer is a new message. Failing the caller on `timeout` or `noconnection` (D2) is that lowering's job.
+- `<name>` itself, with `cast <type>`, is a proxy that writes `{'$gen_cast', Msg}`.
+
+Inbound: an OTP node calls a behaviour on BEES. One name, two halves (ruled 2026-11-24; this fixes contract item 5).
+
+- A `gen_server` with calls and casts is two Silica actors (D5). The name, and a pid handed out for it, denotes the cast half,
+  registered as `<name>`; the call half is registered as `<name>_call`. A call-only gen_server has only `<name>_call`.
+- Delivery recognises the two shapes before the declared type is checked.
+- A `$gen_cast` for a name with a cast half is delivered as its Msg, checked against the cast type, exactly as a plain message is.
+- A `$gen_call` for a name with a call half is performed by a per-request worker. The worker decodes Request with the request
+  type, makes a Silica `call` of it to `<name>_call`, and sends `{Tag, Reply}` to From with `SEND` over the same link. Tag's bytes
+  are sent back unchanged, so a plain reference and OTP's `[alias | Ref]` both work. If the call half has ended, the worker's
+  `call` ends it and nothing is answered; the OTP caller then waits out its own timeout, because monitor requests are dropped
+  (D21).
+- A `$gen_call` is dropped and audited when the name has no call half (a plain process: OTP's caller times out, as it would
+  against a process that never answers), when its request does not decode, and when its From is not a pid of the peer.
+- A plain message or a `$gen_cast` for a call-only name is dropped by the type check (it has no cast type).
+
+What is not built yet: `gen_statem`'s calls use the same two shapes and need nothing new on the wire, but no trial has driven
+one; a BEES-side `rpc:call` (a call to OTP's `rex`, whose request holds a group leader pid that the manifest's types cannot
+express); and the `alias` form for BEES's own outbound calls (a plain reference is used, which every OTP gen_server answers).
 
 `sys` system messages and `gen_event` notifications are not part of this layer; they are delivered as ordinary
 messages.

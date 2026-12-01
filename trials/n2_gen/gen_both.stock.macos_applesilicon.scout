@@ -1,0 +1,22 @@
+stock: ping beesg@localhost -> pong
+stock: call counter {add, 2} -> 2
+stock: call counter {add, 5} -> 7
+stock: call counter {get, 0} -> 7
+stock: cast counter #{op => hi, n => 1}
+stock: call echo <<"hello">> -> <<"echo: hello">>
+stock: call inbox (a plain process) -> timeout
+stock: cast echo (call-only) #{op => hi, n => 4}
+stock: sent inbox ! #{op => plain, n => 2}
+stock: cast inbox #{op => viacast, n => 3}
+stock: call counter {mul, 3} (an atom BEES does not know) -> timeout
+stock: sent inbox ! #{op => go, n => 0}: BEES calls kv and slow
+stock: kv call put apple 5
+stock: kv call get apple
+stock: kv call get pear
+stock: kv cast bump 3
+stock: slow call 1500 ms
+stock: slow call 300 ms
+stock: slow call 300 ms
+stock: slow call 30000 ms
+stock: kv got the cast finish and slow the call of 30000 ms; halting while that call waits
+exit=0

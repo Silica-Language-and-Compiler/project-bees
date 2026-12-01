@@ -62,6 +62,7 @@ kit: kit-beam
 .PHONY: kit-beam
 kit-beam:
 	@python3 "$(BEES_ROOT)/tools/test_beam_dist.py" 2>&1 | tail -3
+	@python3 "$(BEES_ROOT)/tools/test_bees_gen.py" 2>&1 | tail -3
 
 # 2026-11-17: the trials' port table and the platform / golden-name functions and the parallel runner's pure parts
 kit: kit-platform

@@ -1,0 +1,2 @@
+# n2_gen runs against the installed erl and has goldens recorded on the Mac so far: declared for the Mac, N/A elsewhere
+macos_applesilicon
