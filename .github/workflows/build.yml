@@ -1,0 +1,82 @@
+# Check project-bees' native edge on every pull request and every push to main. This is the fast check:
+# it builds the C side of the TEMPUS and TLS engines on each platform. The trials, which compile and run
+# the whole library, are in the Trials workflow, started by hand (workflow_dispatch).
+#
+# Runners match the silica CLI's CI: macOS on Apple Silicon and Linux on AArch64 and x86-64.
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-applesilicon
+            runner: macos-26
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install OpenSSL 4.1
+        # The TLS engine refuses any OpenSSL older than 4.1. The macOS runner gets Homebrew's
+        # openssl@4; Linux builds 4.1.0 from its source.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = Darwin ]; then
+            brew list openssl@4 >/dev/null 2>&1 || brew install openssl@4
+          else
+            version=4.1.0
+            prefix="${RUNNER_TEMP}/openssl-${version}"
+            curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${version}/openssl-${version}.tar.gz" \
+              | tar -xz -C "${RUNNER_TEMP}"
+            (
+              cd "${RUNNER_TEMP}/openssl-${version}"
+              ./Configure --prefix="${prefix}" --libdir=lib --openssldir="${prefix}/ssl"
+              make -j"$(nproc)"
+              make install_sw
+            )
+            echo "OPENSSL_PREFIX=${prefix}" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Install the Silica CLI and the latest compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SILICA_HOME="${RUNNER_TEMP}/silica-home"
+          curl -fsSL https://github.com/Silica-Language-and-Compiler/silica-cli/releases/latest/download/install.sh | bash
+          echo "SILICA_HOME=${SILICA_HOME}" >> "${GITHUB_ENV}"
+
+      - name: Build the native edge
+        # The native sources include the standard library's C files, which live in the Silica checkout
+        # next to this repository (../silica/compiler/stdlib). Provide that folder from the release's
+        # stdlib, as the Trials workflow does.
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # raises the GitHub API rate limit for the compiler lookup
+        run: |
+          set -euo pipefail
+          root="$(cd "${GITHUB_WORKSPACE}/.." && pwd)/silica"
+          rm -rf "${root}/compiler/stdlib"
+          mkdir -p "${root}/compiler"
+          cp -a "${SILICA_HOME}/stdlib" "${root}/compiler/stdlib"
+          make native SILICA_ROOT="${root}"
