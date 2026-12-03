@@ -63,4 +63,37 @@ trust_pin_port_above: refused trust.pins.0.addr: a pin's address is host:port
 trust_pin_wildcard: refused trust.pins.0.addr: 0.0.0.0 is a listen wildcard, not an address to dial
 trust_pin_twice: refused trust.pins.1.addr: pinned twice
 trust_pin_name_ok: ok
+derive tcp_two_links
+  [bees] mode=beam node=a@localhost transport=tcp auth=cookie creation=1 epmd=none epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 links=2 b@localhost:listen,c@localhost:dial frame_size_max=4096
+  [bees] BEAM mode: Erlang cookie authentication, no encryption (transport tcp, 127.0.0.1); a downgrade from TRUST
+  listens=true listener=listen:23410 register_epmd=false
+  epmd_address=127.0.0.1:4369:7000 node_short=a open_text=7000
+  tls_server_spec=
+  link b@localhost dials=false by_epmd=false resolve=false
+    address=listen:23410 epmd_lookup=:4369:7000
+    peer_short=b client_spec=
+  link c@localhost dials=true by_epmd=false resolve=false
+    address=127.0.0.1:23411:7000 epmd_lookup=127.0.0.1:4369:7000
+    peer_short=c client_spec=
+derive tls_one_dial
+  [bees] mode=beam node=a@localhost transport=tls tls_verify=verify_peer auth=cookie creation=1 epmd=none epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 link=c@localhost role=dial frame_size_max=4096
+  [bees] BEAM mode: Erlang cookie authentication inside TLS 1.3 (transport tls, verify_peer against cacertfile, 127.0.0.1); key exchange X25519MLKEM768 or classical X25519; certificates Ed25519, ECDSA P-256 or RSA (PSS, 2048 bits or more); a downgrade from TRUST
+  listens=false listener= register_epmd=false
+  epmd_address=127.0.0.1:4369:7000 node_short=a open_text=7000
+  tls_server_spec=certs/a.pem|certs/a.key|certs/ca.pem|0|
+  link c@localhost dials=true by_epmd=false resolve=true
+    address=localhost:23411:7000 epmd_lookup=localhost:4369:7000
+    peer_short=c client_spec=certs/a.pem|certs/a.key|certs/ca.pem|0|localhost|
+derive epmd_wildcard
+  [bees] mode=beam node=a@localhost transport=tcp auth=cookie creation=1 epmd=external epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 links=2 b@localhost:listen,c@localhost:dial:epmd frame_size_max=4096
+  [bees] BEAM mode: Erlang cookie authentication, no encryption (transport tcp, 0.0.0.0); a downgrade from TRUST
+  listens=true listener=listen:any:0 register_epmd=true
+  epmd_address=127.0.0.1:4369:7000 node_short=a open_text=7000
+  tls_server_spec=
+  link b@localhost dials=false by_epmd=false resolve=false
+    address=listen:any:0 epmd_lookup=:4369:7000
+    peer_short=b client_spec=
+  link c@localhost dials=true by_epmd=true resolve=false
+    address= epmd_lookup=127.0.0.1:4369:7000
+    peer_short=c client_spec=
 exit=0

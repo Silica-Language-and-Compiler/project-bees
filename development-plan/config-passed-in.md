@@ -132,7 +132,7 @@ Written and run on the Mac on 2026-12-03 (k1_config_checks: every case gives the
     credentials (`tempus_spec` names a certificate and a key), and the sentinel list's form.
 - `trials/k1_config_checks`: one line per case; the Mac golden is `checks.macos_applesilicon.scout`.
 
-Decisions made while writing (to confirm):
+Decisions made while writing (the user approved the first and the last on 2026-12-03: derived values leave the records, and sentinels are not required):
 - **Derived values leave the records.** The application passes what the configuration says. BEES derives the carrier
   texts (`listener`, a link's `address`, `resolve`) in step 2. So the BEAM record has no `listener`, and a link is
   `{ name, dials, by_epmd, host, port }`.
@@ -145,12 +145,60 @@ Decisions made while writing (to confirm):
   is NOT made in `boot_why`, because bridges and some tempus nodes are started with `sents: ""` today (c3, c11, c16,
   c19, c20). If the rule should hold, those trials change.
 
-Deferred to step 1b (needs C and OpenSSL):
-- every path names a readable regular file;
-- a key file's and the cookie file's mode & 077 is 0;
-- each peer's and pin's `fp` is the SHA-512 of its certificate's DER.
+Step 1b (2026-12-03): files are checked where they are opened, not in the check modules. The check modules are plain units,
+and a plain unit cannot call a foreign function. Their `files_why` stays empty, and each file is checked where it is opened:
+- **TRUST and BEAM keyfiles:** `bees_tls_open` (`native/tls/silica_bees_tls.c`) refuses a keyfile that is not a regular
+  file, or whose mode & 077 is not 0, with the new code 11 (`BEES_TLS_E_KEY_MODE`, "tls_key_mode"). TEMPUS keys were never
+  under this rule and are not checked.
+- **The cookie file:** already checked in C at each read (`native/src/silica_bees_beam.c`: a regular file, mode & 077 == 0,
+  1 to 255 bytes of ASCII 32..126).
+- **Missing or unreadable certificate, key or CA files:** OpenSSL fails to load them, and the open is refused with
+  `tls_identity_error`, as before.
+- **Fingerprints are not compared with certificate files.** That would make BEES read the whitelist's and the pins'
+  certificate files, which is what this branch removes. The application computes `fp` from the certificates it reads,
+  and BEES checks the fingerprint's form. A peer is still matched by the fingerprint of the certificate it presents in
+  the handshake.
 
-Each check module has a `files_why` placeholder where these will be called.
+## 5b. Step 2 design (BEAM), 2026-12-03
+
+**2a, written:** `src/config/bees_beam_conf.silica`. `derive(cfg) -> K` works out at run time every value the generated
+`beam_conf` unit held as a constant: the carrier texts, each link's address and EPMD lookup address, `resolve`, the TLS
+credential texts, `register_epmd`, the boot summary and the banner. `link_of(k, i)` is peer i's link values. The
+k1 trial prints K for three records.
+
+**2b, the node code.** Every `beam_conf@X()` read in `src/shim/beam_node_edge.part`,
+`src/inter_nodal/dangerous_beam_net.silica`, `dangerous_beam_tls.silica`, `dangerous_beam_auth.silica` and
+`bees_dist.silica` becomes a read of K:
+- **Start:** `beam_start(c, cfg)` replaces `beam_start(c, io_ms, tick_ms, cookie)`. It calls `bees_check_beam@check`. On an
+  error it prints `[bees] configuration refused: FIELD: TEXT` and starts nothing, as `trust_boot` does (exit 1 is the
+  application's). Otherwise it calls `derive` and passes K down. The M3-style variants that passed other timing or
+  cookie values now pass a record with those values.
+- **D16:** at start, `cfg.links` must name the manifest's peers in the manifest's order (`bees_peers@peer_count`,
+  `bees_peers@peer_name(i)`), and `cfg.node.name` must be the manifest's node. A mismatch is refused like a check error.
+  Peer names are atoms of the program (D16), so the manifest stays the source of the names and the configuration
+  gives each one's role, host and port.
+- **Actor state:** each actor that read `beam_conf` gets K, or the few values it needs, in its state:
+  - `conn` (tls, frame_max, creation, auth_cookie, the links);
+  - `asm` (tls, frame_max);
+  - `lsn` (register_epmd, epmd_address, the node name);
+  - `epm` (open_ms, open_text, node_short, the link's values);
+  - `nrd` (redial values);
+  - the TLS link actors (the credential texts, open_ms).
+
+  The state types are spelled out in every signature, so this is mechanical but wide. Smaller records of only the
+  needed values keep the actor states small (SD-27..29).
+- **`bees_dist.silica:245` (`beam_conf@frame_max`):** the caller passes the value.
+- **TLS or TCP at run time:** BEAM keeps both transports. `transport` is a configuration value, so both
+  `beam_tls_edge.part` and the TCP path are built into every BEAM program, and the choice is a `case` on `k.tls`.
+  `tools/bees_edge_gen.py` stops choosing between `beam_tls_edge.part` and `beam_tls_none.part`. Every BEAM program
+  then links the TLS archive.
+
+**2c, the generators and the trials.** `tools/bees_config_beam.py` stops writing `beam_conf.silica`. In its place it
+writes an APPLICATION-side unit for the trials, `beam_app.silica`, with `fn cfg()`: the record literal from
+`bees.config` through `tools/bees_conf.py` (the trials' reader, moved out of BEES's own code in step 6). The trial roles
+call `beam_start(c, beam_app@cfg())`. The roles that read `beam_conf@...` themselves (nine files, n2_*) read the record
+or K instead. The boot summary and banner keep their text, so the goldens should not change except where a line came
+from the old start signature.
 
 ## 6. Open points
 

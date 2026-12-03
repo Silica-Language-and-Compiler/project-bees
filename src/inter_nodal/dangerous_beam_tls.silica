@@ -156,6 +156,7 @@ fn refusal_event(code: int64) -> string {
         3 -> "tls_verify_failed";
         4 -> "tls_alpn_unexpected";
         6 -> "tls_identity_error";
+        11 -> "tls_key_mode";
         8 -> "tls_group_refused";
         9 -> "tls_engine_refused";
         _: int64 -> "tls_handshake_failed"
@@ -168,6 +169,7 @@ fn refusal_text(code: int64) -> string {
         3 -> "the peer presented no certificate";
         4 -> "the peer negotiated an ALPN protocol (the Erlang distribution uses none)";
         6 -> "this node's certfile, keyfile or cacertfile could not be loaded";
+        11 -> "this node's keyfile is not a regular file, or group or others may read or write it (mode & 077 is not 0)";
         7 -> "the engine could not allocate the connection";
         8 -> "the connection negotiated a key exchange outside the BEAM profile (X25519MLKEM768 or X25519)";
         9 -> "the OpenSSL found at run time is older than 4.1.0, the minimum";

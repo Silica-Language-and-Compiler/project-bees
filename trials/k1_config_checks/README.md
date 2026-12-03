@@ -21,6 +21,9 @@ and prints one line: the case name and `ok`, or `refused` followed by the field 
   - whitelist fingerprints (form and repeats), and spec rules (`none`/`any`/`list`, arity, a whole module named twice);
   - pins (`host:port` form, the port's range, the wildcard, a repeat, a host name).
 
+A last part prints the values `bees_beam_conf@derive` works out for three beam records (step 2a): the boot summary and banner, the
+listener and EPMD texts, each link's address and EPMD lookup, and the TLS credential texts (a NUL byte prints as `|`).
+
 The ports in the records are values only: nothing listens or dials (`tools/trial_ports.py` lists the leaf in `DATA_ONLY`).
 Checks that need the file system or OpenSSL are not made yet: whether a file is readable, whether a key file is
 private, and whether a fingerprint matches its certificate. They are step 1b.

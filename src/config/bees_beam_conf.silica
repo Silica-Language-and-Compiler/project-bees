@@ -1,0 +1,191 @@
+// The values a beam-mode node runs on, worked out at run time from the configuration the application passes in
+// (development-plan/config-passed-in.md, step 2). A PLAIN unit: no actor, no foreign call. It replaces the generated unit
+// beam_conf (tools/bees_config_beam.py), which held the same values as constants written at build time. The application
+// passes only what the configuration says; everything derived from it (the carrier's texts, the TLS engine's credential
+// texts, the boot summary) is worked out here, the way tools/bees_config_beam.py worked it out (approved by the user,
+// 2026-12-03). derive/1 expects a record bees_check_beam@check has accepted.
+//
+//   derive(cfg)   the node's values, K below
+//   link_of(k, i) peer i's link values (the empty link when there is no such peer)
+//
+// K:
+// { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64,
+//   frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)],
+//   listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean,
+//   redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean,
+//   tls_server_spec: string }
+//
+//   listener_address   the carrier's listen text: "listen:PORT" (127.0.0.1 or localhost) or "listen:any:PORT" (0.0.0.0), ""
+//                      when no peer is listened for
+//   a link's address   a dial-role link's "host:port:open_ms" ("" when its port comes from EPMD); a listen-role link's the
+//                      listener's text and port
+//   epmd_address       this node's EPMD, "127.0.0.1:epmd_port:open_ms"; a link's epmd_lookup_address its host's EPMD
+//   resolve            a dial-role link whose host is a name (the BEES resolver edge resolves it first)
+//   tls_server_spec    under tls, the engine's credential text: certfile NUL keyfile NUL cacertfile NUL "0" NUL (the BEAM
+//                      profile does not use the flag); a dial-role link's client_spec is the same followed by the host part
+//                      of the peer's node name and NUL (sent as SNI and checked against the server's certificate); "" under tcp
+//   summary, banner    the boot lines tools/bees_config_beam.py wrote, from the same values
+use bees_check;
+module bees_beam_conf;
+
+export derive/1;
+export link_of/2;
+
+fn at(s: string, i: int64) -> int64 {
+    sequence proc[transport]
+        b: int64 <- byte_at(s, i)
+    produces pure b end
+}
+fn num(n: int64) -> string { bees_check@num(n) }
+fn nul() -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [0];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn z(s: string) -> string { concat(s, nul()) }
+fn cat3(a: string, b: string, c: string) -> string { concat(concat(a, b), c) }
+
+// the part of a node name before '@', and after it ("" when there is no '@')
+fn at_sign(s: string, i: int64) -> int64 {
+    case i >= length_bytes(s) of { true -> 0 - 1; false -> case at(s, i) == 64 of { true -> i; false -> at_sign(s, i + 1) } }
+}
+fn short(name: string) -> string {
+    k: int64 <- at_sign(name, 0);
+    case k < 0 of { true -> name; false -> substring(name, 0, k) }
+}
+fn host_part(name: string) -> string {
+    k: int64 <- at_sign(name, 0);
+    case k < 0 of { true -> ""; false -> substring(name, k + 1, length_bytes(name)) }
+}
+
+fn listen_form(a: string) -> string {
+    case a == "0.0.0.0" of { true -> "listen:any:"; false -> "listen:" }
+}
+
+fn any_listen(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]) -> boolean {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> false;
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] -> case h.dials of { true -> any_listen(t); false -> true }
+    }
+}
+fn count(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]) -> int64 {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> 0;
+        [_h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] -> 1 + count(t)
+    }
+}
+
+// one link's values: a dial-role link's own address; a listen-role link's the listener's
+fn one_link(l: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, listener: string, lport: int64, open_ms: int64, epmd_port: int64, own: string) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
+    tail: string <- concat(":", num(open_ms));
+    addr: string <- case l.dials of {
+        true -> case l.by_epmd of { true -> ""; false -> concat(cat3(l.host, ":", num(l.port)), tail) };
+        false -> listener
+    };
+    p: int64 <- case l.dials of { true -> l.port; false -> lport };
+    spec: string <- case l.dials and length_bytes(own) > 0 of { true -> concat(own, z(host_part(l.name))); false -> "" };
+    { address: addr, by_epmd: l.dials and l.by_epmd, client_spec: spec, dials: l.dials,
+      epmd_lookup_address: concat(cat3(l.host, ":", num(epmd_port)), tail), host: l.host, name: l.name, peer_short: short(l.name),
+      port: p, resolve: l.dials and bees_check@addr_kind(l.host) == 3 }
+}
+fn no_links() -> List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] {
+    sequence proc[mem(normal)]
+        e: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] <- []
+    produces pure e end
+}
+fn push(x: { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, xs: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)]) -> List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] {
+    sequence proc[mem(normal)]
+        r: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] <- prepend[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)](x, xs)
+    produces pure r end
+}
+// the links in order: built back to front from the reversed input
+fn rev_in(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], acc: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]) -> List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> acc;
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] -> {
+            sequence proc[mem(normal)]
+                l: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] <- prepend[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)](h, acc)
+            produces pure rev_in(t, l) end
+        }
+    }
+}
+fn no_in() -> List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] {
+    sequence proc[mem(normal)]
+        e: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] <- []
+    produces pure e end
+}
+fn links_from(rev: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], listener: string, lport: int64, open_ms: int64, epmd_port: int64, own: string, acc: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)]) -> List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] {
+    case rev of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> acc;
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] ->
+            links_from(t, listener, lport, open_ms, epmd_port, own, push(one_link(h, listener, lport, open_ms, epmd_port, own), acc))
+    }
+}
+
+fn empty_link() -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
+    { address: "", by_epmd: false, client_spec: "", dials: false, epmd_lookup_address: "", host: "", name: "", peer_short: "", port: 0, resolve: false }
+}
+fn nth(xs: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], i: int64) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
+    case xs of {
+        []: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] -> empty_link();
+        [h: { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, t: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)]] ->
+            case i <= 0 of { true -> h; false -> nth(t, i - 1) }
+    }
+}
+
+// the summary's links: `link=NAME role=ROLE[ via epmd]` for one link, `links=N NAME:ROLE[:epmd],...` for more
+fn role(l: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }) -> string { case l.dials of { true -> "dial"; false -> "listen" } }
+fn many(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], acc: string) -> string {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> acc;
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] -> {
+            s: string <- concat(cat3(h.name, ":", role(h)), case h.dials and h.by_epmd of { true -> ":epmd"; false -> "" });
+            many(t, case length_bytes(acc) == 0 of { true -> s; false -> cat3(acc, ",", s) })
+        }
+    }
+}
+fn link_summary(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]) -> string {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> "links=0 ";
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] ->
+            case count(t) == 0 of {
+                true -> concat(cat3(cat3("link=", h.name, " role="), role(h), ""), case h.dials and h.by_epmd of { true -> " via epmd"; false -> "" });
+                false -> cat3("links=", num(1 + count(t)), cat3(" ", many(xs, ""), ""))
+            }
+    }
+}
+
+fn derive(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
+    tls: boolean <- c.auth.transport == "tls";
+    cookie: boolean <- c.auth.auth == "cookie";
+    listens: boolean <- any_listen(c.links);
+    open_ms: int64 <- c.time.open_ms;
+    epmd_port: int64 <- c.net.epmd.port;
+    listener: string <- case listens of { true -> concat(listen_form(c.net.listen_address), num(c.net.listen_port)); false -> "" };
+    own: string <- case tls of { true -> concat(concat(z(c.tls.cert_file), z(c.tls.key_file)), concat(z(c.tls.ca_file), z("0"))); false -> "" };
+    la: string <- c.net.listen_address;
+    banner: string <- case tls of {
+        true -> cat3(cat3("[bees] BEAM mode: Erlang cookie authentication inside TLS 1.3 (transport tls, ", c.auth.tls_verify, " against cacertfile, "), la,
+            "); key exchange X25519MLKEM768 or classical X25519; certificates Ed25519, ECDSA P-256 or RSA (PSS, 2048 bits or more); a downgrade from TRUST");
+        false -> case cookie of {
+            true -> cat3("[bees] BEAM mode: Erlang cookie authentication, no encryption (transport tcp, ", la, "); a downgrade from TRUST");
+            false -> cat3("[bees] BEAM mode with auth none: TEST ONLY, no authentication, no encryption (", la, ")")
+        }
+    };
+    transport: string <- case tls of { true -> concat("tls tls_verify=", c.auth.tls_verify); false -> "tcp" };
+    s1: string <- cat3(cat3("[bees] mode=beam node=", c.node.name, " transport="), transport, cat3(" auth=", c.auth.auth, cat3(" creation=", num(c.node.creation), "")));
+    s2: string <- cat3(cat3(" epmd=", c.net.epmd.mode, " epmd_port="), num(epmd_port), cat3(" net_tick io_ms=", num(c.time.io_ms), cat3(" tick_ms=", num(c.time.tick_ms), " ")));
+    s3: string <- cat3(link_summary(c.links), " frame_size_max=", num(c.time.frame_max));
+    { auth_cookie: cookie, banner: banner, cookie_path: c.auth.cookie_file, creation: c.node.creation,
+      epmd_address: cat3(cat3("127.0.0.1:", num(epmd_port), ":"), num(open_ms), ""), epmd_port: epmd_port, frame_max: c.time.frame_max,
+      io_ms: to_uint64(c.time.io_ms), links: links_from(rev_in(c.links, no_in()), listener, c.net.listen_port, open_ms, epmd_port, own, no_links()),
+      listener_address: listener, listens: listens, node_short: short(c.node.name), open_ms: open_ms, open_text: num(open_ms),
+      redial: c.auth.redial.on, redial_initial_ms: c.auth.redial.initial_ms, redial_max_ms: c.auth.redial.max_ms,
+      register_epmd: listens and c.net.epmd.mode == "external", summary: cat3(s1, s2, s3), tick_ms: to_uint64(c.time.tick_ms), tls: tls,
+      tls_server_spec: own }
+}
+
+fn link_of(k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, i: int64) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
+    nth(k.links, i)
+}

@@ -51,5 +51,7 @@ bees_tls_bytes bees_tls_take(int64_t handle);
 #define BEES_TLS_E_IDENTITY    6   /* this node's key, certificate or CA could not be loaded, or the engine is refused */
 #define BEES_TLS_E_TABLE       7   /* the connection table is full */
 #define BEES_TLS_E_STATE       8   /* a call on a handle that is not open, or out of order */
+#define BEES_TLS_E_KEY_MODE    11  /* TRUST and BEAM: this node's keyfile is not a regular file, or group or others may read or write it
+                                      (mode & 077 is not 0; bees-config-file.md rule 8, checked where the file is opened: config-passed-in.md 1b) */
 /* 9: the OpenSSL found at run time is older than 4.1.0, the minimum (decided by BEES's Silica on bees_tls_version, not here) */
 #endif

@@ -4,6 +4,7 @@
 // bees_check_beam@check / bees_check_trust@check answer. The ports are values only: nothing listens or dials.
 use bees_check_beam;
 use bees_check_trust;
+use bees_beam_conf;
 use bees_reporter;
 
 fn say(s: string) -> atom {
@@ -207,10 +208,61 @@ fn part_trust() -> atom {
     produces pure :ok end
 }
 
+// ---- derived values (bees_beam_conf@derive): what tools/bees_config_beam.py wrote into beam_conf, worked out at run time.
+// A NUL byte of a credential text prints as '|'
+fn k_at(s: string, i: int64) -> int64 {
+    sequence proc[transport]
+        b: int64 <- byte_at(s, i)
+    produces pure b end
+}
+fn k_vis(s: string, i: int64, acc: string) -> string {
+    case i >= length_bytes(s) of {
+        true -> acc;
+        false -> k_vis(s, i + 1, concat(acc, case k_at(s, i) == 0 of { true -> "|"; false -> substring(s, i, i + 1) }))
+    }
+}
+fn k_yes(b: boolean) -> string { case b of { true -> "true"; false -> "false" } }
+fn k_show_links(xs: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], i: int64) -> atom {
+    case xs of {
+        []: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] -> :ok;
+        [h: { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, t: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)]] -> {
+            sequence
+                _: atom <- say(concat(concat(concat(concat("  link ", h.name), " dials="), k_yes(h.dials)), concat(concat(" by_epmd=", k_yes(h.by_epmd)), concat(" resolve=", k_yes(h.resolve)))));
+                _: atom <- say(concat(concat(concat("    address=", h.address), " epmd_lookup="), h.epmd_lookup_address));
+                _: atom <- say(concat(concat(concat("    peer_short=", h.peer_short), " client_spec="), k_vis(h.client_spec, 0, "")));
+                _: atom <- k_show_links(t, i + 1)
+            produces pure :ok end
+        }
+    }
+}
+fn k_show(name: string, c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> atom {
+    k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- bees_beam_conf@derive(c);
+    sequence
+        _: atom <- say(concat("derive ", name));
+        _: atom <- say(concat("  ", k.summary));
+        _: atom <- say(concat("  ", k.banner));
+        _: atom <- say(concat(concat(concat(concat("  listens=", k_yes(k.listens)), " listener="), k.listener_address), concat(" register_epmd=", k_yes(k.register_epmd))));
+        _: atom <- say(concat(concat(concat("  epmd_address=", k.epmd_address), " node_short="), concat(k.node_short, concat(" open_text=", k.open_text))));
+        _: atom <- say(concat("  tls_server_spec=", k_vis(k.tls_server_spec, 0, "")));
+        _: atom <- k_show_links(k.links, 0)
+    produces pure :ok end
+}
+fn part_derive() -> atom {
+    a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string } <- k_auth_ok();
+    o: { creation: int64, name: string } <- k_node("a@localhost", 1);
+    t: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } <- k_time_ok();
+    sequence
+        _: atom <- k_show("tcp_two_links", k_beam(a, k_links_ok(), k_net_ok(), o, t, k_tls_none()));
+        _: atom <- k_show("tls_one_dial", k_beam(k_auth("cookie", "cookie", true, 500, 8000, "verify_peer", "tls"), k_one(k_dial_c("localhost", 23411, false)), k_net_ok(), o, t, k_tls_all()));
+        _: atom <- k_show("epmd_wildcard", k_beam(a, k_two(k_listen_b(), k_dial_c("127.0.0.1", 0, true)), k_net("0.0.0.0", 0, "external"), o, t, k_tls_none()))
+    produces pure :ok end
+}
+
 fn main() -> int64 {
     sequence
         _: atom <- bees_reporter@start();
         _: atom <- part_beam();
-        _: atom <- part_trust()
+        _: atom <- part_trust();
+        _: atom <- part_derive()
     produces pure 0 end
 }

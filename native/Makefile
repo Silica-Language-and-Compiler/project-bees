@@ -113,6 +113,8 @@ tls-selftest: tls
 	@$(CC) -std=c11 -Wall -Wextra -O2 $(PLATFORM_CFLAGS) -I$(THIS_DIR) -DBEES_TLS_SELFTEST \
 		-I$(THIS_DIR)dangerous_exposure_source/tls -I$(OPENSSL_PREFIX)/include $(THIS_DIR)tls/silica_bees_tls.c $(THIS_DIR)tls/selftest/bees_tls_selftest.c \
 		-L$(OPENSSL_PREFIX)/lib $(if $(PLATFORM_RPATH_FLAG),$(PLATFORM_RPATH_FLAG)$(OPENSSL_PREFIX)/lib) -lssl -lcrypto -o $(BUILD)/bees_tls_selftest
+	@# a key file group or others may read is refused (bees_tls_open, code 11: config-passed-in.md 1b); git checks keys out 0644
+	@chmod 600 $(THIS_DIR)../trials/n4_trust_tls/certs/*-key.pem
 	@$(BUILD)/bees_tls_selftest $(THIS_DIR)../trials/n4_trust_tls/certs
 clean: clean-tls
 .PHONY: clean-tls
