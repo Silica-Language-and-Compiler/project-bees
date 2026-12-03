@@ -79,14 +79,15 @@ pub(crate) fn tls_checks(conn: &Conn) -> Result<Vec<u8>, Refused> {
 }
 
 /// Admission, the same at both ends (design sections 4 and 5). Ok when both directions passed, else the Outcome.
+/// `claim`: the advert to send in place of this peer's own (dial_with_advert, TEST ONLY); None sends its own.
 pub(crate) fn admit(conn: &mut Conn, me: &Identity, addr: Option<&str>, verifier: &Verifier, nonce: Option<Vec<u8>>, cert_der: &[u8],
-                    state: &mut State, shuffle_length: usize) -> Result<(), Outcome> {
+                    state: &mut State, shuffle_length: usize, claim: Option<&Descriptor>) -> Result<(), Outcome> {
     let internal = |conn: &mut Conn, state: &State, what: String| end(conn, "closed", "advert", state, &format!("internal error: {}", what));
     let nonce = match nonce.map(Ok).unwrap_or_else(|| random_bytes(32)) {
         Ok(n) => n,
         Err(e) => return Err(internal(conn, state, e.0)),
     };
-    let mine = match me.advert(addr).and_then(|b| frame(&b)) {
+    let mine = match claim.map(|d| frames::advert(d)).unwrap_or_else(|| me.advert(addr)).and_then(|b| frame(&b)) {
         Ok(b) => b,
         Err(e) => return Err(internal(conn, state, e.0)),
     };
@@ -207,6 +208,20 @@ pub struct DialOptions {
 /// verified before the outcome says "reply". When `request` is a cast, no reply comes: the outcome is "closed" at
 /// stage "reply".
 pub fn dial(addr: &str, identity: &Identity, verifier: &Verifier, request: &[u8], options: DialOptions) -> Outcome {
+    dial_as(addr, identity, None, verifier, request, options)
+}
+
+/// TEST ONLY: `dial` under `identity`'s key and certificate, sending `advert` in place of the identity's own advert:
+/// a peer that claims an id, a key or a token that is not its own. A node refuses such a peer at admission (an id
+/// that is not the SHA-512 of pub, a pub that is not the key of the peer's TLS certificate); this exists so that a
+/// test can show it. A client never sends an advert that is not its own.
+#[doc(hidden)]
+pub fn dial_with_advert(addr: &str, identity: &Identity, advert: &Descriptor, verifier: &Verifier, request: &[u8],
+                        options: DialOptions) -> Outcome {
+    dial_as(addr, identity, Some(advert), verifier, request, options)
+}
+
+fn dial_as(addr: &str, identity: &Identity, claim: Option<&Descriptor>, verifier: &Verifier, request: &[u8], options: DialOptions) -> Outcome {
     let deadline = Instant::now() + options.timeout;
     let mut state = State::default();
     let unusable = || Outcome::new("unreachable", "tls", "the address, the identity or the request cannot be used");
@@ -248,7 +263,7 @@ pub fn dial(addr: &str, identity: &Identity, verifier: &Verifier, request: &[u8]
     };
     // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's TLS
     // refusal shows as an alert on the first read, reported as tls_failed at "advert".
-    if let Err(out) = admit(&mut conn, identity, None, verifier, options.nonce, &cert_der, &mut state, options.shuffle_length) {
+    if let Err(out) = admit(&mut conn, identity, None, verifier, options.nonce, &cert_der, &mut state, options.shuffle_length, claim) {
         return out;
     }
     match frame(request) {

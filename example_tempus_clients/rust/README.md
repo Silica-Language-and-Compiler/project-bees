@@ -200,7 +200,7 @@ Where this differs from the Silica node's configuration, and why:
 | `Stopped(text)` | the clock went back by more than `clock_back_limit_s` under `Stop`: the node has stopped for good |
 | `PeerRefused { event, peer_id, token_verified }` | an accepted peer was refused; the identity is the SHA-512 of the key of its TLS certificate |
 | `ListenFailed(text)` | the node could not listen on its address |
-| `Served(request)` | a node that serves calls admitted a call or cast; answer it once with `request.result(value)`, `request.fail(why)` or `request.run()` |
+| `Served(request)` | a node that serves calls admitted a call or cast; answer it once with `request.result(value)`, `request.fail(why)` or `request.run()`; `request.peer_id` and `request.peer_type` say who called |
 | `CallAnswered { tag, body }` | a call made with `node.call` was answered: the body of the result frame |
 | `CallClosed { tag, why, removed }` | a call made with `node.call` ended with no result; `removed`: the callee was lost and dropped from its store |
 
@@ -288,7 +288,9 @@ node started with `tempus_node_serve` (src/tempus/bees_tempus_serve.part) does:
   nested deeper than `term_depth_max`, raise its score too (ruling NQ-19).
 - An admitted request is told to the application as `NodeEvent::Served(request)`; it answers once: `result(value)`,
   `fail(why)` or `run()` (the node runs the export's function in a worker thread). A cast is closed with no reply
-  when its outcome is known; no error body is ever sent.
+  when its outcome is known; no error body is ever sent. Each `ServedRequest` also carries `peer_id`, the admitted
+  caller's peer id (the SHA-512 of the key it proved in TLS), and `peer_type`, the type its token states, so the
+  application can tell callers apart.
 
 Calling. `node.peers(PeerType::Edge, count)` samples the node's own tempus store; `pick_peer(&peers, draw)` chooses
 one as the Silica client's `pick_peer` does; `node.call(PeerType::Edge, &callee, frame, tag)` dials it under the

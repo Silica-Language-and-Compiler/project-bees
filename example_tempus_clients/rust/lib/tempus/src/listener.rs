@@ -202,7 +202,7 @@ fn serve(inner: &Inner, stream: TcpStream, index: usize) -> Outcome {
     let addr = inner.identity.addr.clone().unwrap_or_else(|| inner.address.clone());
     let nonce = inner.options.nonce.as_ref().map(|f| f(index));
     if let Err(out) = admit(&mut conn, &inner.identity, Some(&addr), &inner.verifier, nonce, &cert_der, &mut state,
-                            inner.options.shuffle_length) {
+                            inner.options.shuffle_length, None) {
         return out;
     }
     let body = match conn.read() {

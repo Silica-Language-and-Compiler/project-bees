@@ -8,7 +8,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempus::admission::Verifier;
-use tempus::client::{dial, DialOptions};
+use tempus::client::{dial, dial_with_advert, DialOptions};
+use tempus::crypto::sha512;
 use tempus::etf::{etf_encode_as, Profile, Term};
 use tempus::frames::{self, call_frame, call_frame_terms, result_frame, Descriptor};
 use tempus::node::admit::{body_kind, body_kind_at, parse_request, why_refused_with};
@@ -16,7 +17,7 @@ use tempus::node::clock::{ClockBack, ClockFail};
 use tempus::node::config::*;
 use tempus::node::serve::{forbidden, ArgsCheck, Export, Function, NodeOptions, ServeLimits, Serving};
 use tempus::node::sources::{Sources, TimerPurpose};
-use tempus::node::{pick_peer, NodeEvent, TempusNode};
+use tempus::node::{pick_peer, NodeEvent, ServedRequest, TempusNode};
 use tempus_testing::sources::{ListRandom, ManualClock, ManualTimers};
 use tempus_testing::{fixture_identity, fixture_key, fixture_seed, make_test_token, test_certificate};
 
@@ -382,6 +383,58 @@ fn a_tempus_node_that_serves_calls() {
     // the timeout's score line is written before the close: the second "raised to 7" (the first was the failure's)
     let sevens = b.lines.lock().unwrap().iter().filter(|l| l.contains(&format!("[tempus audit] bridge_score {} raised to 7 a", p))).count();
     assert_eq!(sevens, 2);
+    b.node.stop();
+}
+
+/// The next request the node handed its application.
+fn served(n: &Node) -> ServedRequest {
+    match event(n, |e| matches!(e, NodeEvent::Served(_))) {
+        NodeEvent::Served(r) => r,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn a_served_request_carries_the_admitted_callers_peer_id_and_type() {
+    let b = node(32, PeerType::Edge, b_config, serving_options()).expect("the node is made");
+    wait_for(&b, "listening on");
+    let send = |who: u8, kind: &str, req_id: &[u8]| dial(&b.at, &caller(who), &verifier(), &call_frame(kind, req_id, "demo", "add", &[1, 2]).unwrap(), options());
+    assert_eq!(send(64, "call", b"r1").what, "reply");
+    let first = served(&b);
+    assert_eq!(first.peer_id, sha512(fixture_key(64).public()), "the peer id is the SHA-512 of the caller's public key");
+    assert_eq!(first.peer_id.len(), 64);
+    assert_eq!(first.peer_type, "tempus_edge", "the type is the caller's token type");
+    assert_eq!(send(64, "call", b"r2").what, "reply");
+    assert_eq!(served(&b).peer_id, first.peer_id, "the same peer, the same id");
+    assert_eq!(send(96, "call", b"r3").what, "reply");
+    let other = served(&b);
+    assert_eq!(other.peer_id, caller(96).peer_id());
+    assert_ne!(other.peer_id, first.peer_id, "another peer, another id");
+    assert_eq!(other.peer_type, "tempus_edge");
+    let out = send(64, "cast", b"r4");
+    assert_eq!((out.what.as_str(), out.stage.as_str()), ("closed", "reply"));
+    let cast = served(&b);
+    assert!(cast.cast);
+    assert_eq!((cast.peer_id.clone(), cast.peer_type.as_str()), (first.peer_id.clone(), "tempus_edge"), "a cast carries them too");
+    // the peer of seed 96 claims the id of the peer of seed 64 in its advert: refused at admission, never handed on
+    let forger = caller(96);
+    let mut claimed = forger.descriptor(None).unwrap();
+    claimed.id = caller(64).peer_id();
+    let out = dial_with_advert(&b.at, &forger, &claimed, &verifier(), &call_frame("call", b"r5", "demo", "add", &[1, 2]).unwrap(), options());
+    assert_ne!(out.what, "reply", "{}", out.line());
+    wait_for(&b, "admission_refused");
+    wait_for(&b, "id is not the SHA-512 of pub");
+    match event(&b, |e| matches!(e, NodeEvent::PeerRefused { .. } | NodeEvent::Served(_))) {
+        NodeEvent::PeerRefused { event, peer_id, .. } => {
+            assert_eq!(event, "admission_refused");
+            assert_eq!(peer_id, forger.peer_id(), "the refused peer is named by the key of its certificate, not the id it claimed");
+        }
+        other => panic!("the forger reached the application: {:?}", other),
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(e) = b.events.try_recv() {
+        assert!(!matches!(e, NodeEvent::Served(_)), "the forger reached the application: {:?}", e);
+    }
     b.node.stop();
 }
 
