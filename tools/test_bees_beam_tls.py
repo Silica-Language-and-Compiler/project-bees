@@ -148,8 +148,9 @@ class EdgeGen(unittest.TestCase):
 
     def test_plaintext_beam_program_uses_no_tls_unit(self):
         unit = self.gen(["dangerous_beam_net"])
-        self.assertIn("fn beam_tls_link(c: dangerous_actor_ref, peer: int64) -> dangerous_actor_ref { c }", unit)
-        self.assertIn("fn beam_tls_listen(c: dangerous_actor_ref, owner: actor_ref, address: string) -> boolean {", unit)
+        self.assertIn("fn beam_tls_built() -> boolean { false }", unit)
+        self.assertIn("fn beam_tls_link(c: dangerous_actor_ref, peer: int64, tls: boolean, kh: actor_ref, ms: int64) -> dangerous_actor_ref { c }", unit)
+        self.assertIn("fn beam_tls_listen(c: dangerous_actor_ref, owner: actor_ref, address: string, tls: boolean, kh: actor_ref, ms: int64) -> boolean {", unit)
         self.assertNotIn("dangerous_beam_tls", unit.replace("`--use dangerous_beam_tls`", ""))
 
     def test_tls_beam_program_wraps_its_carriers(self):
@@ -164,8 +165,10 @@ class EdgeGen(unittest.TestCase):
 
     def test_node_edge_part_calls_the_hooks(self):
         part = read(os.path.join(ROOT, "src", "shim", "beam_node_edge.part"))
-        self.assertIn("beam_tls_link(c0, i)", part)
-        self.assertIn("beam_tls_listen(c, l, beam_conf@listener_address())", part)
+        # config-passed-in step 2: the transport is the configuration's, so the hooks take it (and the holder and the bound)
+        self.assertIn("beam_tls_link(c0, i, k.tls, nd.h, k.open_ms)", part)
+        self.assertIn("beam_tls_listen(c, l, k.listener_address, k.tls, nd.h, k.open_ms)", part)
+        self.assertIn("beam_tls_built() == false", part)
 
 
 class Engine(unittest.TestCase):
@@ -177,7 +180,7 @@ class Engine(unittest.TestCase):
         m = re.search(r"#define BEES_TLS_PROFILE_BEAM (\d+)", c)
         self.assertIsNotNone(m)
         self.assertNotIn(m.group(1), ("0", "1", "2"))     # 0 TRUST, 1 TEMPUS; 2 is what TEMPUS's self-test opens as "no such profile"
-        self.assertIn("false -> 1 }, %s, case st.role == 2" % m.group(1), link)
+        self.assertIn("false -> 1 }, %s, spec_of(st.kh, st.role, st.peer)" % m.group(1), link)
         # RSA is named once, used by the BEAM list only; the other profiles keep the TRUST list
         self.assertEqual(c.count(":rsa_pss"), 6)     # the six entries of the one list (comments name the families without a colon)
         self.assertEqual(len(re.findall(r"^#define BEES_TLS_BEAM_RSA_SIGALGS ", c, re.M)), 1)

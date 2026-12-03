@@ -8,7 +8,7 @@ LEAF_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ROLES := $(BEES_ROOT)/trials/n2_dist/roles
 EDGE_GEN := $(BEES_ROOT)/tools/bees_edge_gen.py
 PART := $(BEES_ROOT)/src/shim/beam_node_edge.part
-USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net
+USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use bees_check_beam --use bees_beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net
 X_THERE_HOST ?= there.invalid
 # this machine as the remote dials it, and what the listeners here bind: 127.0.0.1 (an ssh -R forward, the default), or this
 # machine's reachable address and 0.0.0.0 (the driver's --here-address: the remote dials this machine directly)

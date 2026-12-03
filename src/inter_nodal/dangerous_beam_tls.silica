@@ -9,7 +9,7 @@
 // Upward the link speaks the carrier contract message for message, so the N2 actors use it as they use a carrier:
 //   btls   the LINK. role 0, (:open, owner, "host:port:open_ms"): a dialed link; the open text goes to the carrier unchanged
 //          (from conn's starter, the resolver edge or epm), and once the carrier is up the handshake runs as the CLIENT, with the
-//          host part of the peer's node name as SNI and checked against the server's certificate (beam_conf@tls_client_spec_of).
+//          host part of the peer's node name as SNI and checked against the server's certificate (bees_beam_conf: a link's client_spec, from the holder).
 //          role 2, (:open, owner, _): an accepted connection; the handshake as the SERVER, which requires a client certificate.
 //          (:link_up, _) and (:tx_credit, 8) reach the owner only after the handshake passed; then (:rx, plaintext) on the owner's
 //          (:credit, n), and the owner's (:tx, ...) and :close go to the writer.
@@ -22,9 +22,9 @@
 // X25519MLKEM768 or classical X25519 (ruled 2026-11-18, spike section 7 Q2: stock OTP 28 has no hybrid group). A refusal is one
 // audit line and (:link_down, fault) to the owner, and the peer gets no distribution byte. The audit lines are written by the
 // owner (an FFI worker may not print, E2103): (:bees, 12, event, what, :ok), a message of dangerous_beam_net@conn. The handshake
-// is bounded by beam_conf@open_ms (:timeout).
+// is bounded by open_timeout_ms (:timeout; ms in the state).
 module dangerous_beam_tls;
-use beam_conf;
+use bees_beam_conf;
 use dangerous_bees_tls_native;
 use dangerous_tcp_carrier;
 
@@ -156,6 +156,7 @@ fn refusal_event(code: int64) -> string {
         3 -> "tls_verify_failed";
         4 -> "tls_alpn_unexpected";
         6 -> "tls_identity_error";
+        11 -> "tls_key_mode";
         8 -> "tls_group_refused";
         9 -> "tls_engine_refused";
         _: int64 -> "tls_handshake_failed"
@@ -168,6 +169,7 @@ fn refusal_text(code: int64) -> string {
         3 -> "the peer presented no certificate";
         4 -> "the peer negotiated an ALPN protocol (the Erlang distribution uses none)";
         6 -> "this node's certfile, keyfile or cacertfile could not be loaded";
+        11 -> "this node's keyfile is not a regular file, or group or others may read or write it (mode & 077 is not 0)";
         7 -> "the engine could not allocate the connection";
         8 -> "the connection negotiated a key exchange outside the BEAM profile (X25519MLKEM768 or X25519)";
         9 -> "the OpenSSL found at run time is older than 4.1.0, the minimum";
@@ -210,7 +212,18 @@ fn tell_audit(owner: actor_ref, event: string, what: string) -> boolean {
 // cast to before), the engine's handle, the role (0 dialed, 2 accepted), the phase (0 fresh, 1 waiting for the carrier,
 // 2 handshake, 3 up, 4 closing), the owner's receive credit, whether the carrier holds a credit of the link's, the dialed peer's
 // index (bees_peers@peer_index; -1 for an accepted connection), and whether the owner was told the link is down.
-fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean }) {
+// the engine's credential text for this link, from the node's holder (bees_beam_conf@hold): asked once, at the carrier's
+// link_up, so the link's state keeps no text (SD-35). A server's is the node's; a client's adds the dialed peer's host
+fn held(kh: actor_ref) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
+    sequence proc[concurrency]
+        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- call(kh, 0 impl ActorMessage {})
+    produces pure k end
+}
+fn spec_of(kh: actor_ref, role: int64, peer: int64) -> string {
+    k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- held(kh);
+    case role == 2 of { true -> k.tls_server_spec; false -> bees_beam_conf@link_of(k, peer).client_spec }
+}
+fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean, kh: actor_ref, ms: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean, kh: actor_ref, ms: int64 }) {
     sequence proc[external_danger, concurrency, transport]
         me: actor_ref <- self();
         kind: atom <- m_kind(msg);
@@ -243,7 +256,7 @@ fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         engine_ok: boolean <- ver >= 1074790400;
         // the engine's profile 16: BEAM distribution (no ALPN; a CA is required; a client checks the server's name)
         res_open: { tag: int64, value: int64, error_code: int64 } <- case car_up and engine_ok of {
-            true -> dangerous_bees_tls_native@open_conn_profile(case st.role == 2 of { true -> 2; false -> 1 }, 16, case st.role == 2 of { true -> beam_conf@tls_server_spec(); false -> beam_conf@tls_client_spec_of(st.peer) });
+            true -> dangerous_bees_tls_native@open_conn_profile(case st.role == 2 of { true -> 2; false -> 1 }, 16, spec_of(st.kh, st.role, st.peer));
             false -> none_res()
         };
         open_tag_raw: int64 <- res_open.tag;
@@ -385,7 +398,7 @@ fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         _: boolean <- case opened of {
             true -> {
                 sequence proc[concurrency]
-                    _: timer_ref <- send_after(to_uint64(beam_conf@open_ms()), me, :timeout impl ActorMessage {})
+                    _: timer_ref <- send_after(to_uint64(st.ms), me, :timeout impl ActorMessage {})
                 produces pure true end
             };
             false -> true
@@ -429,7 +442,7 @@ fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         peer_next: int64 <- st.peer
     produces
         pure (:no_reply, { owner: owner, car: car_next, w: w, h: h, role: role_next, phase: phase_next,
-            credit: credit_next, car_out: car_out_next, peer: peer_next, told: told_next })
+            credit: credit_next, car_out: car_out_next, peer: peer_next, told: told_next, kh: st.kh, ms: st.ms })
     end
 }
 
@@ -527,7 +540,7 @@ fn btlsw(msg: (:tx, string, actor_ref) | (:credit, int64) | :close | (:tx_credit
 }
 
 // ======================================================================== btlsl, the listener
-fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref }, me: actor_ref) -> actor_ref {
+fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: int64 }, me: actor_ref) -> actor_ref {
     case msg of {
         (:open, o: actor_ref, a: string) -> {
             sequence proc[concurrency]
@@ -541,7 +554,7 @@ fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
                 // the listener hands over the accepted descriptor and starts no actor (the standard library's contract
                 // since 2026-11-20): the connection's carrier is started here, unsupervised, as the listener used to
                 c: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), fd: fd, rx_credit: 0, up: false, listening: false, link_spec: "" }, dangerous_tcp_carrier@carrier, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-                l: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), car: c, w: c, h: 0 - 1, role: 2, phase: 0, credit: 0, car_out: false, peer: 0 - 1, told: false }, btls, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                l: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), car: c, w: c, h: 0 - 1, role: 2, phase: 0, credit: 0, car_out: false, peer: 0 - 1, told: false, kh: st.kh, ms: st.ms }, btls, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
                 _: boolean <- cast(st.owner, (:accepted, l, "peer:accepted") impl ActorMessage {})
             produces pure st.owner end
         };
@@ -553,10 +566,10 @@ fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
 }
 // The listening link: (:open, owner, "listen:...") from the node opens its carrier; the carrier's (:link_up, "port:N") and
 // (:link_down, _) go to the owner; every accepted connection gets its own link (role 2). The state is the owner and the carrier.
-fn btlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref }) {
+fn btlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: int64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         owner: actor_ref <- l_act(msg, st, me);
         car: dangerous_actor_ref <- st.car
-    produces pure (:no_reply, { owner: owner, car: car }) end
+    produces pure (:no_reply, { owner: owner, car: car, kh: st.kh, ms: st.ms }) end
 }

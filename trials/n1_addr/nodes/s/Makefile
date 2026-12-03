@@ -5,7 +5,7 @@ BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../../../..)
 LEAF_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 EDGE_GEN := $(BEES_ROOT)/tools/bees_edge_gen.py
 PART := $(BEES_ROOT)/src/shim/beam_node_edge.part
-USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net
+USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use bees_check_beam --use bees_beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net
 include $(BEES_ROOT)/tools/platform.mk
 IP := $(shell $(PLATFORM_LOCAL_IPV4))
 ifeq ($(IP),)

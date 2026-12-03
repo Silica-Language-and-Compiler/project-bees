@@ -1,0 +1,242 @@
+// The shared checks of a configuration the application passes in (development-plan/config-passed-in.md, step 1). A PLAIN
+// unit: no actor, no foreign call. The application read its files itself; BEES takes every value as unchecked. These are
+// the checks tools/bees_conf.py makes on bees.config text, restated over values: what bees_check_beam and bees_check_trust
+// share.
+//
+//   ok()                       { field: "", text: "" }: no problem
+//   bad(field, text)           one problem: the field's path and what is wrong with it
+//   either(a, b)               a when a is a problem, else b (the first problem of two, in the order written)
+//   is_ok(r)                   r names no problem
+//   addr_kind(s)               1 an IPv4 dotted quad (bees_addr@quad_value), 2 an IPv6 literal (hex digits, ':' and '.'
+//                              with at least one ':'), 3 a host name, 0 anything else (bees_conf.py addr_kind)
+//   host_name(s)               1 to 253 bytes of labels separated by '.', each 1 to 63 letters, digits and '-', not starting
+//                              or ending with '-', and not only digits and dots
+//   loopback(s)                "localhost", "::1", or an IPv4 quad in 127.0.0.0/8 (bees_conf.py is_loopback)
+//   listen_why(field, s)       a listen address the language's (:tcp) carrier can bind: 127.0.0.1, localhost or 0.0.0.0
+//                              (bees_conf.py listen_form)
+//   dial_why(field, s)         a host to dial: an IPv4 quad other than 0.0.0.0, or a host name (bees_conf.py dial_check)
+//   loopback_why(field, s, setting)   s is loopback, because `setting` is a loopback-only test setting
+//   name_why(field, s)         a node name: 1 to 255 bytes of ASCII letters, digits, _ . @ - (bees_conf.py node_section)
+//   path_why(field, s)         a file path: 1 to 4096 bytes, no NUL byte. Whether the file exists, is readable and (for a key)
+//                              is private is checked where the file is opened (step 1b of the plan: it needs C)
+//   int_why(field, v, lo, hi)  lo <= v <= hi, the text "V is below LO (bounds LO to HI; never clamped)" or "... above HI ..."
+//   len_why(field, s, lo, hi)  lo <= length_bytes(s) <= hi
+//   num(n)                     the decimal text of n
+//
+// Byte reads run in a `sequence` that declares `transport` (E3013), as bees_addr's do.
+use bees_addr;
+module bees_check;
+
+export ok/0;
+export bad/2;
+export either/2;
+export is_ok/1;
+export addr_kind/1;
+export host_name/1;
+export loopback/1;
+export listen_why/2;
+export dial_why/2;
+export loopback_why/3;
+export name_why/2;
+export path_why/2;
+export int_why/4;
+export len_why/4;
+export num/1;
+
+fn ok() -> { field: string, text: string } { { field: "", text: "" } }
+fn bad(field: string, text: string) -> { field: string, text: string } { { field: field, text: text } }
+fn is_ok(r: { field: string, text: string }) -> boolean { length_bytes(r.field) == 0 }
+fn either(a: { field: string, text: string }, b: { field: string, text: string }) -> { field: string, text: string } {
+    case is_ok(a) of { true -> b; false -> a }
+}
+
+fn at(s: string, i: int64) -> int64 {
+    sequence proc[transport]
+        b: int64 <- byte_at(s, i)
+    produces pure b end
+}
+
+fn digits(n: int64, acc: string) -> string {
+    case n < 10 of {
+        true -> concat(substring("0123456789", n, n + 1), acc);
+        false -> digits(n / 10, concat(substring("0123456789", n % 10, n % 10 + 1), acc))
+    }
+}
+fn num(n: int64) -> string {
+    case n < 0 of { true -> concat("-", digits(0 - n, "")); false -> digits(n, "") }
+}
+
+fn is_digit(b: int64) -> boolean { b >= 48 and b <= 57 }
+fn is_letter(b: int64) -> boolean { (b >= 65 and b <= 90) or (b >= 97 and b <= 122) }
+fn is_hex(b: int64) -> boolean { is_digit(b) or (b >= 65 and b <= 70) or (b >= 97 and b <= 102) }
+
+// every byte from i on is a hex digit, ':' or '.'; colons counts the ':'s
+fn v6_bytes(s: string, i: int64, colons: int64) -> int64 {
+    case i >= length_bytes(s) of {
+        true -> colons;
+        false -> {
+            b: int64 <- at(s, i);
+            case b == 58 of {
+                true -> v6_bytes(s, i + 1, colons + 1);
+                false -> case is_hex(b) or b == 46 of {
+                    true -> v6_bytes(s, i + 1, colons);
+                    false -> 0 - 1
+                }
+            }
+        }
+    }
+}
+// only digits and dots from i on
+fn digits_dots(s: string, i: int64) -> boolean {
+    case i >= length_bytes(s) of {
+        true -> true;
+        false -> {
+            b: int64 <- at(s, i);
+            case is_digit(b) or b == 46 of { true -> digits_dots(s, i + 1); false -> false }
+        }
+    }
+}
+// the bytes of one label, i..e-1, are letters, digits and '-'
+fn label_bytes(s: string, i: int64, e: int64) -> boolean {
+    case i >= e of {
+        true -> true;
+        false -> {
+            b: int64 <- at(s, i);
+            case is_letter(b) or is_digit(b) or b == 45 of { true -> label_bytes(s, i + 1, e); false -> false }
+        }
+    }
+}
+// the labels from index i
+fn labels(s: string, i: int64) -> boolean {
+    case i > length_bytes(s) of {
+        true -> false;
+        false -> {
+            l: string <- substring_until_char(s, i, '.');
+            n: int64 <- length_bytes(l);
+            e: int64 <- i + n;
+            good: boolean <- n >= 1 and n <= 63 and label_bytes(s, i, e) and at(s, i) != 45 and at(s, e - 1) != 45;
+            case good of {
+                false -> false;
+                true -> case e >= length_bytes(s) of {
+                    true -> true;
+                    false -> labels(s, e + 1)
+                }
+            }
+        }
+    }
+}
+fn host_name(s: string) -> boolean {
+    n: int64 <- length_bytes(s);
+    case n < 1 or n > 253 of {
+        true -> false;
+        false -> case digits_dots(s, 0) of {
+            true -> false;
+            false -> labels(s, 0)
+        }
+    }
+}
+fn addr_kind(s: string) -> int64 {
+    case bees_addr@is_quad(s) of {
+        true -> 1;
+        false -> case length_bytes(s) >= 2 and length_bytes(s) <= 64 and v6_bytes(s, 0, 0) >= 1 of {
+            true -> 2;
+            false -> case host_name(s) of { true -> 3; false -> 0 }
+        }
+    }
+}
+fn loopback(s: string) -> boolean {
+    case s == "localhost" or s == "::1" of {
+        true -> true;
+        false -> bees_addr@is_loopback(bees_addr@quad_value(s))
+    }
+}
+
+fn quoted(s: string) -> string { concat(concat("\"", s), "\"") }
+fn not_addr(field: string, s: string) -> { field: string, text: string } {
+    bad(field, concat(quoted(s), " is not an IPv4 or IPv6 literal or a host name"))
+}
+fn listen_why(field: string, s: string) -> { field: string, text: string } {
+    k: int64 <- addr_kind(s);
+    case k == 0 of {
+        true -> not_addr(field, s);
+        false -> case s == "127.0.0.1" or s == "localhost" or s == "0.0.0.0" of {
+            true -> ok();
+            false -> case k == 2 of {
+                true -> bad(field, concat(s, " is not built yet: the language's (:tcp) carrier binds and dials IPv4 only (silica-defects.md SR-2)"));
+                false -> bad(field, concat(s, " is not built yet: the language's (:tcp) carrier binds only 127.0.0.1 or every IPv4 interface, 0.0.0.0 (silica-defects.md SR-1)"))
+            }
+        }
+    }
+}
+fn dial_why(field: string, s: string) -> { field: string, text: string } {
+    k: int64 <- addr_kind(s);
+    case k == 0 of {
+        true -> not_addr(field, s);
+        false -> case k == 2 of {
+            true -> bad(field, concat(s, " is not built yet: the language's (:tcp) carrier dials IPv4 literals only (silica-defects.md SR-2)"));
+            false -> case s == "0.0.0.0" of {
+                true -> bad(field, "0.0.0.0 is a listen wildcard, not an address to dial");
+                false -> ok()
+            }
+        }
+    }
+}
+fn loopback_why(field: string, s: string, setting: string) -> { field: string, text: string } {
+    case loopback(s) of {
+        true -> ok();
+        false -> bad(field, concat(concat(concat(s, " is not a loopback address, and "), setting), " is a loopback-only test setting (no authentication, no encryption)"))
+    }
+}
+
+fn name_bytes(s: string, i: int64) -> boolean {
+    case i >= length_bytes(s) of {
+        true -> true;
+        false -> {
+            b: int64 <- at(s, i);
+            good: boolean <- is_letter(b) or is_digit(b) or b == 95 or b == 46 or b == 64 or b == 45;
+            case good of { true -> name_bytes(s, i + 1); false -> false }
+        }
+    }
+}
+fn name_why(field: string, s: string) -> { field: string, text: string } {
+    n: int64 <- length_bytes(s);
+    case n >= 1 and n <= 255 and name_bytes(s, 0) of {
+        true -> ok();
+        false -> bad(field, "ASCII letters, digits, _ . @ - only, 1 to 255 bytes")
+    }
+}
+
+fn no_nul(s: string, i: int64) -> boolean {
+    case i >= length_bytes(s) of {
+        true -> true;
+        false -> case at(s, i) == 0 of { true -> false; false -> no_nul(s, i + 1) }
+    }
+}
+fn path_why(field: string, s: string) -> { field: string, text: string } {
+    n: int64 <- length_bytes(s);
+    case n < 1 or n > 4096 of {
+        true -> bad(field, "a file path of 1 to 4096 bytes is required");
+        false -> case no_nul(s, 0) of {
+            true -> ok();
+            false -> bad(field, "a file path holds no NUL byte")
+        }
+    }
+}
+
+fn bounds(lo: int64, hi: int64) -> string { concat(concat(concat(concat(" (bounds ", num(lo)), " to "), num(hi)), "; never clamped)") }
+fn int_why(field: string, v: int64, lo: int64, hi: int64) -> { field: string, text: string } {
+    case v < lo of {
+        true -> bad(field, concat(concat(concat(num(v), " is below "), num(lo)), bounds(lo, hi)));
+        false -> case v > hi of {
+            true -> bad(field, concat(concat(concat(num(v), " is above "), num(hi)), bounds(lo, hi)));
+            false -> ok()
+        }
+    }
+}
+fn len_why(field: string, s: string, lo: int64, hi: int64) -> { field: string, text: string } {
+    n: int64 <- length_bytes(s);
+    case n < lo or n > hi of {
+        true -> bad(field, concat(concat(concat(concat("length ", num(n)), " outside "), num(lo)), concat("..", num(hi))));
+        false -> ok()
+    }
+}

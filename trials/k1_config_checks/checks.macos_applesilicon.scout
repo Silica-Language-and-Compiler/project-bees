@@ -1,0 +1,101 @@
+beam_ok: ok
+beam_tls_ok: ok
+beam_dial_name_ok: ok
+beam_epmd_lookup_ok: ok
+beam_name_bad: refused node.name: ASCII letters, digits, _ . @ - only, 1 to 255 bytes
+beam_creation_negative: refused node.creation: -1 is below 0 (bounds 0 to 4294967295; never clamped)
+beam_transport_other: refused beam.transport: expected tcp or tls
+beam_auth_other: refused beam.auth: expected cookie or none
+beam_epmd_other: refused beam.epmd: expected external or none
+beam_frame_small: refused beam.frame_size_max: 100 is below 512 (bounds 512 to 4294967295; never clamped)
+beam_open_zero: refused beam.open_timeout_ms: 0 is below 1 (bounds 1 to 60000; never clamped)
+beam_tick_above_io: refused beam.time.tick_ms: outside 0..io_ms (0: no net tick) (60000)
+beam_tls_auth_none: refused beam.auth: none is the loopback test wire of M3 and is not built inside TLS: with transport tls use cookie
+beam_tls_no_verify: refused beam.tls_verify: required when transport is tls: verify_peer
+beam_tls_no_ca: refused beam.tls_opts.cacertfile: a file path of 1 to 4096 bytes is required
+beam_tcp_tls_file: refused beam.tls_opts: transport is tcp, so there is no TLS to configure: no tls_verify and no TLS files
+beam_no_cookie_file: refused beam.cookie_file: required when auth is cookie
+beam_listen_missing: refused beam.listen_address: required, no built-in default (R6)
+beam_listen_bad: refused beam.listen_address: "not an address!" is not an IPv4 or IPv6 literal or a host name
+beam_listen_other: refused beam.listen_address: 10.0.0.7 is not built yet: the language's (:tcp) carrier binds only 127.0.0.1 or every IPv4 interface, 0.0.0.0 (silica-defects.md SR-1)
+beam_listen_v6: refused beam.listen_address: ::1 is not built yet: the language's (:tcp) carrier binds and dials IPv4 only (silica-defects.md SR-2)
+beam_auth_none_wildcard: refused beam.listen_address: 0.0.0.0 is not a loopback address, and auth none is a loopback-only test setting (no authentication, no encryption)
+beam_ephemeral_no_epmd: refused beam.listen_port: 0 (ephemeral) needs epmd external
+beam_dial_v6: refused beam.peers.c@localhost.host: fe80::1 is not built yet: the language's (:tcp) carrier dials IPv4 literals only (silica-defects.md SR-2)
+beam_dial_wildcard: refused beam.peers.c@localhost.host: 0.0.0.0 is a listen wildcard, not an address to dial
+beam_dial_port_zero: refused beam.peers.c@localhost.port: 0 is below 1 (bounds 1 to 65535; never clamped)
+beam_epmd_lookup_none: refused beam.peers.c@localhost.port: epmd, but beam.epmd is none
+beam_listen_link_host: refused beam.peers.b@localhost: a listen-role link has no host, no port and no EPMD lookup of its own (it is listened for on the node's listener)
+beam_peer_twice: refused beam.peers.b@localhost: listed twice
+beam_no_peers: refused beam.peers: a beam node has at least one peer
+beam_redial_order: refused beam.redial_initial_ms: 9000 is above redial_max_ms 8000
+beam_redial_off_delays: refused beam.redial_initial_ms: redial is false, so there is no delay to set: both delays 0
+beam_redial_no_dial: refused beam.redial: this node has no dial-role peer, so nothing is dialed again: redial false, both delays 0
+trust_ok: ok
+trust_client_ok: ok
+trust_name_bad: refused node.name: ASCII letters, digits, _ . @ - only, 1 to 255 bytes
+trust_port_zero: refused trust.port: 0 is below 1 (bounds 1 to 65535; never clamped)
+trust_listen_missing: refused trust.listen_address: required in mode trust; there is no default (R6)
+trust_listen_other: refused trust.listen_address: 192.168.1.9 is not built yet: the language's (:tcp) carrier binds only 127.0.0.1 or every IPv4 interface, 0.0.0.0 (silica-defects.md SR-1)
+trust_frame_small: refused trust.frame_size_max: 100 is below 512 (bounds 512 to 4294967295; never clamped)
+trust_args_above_frame: refused trust.args_len_max: 9000 is above frame_size_max 8192
+trust_depth_above: refused trust.term_depth_max: 129 is above 128 (bounds 1 to 128; never clamped)
+trust_suspicion_above: refused trust.suspicion_limit: 1001 is above 1000 (bounds 0 to 1000; never clamped)
+trust_call_timeout_zero: refused trust.call_timeout_ms: 0 is below 1 (bounds 1 to 600000; never clamped)
+trust_dns_order: refused trust.dns_ns_timeout_ms: 6000 is above dns_total_timeout_ms 5000
+trust_token_small: refused trust.token_bytes: 16 is below 32 (bounds 32 to 64; never clamped)
+trust_default_spec: refused trust.whitelist_default_spec: expected none or any
+trust_idle_above_age: refused trust.session.idle_ms: 70000 is above max_age_ms 60000
+trust_inflight_above: refused trust.session.max_inflight: 65 is above 64 (bounds 1 to 64; never clamped)
+trust_no_cert: refused trust.tls_opts.certfile: a file path of 1 to 4096 bytes is required
+trust_client_no_key: refused trust.client_tls_opts.keyfile: a file path of 1 to 4096 bytes is required
+trust_fp_short: refused trust.peers.0.fp: a fingerprint is the SHA-512 of the certificate's DER as 128 lowercase hex digits
+trust_fp_upper: refused trust.peers.0.fp: a fingerprint is the SHA-512 of the certificate's DER as 128 lowercase hex digits
+trust_fp_twice: refused trust.peers.1.fp: the same fingerprint as an earlier entry (one certificate per node, 3.3)
+trust_spec_other: refused trust.peers.0.spec: a spec is none, any or list
+trust_spec_none_entries: refused trust.peers.0.spec: none has no module entries
+trust_spec_arity: refused trust.peers.0.spec: a function entry is {Fun, Arity} with 0 =< Arity =< 255
+trust_spec_every_arity: refused trust.peers.0.spec: every function of a module is f "" with a -1
+trust_spec_twice: refused trust.peers.0.spec: module math named twice
+trust_spec_list_empty_ok: ok
+trust_pin_no_port: refused trust.pins.0.addr: a pin's address is host:port
+trust_pin_port_above: refused trust.pins.0.addr: a pin's address is host:port
+trust_pin_wildcard: refused trust.pins.0.addr: 0.0.0.0 is a listen wildcard, not an address to dial
+trust_pin_twice: refused trust.pins.1.addr: pinned twice
+trust_pin_name_ok: ok
+derive tcp_two_links
+  [bees] mode=beam node=a@localhost transport=tcp auth=cookie creation=1 epmd=none epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 links=2 b@localhost:listen,c@localhost:dial frame_size_max=4096
+  [bees] BEAM mode: Erlang cookie authentication, no encryption (transport tcp, 127.0.0.1); a downgrade from TRUST
+  listens=true listener=listen:23410 register_epmd=false
+  epmd_address=127.0.0.1:4369:7000 node_short=a open_text=7000
+  tls_server_spec=
+  link b@localhost dials=false by_epmd=false resolve=false
+    address=listen:23410 epmd_lookup=:4369:7000
+    peer_short=b client_spec=
+  link c@localhost dials=true by_epmd=false resolve=false
+    address=127.0.0.1:23411:7000 epmd_lookup=127.0.0.1:4369:7000
+    peer_short=c client_spec=
+derive tls_one_dial
+  [bees] mode=beam node=a@localhost transport=tls tls_verify=verify_peer auth=cookie creation=1 epmd=none epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 link=c@localhost role=dial frame_size_max=4096
+  [bees] BEAM mode: Erlang cookie authentication inside TLS 1.3 (transport tls, verify_peer against cacertfile, 127.0.0.1); key exchange X25519MLKEM768 or classical X25519; certificates Ed25519, ECDSA P-256 or RSA (PSS, 2048 bits or more); a downgrade from TRUST
+  listens=false listener= register_epmd=false
+  epmd_address=127.0.0.1:4369:7000 node_short=a open_text=7000
+  tls_server_spec=certs/a.pem|certs/a.key|certs/ca.pem|0|
+  link c@localhost dials=true by_epmd=false resolve=true
+    address=localhost:23411:7000 epmd_lookup=localhost:4369:7000
+    peer_short=c client_spec=certs/a.pem|certs/a.key|certs/ca.pem|0|localhost|
+derive epmd_wildcard
+  [bees] mode=beam node=a@localhost transport=tcp auth=cookie creation=1 epmd=external epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 links=2 b@localhost:listen,c@localhost:dial:epmd frame_size_max=4096
+  [bees] BEAM mode: Erlang cookie authentication, no encryption (transport tcp, 0.0.0.0); a downgrade from TRUST
+  listens=true listener=listen:any:0 register_epmd=true
+  epmd_address=127.0.0.1:4369:7000 node_short=a open_text=7000
+  tls_server_spec=
+  link b@localhost dials=false by_epmd=false resolve=false
+    address=listen:any:0 epmd_lookup=:4369:7000
+    peer_short=b client_spec=
+  link c@localhost dials=true by_epmd=true resolve=false
+    address= epmd_lookup=127.0.0.1:4369:7000
+    peer_short=c client_spec=
+holder 1: [bees] mode=beam node=a@localhost transport=tcp auth=cookie creation=1 epmd=none epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 links=2 b@localhost:listen,c@localhost:dial frame_size_max=4096
+holder 2: c@localhost 127.0.0.1:23411:7000
+exit=0

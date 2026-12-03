@@ -28,6 +28,7 @@
    only as a binding's sole parameters; bytes only through a struct result), so they stay too. */
 #include "silica_bees_tls_wrapper.h"
 #include <pthread.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -264,6 +265,13 @@ bees_tls_tagged bees_tls_open(const uint8_t *spec_ptr, uint64_t spec_len) {
         const uint8_t *z = memchr(spec_ptr + at, 0, (size_t)(spec_len - at));
         if (z == 0) return fail(BEES_TLS_E_IDENTITY);
         if (z > spec_ptr + at) host = (const char *)spec_ptr + at;
+    }
+    /* rule 8 (bees-config-file.md), once tools/bees_conf.py's when it read the file at build time: a TRUST or BEAM keyfile is a
+       regular file that only its owner may read or write. A missing file is left to OpenSSL (BEES_TLS_E_IDENTITY). TEMPUS keys
+       were never under this rule (tools/bees_tempus_conf.py) and are not checked */
+    if (profile != 1) {
+        struct stat st;
+        if (stat(f[1], &st) == 0 && (!S_ISREG(st.st_mode) || (st.st_mode & 077) != 0)) return fail(BEES_TLS_E_KEY_MODE);
     }
     SSL_CTX *ctx = ctx_for(role, f[0], f[1], f[2], classical, profile);
     if (ctx == 0) return fail(BEES_TLS_E_IDENTITY);

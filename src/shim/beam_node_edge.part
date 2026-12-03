@@ -1,20 +1,30 @@
-
 // ---- BEES node edge, BEAM mode (N2): passed as the first role file to tools/bees_edge_gen.py, so it lands in the dangerous_
 // root unit of every BEAM-mode node program (after src/shim/bees_tcp_edge.part, which gives carrier_new). dangerous_beam_net
 // and dangerous_beam_auth are dangerous_ units, whose functions may be called only from an FFI worker (E4042): their behaviours
-// are spawned here by reference. Every value comes from beam_conf (tools/bees_config_beam.py, from bees.config), except the three that a program passes
-// (normally beam_conf@io_ms(), beam_conf@tick_ms(), beam_conf@cookie_path()), so that a trial can run M3-style variants of one node. The state
-// literals are the behaviours' state types written out (SD-31: no record-returning call inline as an argument).
+// are spawned here by reference.
 //
-// beam_launch(c, io_ms, tick_ms, cookie): the node over the unopened (:tcp) carrier c. Starts the cookie worker and, for EPMD, a second carrier. Every
-// dial peer starts tx, the proxies and conn at once and opens a carrier (c for the first one when the node does not listen; to the
-// configured port, or through EPMD's answer: epm opens it); a node with listen peers starts lsn on c, which registers with EPMD once
-// bound (once per node) and starts a link on each accepted connection (N2b: up to one per peer line). Returns the connection actor and the writer on a dialing node (both fields are lsn on a listening node).
+// CONFIGURATION PASSED IN (development-plan/config-passed-in.md, step 2): the application reads its configuration however it
+// likes and passes the record bees_check_beam describes. BEES takes it as unchecked:
+//   beam_boot(cfg) -> int64        0 when the node may start; 1 when it may not, after printing one line
+//                                  "[bees] configuration refused: FIELD: TEXT" (bees_check_beam@check, then D16: the record's
+//                                  node and peers are the manifest's, in the manifest's order). Nothing is started either way;
+//                                  the program decides what a refusal means (exit 1, as trust_boot's callers do).
+//   beam_start(c, cfg) -> actor_ref  the node over the unopened (:tcp) carrier c: beam_boot first (on a refusal nothing is
+//                                  started and the caller's own actor is answered), then bees_beam_conf@derive, a holder
+//                                  actor (bees_beam_conf@hold) that keeps the derived values, and the node's actors. A long-lived
+//                                  actor keeps no heap value in its state (SD-35): the scalars are packed into kc (beam_kc) and
+//                                  the texts are asked of the holder at a dial, a redial, the EPMD registration and a TLS open.
+// The state literals are the behaviours' state types written out (SD-31: no record-returning call inline as an argument).
+//
+// beam_launch: starts the cookie worker and, for EPMD, a second carrier. Every dial peer starts tx, the proxies and conn at once
+// and opens a carrier (c for the first one when the node does not listen; to the configured port, or through EPMD's answer: epm
+// opens it); a node with listen peers starts lsn on c, which registers with EPMD once bound (once per node) and starts a link on
+// each accepted connection (N2b: up to one per peer line). Returns the connection actor and the writer on a dialing node (both
+// fields are lsn on a listening node).
 fn beam_pair(n: actor_ref, t: actor_ref) -> { conn: actor_ref, tx: actor_ref } { { conn: n, tx: t } }
-fn beam_banner() -> atom {
+fn beam_say(s: string) -> atom {
     sequence proc[device_io]
-        _: atom <- println(beam_conf@summary());
-        _: atom <- println(beam_conf@banner())
+        _: atom <- println(s)
     produces pure :ok end
 }
 fn auth_new(cookie: string) -> dangerous_actor_ref {
@@ -22,15 +32,82 @@ fn auth_new(cookie: string) -> dangerous_actor_ref {
         a: dangerous_actor_ref <- spawn_dangerous(cookie, dangerous_beam_auth@auth, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
     produces pure a end
 }
-fn beam_launch(c: dangerous_actor_ref, io_ms: uint64, tick_ms: uint64, cookie: string) -> { conn: actor_ref, tx: actor_ref } {
+fn b01(b: boolean) -> int64 { case b of { true -> 1; false -> 0 } }
+// creation * 8 + register_epmd * 4 + tls * 2 + auth_cookie (dangerous_beam_net@k_*)
+fn beam_kc(k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> int64 { k.creation * 8 + b01(k.register_epmd) * 4 + b01(k.tls) * 2 + b01(k.auth_cookie) }
+fn beam_held(h: actor_ref) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
     sequence proc[concurrency]
-        _: atom <- beam_banner();
+        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- call(h, 0 impl ActorMessage {})
+    produces pure k end
+}
+
+// ---- D16: the peers are atoms of the program (the manifest, bees_peers); the configuration gives each its role, host and port
+fn beam_peers_why(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], i: int64) -> string {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> case i == bees_peers@peer_count() of {
+            true -> "";
+            false -> concat("beam.peers: the manifest has more peers than the configuration, the first missing is ", bees_peers@peer_name(i))
+        };
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] -> case i >= bees_peers@peer_count() of {
+            true -> concat(concat("beam.peers.", h.name), ": not a peer of the manifest (D16)");
+            false -> case h.name == bees_peers@peer_name(i) of {
+                true -> beam_peers_why(t, i + 1);
+                false -> concat(concat(concat(concat("beam.peers.", h.name), ": the manifest's peer at this place is "), bees_peers@peer_name(i)), " (the configuration lists the manifest's peers in its order, D16)")
+            }
+        }
+    }
+}
+fn beam_why(cfg: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> string {
+    r: (:ok, { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) | (:error, { field: string, text: string }) <- bees_check_beam@check(cfg);
+    case r of {
+        (:error, e: { field: string, text: string }) -> concat(concat(e.field, ": "), e.text);
+        (:ok, _c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> case cfg.auth.transport == "tls" and beam_tls_built() == false of {
+            true -> "beam.transport: tls, but this program was built without the BEAM TLS link (--use dangerous_beam_tls)";
+            false -> case cfg.node.name == bees_peers@node_name() of {
+                false -> concat(concat("node.name: differs from the manifest's node ", bees_peers@node_name()), " (rule 10; D16)");
+                true -> beam_peers_why(cfg.links, 0)
+            }
+        }
+    }
+}
+fn beam_boot(cfg: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> int64 {
+    why: string <- beam_why(cfg);
+    case length_bytes(why) == 0 of {
+        true -> 0;
+        false -> {
+            sequence
+                _: atom <- beam_say(concat("[bees] configuration refused: ", why))
+            produces pure 1 end
+        }
+    }
+}
+fn beam_start(c: dangerous_actor_ref, cfg: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> actor_ref {
+    case beam_boot(cfg) == 0 of {
+        false -> {
+            sequence proc[concurrency]
+                me: actor_ref <- self()
+            produces pure me end
+        };
+        true -> {
+            sequence
+                k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- bees_beam_conf@derive(cfg);
+                p: { conn: actor_ref, tx: actor_ref } <- beam_launch(c, k)
+            produces pure p.conn end
+        }
+    }
+}
+fn beam_launch(c: dangerous_actor_ref, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> { conn: actor_ref, tx: actor_ref } {
+    sequence proc[concurrency]
+        _: atom <- beam_say(k.summary);
+        _: atom <- beam_say(k.banner);
         me: actor_ref <- self();
-        a: dangerous_actor_ref <- auth_new(cookie);
+        h: actor_ref <- spawn(k, bees_beam_conf@hold, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        a: dangerous_actor_ref <- auth_new(k.cookie_path);
         ec: dangerous_actor_ref <- carrier_new();
-        p: { conn: actor_ref, tx: actor_ref } <- case beam_conf@listens() of {
-            true -> beam_listen_and_dial(c, ec, a, me, io_ms, tick_ms);
-            false -> beam_dials(0, c, true, a, me, io_ms, tick_ms)
+        nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref } <- { a: a, me: me, io_ms: k.io_ms, tick_ms: k.tick_ms, kc: beam_kc(k), fm: k.frame_max, h: h };
+        p: { conn: actor_ref, tx: actor_ref } <- case k.listens of {
+            true -> beam_listen_and_dial(c, ec, nd, k);
+            false -> beam_dials(0, c, true, nd, k)
         }
     produces pure p end
 }
@@ -38,59 +115,53 @@ fn beam_launch(c: dangerous_actor_ref, io_ms: uint64, tick_ms: uint64, cookie: s
 // starts that connection's own tx, conn and carrier (dangerous_beam_net@lsn); each dial peer gets its own carrier (the first dial
 // peer of a node that does not listen takes c), tx, conn, proxies and reaper, and a redial actor (nrd below) that dials it again when
 // its link is lost. The pair returned is the listener's (lsn is both fields), else the first dial link's.
-fn beam_listen_and_dial(c: dangerous_actor_ref, ec: dangerous_actor_ref, a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64) -> { conn: actor_ref, tx: actor_ref } {
+fn beam_listen_and_dial(c: dangerous_actor_ref, ec: dangerous_actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> { conn: actor_ref, tx: actor_ref } {
     sequence
-        sl: actor_ref <- node_slots(0, me);
-        p: { conn: actor_ref, tx: actor_ref } <- beam_listen(c, ec, a, sl, me, io_ms, tick_ms);
-        _: { conn: actor_ref, tx: actor_ref } <- beam_dials(0, c, false, a, me, io_ms, tick_ms)
+        sl: actor_ref <- node_slots(0, nd.me);
+        p: { conn: actor_ref, tx: actor_ref } <- beam_listen(c, ec, sl, nd, k);
+        _: { conn: actor_ref, tx: actor_ref } <- beam_dials(0, c, false, nd, k)
     produces pure p end
 }
-fn beam_dials(i: int64, first: dangerous_actor_ref, use_first: boolean, a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64) -> { conn: actor_ref, tx: actor_ref } {
+fn beam_dials(i: int64, first: dangerous_actor_ref, use_first: boolean, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> { conn: actor_ref, tx: actor_ref } {
     case i >= bees_peers@peer_count() of {
-        true -> beam_pair(me, me);
-        false -> case beam_conf@link_dials_of(i) of {
-            true -> beam_dial_next(i, first, use_first, a, me, io_ms, tick_ms);
-            false -> beam_dials(i + 1, first, use_first, a, me, io_ms, tick_ms)
+        true -> beam_pair(nd.me, nd.me);
+        false -> case bees_beam_conf@link_of(k, i).dials of {
+            true -> beam_dial_next(i, first, use_first, nd, k);
+            false -> beam_dials(i + 1, first, use_first, nd, k)
         }
     }
 }
-fn beam_dial_next(i: int64, first: dangerous_actor_ref, use_first: boolean, a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64) -> { conn: actor_ref, tx: actor_ref } {
+fn beam_dial_next(i: int64, first: dangerous_actor_ref, use_first: boolean, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> { conn: actor_ref, tx: actor_ref } {
     sequence
         car: dangerous_actor_ref <- case use_first of { true -> first; false -> carrier_new() };
-        rd: actor_ref <- nrd_new(i, a, me, io_ms, tick_ms);
-        p: { conn: actor_ref, tx: actor_ref } <- beam_dial(i, car, a, rd, me, io_ms, tick_ms, 0);
-        _: { conn: actor_ref, tx: actor_ref } <- beam_dials(i + 1, first, false, a, me, io_ms, tick_ms)
+        rd: actor_ref <- nrd_new(i, nd, k);
+        p: { conn: actor_ref, tx: actor_ref } <- beam_dial(i, car, rd, nd, k, 0);
+        _: { conn: actor_ref, tx: actor_ref } <- beam_dials(i + 1, first, false, nd, k)
     produces pure p end
 }
-// one link to dial peer i (a redial's too): its writer, proxies (their reaper reports to rd), connection actor and carrier c
-// N2T: the carrier of a link is what beam_tls_link answers for the (:tcp) carrier c0: c0 itself on a {transport, tcp} node
-// (beam_tls_none.part), the BEAM TLS link around it on a {transport, tls} node (beam_tls_edge.part); tools/bees_edge_gen.py pastes one.
-fn beam_dial(i: int64, c0: dangerous_actor_ref, a: dangerous_actor_ref, rd: actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, k: int64) -> { conn: actor_ref, tx: actor_ref } {
+// one link to dial peer i (a redial's too): its writer, proxies (their reaper reports to rd), connection actor and carrier c.
+// N2T: the carrier of a link is what beam_tls_link answers for the (:tcp) carrier c0: c0 itself on a {transport, tcp} node, the
+// BEAM TLS link around it on a {transport, tls} node (beam_tls_edge.part; the choice is the configuration's, at run time).
+fn beam_dial(i: int64, c0: dangerous_actor_ref, rd: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, att: int64) -> { conn: actor_ref, tx: actor_ref } {
+    l: { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } <- bees_beam_conf@link_of(k, i);
     sequence proc[concurrency]
-        c: dangerous_actor_ref <- beam_tls_link(c0, i);
-        t: actor_ref <- spawn({ c: c, up: false, sent: 0, reaper: me, cn: me, tick_ms: tick_ms }, dangerous_beam_net@tx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        c: dangerous_actor_ref <- beam_tls_link(c0, i, k.tls, nd.h, k.open_ms);
+        t: actor_ref <- spawn({ c: c, up: false, sent: 0, reaper: nd.me, cn: nd.me, tick_ms: nd.tick_ms }, dangerous_beam_net@tx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         r: actor_ref <- beam_peers@start_proxies(i, t, rd);
         _: boolean <- cast(t, (:who, r) impl ActorMessage {});
-        n: actor_ref <- spawn({ asm: t, c: c, tx: t, auth: a, mode: 0, step: 0, peer: i, ok: 0, dropped: 0, ticks: 0, seen: 0, io_ms: io_ms, dial: true, lt: rd, ch: 0, e0: 0 - 1, e1: 0, e2: 0, e3: 0, ctl: 0 }, dangerous_beam_net@conn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        n: actor_ref <- spawn({ asm: t, c: c, tx: t, auth: nd.a, mode: 0, step: 0, peer: i, ok: 0, dropped: 0, ticks: 0, seen: 0, io_ms: nd.io_ms, dial: true, lt: rd, ch: 0, e0: 0 - 1, e1: 0, e2: 0, e3: 0, ctl: 0, kc: nd.kc, fm: nd.fm, h: nd.h }, dangerous_beam_net@conn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(t, (:car, n) impl ActorMessage {});
         // N1: a dial host that is a name is resolved first (bees_resolve_edge.part), the carrier dials IPv4 literals only
-        _: boolean <- case beam_conf@link_by_epmd_of(i) of {
-            true -> beam_lookup(c, n, i, k);
-            false -> case beam_conf@link_resolve_of(i) of {
-                true -> net_resolve(c, n, beam_conf@link_host_of(i), beam_conf@link_port_of(i), beam_conf@open_ms(), k, not beam_conf@auth_cookie());
-                false -> cast(c, (:open, n, beam_conf@link_address_of(i)) impl ActorMessage {})
+        _: boolean <- case l.by_epmd of {
+            true -> beam_lookup(c, n, i, att, k);
+            false -> case l.resolve of {
+                true -> net_resolve(c, n, l.host, l.port, k.open_ms, att, not k.auth_cookie);
+                false -> cast(c, (:open, n, l.address) impl ActorMessage {})
             }
         };
         _: boolean <- cast(rd, (:bees, 6, 0, t, n) impl ActorMessage {});
         p: { conn: actor_ref, tx: actor_ref } <- beam_pair(n, t)
     produces pure p end
-}
-// the redial settings and a redial's link (nrd, below): the cookie worker is the first link's, shared
-fn node_redial_on() -> boolean { beam_conf@redial() }
-fn node_redial_initial() -> int64 { beam_conf@redial_initial_ms() }
-fn node_redial_max() -> int64 { beam_conf@redial_max_ms() }
-fn node_redial_link(i: int64, c: dangerous_actor_ref, aux: dangerous_actor_ref, rd: actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, k: int64) -> { conn: actor_ref, tx: actor_ref } {
-    beam_dial(i, c, aux, rd, me, io_ms, tick_ms, k)
 }
 
 // ---- N2c: redial. One redial actor (`nrd`) per dial-role peer, spawned with the peer's first link. It is told (:bees, op, arg, who, who):
@@ -100,7 +171,10 @@ fn node_redial_link(i: int64, c: dangerous_actor_ref, aux: dangerous_actor_ref, 
 //   3 dial      the timer: an audit line, then a NEW carrier, tx, proxies and conn for the peer (the old link's actors are never reused)
 //   5 stable    a link that lived max_ms (its generation is still the current one and it was not lost) resets the attempt count to 0
 // nrd is the only retry loop and every attempt is an audit line (never silent); the delay doubles to max_ms and stays there. A peer
-// whose name cannot be resolved at all (the resolver edge printed dns_error) never opens a carrier and so is not retried. The redial's attempt number is also the dial attempt k: a name with several addresses is tried address by address (bees_resolve_edge.part); the EPMD lookup and the dial of one attempt take the same address.
+// whose name cannot be resolved at all (the resolver edge printed dns_error) never opens a carrier and so is not retried. The redial's
+// attempt number is also the dial attempt k: a name with several addresses is tried address by address (bees_resolve_edge.part); the
+// EPMD lookup and the dial of one attempt take the same address. Its state holds scalars only (SD-35): the redial values, and the
+// node's record of scalars; a redial asks the holder for the link's texts.
 fn nrd_delay(n: int64, d: int64, cap: int64) -> int64 {
     case d >= cap of { true -> cap; false -> case n <= 1 of { true -> d; false -> nrd_delay(n - 1, d * 2, cap) } }
 }
@@ -115,37 +189,39 @@ fn nrd_release(c: actor_ref) -> boolean {
         ok: boolean <- cast(c, (:bees, 9, "", "", :ok) impl ActorMessage {})
     produces pure ok end
 }
-fn nrd_lost(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, io_ms: uint64, tick_ms: uint64 }, me: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
-    case node_redial_on() of {
+fn nrd_lost(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, ron: boolean, ri: int64, rm: int64 }, me: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
+    case st.ron of {
         false -> { attempt: st.attempt, gen: st.gen, alive: false };
         true -> {
             sequence
-                d: int64 <- nrd_delay(st.attempt + 1, node_redial_initial(), node_redial_max());
+                d: int64 <- nrd_delay(st.attempt + 1, st.ri, st.rm);
                 _: atom <- bees_ingress@audit("link lost; redial scheduled, delay in ms", bees_peers@peer_name(st.peer), d);
                 _: boolean <- nrd_after(me, d, 3, 0)
             produces pure { attempt: st.attempt + 1, gen: st.gen, alive: false } end
         }
     }
 }
-fn nrd_lost_rel(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, io_ms: uint64, tick_ms: uint64 }, me: actor_ref, c: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
+fn nrd_lost_rel(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, ron: boolean, ri: int64, rm: int64 }, me: actor_ref, c: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
     sequence
         _: boolean <- nrd_release(c);
         r: { attempt: int64, gen: int64, alive: boolean } <- nrd_lost(st, me)
     produces pure r end
 }
-fn nrd_started(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, io_ms: uint64, tick_ms: uint64 }, me: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
+fn nrd_started(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, ron: boolean, ri: int64, rm: int64 }, me: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
     sequence
-        _: boolean <- nrd_after(me, node_redial_max(), 5, st.gen + 1)
+        _: boolean <- nrd_after(me, st.rm, 5, st.gen + 1)
     produces pure { attempt: st.attempt, gen: st.gen + 1, alive: true } end
 }
-fn nrd_dial(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, io_ms: uint64, tick_ms: uint64 }, me: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
+fn nrd_dial(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, ron: boolean, ri: int64, rm: int64 }, me: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
     sequence
         _: atom <- bees_ingress@audit("redial attempt", bees_peers@peer_name(st.peer), st.attempt);
         car: dangerous_actor_ref <- carrier_new();
-        _: { conn: actor_ref, tx: actor_ref } <- node_redial_link(st.peer, car, st.aux, me, st.root, st.io_ms, st.tick_ms, st.attempt)
+        nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref } <- { a: st.aux, me: st.root, io_ms: st.nd.io_ms, tick_ms: st.nd.tick_ms, kc: st.nd.kc, fm: st.nd.fm, h: st.nd.h };
+        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- beam_held(st.nd.h);
+        _: { conn: actor_ref, tx: actor_ref } <- beam_dial(st.peer, car, me, nd, k, st.attempt)
     produces pure { attempt: st.attempt, gen: st.gen, alive: st.alive } end
 }
-fn nrd_do(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, io_ms: uint64, tick_ms: uint64 }, me: actor_ref, op: int64, arg: int64, c: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
+fn nrd_do(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, ron: boolean, ri: int64, rm: int64 }, me: actor_ref, op: int64, arg: int64, c: actor_ref) -> { attempt: int64, gen: int64, alive: boolean } {
     case op of {
         6 -> nrd_started(st, me);
         2 -> nrd_lost_rel(st, me, c);
@@ -154,15 +230,15 @@ fn nrd_do(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: da
         _: int64 -> { attempt: st.attempt, gen: st.gen, alive: st.alive }
     }
 }
-fn nrd(msg: (:bees, int64, int64, actor_ref, actor_ref), st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, io_ms: uint64, tick_ms: uint64 }) -> (:no_reply, { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, io_ms: uint64, tick_ms: uint64 }) {
+fn nrd(msg: (:bees, int64, int64, actor_ref, actor_ref), st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, ron: boolean, ri: int64, rm: int64 }) -> (:no_reply, { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: dangerous_actor_ref, root: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, ron: boolean, ri: int64, rm: int64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         s: { attempt: int64, gen: int64, alive: boolean } <- case msg of { (:bees, op: int64, arg: int64, _t: actor_ref, c: actor_ref) -> nrd_do(st, me, op, arg, c) }
-    produces pure (:no_reply, { peer: st.peer, attempt: s.attempt, gen: s.gen, alive: s.alive, aux: st.aux, root: st.root, io_ms: st.io_ms, tick_ms: st.tick_ms }) end
+    produces pure (:no_reply, { peer: st.peer, attempt: s.attempt, gen: s.gen, alive: s.alive, aux: st.aux, root: st.root, nd: st.nd, ron: st.ron, ri: st.ri, rm: st.rm }) end
 }
-fn nrd_new(i: int64, aux: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64) -> actor_ref {
+fn nrd_new(i: int64, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> actor_ref {
     sequence proc[concurrency]
-        r: actor_ref <- spawn({ peer: i, attempt: 0, gen: 0, alive: false, aux: aux, root: me, io_ms: io_ms, tick_ms: tick_ms }, nrd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+        r: actor_ref <- spawn({ peer: i, attempt: 0, gen: 0, alive: false, aux: nd.a, root: nd.me, nd: nd, ron: k.redial, ri: k.redial_initial_ms, rm: k.redial_max_ms }, nrd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
     produces pure r end
 }
 // the chain of slots (dangerous_*_net@slot), one per peer line, for a node that listens: the head is returned
@@ -184,30 +260,26 @@ fn node_slots(k: int64, me: actor_ref) -> actor_ref {
 }
 // the EPMD lookup of peer i: its own EPMD carrier (one epm per EPMD-dialed peer). A host that is a NAME is resolved first with the
 // same resolver edge as a direct dial (N2b): net_resolve opens the EPMD carrier at "<ipv4>:epmd_port:open_ms", and epm dials the
-// link at the address that carrier reports.
-fn beam_lookup(c: dangerous_actor_ref, n: actor_ref, i: int64, k: int64) -> boolean {
+// link at the address that carrier reports. The short-lived epm takes the texts it needs in its state.
+fn beam_lookup(c: dangerous_actor_ref, n: actor_ref, i: int64, att: int64, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> boolean {
+    l: { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } <- bees_beam_conf@link_of(k, i);
     sequence proc[concurrency]
         ec: dangerous_actor_ref <- carrier_new();
-        e: actor_ref <- spawn({ c: ec, lcar: c, conn: n, kind: 2, port: 0, done: false, buf: "", peer: i, host: "" }, dangerous_beam_net@epm, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        ok: boolean <- case beam_conf@link_resolve_of(i) of {
-            true -> net_resolve(ec, e, beam_conf@link_host_of(i), beam_conf@epmd_port(), beam_conf@open_ms(), k, not beam_conf@auth_cookie());
-            false -> cast(ec, (:open, e, beam_conf@epmd_lookup_address_of(i)) impl ActorMessage {})
+        e: actor_ref <- spawn({ c: ec, lcar: c, conn: n, kind: 2, port: 0, done: false, buf: "", peer: i, host: l.host, tls: k.tls, ms: k.open_ms, mst: k.open_text, ns: k.node_short, ps: l.peer_short }, dangerous_beam_net@epm, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: boolean <- case l.resolve of {
+            true -> net_resolve(ec, e, l.host, k.epmd_port, k.open_ms, att, not k.auth_cookie);
+            false -> cast(ec, (:open, e, l.epmd_lookup_address) impl ActorMessage {})
         }
     produces pure ok end
 }
-fn beam_listen(c: dangerous_actor_ref, ec: dangerous_actor_ref, a: dangerous_actor_ref, sl: actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64) -> { conn: actor_ref, tx: actor_ref } {
+fn beam_listen(c: dangerous_actor_ref, ec: dangerous_actor_ref, sl: actor_ref, nd: { a: dangerous_actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, kc: int64, fm: int64, h: actor_ref }, k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> { conn: actor_ref, tx: actor_ref } {
     sequence proc[concurrency]
-        l: actor_ref <- spawn({ reaper: me, io_ms: io_ms, tick_ms: tick_ms, accepted: 0, auth: a, ec: ec, slot: sl }, dangerous_beam_net@lsn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        // N2T: beam_tls_listen opens the listening carrier for l: directly on a {transport, tcp} node, through the BEAM TLS listener on a
-        // {transport, tls} node (tools/bees_edge_gen.py pastes beam_tls_none.part or beam_tls_edge.part)
-        _: boolean <- beam_tls_listen(c, l, beam_conf@listener_address());
+        l: actor_ref <- spawn({ reaper: nd.me, io_ms: nd.io_ms, tick_ms: nd.tick_ms, accepted: 0, auth: nd.a, ec: ec, slot: sl, kc: nd.kc, fm: nd.fm, h: nd.h }, dangerous_beam_net@lsn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        // N2T: beam_tls_listen opens the listening carrier for l: directly on a {transport, tcp} node, through the BEAM TLS listener
+        // on a {transport, tls} node (beam_tls_edge.part; the configuration's choice, at run time)
+        _: boolean <- beam_tls_listen(c, l, k.listener_address, k.tls, nd.h, k.open_ms);
         p: { conn: actor_ref, tx: actor_ref } <- beam_pair(l, l)
     produces pure p end
-}
-fn beam_start(c: dangerous_actor_ref, io_ms: uint64, tick_ms: uint64, cookie: string) -> actor_ref {
-    sequence
-        p: { conn: actor_ref, tx: actor_ref } <- beam_launch(c, io_ms, tick_ms, cookie)
-    produces pure p.conn end
 }
 // a writer that is never "up" and writes raw segments: for a test program that breaks the protocol on purpose
 fn beam_raw_writer(c: dangerous_actor_ref) -> actor_ref {

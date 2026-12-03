@@ -178,6 +178,7 @@ fn refusal_event(code: int64) -> string {
         4 -> "alpn_mismatch";
         5 -> "server_not_pinned";
         6 -> "tls_identity_error";
+        11 -> "tls_key_mode";
         8 -> "tls_group_refused";
         9 -> "tls_engine_refused";
         _: int64 -> "tls_handshake_failed"
@@ -191,6 +192,7 @@ fn refusal_text(code: int64) -> string {
         4 -> "the peer did not agree on ALPN trust/1";
         5 -> "the server's certificate fingerprint is not the one pinned for this address";
         6 -> "this node's certfile, keyfile or cacertfile could not be loaded";
+        11 -> "this node's keyfile is not a regular file, or group or others may read or write it (mode & 077 is not 0)";
         8 -> "the connection negotiated a key exchange the peer's whitelist entry does not allow (classical X25519 needs the entry marked classical-allowed, D44; X25519MLKEM768 is the profile)";
         7 -> "the connection table is full";
         9 -> "the OpenSSL found at run time is older than 4.1.0, the minimum";

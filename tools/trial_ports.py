@@ -93,6 +93,7 @@ DATA_ONLY = {"n2_frames": "the EPMD ALIVE2 frame carries port 47500 as a value; 
              "t2_tempus_frames": "frames and adverts carry the address 127.0.0.1:22801 as a value; nothing listens or dials",
              "t4_tempus_admission": "the fixture adverts carry the address 127.0.0.1:22801 as a value; nothing listens or dials",
              "d2_store_config": "the packed bees.config fixtures carry ports of d3_store_node's block as values; nothing listens or dials",
+             "k1_config_checks": "the configuration records carry ports 23410 to 23413 and 4369 as values; nothing listens or dials",
              "c1_codec_sum": "an in-process codec trial: the manifest names a peer port as a value; nothing listens or dials",
              "c1_codec_optref": "an in-process codec trial: the manifest names a peer port as a value; nothing listens or dials",
              "c1_codec_map": "an in-process codec trial: the manifest names a peer port as a value; nothing listens or dials",
