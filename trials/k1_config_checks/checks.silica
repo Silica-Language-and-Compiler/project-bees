@@ -247,6 +247,23 @@ fn k_show(name: string, c: { auth: { auth: string, cookie_file: string, redial: 
         _: atom <- k_show_links(k.links, 0)
     produces pure :ok end
 }
+// the holder (bees_beam_conf@hold): spawned with K, asked twice; the answers are K
+fn k_ask(h: actor_ref) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
+    sequence proc[concurrency]
+        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- call(h, (:get, 0) impl ActorMessage {})
+    produces pure k end
+}
+fn k_holder(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> atom {
+    k0: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- bees_beam_conf@derive(c);
+    sequence proc[concurrency]
+        h: actor_ref <- spawn(k0, bees_beam_conf@hold, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        k1: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- k_ask(h);
+        k2: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- k_ask(h);
+        _: atom <- say(concat("holder 1: ", k1.summary));
+        _: atom <- say(concat("holder 2: ", k_link_text(bees_beam_conf@link_of(k2, 1))))
+    produces pure :ok end
+}
+fn k_link_text(l: { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }) -> string { concat(concat(l.name, " "), l.address) }
 fn part_derive() -> atom {
     a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string } <- k_auth_ok();
     o: { creation: int64, name: string } <- k_node("a@localhost", 1);
@@ -254,7 +271,8 @@ fn part_derive() -> atom {
     sequence
         _: atom <- k_show("tcp_two_links", k_beam(a, k_links_ok(), k_net_ok(), o, t, k_tls_none()));
         _: atom <- k_show("tls_one_dial", k_beam(k_auth("cookie", "cookie", true, 500, 8000, "verify_peer", "tls"), k_one(k_dial_c("localhost", 23411, false)), k_net_ok(), o, t, k_tls_all()));
-        _: atom <- k_show("epmd_wildcard", k_beam(a, k_two(k_listen_b(), k_dial_c("127.0.0.1", 0, true)), k_net("0.0.0.0", 0, "external"), o, t, k_tls_none()))
+        _: atom <- k_show("epmd_wildcard", k_beam(a, k_two(k_listen_b(), k_dial_c("127.0.0.1", 0, true)), k_net("0.0.0.0", 0, "external"), o, t, k_tls_none()));
+        _: atom <- k_holder(k_beam(a, k_links_ok(), k_net_ok(), o, t, k_tls_none()))
     produces pure :ok end
 }
 

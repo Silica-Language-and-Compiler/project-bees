@@ -96,4 +96,6 @@ derive epmd_wildcard
   link c@localhost dials=true by_epmd=true resolve=false
     address= epmd_lookup=127.0.0.1:4369:7000
     peer_short=c client_spec=
+holder 1: [bees] mode=beam node=a@localhost transport=tcp auth=cookie creation=1 epmd=none epmd_port=4369 net_tick io_ms=60000 tick_ms=15000 links=2 b@localhost:listen,c@localhost:dial frame_size_max=4096
+holder 2: c@localhost 127.0.0.1:23411:7000
 exit=0

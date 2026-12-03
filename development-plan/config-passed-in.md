@@ -185,8 +185,18 @@ k1 trial prints K for three records.
   - `nrd` (redial values);
   - the TLS link actors (the credential texts, open_ms).
 
-  The state types are spelled out in every signature, so this is mechanical but wide. Smaller records of only the
-  needed values keep the actor states small (SD-27..29).
+  The state types are spelled out in every signature, so this is mechanical but wide.
+- **SD-35 constrains this (found 2026-12-03).** A long-lived actor must keep no heap value (no string, no list) in its
+  state. Otherwise every dispatch takes the whole-state copy, and its memory grows about 1 MiB per dispatch
+  (silica-defects.md). `conn`, `tx`, `lsn`, `slot` and `nrd` are long-lived, so they get only scalars:
+  - `tls`, `auth_cookie`, `frame_max`, `creation`, `register_epmd`, `open_ms`, the redial values;
+  - each peer's role as bits of one int64 (`link_dials_of(i)` becomes a bit of a mask).
+
+  The texts are needed only at a few moments: a dial and a redial (the link's address, host and EPMD lookup), the EPMD
+  registration (`epmd_address`), the TLS open (the credential texts), and the EPMD actor's audit lines (`node_short`,
+  `peer_short`). They are kept once, by a HOLDER actor (`bees_beam_conf@hold`: its state is K, and it answers every call
+  with K and its state unchanged), and asked for at those moments. `epm` is short-lived and may take the texts it needs
+  in its state. Step 2a's probe in k1 builds a holder, asks it twice and gets K back. The compiler gives no W2300 for it (Mac, 2026-12-03).
 - **`bees_dist.silica:245` (`beam_conf@frame_max`):** the caller passes the value.
 - **TLS or TCP at run time:** BEAM keeps both transports. `transport` is a configuration value, so both
   `beam_tls_edge.part` and the TCP path are built into every BEAM program, and the choice is a `case` on `k.tls`.

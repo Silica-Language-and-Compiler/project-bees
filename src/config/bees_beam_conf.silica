@@ -7,6 +7,11 @@
 //
 //   derive(cfg)   the node's values, K below
 //   link_of(k, i) peer i's link values (the empty link when there is no such peer)
+//   hold          the behaviour of an actor that keeps K and answers every call with it, its state unchanged. A long-lived
+//                 actor of the node must not keep a string or a list in its state (SD-35: the whole-state copy at the end of
+//                 every dispatch, and memory that grows with it), so K is kept here once and asked for at the few moments
+//                 that need its texts (a dial, a redial, the EPMD registration and lookup). Its state never changes, which is
+//                 what should let the compiler prove the release (no W2300); trials/k1_config_checks builds one to see
 //
 // K:
 // { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64,
@@ -30,6 +35,7 @@ module bees_beam_conf;
 
 export derive/1;
 export link_of/2;
+export hold/2;
 
 fn at(s: string, i: int64) -> int64 {
     sequence proc[transport]
@@ -188,4 +194,8 @@ fn derive(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: 
 
 fn link_of(k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, i: int64) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
     nth(k.links, i)
+}
+
+fn hold(m: (:get, int64), st: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> (:reply, { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) {
+    (:reply, st, st)
 }
