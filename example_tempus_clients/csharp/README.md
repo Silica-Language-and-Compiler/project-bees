@@ -327,7 +327,9 @@ matching the Silica node: the order of the checks, the words and the audit lines
   (`ForbiddenGuard`), the configuration's `edgeSpec` for a peer of type `tempus_edge` (a bridge or a sentinel may call
   nothing: ruling NQ-26), the function in the table, its arguments. An admitted request reaches the listener as
   `NodeEvent.CallRequest`, which the application answers exactly once with `Result(value)`, `Fail(why)` or `Run()`,
-  within the call timeout. The connections' refusals of an admitted peer raise its score as on a bridge (ruling
+  within the call timeout. Each `CallRequest` also carries `PeerId`, the admitted caller's peer id (the SHA-512 of the
+  key it proved in TLS), and `PeerType`, the type its token states, so the application can tell callers apart. The
+  connections' refusals of an admitted peer raise its score as on a bridge (ruling
   NQ-19). The audit events keep their bridge names (`bridge_admitted`, `bridge_score`, `bridge_done` and the others:
   ruling NQ-29). No error body is sent.
 - `Call(store, callee, frame)` makes one call or cast to a peer of the node's `tempus_edge` or `tempus_bridge` store:

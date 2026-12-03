@@ -11,6 +11,7 @@
 // and proof of possession.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -217,12 +218,13 @@ namespace Bees.Tempus
         // Admission, the same at both ends (design sections 4 and 5): this side's advert at once; the peer's advert,
         // checked; this side's challenge; the peer's challenge, answered; the peer's response, verified. null when both
         // directions passed, else the Outcome.
-        static Outcome Admit(Link link, Identity me, Verifier verifier, Certificate certificate, int shuffleLength)
+        // claim: the advert to send in place of this side's own (DialWithAdvert, TEST ONLY); null sends its own.
+        static Outcome Admit(Link link, Identity me, Verifier verifier, Certificate certificate, int shuffleLength, Descriptor claim = null)
         {
             var conn = link.Conn;
             var nonce = Crypto.RandomBytes(32);
             if (nonce == null) return link.End("closed", "advert", "internal error: no random bytes");
-            conn.Send(Frames.Frame(Frames.Advert(me.Descriptor())));
+            conn.Send(Frames.Frame(Frames.Advert(claim ?? me.Descriptor())));
             var first = Next(link, "advert", shuffleLength, out Outcome ended, "advert");
             if (first == null) return ended;
             var theirs = ((Body.Advert)first).D;
@@ -298,7 +300,20 @@ namespace Bees.Tempus
         /// verifies for that store, or a result with the request's req_id. A cast has no reply: its ordinary end is
         /// "closed" at stage "reply". ArgumentException for a request this client cannot make; nothing is sent then.
         /// </summary>
-        public static Outcome Dial(string addr, Identity me, Verifier verifier, Request request, Settings settings)
+        public static Outcome Dial(string addr, Identity me, Verifier verifier, Request request, Settings settings) =>
+            DialAs(addr, me, null, verifier, request, settings);
+
+        /// <summary>
+        /// TEST ONLY: Dial under me's key and certificate, sending advert in place of me's own advert: a peer that claims
+        /// an id, a key or a token that is not its own. A node refuses such a peer at admission (an id that is not the
+        /// SHA-512 of pub, a pub that is not the key of the peer's TLS certificate); this exists so that a test can show
+        /// it. A client never sends an advert that is not its own.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static Outcome DialWithAdvert(string addr, Identity me, Descriptor advert, Verifier verifier, Request request, Settings settings) =>
+            DialAs(addr, me, advert ?? throw new ArgumentNullException(nameof(advert)), verifier, request, settings);
+
+        static Outcome DialAs(string addr, Identity me, Descriptor claim, Verifier verifier, Request request, Settings settings)
         {
             // built before anything is sent: a request this client cannot make is the caller's fault
             if (request is Request.Sample rs && (rs.N < 1 || rs.N > settings.ShuffleLength)) throw new ArgumentException("n is 1 to the shuffle length");
@@ -323,7 +338,7 @@ namespace Bees.Tempus
             catch (Refused e) { return link.End("refused", "tls", e.Why); }
             // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's
             // TLS refusal shows as an alert on the first read, reported as tls_failed at "advert".
-            var ended = Admit(link, me, verifier, certificate, settings.ShuffleLength);
+            var ended = Admit(link, me, verifier, certificate, settings.ShuffleLength, claim);
             if (ended != null) return ended;
             // a call or a cast goes to a bridge or a tempus node, never to a sentinel (design sections 7 and 17.8,
             // NQ-27): a sentinel serves no call. A tempus node that serves no call closes (permission_denied, NQ-25).
