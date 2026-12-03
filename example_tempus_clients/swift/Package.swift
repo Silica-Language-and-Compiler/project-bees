@@ -14,7 +14,7 @@
 //   testing/tempus-node-trial     TEST ONLY: the node program of trials/c8_tempus_node_swift
 //   test/tempus-client-tests      the unit tests of the client library, as a plain program
 //   test/tempus-node-tests        the unit tests of the node library, as a plain program (test/model_check.py drives
-//                                 its `model` mode)
+//                                 its `model` mode; it links COpenSSL to dial with an advert no library would send)
 // Language modes: TempusClient and the programs over it alone are written for Swift 5 mode; TempusNode and everything
 // that depends on it for Swift 6 mode (strict concurrency).
 import PackageDescription
@@ -48,7 +48,7 @@ let package = Package(
                           path: "driver/tempus-client", swiftSettings: v5),
         .executableTarget(name: "tempus-client-tests", dependencies: ["TempusClient", "TempusClientTesting"],
                           path: "test/tempus-client-tests", swiftSettings: v5),
-        .executableTarget(name: "tempus-node-tests", dependencies: ["TempusNode", "TempusClientTesting"],
+        .executableTarget(name: "tempus-node-tests", dependencies: ["TempusNode", "TempusClientTesting", "COpenSSL"],
                           path: "test/tempus-node-tests", swiftSettings: v6),
         .executableTarget(name: "tempus-node-trial", dependencies: ["TempusNode", "TempusClientTesting"],
                           path: "testing/tempus-node-trial", swiftSettings: v6),

@@ -272,7 +272,8 @@ size, rate and its interval, in flight per peer and in total, call timeout; no d
 the functions it exports (`ExportedFunction`: module, function, arity, a check of the arguments' declared types, and
 the function), and `requests`, which is handed every admitted call or cast on the node's queue. The application
 answers each `ServedRequest` exactly once: `result(_:)` with a value, `fail(_:)`, or `run()` (the node runs the
-exported function on a worker of its own). A bad bound, a role other than edge, or a function listed twice refuses the
+exported function on a worker of its own). Each `ServedRequest` also carries `peerId`, the admitted caller's peer id (the SHA-512 of the
+key it proved in TLS), and `peerType`, the type its token states, so the application can tell callers apart. A bad bound, a role other than edge, or a function listed twice refuses the
 start with the line `serve: boot refused: WHY`. The spec of the peer's type is `TempusConfig.edgeSpec`, and
 `termDepthMax` must be given when it is not `.nothing`. The node then judges each call or cast as the table actor of
 `src/tempus/bees_tempus_bridge.silica` does, in its order and with its lines: the score above the limit
