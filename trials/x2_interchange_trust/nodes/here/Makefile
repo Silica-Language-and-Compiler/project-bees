@@ -22,9 +22,9 @@ _ := $(shell cd "$(LEAF_DIR)" && chmod 600 ../../certs/*-key.pem && \
 	sed -e "s/@HERE_LISTEN@/$(X_HERE_LISTEN)/g" bees.config.in > bees.config && \
 	sed -e "s/@THERE_IP@/$(X_THERE_IP)/g" -e "s/@HERE_HOST@/$(X_HERE_HOST)/g" trust_servers.config.in > trust_servers.config && \
 	sed "s/127\.0\.0\.1:$(N4_PORT)/$(X_SERVER)/" $(N4ROLES)/client_common.role > client_common.gen.role && grep -q '"$(X_SERVER)"' client_common.gen.role && \
-	python3 "$(CONF)" conf -o lib bees.config && python3 "$(GEN)" mfa -o lib --config bees.config demo.trust && \
-	python3 "$(GEN)" edge dangerous_here_serve dangerous_here_serve.silica $(BEES_ROOT)/trials/n4_trust_tls/roles/server.role $(BEES_ROOT)/trials/n4_trust_tls/roles/operator_none.role && \
-	python3 "$(GEN)" edge dangerous_here_call dangerous_here_call.silica client_common.gen.role $(BEES_ROOT)/trials/n4_trust_tls/roles/client_scenario.role)
+	python3 "$(CONF)" conf -o lib bees.config && python3 "$(GEN)" mfa -o lib demo.trust && \
+	python3 "$(GEN)" edge --use bees_trust_conf dangerous_here_serve dangerous_here_serve.silica $(BEES_ROOT)/trials/n4_trust_tls/roles/server.role $(BEES_ROOT)/trials/n4_trust_tls/roles/operator_none.role && \
+	python3 "$(GEN)" edge --use bees_trust_conf dangerous_here_call dangerous_here_call.silica client_common.gen.role $(BEES_ROOT)/trials/n4_trust_tls/roles/client_scenario.role)
 include $(BEES_ROOT)/tools/trial.mk
 
 clean: clean-generated

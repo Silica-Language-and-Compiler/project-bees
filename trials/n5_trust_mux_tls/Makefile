@@ -2,7 +2,7 @@
 # The session actors are the ones trials/n5_trust_mux runs over plaintext, unchanged; between them and the language's (:tcp)
 # carrier sits BEES's TLS link (src/trust/dangerous_bees_tls.silica) over the TLS engine (native/tls, the programmer-installed
 # OpenSSL, D40). The peer identity is the SHA-512 of its certificate (D11); the certificates are trials/n4_trust_tls/certs
-# (TEST ONLY). The roles are trials/n5_trust_mux/roles; every scenario is described there and in that trial's Makefile.
+# (TEST ONLY). The roles are in roles/ (moved from the retired plaintext twin trials/n5_trust_mux, 2026-12-03).
 #   interleave   several requests at once on one TLS connection, answers out of order; telemetry; metrics
 #   deny         goaway deny, suspicion per request, a failed request does not end the session, quarantine mid-session
 #   protocol     goaway protocol (malformed and oversize frames mid-session), an invalid token, a duplicate req_id

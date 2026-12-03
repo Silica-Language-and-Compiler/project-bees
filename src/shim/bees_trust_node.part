@@ -1,25 +1,43 @@
 // ---- BEES TRUST node edge (N3): pasted by tools/bees_trust_gen.py into the dangerous_ root unit of every TRUST node program,
-// after the carrier edge (bees_tcp_edge.part, carrier_new). The behaviours of dangerous_bees_trust and the edge worker of
-// dangerous_bees_trust_edge are spawned here by reference and every message to them is cast from here, because a call to a
-// dangerous_ unit's function is allowed only inside an FFI worker (E4042), and the edge worker's spawn_dangerous site stays in
-// the root unit (SD-17), as for the language's carrier. TRUST mode only (D36).
+// after the carrier edge (bees_tcp_edge.part, carrier_new) and the TLS link (bees_trust_link_tls.part). The behaviours of
+// dangerous_bees_trust and the edge worker of dangerous_bees_trust_edge are spawned here by reference and every message to them
+// is cast from here, because a call to a dangerous_ unit's function is allowed only inside an FFI worker (E4042), and the edge
+// worker's spawn_dangerous site stays in the root unit (SD-17), as for the language's carrier. TRUST mode only (D36).
 //
-// Two transports, chosen by bees.config (the link part pasted before this one: bees_trust_link_plain.part or
-// bees_trust_link_tls.part): plaintext_test_only (N3, TEST ONLY: plaintext on 127.0.0.1, the peer identity a test-supplied
-// stand-in for the certificate fingerprint, R5; trust_boot prints that banner), or mutual TLS 1.3 (N4.1: every connection's
-// link is a TLS worker over the carrier, and the peer identity is the SHA-512 of its certificate, D11).
+// The transport is mutual TLS 1.3, always (the user, 2026-12-02): every connection's link is a TLS worker over the carrier,
+// and the peer identity is the SHA-512 of its certificate (D11).
 //
-// trust_boot() -> int64        FIRST in main: 0 to go on; 1 when bees.config (read at build time, tools/bees_config_trust.py)
-//                              gave a boot error: the error line is printed and nothing has been started (R2)
-// trust_start() -> atom        the edge worker, one actor per whitelisted fingerprint, one token cache per pinned server, and,
-//                              when a whitelist is configured, the listener on trust.port
+// THE CONFIGURATION IS PASSED IN (development-plan/config-passed-in.md, step 3b). The application read its configuration
+// itself and passes three values; BEES reads no file and no generated configuration unit:
+//   cfg     the record src/config/bees_check_trust.silica describes (what the configuration says)
+//   names   { mgrs, peers, servers }: the registered names (atoms of the application's program) of the actors BEES starts per
+//           whitelist entry, per pinned server's token cache and, on a node that multiplexes, per pinned server's session manager
+//   mux     whether the node multiplexes (sessions, B2). The session code is a build option of the program
+//           (tools/bees_trust_gen.py mfa --sessions ROWS); mux true in a program built without it is refused
+// The decode limits args_len_max and term_depth_max are not configuration: they are the program's, from its .trust manifest,
+// compiled into bees_trust_mfa (the user, 2026-12-03).
+//
+// trust_boot(cfg, names, mux) -> int64
+//                              FIRST in main: 0 to go on; 1 when a value is refused (bees_check_trust@check, then
+//                              bees_trust_values@names_why, then the rules of this program: the manifest's args_len_max is not
+//                              above frame_size_max, the session code is built when mux is asked and its tables hold
+//                              session.max_inflight, and no name is one of BEES's own): the line
+//                              `[trust] boot refused: FIELD: TEXT` is printed and nothing has been started (R2)
+// trust_start(cfg, names, mux) -> atom
+//                              :ok: the holder of the node's values (bees_trust_values@hold; its reference is kept by an
+//                              actor registered as bees_trust_holder, which trpc_call and the rest ask), the edge worker, one
+//                              actor per whitelisted fingerprint, one token cache per pinned server, and, when a whitelist is
+//                              given, the listener on trust.port. :error when the values are refused (the same check as
+//                              trust_boot, the same lines; nothing is started). A long-lived actor keeps no string and no
+//                              list in its state (SD-35): the scalars are packed words of bees_trust_values, and texts, names
+//                              and table lookups are asked of the holder when a connection opens or a request is admitted.
 // trpc_call(addr, m, f, arity, args, reply_to, req) / trpc_cast(...) -> atom
 //                              one request on a new connection to "host:port"; reply_to later gets ONE message
 //                              { req, what, value }: what ok (value: the result as an ETF span), cast (the cast was sent),
 //                              or dns_error, connect_failed, closed, timeout, protocol_error, server_not_pinned (inter-nodal-modes
 //                              3.9; {ok, Value}, {ok, cast} and {error, Reason} of trpc:call/cast). args is an ETF span of a
 //                              list (bees_trust_frame@enc_args_ints, or any encode of a List). DNS is not built (N1 open): a host
-//                              that is not an IPv4 literal is dns_error.
+//                              that is not an IPv4 literal is dns_error. Only after trust_start answered :ok.
 // trust_reset(i) -> boolean     the operator's reset of whitelist entry i (D10): local only, a plain function of this program;
 //                              no peer can reach it (the forbidden guard blocks every bees_* and trust_* name and the MFA table
 //                              holds only what the .trust manifest lists)
@@ -31,73 +49,145 @@ fn trust_say(s: string) -> atom {
         _: atom <- println(s)
     produces pure :ok end
 }
-fn trust_notes(i: int64) -> int64 {
-    case i >= bees_trust_conf@note_count() of {
-        true -> i;
-        false -> { sequence _: atom <- trust_say(concat("[trust] ", bees_trust_conf@note(i))) produces pure trust_notes(i + 1) end }
+// ---- the holder of the node's values, and the actor that keeps its reference under a registered name
+fn trust_keep(m: int64, st: { h: actor_ref }) -> (:reply, actor_ref, { h: actor_ref }) {
+    (:reply, st.h, st)
+}
+fn trust_holder() -> actor_ref {
+    sequence proc[concurrency]
+        h: actor_ref <- call_registered(bees_atoms@a_bees_trust_holder(), 0 impl ActorMessage {})
+    produces pure h end
+}
+fn trust_held(h: actor_ref) -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
+    sequence proc[concurrency]
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- call(h, 0 impl ActorMessage {})
+    produces pure t end
+}
+fn trust_vals() -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
+    sequence
+        h: actor_ref <- trust_holder();
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- trust_held(h)
+    produces pure t end
+}
+// ---- the checks
+fn trust_own_name(xs: List[atom, mem(normal)]) -> boolean {
+    case xs of {
+        []: List[atom, mem(normal)] -> false;
+        [a: atom, rest: List[atom, mem(normal)]] -> case a == bees_atoms@a_bees_trust_holder() or trust_name_taken(a) of { true -> true; false -> trust_own_name(rest) }
     }
 }
-fn trust_boot() -> int64 {
-    case length_bytes(bees_trust_conf@boot_error()) > 0 of {
-        true -> {
-            sequence
-                _: atom <- trust_say(concat("[trust] boot refused: ", bees_trust_conf@boot_error()));
-                _: atom <- trust_say("[trust] no actor was started")
-            produces pure 1 end
-        };
+// the rules of this program, after the record's and the names' checks
+fn trust_program_why(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> string {
+    am: int64 <- bees_trust_mfa@args_len_max();
+    rows: int64 <- trust_session_rows();
+    case am > cfg.limits.frame_size_max of {
+        true -> concat(concat(concat("trust.args_len_max: ", bees_trust_frame@int_text(am)), " (the program's .trust manifest) is above frame_size_max "), bees_trust_frame@int_text(cfg.limits.frame_size_max));
+        false -> case mux and rows == 0 of {
+            true -> "mux: this program was built without the session code (a build option: tools/bees_trust_gen.py mfa --sessions ROWS)";
+            false -> case mux and cfg.session.max_inflight > rows of {
+                true -> concat(concat(concat("trust.session.max_inflight: ", bees_trust_frame@int_text(cfg.session.max_inflight)), " is above the rows of the program's session tables, "), bees_trust_frame@int_text(rows));
+                false -> case trust_own_name(names.peers) or trust_own_name(names.servers) or trust_own_name(names.mgrs) of {
+                    true -> "names: a name is one of BEES's own registered names (bees_trust_holder, bees_trust_listener, bees_trust_metrics)";
+                    false -> ""
+                }
+            }
+        }
+    }
+}
+fn trust_why(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> string {
+    r: (:ok, { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) <- bees_check_trust@check(cfg);
+    case r of {
+        (:error, e: { field: string, text: string }) -> concat(concat(e.field, ": "), e.text);
+        (:ok, _c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> {
+            w: string <- bees_trust_values@names_why(cfg, names, mux);
+            case length_bytes(w) == 0 of { true -> trust_program_why(cfg, names, mux); false -> w }
+        }
+    }
+}
+fn trust_refuse(why: string) -> int64 {
+    sequence
+        _: atom <- trust_say(concat("[trust] boot refused: ", why));
+        _: atom <- trust_say("[trust] no actor was started")
+    produces pure 1 end
+}
+fn trust_boot(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> int64 {
+    why: string <- trust_why(cfg, names, mux);
+    case length_bytes(why) > 0 of {
+        true -> trust_refuse(why);
         false -> {
             sequence
-                _: atom <- case bees_trust_conf@tls() of {
-                    false -> trust_say("[trust] TEST ONLY: plaintext transport, peer identity is a test-supplied stand-in for the certificate fingerprint");
-                    true -> trust_say("[trust] transport: mutual TLS 1.3 over the programmer-installed OpenSSL; peer identity: the SHA-512 of its certificate")
-                };
-                _: atom <- trust_say(bees_trust_conf@summary());
-                _: int64 <- trust_notes(0)
+                t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- bees_trust_values@derive(cfg, names, mux);
+                _: atom <- trust_say("[trust] transport: mutual TLS 1.3 over the programmer-installed OpenSSL; peer identity: the SHA-512 of its certificate");
+                _: atom <- trust_say(bees_trust_values@summary_of(t, bees_trust_mfa@args_len_max(), bees_trust_mfa@term_depth_max()))
             produces pure 0 end
         }
     }
 }
-fn trust_start_peers(e: dangerous_actor_ref, i: int64) -> int64 {
-    case i >= bees_trust_conf@peer_count() of {
-        true -> i;
-        false -> {
+// ---- start
+fn trust_start_peers(e: dangerous_actor_ref, h: actor_ref, kb: int64, xs: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], i: int64) -> int64 {
+    case xs of {
+        []: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> i;
+        [p: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, rest: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> {
             sequence proc[concurrency]
-                p: actor_ref <- spawn_registered({ idx: i, susp: 0, quar: false, has: false, tlen: 0, exp: 0, w0: 0, w1: 0, w2: 0, w3: 0, w4: 0, w5: 0, w6: 0, w7: 0, w8: 0, w9: 0, edge: e }, dangerous_bees_trust@tpeer, bees_trust_conf@peer_name(i), stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
-            produces pure trust_start_peers(e, i + 1) end
+                nm: atom <- p.name;
+                a: actor_ref <- spawn_registered({ idx: i, susp: 0, quar: false, has: false, tlen: 0, exp: 0, w0: 0, w1: 0, w2: 0, w3: 0, w4: 0, w5: 0, w6: 0, w7: 0, w8: 0, w9: 0, edge: e, kb: kb, h: h }, dangerous_bees_trust@tpeer, nm, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+            produces pure trust_start_peers(e, h, kb, rest, i + 1) end
         }
     }
 }
-fn trust_start_caches(i: int64) -> int64 {
-    case i >= bees_trust_conf@server_count() of {
-        true -> i;
-        false -> {
+fn trust_start_caches(kb: int64, xs: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], i: int64) -> int64 {
+    case xs of {
+        []: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] -> i;
+        [s: { addr: string, fp: string, mgr: atom, name: atom }, rest: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)]] -> {
             sequence proc[concurrency]
-                p: actor_ref <- spawn_registered({ srv: i, has: false, tlen: 0, exp: 0, w0: 0, w1: 0, w2: 0, w3: 0, w4: 0, w5: 0, w6: 0, w7: 0, w8: 0, w9: 0 }, dangerous_bees_trust@tcache, bees_trust_conf@server_name(i), stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
-            produces pure trust_start_caches(i + 1) end
+                nm: atom <- s.name;
+                a: actor_ref <- spawn_registered({ srv: i, has: false, tlen: 0, exp: 0, w0: 0, w1: 0, w2: 0, w3: 0, w4: 0, w5: 0, w6: 0, w7: 0, w8: 0, w9: 0, kb: kb }, dangerous_bees_trust@tcache, nm, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+            produces pure trust_start_caches(kb, rest, i + 1) end
         }
     }
 }
-fn trust_listen(e: dangerous_actor_ref) -> boolean {
+fn trust_listen(e: dangerous_actor_ref, h: actor_ref, t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }) -> boolean {
     sequence proc[concurrency]
         c: dangerous_actor_ref <- carrier_new();
-        l: actor_ref <- spawn({ edge: e, n: 0 }, dangerous_bees_trust@tlsn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        sp: string <- bees_trust_conf@listen_spec();
-        ok: boolean <- trust_listen_link(c, l, sp)
+        ka: int64 <- bees_trust_values@word_a(t);
+        kt: int64 <- bees_trust_values@word_t(t);
+        tm: int64 <- bees_trust_values@word_l(t);
+        l: actor_ref <- spawn({ edge: e, n: 0, h: h, ka: ka, kt: kt }, dangerous_bees_trust@tlsn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        sp: string <- t.listen_spec;
+        ok: boolean <- trust_listen_link(c, l, sp, h, tm)
     produces pure ok end
 }
-fn trust_start() -> atom {
+fn trust_launch(t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }) -> atom {
     sequence proc[concurrency]
+        h: actor_ref <- spawn(t, bees_trust_values@hold, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        kp: actor_ref <- spawn_registered({ h: h }, trust_keep, bees_atoms@a_bees_trust_holder(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         e: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_trust_edge@trnd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        _: int64 <- trust_start_peers(e, 0);
-        _: int64 <- trust_start_caches(0);
-        _: boolean <- case bees_trust_conf@listens() of { true -> trust_listen(e); false -> true }
+        kb: int64 <- bees_trust_values@word_b(t);
+        _: int64 <- trust_start_peers(e, h, kb, t.peers, 0);
+        _: int64 <- trust_start_caches(kb, t.servers, 0);
+        _: boolean <- case t.listens of { true -> trust_listen(e, h, t); false -> true }
     produces pure :ok end
+}
+fn trust_start(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> atom {
+    why: string <- trust_why(cfg, names, mux);
+    case length_bytes(why) > 0 of {
+        true -> { sequence _: int64 <- trust_refuse(why) produces pure :error end };
+        false -> {
+            sequence
+                t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- bees_trust_values@derive(cfg, names, mux);
+                r: atom <- trust_launch(t)
+            produces pure r end
+        }
+    }
 }
 fn trust_reset(i: int64) -> boolean {
     sequence proc[concurrency]
         me: actor_ref <- self();
-        ok: boolean <- case i >= 0 and i < bees_trust_conf@peer_count() of {
-            true -> cast_registered(bees_trust_conf@peer_name(i), (:bees, 6, "", me, 0) impl ActorMessage {});
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- trust_vals();
+        p: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, i);
+        nm: atom <- p.name;
+        ok: boolean <- case i >= 0 and length_bytes(p.fp) > 0 of {
+            true -> cast_registered(nm, (:bees, 6, "", me, 0) impl ActorMessage {});
             false -> false
         }
     produces pure ok end
@@ -124,25 +214,37 @@ fn trust_reply(reply_to: actor_ref, req: int64, status: atom) -> atom {
         _: boolean <- cast(reply_to, m impl ActorMessage {})
     produces pure :ok end
 }
+// one request on its own connection: a pinned address, an IPv4 literal, then the link, its send actor and the client actor
 fn trpc_request(kind: int64, addr: string, m: atom, f: atom, arity: int64, args: string, reply_to: actor_ref, req: int64) -> atom {
-    case bees_trust_conf@server_index(addr) < 0 of {
-        true -> trust_reply(reply_to, req, bees_atoms@a_server_not_pinned());
-        false -> case trust_ipv4_char(addr, 0, length_bytes(addr), 0, false) of {
-            false -> trust_reply(reply_to, req, bees_atoms@a_dns_error());
-            true -> case bees_trust_conf@tls() or length_bytes(bees_trust_conf@self_fp()) == 64 of {
-                false -> trust_reply(reply_to, req, bees_atoms@a_protocol_error());
-                true -> trpc_open(kind, addr, m, f, arity, args, reply_to, req)
-            }
-        }
-    }
+    trpc_open(kind, addr, m, f, arity, args, reply_to, req)
 }
 fn trpc_open(kind: int64, addr: string, m: atom, f: atom, arity: int64, args: string, reply_to: actor_ref, req: int64) -> atom {
+    sequence
+        h: actor_ref <- trust_holder();
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- trust_held(h);
+        srv: int64 <- bees_trust_values@server_index(t, addr);
+        rq: { kind: int64, addr: string, m: atom, f: atom, a: int64, args: string, reply_to: actor_ref, req: int64 } <- { kind: kind, addr: addr, m: m, f: f, a: arity, args: args, reply_to: reply_to, req: req };
+        r: atom <- case srv < 0 of {
+            true -> trust_reply(reply_to, req, bees_atoms@a_server_not_pinned());
+            false -> case trust_ipv4_char(addr, 0, length_bytes(addr), 0, false) of {
+                false -> trust_reply(reply_to, req, bees_atoms@a_dns_error());
+                true -> trpc_dial(h, t, srv, rq)
+            }
+        }
+    produces pure r end
+}
+fn trpc_dial(h: actor_ref, t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }, srv: int64, rq: { kind: int64, addr: string, m: atom, f: atom, a: int64, args: string, reply_to: actor_ref, req: int64 }) -> atom {
     sequence proc[concurrency]
-        c: dangerous_actor_ref <- trust_link(carrier_new());
-        t: actor_ref <- spawn({ c: c, n: 0 }, dangerous_bees_trust@ttx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        k: actor_ref <- spawn({ asm: t, c: c, tx: t, phase: 1, live: false, replied: false, srv: bees_trust_conf@server_index(addr), kind: kind, req: req, reply_to: reply_to, req_id: concat("r", bees_trust_frame@int_text(req)), m: m, f: f, a: arity, args: args }, dangerous_bees_trust@tcli, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        tm: timer_ref <- send_after(bees_trust_conf@connect_timeout_ms(), k, (:bees, 5, "", "", 0) impl ActorMessage {});
-        da: string <- trust_dial_address(addr);
+        sv: { addr: string, fp: string, mgr: atom, name: atom } <- bees_trust_values@server_of(t, srv);
+        cn: atom <- sv.name;
+        ka: int64 <- bees_trust_values@word_a(t);
+        kt: int64 <- bees_trust_values@word_t(t);
+        tm: int64 <- bees_trust_values@word_l(t);
+        c: dangerous_actor_ref <- trust_link_new(carrier_new(), srv, h, tm);
+        tx: actor_ref <- spawn({ c: c, n: 0 }, dangerous_bees_trust@ttx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        k: actor_ref <- spawn({ asm: tx, c: c, tx: tx, phase: 1, live: false, replied: false, srv: srv, kind: rq.kind, req: rq.req, reply_to: rq.reply_to, req_id: concat("r", bees_trust_frame@int_text(rq.req)), m: rq.m, f: rq.f, a: rq.a, args: rq.args, cname: cn, ka: ka, kt: kt }, dangerous_bees_trust@tcli, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        tmr: timer_ref <- send_after(t.connect_timeout_ms, k, (:bees, 5, "", "", 0) impl ActorMessage {});
+        da: string <- rq.addr;
         _: boolean <- cast(c, (:open, k, da) impl ActorMessage {})
     produces pure :ok end
 }

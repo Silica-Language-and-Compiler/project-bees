@@ -1,0 +1,55 @@
+// shutdown (goaway shutdown): the node is told to shut down while a session has a call in work.
+//   1  a call (opens a session)
+//   2, 3  at once: a call that is busy for 1000 ms, and a cast of demo:stop, which sends the listener the message
+//      trust_shutdown() sends. At its next idle tick the session sends goaway shutdown, takes no more requests, lets the
+//      call finish and deliver its result, and closes.
+//   4  a call after that: its new connection is closed before anything is read (the node is shutting down): closed
+fn label(step: int64) -> string {
+    case step of {
+        1 -> "call demo:add([1, 2]) (opens a session)";
+        2 -> "call demo:slow([1000]) (in work when the node shuts down)";
+        3 -> "cast demo:stop([])";
+        4 -> "call demo:add([1, 2]) after the shutdown";
+        _: int64 -> "?"
+    }
+}
+fn both(me: actor_ref) -> atom {
+    sequence
+        _: atom <- trpc_call(server(), bees_atoms@a_demo(), bees_atoms@a_slow(), 1, ints1(1000), me, 2);
+        _: atom <- trpc_cast(server(), bees_atoms@a_demo(), bees_atoms@a_stop(), 0, no_args(), me, 3)
+    produces pure :ok end
+}
+fn next(step: int64, me: actor_ref) -> atom {
+    case step of {
+        1 -> both(me);
+        2 -> wake(me, 200, 4);
+        4 -> wake(me, 300, 5);
+        _: int64 -> :ok
+    }
+}
+fn driver(r: { req: int64, what: atom, value: string }, n: int64) -> (:no_reply, int64) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        _: atom <- case r.value == "go" of {
+            true -> case r.req == 4 of { true -> trpc_call(server(), bees_atoms@a_demo(), bees_atoms@a_add(), 2, ints2(1, 2), me, 4); false -> say("shutdown done") };
+            false -> { sequence _: atom <- step_line(r) produces pure next(r.req, me) end }
+        }
+    produces pure (:no_reply, n + 1) end
+}
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        // the application's side: what it read of its configuration (lib/bees_trust_conf, written by the trial's build), passed to BEES
+        tcfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
+        tnames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
+        tmux: boolean <- bees_trust_conf@mux();
+        b: int64 <- case bees_trust_conf@refused() == 1 of { true -> 1; false -> bees_trust_conf@noted(trust_boot(tcfg, tnames, tmux)) };
+        _: atom <- start_reporter();
+        scfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
+        snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
+        smux: boolean <- bees_trust_conf@mux();
+        _: atom <- trust_start(scfg, snames, smux);
+        d: actor_ref <- spawn(0, driver, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: atom <- trpc_call(server(), bees_atoms@a_demo(), bees_atoms@a_add(), 2, ints2(1, 2), d, 1);
+        _: int64 <- wait_for_exit()
+    produces pure 0 end
+}

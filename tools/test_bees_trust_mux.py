@@ -71,14 +71,18 @@ class Units(unittest.TestCase):
             self.assertNotIn(f", q{n}: int64", s)
             # a cast's req_id names the row after the last one
             self.assertIn(f"false -> {n} }}, seq1)", s)
-            for name in ("msup/2", "sup_start/1", "mpend/2", "pend_start/4", "mmet/2", "met_start/0"):
+            for name in ("rows/0", "msup/2", "sup_start/2", "mpend/2", "pend_start/5", "mmet/2", "met_start/0"):
                 self.assertIn(f"export {name};", s)
+            # the rows are a build option of the program; trust_boot reads them (a session.max_inflight above them is refused)
+            self.assertIn(f"fn rows() -> int64 {{ {n} }}", s)
+            self.assertNotIn("bees_trust_conf", s)
 
     def test_the_client_stops_at_its_own_max_calls(self):
         # the pending table puts no request on a session after the client's own session.max_calls (nothing learned from the server)
         M.gen_slots(self.d, 2)
         s = slurp(os.path.join(self.d, "bees_trust_slots.silica"))
-        self.assertIn("lim: boolean <- sent and isgo == false and seq1 >= bees_trust_conf@session_max_calls();", s)
+        # max_calls is a scalar of the table's state (mc), given at pend_start from the configuration passed in
+        self.assertIn("lim: boolean <- sent and isgo == false and seq1 >= st.mc;", s)
         self.assertIn("drain: boolean <- (k == 1023 or lim) and st.phase == 2;", s)
 
     def test_every_metric_of_the_design_is_printed(self):
@@ -126,63 +130,68 @@ class Config(unittest.TestCase):
         # the owner's ruling on N5 Q1 is that it becomes True; it is flipped with the re-recording of the existing goldens
         self.assertIs(C.SESSION_DEFAULT_ON, False)
 
+    # the generated unit is the trials' APPLICATION side (config-passed-in step 3b): mux() is the application's choice, cfg()
+    # carries the session values as the file gives them (BEES derives single, the effective drain and the idle tick at run
+    # time: bees_trust_values@derive), and the session units are built when the file multiplexes
     def test_no_session_key_is_b1_while_the_switch_is_off(self):
         C.SESSION_DEFAULT_ON = False
         v, text, _ = self.conf("")
         self.assertFalse(v["session_set"])
         self.assertEqual(v["session"], {k: d for k, (_, d) in C.SESSION_OPTS.items()})
         self.assertIn("fn mux() -> boolean { false }", text)
-        self.assertIn("fn session_single() -> boolean { true }", text)
-        self.assertIn("one request per connection (B1)", text)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "lib", "bees_trust_slots.silica")))
 
     def test_no_session_key_multiplexes_with_the_defaults_when_the_switch_is_on(self):
         C.SESSION_DEFAULT_ON = True
         v, text, _ = self.conf("")
         self.assertTrue(v["session_set"])
         self.assertIn("fn mux() -> boolean { true }", text)
-        self.assertIn("fn session_single() -> boolean { false }", text)
-        self.assertIn("sessions (B2): max_inflight 8, max_calls 100, max_age_ms 60000, idle_ms 5000, drain_ms 1000", text)
+        self.assertIn("session: { idle_ms: 5000, max_age_ms: 60000, max_inflight: 8, more: { drain_ms: 1000, max_calls: 100, slots_max: 0 } }", text)
+        self.assertIn("fn rows() -> int64 { 8 }", slurp(os.path.join(self.d, "lib", "bees_trust_slots.silica")))
 
     def test_session_written(self):
         v, text, _ = self.conf(", {session, #{max_inflight => 2, max_calls => 8, idle_ms => 600, drain_ms => 1000}}, {session_slots_max, 5}, {acceptors, 4}")
         self.assertIn("fn mux() -> boolean { true }", text)
-        self.assertIn("fn session_single() -> boolean { false }", text)
-        self.assertIn("fn session_max_inflight() -> int64 { 2 }", text)
-        self.assertIn("fn session_max_calls() -> int64 { 8 }", text)
-        self.assertIn("fn session_max_age_ms() -> uint64 { 60000 }", text)
-        self.assertIn("fn session_idle_ns() -> int64 { 600000000 }", text)
-        self.assertIn("fn session_idle_tick_ms() -> uint64 { 60 }", text)
-        # the effective drain is min(drain_ms, idle_ms)
-        self.assertIn("fn session_drain_ms() -> uint64 { 600 }", text)
-        self.assertIn("fn session_drain() -> int64 { 600 }", text)
-        self.assertIn("fn session_slots_max() -> int64 { 5 }", text)
-        self.assertIn("sessions (B2): max_inflight 2, max_calls 8, max_age_ms 60000, idle_ms 600, drain_ms 600, session_slots_max 5", text)
+        self.assertIn("session: { idle_ms: 600, max_age_ms: 60000, max_inflight: 2, more: { drain_ms: 1000, max_calls: 8, slots_max: 5 } }", text)
         self.assertIn("acceptors 4 is validated and not used", text)
+        self.assertIn("fn rows() -> int64 { 2 }", slurp(os.path.join(self.d, "lib", "bees_trust_slots.silica")))
 
-    def test_limits_of_one_keep_a_node_at_one_request_per_connection(self):
+    def test_limits_of_one_still_build_the_session_code(self):
+        # a node whose limits are 1 and 1 runs one request per connection (BEES works that out at run time), in a program
+        # built with the session code
         for on in (False, True):
             C.SESSION_DEFAULT_ON = on
             v, text, _ = self.conf(", {session, #{max_inflight => 1, max_calls => 1}}")
             self.assertIn("fn mux() -> boolean { true }", text)
-            self.assertIn("fn session_single() -> boolean { true }", text)
-            self.assertIn("one request per connection (B1)", text)
-            self.assertNotIn("sessions (B2)", text)
+            self.assertIn("max_inflight: 1, more: { drain_ms: 1000, max_calls: 1, slots_max: 0 }", text)
 
-    def test_the_idle_tick_is_never_below_ten_ms(self):
-        _, text, _ = self.conf(", {session, #{idle_ms => 100, max_age_ms => 1000}}")
-        self.assertIn("fn session_idle_tick_ms() -> uint64 { 10 }", text)
+    def test_the_decode_limits_are_not_passed(self):
+        _, text, _ = self.conf("")
+        self.assertNotIn("args_len_max", text)
+        self.assertNotIn("term_depth_max", text)
 
-    def test_mfa_step_writes_and_removes_the_session_units(self):
+    def test_conf_step_writes_and_removes_the_session_units(self):
+        # the trials' application-side build chooses the build option: tools/bees_trust_gen.py reads no bees.config
         _, _, p = self.conf(", {session, #{max_inflight => 3}}")
         out = os.path.join(self.d, "lib")
-        G.mux_units(out, p)
         self.assertIn(", c2: int64", slurp(os.path.join(out, "bees_trust_slots.silica")))
         self.assertTrue(os.path.isfile(os.path.join(out, "dangerous_bees_trust_mux.silica")))
         C.SESSION_DEFAULT_ON = False
         _, _, p = self.conf("")
-        G.mux_units(out, p)
         self.assertFalse(os.path.exists(os.path.join(out, "bees_trust_slots.silica")))
         self.assertFalse(os.path.lexists(os.path.join(out, "bees_trust_mux.atoms")))
+
+    def test_mfa_sessions_option_writes_the_session_units(self):
+        man = os.path.join(self.d, "m.trust")
+        with open(man, "w") as f:
+            f.write("args_len_max 100\nterm_depth_max 7\n")
+        out = os.path.join(self.d, "lib9")
+        self.assertEqual(G.main(["x", "mfa", "-o", out, "--sessions", "4", man]), 0)
+        self.assertIn("fn rows() -> int64 { 4 }", slurp(os.path.join(out, "bees_trust_slots.silica")))
+        mfa = slurp(os.path.join(out, "bees_trust_mfa.silica"))
+        self.assertIn("fn args_len_max() -> int64 { 100 }", mfa)
+        self.assertIn("fn term_depth_max() -> int64 { 7 }", mfa)
+        self.assertEqual(G.main(["x", "mfa", "-o", out, "--config", "bees.config", man]), 2)
 
     def root_unit(self, extra):
         _, _, _ = self.conf(extra)
@@ -190,17 +199,20 @@ class Config(unittest.TestCase):
         with open(role, "w") as f:
             f.write("fn main() -> int64 { 0 }\n")
         out = os.path.join(self.d, "dangerous_x.silica")
-        G.gen_edge("dangerous_x", out, [role])
+        G.gen_edge("dangerous_x", out, [role], ["bees_trust_conf"])
         return slurp(out)
 
-    def test_root_unit_of_a_node_that_does_not_multiplex_is_what_it_was(self):
+    def test_root_unit_of_a_program_built_without_the_session_code(self):
         C.SESSION_DEFAULT_ON = False
         text = self.root_unit("")
         want = ("// Generated by tools/bees_trust_gen.py from src/shim/bees_tcp_edge.part, src/shim/bees_trust_node.part, "
-                "bees_trust_link_plain.part and x.role. Do not edit.\n"
-                + "".join(f"use {u};\n" for u in G.HEADER_USES) + "module dangerous_x;\n\n"
-                + slurp(G.TCP_PART) + "\n" + slurp(G.LINK_PLAIN) + "\n" + slurp(G.NODE_PART) + "\nfn main() -> int64 { 0 }\n")
+                "bees_trust_link_tls.part and x.role. Do not edit.\n"
+                + "".join(f"use {u};\n" for u in G.HEADER_USES + G.TLS_USES + ["bees_trust_conf"]) + "module dangerous_x;\n\n"
+                + slurp(G.TCP_PART) + "\n" + G.SESSIONS_NONE + "\n" + slurp(G.LINK_TLS) + "\n" + slurp(G.NODE_PART) + "\nfn main() -> int64 { 0 }\n")
         self.assertEqual(text, want)
+        # BEES's parts read no generated configuration unit
+        for part in (G.TCP_PART, G.LINK_TLS, G.NODE_PART, G.MUX_PART):
+            self.assertNotIn("bees_trust_conf", slurp(part))
 
     def test_root_unit_of_a_session_node(self):
         text = self.root_unit(", {session, #{max_inflight => 2}}")
@@ -210,6 +222,7 @@ class Config(unittest.TestCase):
             self.assertEqual(text.count(f"\nfn {fn}("), 1, f"{fn} is defined once, by bees_trust_mux.part")
             self.assertEqual(text.count(f"\nfn {fn}_b1("), 1, f"the node part's {fn} is kept as {fn}_b1")
         self.assertIn("fn trpc_close(addr: string) -> atom", text)
+        self.assertIn("fn trust_session_rows() -> int64 { bees_trust_slots@rows() }", text)
 
 
 if __name__ == "__main__":

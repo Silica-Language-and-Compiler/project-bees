@@ -266,7 +266,7 @@ the language's `dangerous_tcp_carrier`. None for conn, lsn, tx, slot, nrd or the
 The TRUST record gains `session.more.slots_max` (session_slots_max; 0 for no limit). k1_config_checks prints the names
 cases and T for one record, one per connection and with sessions.
 
-**Next, step 3b, the node code.** `bees_trust_node.part`, `bees_trust_mux.part`, `dangerous_bees_trust.silica`,
+**Step 3b, the node code (done as written below, except the decode limits: see 5f).** `bees_trust_node.part`, `bees_trust_mux.part`, `dangerous_bees_trust.silica`,
 `dangerous_bees_tls.silica` and `dangerous_bees_trust_mux.silica.in` move from `bees_trust_conf@...` to T, in the same
 way as step 2: scalars in long-lived actor states, texts and names from the holder.
 - `trust_boot(cfg, names, mux)` and `trust_start(cfg, names, mux)` replace the argument-less pair.
@@ -275,6 +275,175 @@ way as step 2: scalars in long-lived actor states, texts and names from the hold
 - The decode literals of `bees_trust_mfa` (args_len_max + 1, term_depth_max) cannot come from the configuration at build
   time any more. They become the ceilings (4294967295 and 128), with the configured limits checked at run time before
   `decode`: step 5's work, needed here.
+
+## 5f. Step 3b status (2026-12-03)
+
+**Written, not compiled and not run.** The TRUST node takes its configuration at run time. Nothing in BEES reads
+`bees_trust_conf` any more.
+
+### The API
+
+- **`trust_boot(cfg, names, mux) -> int64`** checks, in this order: `bees_check_trust@check`, `bees_trust_values@names_why`,
+  then the rules of the program (below). On a refusal it prints `[trust] boot refused: FIELD: TEXT` and
+  `[trust] no actor was started` and answers 1. Otherwise it prints the TLS banner and the summary and answers 0.
+- **`trust_start(cfg, names, mux) -> atom`** makes the same checks without the banner. It answers `:error` on a refusal
+  (the two lines are printed) and `:ok` when the node is started.
+- **`trpc_call`, `trpc_cast`, `trpc_close`, `trust_reset`, `trust_shutdown` and `trust_metrics_dump`** keep their
+  arguments. They work only after `trust_start` answered `:ok`.
+- **`trust_link(c, addr)`** (the trials' hostile clients) takes the pinned address it dials. It was `trust_link(c)`.
+
+### The rules of the program, checked by `trust_boot` after the record and the names
+
+- `trust.args_len_max: N (the program's .trust manifest) is above frame_size_max M`.
+- `mux: this program was built without the session code ...`, when `mux` is true and the session units are not built.
+- `trust.session.max_inflight: N is above the rows of the program's session tables, R`, when `mux` is true.
+- `names: a name is one of BEES's own registered names`: `bees_trust_holder`, and in a program built with the session
+  code `bees_trust_listener` and `bees_trust_metrics`.
+
+### The holder, and what each actor keeps (SD-35)
+
+`trust_start` derives T, starts the holder (`bees_trust_values@hold`, asked with the int64 0) and a second small actor,
+registered as `bees_trust_holder` (a new atom of `src/trust/bees_trust.atoms`), whose state is the holder's reference.
+
+- **Why the second actor.** `trpc_call` and the other functions of the root unit have no state and no handle, so they find
+  the holder by a registered name (`call_registered`). The actors of the `dangerous_` units get the holder's reference in
+  their state and ask it with `call`, as step 2's actors do.
+- **The scalars are packed words** (`bees_trust_values@word_a`, `word_b`, `word_t`, `word_s`, `word_v`, `word_l`, with one
+  reading function per value). The bounds of `bees_check_trust` keep every part inside its width.
+
+| Actor | New state fields | The holder is asked |
+| --- | --- | --- |
+| `tpeer` (one per whitelist entry) | `kb`, `h` | for the fingerprint, only when it writes an audit line |
+| `tcache` (one per pinned server) | `kb` | never |
+| `tlsn` (listener) | `h`, `ka`, `kt` | once, for the listen text of its "listening on" line |
+| `tconn` (server connection) | `h`, `ka`, `kt` | for the fingerprint's index, the peer's registered name (each message to its `tpeer`), the fingerprint of an audit line, and the permission gate |
+| `tcli` (client call) | `cname`, `ka`, `kt` | never (the root unit gives it its cache's name) |
+| `ttls` (TLS link) | `kh`, `tm` | twice: the credential text when the carrier is up, the pin and the D44 marker when the handshake has finished |
+| `ttlsl` (TLS listener) | `kh`, `tm` | never (it hands both to each accepted link) |
+| `mlsn` (session listener) | `h`, `ka`, `kt`, `ks`, `kv` | once, as `tlsn` |
+| `msess` (session connection) | `h`, `ka`, `kt`, `ks`, `kv` | as `tconn`, for each request it admits |
+| `mcli` (session client) | `cname`, `ka`, `kt` | never |
+| `msup` (session supervisor) | `kt` | never |
+| `mpend` (pending table) | `mgr`, `kt`, `mc` | never |
+| `trust_mgr` (session manager, root unit) | none | when it opens a connection (through `call_registered`) |
+
+The root unit asks the holder once for each `trpc_call`, `trpc_cast`, `trpc_close`, `trust_reset`, `trust_shutdown` and
+`trust_metrics_dump`, and once more when a session manager opens a connection.
+
+**Cost to watch.** Each question copies T, with the whole whitelist. A server connection asks about eight times for one
+request, and a session about twice for each request. If that shows in the rate trials, the holder can answer narrower
+questions (one entry, one lookup).
+
+### TLS only
+
+`src/shim/bees_trust_link_plain.part` is deleted, with every plaintext path: the `tls()` branches, `self_fp`, the stand-in
+fingerprint a client sent first, and the plaintext banner. `tools/bees_trust_gen.py edge` always pastes the TLS link.
+
+### The session code is a build option of the program
+
+The mux code cannot be built into every TRUST program: its tables are records of scalars (SD-35), so their number of rows
+is fixed when the program is built.
+
+- `tools/bees_trust_gen.py mfa --sessions ROWS` writes the session units with ROWS rows (1 to 64).
+- `tools/bees_trust_gen.py edge` pastes `bees_trust_mux.part` when the session units are in `lib/` beside the root unit.
+  It reads no configuration. `edge --use UNIT` adds the application's own units to the root unit's `use` lines.
+- Whether the node multiplexes is `mux` at run time. In a program built with the session code, `mux` false runs N3's
+  listener and client. `mux` true needs `session.max_inflight` at or below ROWS.
+- With ROWS above `session.max_inflight`, a client's pending table can hold up to ROWS calls on one session. The server's
+  own `max_inflight` still pauses it. The trials build with ROWS equal to `max_inflight`, as before.
+
+### The decode limits are the program's (the user, 2026-12-03)
+
+`args_len_max` and `term_depth_max` are not configuration any more. They come from the program's `.trust` manifest when
+the program is built.
+
+- **The manifest** takes two optional lines, `args_len_max N` (0 to 4294967295) and `term_depth_max N` (1 to 128), each at
+  most once over the manifests given. `tools/bees_trust_gen.py` writes the decode literals of `bees_trust_mfa` from them.
+  - Without `args_len_max` the literal is the ceiling 4294967295. The frame cap (`unframe`'s run-time `frame_size_max`)
+    bounds the arguments, which are inside one frame.
+  - Without `term_depth_max` it is 32. `--depth N` (a node that serves TEMPUS calls) still overrides it.
+- **`bees_trust_mfa` gives the values as functions:** `args_len_max()` (-1 when the manifest gives none) and
+  `term_depth_max()`. BEES code reads them there: the frame walk of `bees_trust_frame` (`parse_first`, `parse_req`,
+  `parse_reply`, `parse_session`) in `dangerous_bees_trust` and `dangerous_bees_trust_mux`, and `trust_boot`.
+- **The record lost them.** `limits` is `{ frame_size_max, suspicion_limit }` in `bees_check_trust` (the type, the two
+  bounds and the args-above-frame rule are gone) and in `bees_trust_values`. T lost `args_len_max` and `term_depth_max`.
+- **The summary line is unchanged.** T holds it in two parts, `summary` and `summary_end`.
+  `bees_trust_values@summary_of(t, args_len_max, term_depth_max)` puts the manifest's values between them. Without an
+  `args_len_max` line it prints the frame cap, which is what the old default printed.
+- **The boot rule** is the first of the program's rules above.
+- **Trials:** every `args_len_max` and `term_depth_max` of a TRUST leaf's `bees.config` (and `bees.config.in`) moved into
+  that leaf's `.trust` manifest (23 manifests; `examples/trust_mesh/roles/mesh.trust` serves its five nodes).
+  `tools/bees_conf.py` still accepts the keys. `tools/bees_config_trust.py` does not pass them.
+- **A leaf that never set `args_len_max`** used to get its frame cap as the decode literal. It now gets the ceiling. The
+  frame walk still refuses a longer args value at run time.
+
+### The generators and the trials
+
+- **`tools/bees_config_trust.py`** writes `bees_trust_conf.silica` as the trials' APPLICATION-side unit: `cfg()`, `names()`
+  (the atoms it declares in `bees_trust_conf.atoms`), `mux()`, and the values the roles read themselves (`port`,
+  `server_addr`, `server_count`, `self_fp`).
+  - The reader's own verdict and notes stay on the application's side: `refused()` prints the old two lines for a
+    `bees.config` the reader refused, and `noted(b)` prints the reader's notes after a boot that went on.
+  - It writes the session units when the file writes `trust.session`, and removes them when it does not. This is the
+    trials' build choosing the build option.
+  - A `bees.config` without `node.name` gives the record the stand-in name `trust_node`.
+- **`tools/bees_conf.py`** keeps the certificate path of each whitelist entry and each pin (`peer_paths`,
+  `server_paths`), because the record names them.
+- **Roles:** the 36 roles that called `trust_boot()` and `trust_start()` bind `cfg()`, `names()` and `mux()` and pass
+  them. The boot line is `refused()` first, then `noted(trust_boot(...))`. Four roles pass `server()` to `trust_link`.
+- **Makefiles:** 48 `mfa` lines lost `--config bees.config`, and 82 `edge` lines gained `--use bees_trust_conf`.
+- **Leaves:** 52 `lib/` directories link `bees_check`, `bees_check_trust`, `bees_trust_values` and `bees_addr`.
+- **Tests:** `tools/test_bees_trust_mux.py`, `test_bees_config_trust.py` and `test_bees_conf.py` test the new text. Every
+  tool test passes except the known missing Linux goldens of k1.
+
+### First compile (2026-12-03)
+
+- k1 builds and passes.
+- E3010 in `trust_link` (`bees_trust_link_tls.part`): its sequence declared `concurrency` and called nothing that needs it. Fixed there and in `trpc_open` (`bees_trust_node.part`), which had the same mistake. The other new sequences were read again: each declared effect has a direct use.
+- W2300 on `ttls` is not new: the unit's head and silica-defects.md (SD-35, TLS) record it for `ttls` before this step ("the result shape is not analysed"). The state return was left as it is.
+
+### After the first trial run (2026-12-03)
+
+Passing on the Mac: n4_trust_tls 11/11, n5_trust_mux_tls 12/12, n3_trust_frames, c3, c19, c11, c16, d2_store_config 18/18.
+
+- **`bees_trust_holder` is not a wire atom.** It was added to `src/trust/bees_trust.atoms`, which with
+  `src/tempus/bees_tempus.atoms` is the wire's atom set: the extension clients check their own lists against the two files
+  (c10 and c17 failed). It moved to a new manifest, `src/trust/bees_trust_local.atoms`, for atoms that are local to a TRUST
+  program and never on the wire. Every TRUST leaf's `lib/` links it, so `tools/trial.mk` collects it with the other
+  manifests. No client's atom list changed.
+- **f1_fuzz_wire, plaintext leaves (the user's ruling: convert, or retire where converting cannot work).**
+  - `nodes/ts` and the surface `trust_plain` are retired. `ts` duplicated `tt`, the same server over TLS. They are out of
+    the trial's `NODES` and `SMOKE_CASES`, f2's `NODES`, the driver's surfaces and runners, and the README.
+  - `nodes/tc` is a TLS client now: identity `b.pem` and its key from `trials/n4_trust_tls/certs`, the driver's address
+    pinned to `a.pem`. It builds with the TLS link.
+  - **The surface `trust_client` waits.** `tools/bees_fuzz.py` cannot act as a TLS TRUST server: its `TrustClient` runner
+    listens on plain TCP and reads the 64-byte stand-in identity a plaintext client sent first. No TLS server was written
+    into the fuzzer. The driver refuses `trust_client` (and `trust_plain`) by name with the reason, and neither is in the
+    default surfaces. Finding F1-3 was found on `trust_client`, so that surface has no coverage until the server exists.
+  - The smoke golden loses its 24 `trust_plain` cases (116 cases, not 140). The goldens were not edited.
+- **c20_tempus_calls:** one line of node a's output moved by two lines in one run. It is being rerun to see whether it is a
+  race; nothing was changed for it.
+
+### Left for the main session
+
+- **Compile and run.** Nothing was built.
+- **`trials/k1_config_checks/checks.silica`** was not edited (its generator is outside the repository). It needs:
+  - the TRUST record's `limits` as `{ frame_size_max: int64, suspicion_limit: int64 }` in every signature and helper
+    (`k_lim` takes two values);
+  - the cases `trust_args_above_frame` and `trust_depth_above` removed, or moved to a boot trial;
+  - T without `args_len_max` and `term_depth_max`, with `summary_end: string` after `summary`, in every signature;
+  - the summary printed with `bees_trust_values@summary_of(t, args, depth)`, and its golden lines recorded again.
+- **Retire n3_trust and n5_trust_mux.** Their roles were updated like the others, but they are plaintext: their
+  `bees.config` names no key file, so `trust_boot` now refuses them (`trust.tls_opts.keyfile`).
+- **f1_fuzz_wire:** done, see "After the first trial run" above. Left: a TLS TRUST server in the fuzz driver for the
+  `trust_client` surface, and the smoke goldens.
+- **Goldens.** Expected changes: no plaintext banner anywhere; a boot refused by BEES now names the record's field
+  (`FIELD: TEXT`) and not a `bees.config` line. A file the reader refuses still prints the old line, from `refused()`.
+- **Step 4** (the bridge) is not started, but the bridge roles already pass the three values, and
+  `src/tempus/bees_tempus_bridge.part` reads nothing of `bees_trust_conf`.
+- **A client role that goes on after a refused boot** (the client roles call `trust_start` whatever `trust_boot`
+  answered) gets the refusal lines a second time from `trust_start`, and its first `trpc_call` then fails, because no
+  holder is registered.
 
 ## 6. Open points
 

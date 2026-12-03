@@ -4,7 +4,7 @@
 #   tools/run_all_trials.sh                    all trials here (-j = cores minus one, BEES_JOBS), plus the remotes if the file exists
 #   tools/run_all_trials.sh -j 4               at most 4 trials at a time
 #   tools/run_all_trials.sh --compile-jobs 1   at most 1 Silica compile at a time (BEES_COMPILE_JOBS; default 2)
-#   tools/run_all_trials.sh --only n3_trust,s01_trait_mapping
+#   tools/run_all_trials.sh --only n4_trust_tls,s01_trait_mapping
 #   tools/run_all_trials.sh --local-only       this machine only (what a remote runs)
 #   tools/run_all_trials.sh --list             what would run, where; --dry-run prints every command
 #

@@ -4,8 +4,8 @@ LEAF_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ROLES := $(BEES_ROOT)/trials/n4_trust_tls/roles
 GEN := $(BEES_ROOT)/tools/bees_trust_gen.py
 CONF := $(BEES_ROOT)/tools/bees_config_trust.py
-_ := $(shell cd "$(LEAF_DIR)" && chmod 600 ../../certs/*-key.pem && python3 "$(CONF)" conf -o lib bees.config && python3 "$(GEN)" mfa -o lib --config bees.config none.trust && \
-	python3 "$(GEN)" edge dangerous_m_pin dangerous_m_pin.silica $(ROLES)/client_common.role $(ROLES)/client_pin.role)
+_ := $(shell cd "$(LEAF_DIR)" && chmod 600 ../../certs/*-key.pem && python3 "$(CONF)" conf -o lib bees.config && python3 "$(GEN)" mfa -o lib none.trust && \
+	python3 "$(GEN)" edge --use bees_trust_conf dangerous_m_pin dangerous_m_pin.silica $(ROLES)/client_common.role $(ROLES)/client_pin.role)
 include $(BEES_ROOT)/tools/trial.mk
 
 clean: clean-generated

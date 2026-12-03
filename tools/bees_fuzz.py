@@ -55,7 +55,13 @@ import bees_fuzz_etf as E  # noqa: E402
 import bees_fuzz_gen as G  # noqa: E402
 import trial_ports  # noqa: E402
 
-LIVE = ["beam_accept", "beam_dial", "epmd_register", "trust_plain", "trust_tls", "trust_client", "resolve"]
+LIVE = ["beam_accept", "beam_dial", "epmd_register", "trust_tls", "resolve"]
+# TRUST is always TLS (development-plan/config-passed-in.md, step 3b). trust_plain is retired with the plaintext link. trust_client
+# waits: node tc is a TLS client now and TrustClient below plays its server over plain TCP only (it reads the 64-byte stand-in
+# identity a plaintext client sent first); it is kept for the TLS server it needs and is in no table of runners
+WAITING = {"trust_client": "trust_client waits for a TLS TRUST server in the driver (node tc is a TLS client since TRUST is always TLS; "
+                           "the driver answers it over plain TCP only)",
+           "trust_plain": "trust_plain is retired: TRUST has no plaintext link (the same server is fuzzed as trust_tls)"}
 # actor failure reports that are this layer's design and no finding: the language's carrier ends with its link by failing
 # itself (Silica 71009f96f8), which the node's reporter shows when the peer goes first
 EXPECTED_REPORTS = [r"reason:\s+\(:explicit, :link_lost\)", r"reason:\s+\(:explicit, :link_unavailable\)"]
@@ -716,15 +722,15 @@ class EpmdRegister(BeamAccept):
 
 class TrustRunner(Runner):
     line_re = re.compile(r"^\[demo\] note got (-?\d+)$", re.M)
-    tls = False
+    tls = True
 
     def delivered(self, m):
         return int(m.group(1))
 
     def setup(self):
-        self.port = port_of(self.ctx.trial, 11 if self.tls else 10)
+        self.port = port_of(self.ctx.trial, 11)
         self.token = None
-        self.certs = os.path.join(ROOT, "trials", "n4_trust_tls" if self.tls else "n3_trust", "certs")
+        self.certs = os.path.join(ROOT, "trials", "n4_trust_tls", "certs")
         self.start_node()
         if not self.node.wait_for("listening on 127.0.0.1", 10):
             raise SystemExit("bees_fuzz: the TRUST node did not start listening:\n" + self.node.since(0))
@@ -733,24 +739,11 @@ class TrustRunner(Runner):
     def teardown(self):
         self.stop_node()
 
-    def identity_bytes(self, ident, c):
-        if ident == "good":
-            return hashlib.sha512(open(os.path.join(self.certs, "b.cert"), "rb").read()).digest()
-        if ident == "none":
-            return hashlib.sha512(open(os.path.join(self.certs, "n.cert"), "rb").read()).digest()
-        if ident == "unlisted":
-            return hashlib.sha512(b"f1 fuzz: a certificate no whitelist lists").digest()
-        junk = E.Rng("identity", c["seed"], c["index"]).bytes(64)
-        return junk if ident == "garbage" else junk[:10]
-
     def open(self, ident, c):
         """a connection with the peer identity established as far as the case says; None when it could not be"""
         s = dial(self.port)
         if s is None:
             return None
-        if not self.tls:
-            send_all(s, self.identity_bytes(ident, c))
-            return s
         if ident == "raw":
             return s
         cert = {"good": "p", "none": "n"}.get(ident, "u")
@@ -850,16 +843,13 @@ class TrustRunner(Runner):
         return "answered" if any((self.frame_map(f) or {}).get("t") == ("atom", "result") for f in frames) else "closed"
 
 
-class TrustPlain(TrustRunner):
-    surface, node_name = "trust_plain", "ts"
-
-
 class TrustTls(TrustRunner):
     surface, node_name, tls = "trust_tls", "tt", True
 
 
 class TrustClient(Runner):
-    """node tc calls the driver, one call per connection, for ever; each connection is answered as a case says or well (the probe)"""
+    """node tc calls the driver, one call per connection, for ever; each connection is answered as a case says or well (the probe).
+    NOT RUN (WAITING above): this is the plaintext server; tc is a TLS client and needs a TLS TRUST server here"""
     surface, node_name = "trust_client", "tc"
     line_re = None
 
@@ -1025,8 +1015,8 @@ class Resolve(Runner):
         return "checked"
 
 
-RUNNERS = {"beam_accept": BeamAccept, "beam_dial": BeamDial, "epmd_register": EpmdRegister, "trust_plain": TrustPlain, "trust_tls": TrustTls, "trust_client": TrustClient, "resolve": Resolve}
-WEIGHT = {"beam_accept": 4, "beam_dial": 2, "epmd_register": 1, "trust_plain": 4, "trust_tls": 3, "trust_client": 2, "resolve": 1}      # slice sizes, relative
+RUNNERS = {"beam_accept": BeamAccept, "beam_dial": BeamDial, "epmd_register": EpmdRegister, "trust_tls": TrustTls, "resolve": Resolve}
+WEIGHT = {"beam_accept": 4, "beam_dial": 2, "epmd_register": 1, "trust_tls": 3, "resolve": 1}      # slice sizes, relative
 RSS_FACTOR, RSS_SLACK_KIB = 3.0, 65536
 
 
@@ -1106,7 +1096,7 @@ def cmd_run(a):
     surfaces = [s for s in (a.surfaces.split(",") if a.surfaces else LIVE)]
     for s in surfaces:
         if s not in RUNNERS:
-            raise SystemExit("bees_fuzz: %s" % (G.TEMPUS_REASON if s == "tempus" else "no such surface: " + s))
+            raise SystemExit("bees_fuzz: %s" % (G.TEMPUS_REASON if s == "tempus" else WAITING.get(s, "no such surface: " + s)))
     smoke = open(a.smoke, "w") if a.smoke else None
     t0 = time.monotonic()
     totals = {s: 0 for s in surfaces}
@@ -1185,6 +1175,8 @@ def cmd_replay(a):
     else:
         c = G.case(a.seed, a.surface, a.case)
     ctx = Ctx(a)
+    if a.surface not in RUNNERS:
+        raise SystemExit("bees_fuzz: %s" % (G.TEMPUS_REASON if a.surface == "tempus" else WAITING.get(a.surface, "no such surface: " + a.surface)))
     r = RUNNERS[a.surface](ctx)
     r.setup()
     rc = 0

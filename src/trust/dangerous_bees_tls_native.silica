@@ -63,7 +63,7 @@ fn openssl_version() -> { tag: int64, value: int64, error_code: int64 } {
     r
 }
 
-// role 1 client, 2 server; spec: certfile, keyfile and cacertfile, each ended by a NUL byte (bees_trust_conf@tls_server_spec,
+// role 1 client, 2 server; spec: certfile, keyfile and cacertfile, each ended by a NUL byte (bees_trust_values' tls_server_spec,
 // tls_client_spec). A client's ClientHello is ready to pull at once. value: the connection's handle (the engine's address of it,
 // held only by the link and its writer).
 fn open_conn(role: int64, spec: string) -> { tag: int64, value: int64, error_code: int64 } {

@@ -1,23 +1,38 @@
 #!/usr/bin/env python3
-"""bees_config_trust: the generator of a TRUST-mode node's configuration unit `bees_trust_conf` (N3). It READS NOTHING ITSELF:
-every value, and the boot verdict, comes from the one bees.config reader, tools/bees_conf.py (N0.2), which merged the trust half
-that used to live here with N2's beam half.
+"""bees_config_trust: THE TRIALS' APPLICATION SIDE of a TRUST-mode node's configuration (development-plan/config-passed-in.md,
+step 3b). BEES reads no configuration file: an application reads its own, however it likes, and passes the values to
+trust_boot and trust_start. A trial stands in for such an application: tools/bees_conf.py reads bees.config, the whitelist, the
+pin file and the certificates WHEN THE PROGRAM IS BUILT, and this tool writes what it read into the unit `bees_trust_conf`,
+which the trial's role code (not BEES) reads. BEES code reads nothing of it.
 
-    bees_config_trust.py conf -o OUT_DIR BEES_CONFIG     write OUT_DIR/bees_trust_conf.silica and OUT_DIR/bees_trust_conf.atoms
-    bees_config_trust.py check BEES_CONFIG               validate only; print the verdict line (exit 1 on a boot error)
+    bees_config_trust.py conf -o OUT_DIR BEES_CONFIG     write OUT_DIR/bees_trust_conf.silica and OUT_DIR/bees_trust_conf.atoms;
+                                                         and the session units when the file writes trust.session (below)
+    bees_config_trust.py check BEES_CONFIG               validate only; print the verdict line (exit 1 on a refusal)
 
-WHEN THE FILE IS READ (a stand-in, stated plainly). The design (D26) is a reader written in Silica that reads `bees.config` at boot.
-Silica has no file reading yet (specification 22.6: read_file is not implemented), so tools/bees_conf.py reads the file, the
-whitelist, the pin file and the certificates **when the program is built**, and this tool compiles the verdict into the generated
-unit `bees_trust_conf`: either the effective values, or the one-line boot error `bees.config:LINE: PATH: MESSAGE`. The node's
-startup (src/shim/bees_trust_node.part) asks `bees_trust_conf@boot_error()` FIRST and, when it is not empty, prints it and exits
-with status 1 before any actor starts (validation rule 8, R2: never a silent standalone run). A change to any of these files
-therefore needs a rebuild until a boot-time reader exists (bees-config-file.md section 11). A generation error of the tool itself
-(a file it cannot write) fails the build; everything the file says is a boot verdict, never a build failure, so trials can show
-the boot refusing.
+The unit:
+    cfg()            the record trust_boot and trust_start take (src/config/bees_check_trust.silica's head): what the file says,
+                     defaults applied, the certificate, key and CA files as absolute paths
+    names()          { mgrs, peers, servers }: the registered names the application gives BEES's actors, one per whitelist
+                     entry, per pinned server and (when mux) per pinned server's session manager. They are atoms of this
+                     program, declared in bees_trust_conf.atoms (bees_trust_peer_I, bees_trust_srv_I, bees_trust_mgr_I)
+    mux()            the application's choice to multiplex: true when bees.config writes trust.session
+    refused()        the READER's verdict: 1, with the lines `[trust] boot refused: bees.config:LINE: PATH: MESSAGE` and
+                     `[trust] no actor was started` printed, when tools/bees_conf.py refused the file (cfg() is then a record of
+                     empty values, which is never passed on); else 0. A role asks it before trust_boot
+    noted(b)         prints the reader's notes (`[trust] NOTE` each) when b is 0, and answers b: a role wraps trust_boot in it
+    boot_error(), note_count(), note(i), active(), listens(), port(), peer_count(), server_count(), server_addr(i), self_fp()
+                     values the trials' own code reads
 
-The whitelist (SEMP's form), the fingerprints (SHA-512 of the certificate's DER, D11), the test-only stand-in identity under
-`plaintext_test_only` (R5) and the pin file are described in tools/bees_conf.py, which reads them.
+args_len_max and term_depth_max are not passed: they are the program's decode limits, written in its .trust manifest
+(tools/bees_trust_gen.py; the user, 2026-12-03). tools/bees_conf.py still accepts the keys.
+
+THE SESSION CODE IS A BUILD OPTION OF THE PROGRAM (tools/bees_trust_gen.py mfa --sessions ROWS), and the application's build
+chooses it. The trials' build is this tool: for a bees.config that writes trust.session it writes the session units
+(tools/bees_trust_mux_gen.py) with session.max_inflight rows, and for one that does not it removes them, so the root unit
+(tools/bees_trust_gen.py edge, run next) is built with or without the session part.
+
+The whitelist (SEMP's form), the fingerprints (SHA-512 of the certificate's DER, D11) and the pin file are described in
+tools/bees_conf.py, which reads them.
 """
 import os
 import sys
@@ -35,9 +50,11 @@ fingerprint = C.fingerprint
 
 
 def validate(cfg_path):
-    """-> (effective trust values, notes); raises ConfError for a boot error"""
+    """-> (effective trust values, notes); raises ConfError for a boot error. The node section is kept under "_node"."""
     conf = C.validate(cfg_path, None)
-    return conf["trust"], conf["notes"]
+    t = conf["trust"]
+    t["_node"] = conf.get("node") or {}
+    return t, conf["notes"]
 
 
 # ---------------------------------------------------------------- the generated unit
@@ -53,36 +70,101 @@ def chain(var, items, default):
     return e
 
 
-def perm_expr(spec):
-    if spec == "none":
-        return "false"
-    if spec == "any":
-        return "true"
-    parts = []
+PERM_T = "{ a: int64, f: string, m: string }"
+PEER_T = "{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[" + PERM_T + ", mem(normal)] } }"
+PIN_T = "{ addr: string, cert: string, fp: string }"
+NAMES_T = "{ mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }"
+CFG_T = ("{ limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, "
+         "node: { creation: int64, name: string }, peers: List[" + PEER_T + ", mem(normal)], pins: List[" + PIN_T + ", mem(normal)], "
+         "session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, "
+         "time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, "
+         "dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, "
+         "tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, "
+         "token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }")
+
+
+def spec_perms(spec):
+    """a whitelist spec -> (all, [(m, f, a)]): the record's form (f "" and a -1: every function of module m)"""
+    if isinstance(spec, str):
+        return spec, []
+    perms = []
     for mod, fas in sorted(spec.items()):
         if fas == "any":
-            parts.append(f'ms == {sstr(mod)}')
-        elif fas:
-            alts = " or ".join(f'(fs == {sstr(f)} and a == {a})' for f, a in fas)
-            parts.append(f'(ms == {sstr(mod)} and ({alts}))')
-    return " or ".join(parts) if parts else "false"
+            perms.append((str(mod), "", -1))
+        else:
+            perms.extend((str(mod), str(f), int(a)) for f, a in fas)
+    return "list", perms
+
+
+def list_fn(name, typ, items):
+    """fn name() -> List[typ]: the literal, in a sequence that may allocate"""
+    return [f"fn {name}() -> List[{typ}, mem(normal)] {{", "    sequence proc[mem(normal)]",
+            f"        xs: List[{typ}, mem(normal)] <- [{', '.join(items)}]", "    produces pure xs end", "}"]
+
+
+def cfg_fns(v, ok, sess, mux):
+    """fn cfg() -> the record trust_boot takes; fn names() -> the registered names"""
+    b = lambda x: "true" if x else "false"  # noqa: E731
+    g = (lambda k, d=0: v.get(k, d) if v.get(k) is not None else d) if ok else (lambda k, d=0: d)
+    peers, servers = g("peers", []), g("servers", [])
+    ppaths, spaths = g("peer_paths", []), g("server_paths", [])
+    classical = g("peer_classical", [])
+    L = [""]
+    peer_lits = []
+    for i, (cert, fp, spec) in enumerate(peers):
+        al, perms = spec_perms(spec)
+        L += list_fn(f"cfg_perms_{i}", PERM_T, [f"{{ a: {a}, f: {sstr(f)}, m: {sstr(m)} }}" for m, f, a in perms])
+        peer_lits.append(f"{{ cert: {sstr(ppaths[i] if i < len(ppaths) else cert)}, classical: {b(classical[i] if i < len(classical) else False)}, "
+                         f"fp: {sstr(fp)}, spec: {{ all: {sstr(al)}, perms: p{i} }} }}")
+    L += [f"fn cfg_peers() -> List[{PEER_T}, mem(normal)] {{", "    sequence proc[mem(normal)]"]
+    for i in range(len(peers)):
+        L.append(f"        p{i}: List[{PERM_T}, mem(normal)] <- cfg_perms_{i}();")
+    L += [f"        xs: List[{PEER_T}, mem(normal)] <- [{', '.join(peer_lits)}]", "    produces pure xs end", "}"]
+    L += list_fn("cfg_pins", PIN_T, [f"{{ addr: {sstr(a)}, cert: {sstr(spaths[i] if i < len(spaths) else '')}, fp: {sstr(fp)} }}"
+                                     for i, (a, fp) in enumerate(servers)])
+    paths = g("tls_paths", {})
+    tp = lambda which, key: sstr(paths.get((which, key), ""))  # noqa: E731
+    node = g("_node", {})
+    wds = g("whitelist_default_spec", "none")
+    L += [f"fn cfg() -> {CFG_T} {{",
+          f"    ps: List[{PEER_T}, mem(normal)] <- cfg_peers();",
+          f"    pn: List[{PIN_T}, mem(normal)] <- cfg_pins();",
+          f"    {{ limits: {{ frame_size_max: {g('frame_eff', 0)}, suspicion_limit: {g('suspicion_limit', 0)} }}, "
+          f"net: {{ listen_address: {sstr(g('listen_address', ''))}, port: {g('port', 0)} }}, "
+          # a TRUST program's bees.config need not name the node; the record must: the trial's stand-in name
+          f"node: {{ creation: {node.get('creation') or 0}, name: {sstr(node.get('name') or 'trust_node')} }}, peers: ps, pins: pn, "
+          f"session: {{ idle_ms: {sess['idle_ms']}, max_age_ms: {sess['max_age_ms']}, max_inflight: {sess['max_inflight']}, "
+          f"more: {{ drain_ms: {sess['drain_ms']}, max_calls: {sess['max_calls']}, slots_max: {g('session_slots_max', 0) if mux else 0} }} }}, "
+          f"time: {{ call_timeout_ms: {g('call_timeout_ms', 0)}, connect_stagger_ms: {g('connect_stagger_ms', 0)}, connect_timeout_ms: {g('connect_timeout_ms', 0)}, "
+          f"more: {{ client_handshake_timeout: {g('client_handshake_timeout', 0)}, dns_ns_timeout_ms: {g('dns_ns_timeout_ms', 0)}, "
+          f"dns_total_timeout_ms: {g('dns_total_timeout_ms', 0)}, first_frame_timeout_ms: {g('first_frame_timeout_ms', 0)} }} }}, "
+          f"tls: {{ ca_file: {tp('tls_opts', 'cacertfile')}, cert_file: {tp('tls_opts', 'certfile')}, "
+          f"client: {{ ca_file: {tp('client_tls_opts', 'cacertfile')}, cert_file: {tp('client_tls_opts', 'certfile')}, key_file: {tp('client_tls_opts', 'keyfile')} }}, "
+          f"key_file: {tp('tls_opts', 'keyfile')} }}, "
+          f"token: {{ token_bytes: {g('token_bytes', 0)}, token_ttl_sec: {g('token_ttl_sec', 0)}, whitelist_autoload: {b(g('whitelist_autoload', False))}, "
+          f"whitelist_default_spec: {sstr(wds if isinstance(wds, str) else 'list')} }} }}",
+          "}"]
+
+    def atoms(var, kind, n):
+        out = [f"        {var}{i}: atom <- bees_atoms@a_bees_trust_{kind}_{i}();" for i in range(n)]
+        out.append(f"        {var}s: List[atom, mem(normal)] <- [{', '.join(f'{var}{i}' for i in range(n))}];")
+        return out
+    L += [f"fn names() -> {NAMES_T} {{", "    sequence proc[mem(normal)]"]
+    L += atoms("p", "peer", len(peers)) + atoms("s", "srv", len(servers)) + atoms("m", "mgr", len(servers) if mux else 0)
+    L += [f"        r: {NAMES_T} <- {{ mgrs: ms, peers: ps, servers: ss }}", "    produces pure r end", "}"]
+    return L
 
 
 def gen(out_dir, v, notes, err):
     L = ["// Generated by tools/bees_config_trust.py from bees.config (and its whitelist and pin files) WHEN THE PROGRAM WAS BUILT.",
-         "// Do not edit. tools/bees_conf.py (the one reader, N0.2) is a build-time stand-in for a boot-time reader, so the verdict of the file is compiled in; the node's startup",
-         "// asks boot_error() first and refuses to start when it is not empty (R2). TEST ONLY while plaintext_test_only is the only",
-         "// transport: the peer identity is a test-supplied stand-in for the certificate fingerprint (R5).",
+         "// Do not edit. THE APPLICATION'S SIDE (development-plan/config-passed-in.md, step 3b): a trial stands in for an",
+         "// application that read bees.config itself; this unit holds what it read. BEES reads nothing of it: the program passes",
+         "// cfg(), names() and mux() to trust_boot and trust_start, and BEES checks every value (bees_check_trust,",
+         "// bees_trust_values@names_why). refused() and noted() print the reader's own verdict and notes. The other functions",
+         "// are the values as the trials' own code reads them.",
          "module bees_trust_conf;", "use bees_atoms;", ""]
-    ex = ["boot_error/0", "note_count/0", "note/1", "summary/0", "active/0", "listens/0", "port/0", "listen_spec/0",
-          "call_timeout_ms/0", "first_frame_timeout_ms/0", "handshake_timeout_ms/0", "connect_timeout_ms/0", "dial_text/0",
-          "suspicion_limit/0", "token_bytes/0", "token_ttl_ns/0", "frame_size_max/0", "args_len_max/0", "term_depth_max/0",
-          "peer_count/0", "peer_index/1", "peer_hex/1", "peer_name/1", "peer_classical/1", "permitted/4",
-          "server_count/0", "server_index/1", "server_name/1", "self_fp/0",
-          "tls/0", "tls_server_spec/0", "tls_client_spec/0", "tls_server_pin/1",
-          "mux/0", "session_single/0", "session_max_inflight/0", "session_max_calls/0", "session_max_age_ms/0",
-          "session_idle_ns/0", "session_idle_tick_ms/0", "session_drain_ms/0", "session_drain/0", "session_slots_max/0",
-          "mgr_name/1", "server_addr/1"]
+    ex = ["boot_error/0", "note_count/0", "note/1", "refused/0", "noted/1", "active/0", "listens/0", "port/0",
+          "peer_count/0", "server_count/0", "server_addr/1", "self_fp/0", "mux/0", "cfg/0", "names/0"]
     L += [f"export {e};" for e in ex] + [""]
     ok = err is None
     L.append(f"fn boot_error() -> string {{ {sstr(err or '')} }}")
@@ -90,8 +172,6 @@ def gen(out_dir, v, notes, err):
     # N5 (development-plan/spikes/N5-multiplexing.md): sessions (B2) when the reader says so (trust.session written, or bees_conf.SESSION_DEFAULT_ON; N5 Q1)
     sess = v.get("session") if ok and v.get("session") else {k: d for k, (_, d) in SESSION_OPTS.items()}
     mux = bool(ok and v.get("active") and v.get("session_set"))
-    single = (not mux) or (sess["max_inflight"] == 1 and sess["max_calls"] == 1)
-    drain_eff = min(sess["drain_ms"], sess["idle_ms"])
     if mux and v.get("acceptors") is not None:
         notes.append(f"acceptors {v['acceptors']} is validated and not used: the carrier has one accepting actor (N5 Q9)")
     L.append(f"fn note_count() -> int64 {{ {len(notes)} }}")
@@ -101,150 +181,63 @@ def gen(out_dir, v, notes, err):
         L.append(f"        {i} -> {sstr(n)};")
     L.append('        _: int64 -> ""')
     L += ["    }", "}"]
+    L += ["fn say(s: string) -> atom {", "    sequence proc[device_io]", "        _: atom <- println(s)", "    produces pure :ok end", "}",
+          "// the reader's verdict (the application's own reading of bees.config): 1 and its two lines when the file was refused",
+          "fn refused() -> int64 {",
+          "    case length_bytes(boot_error()) > 0 of {",
+          "        false -> 0;",
+          "        true -> {",
+          "            sequence",
+          '                _: atom <- say(concat("[trust] boot refused: ", boot_error()));',
+          '                _: atom <- say("[trust] no actor was started")',
+          "            produces pure 1 end",
+          "        }",
+          "    }",
+          "}",
+          "fn notes_from(i: int64) -> int64 {",
+          "    case i >= note_count() of {",
+          "        true -> i;",
+          '        false -> { sequence _: atom <- say(concat("[trust] ", note(i))) produces pure notes_from(i + 1) end }',
+          "    }",
+          "}",
+          "// after trust_boot answered b: the reader's notes when the boot went on (0); b is passed through",
+          "fn noted(b: int64) -> int64 {",
+          "    case b == 0 of {",
+          "        false -> b;",
+          "        true -> { sequence _: int64 <- notes_from(0) produces pure b end }",
+          "    }",
+          "}"]
     g = (lambda k, d=0: v.get(k, d)) if ok else (lambda k, d=0: d)
     peers = g("peers", [])
     servers = g("servers", [])
-    summ = ""
-    if ok:
-        tp = v.get("tls_paths", {})
-        ca_on = any(kk == "cacertfile" for (_, kk) in tp)
-        n_cl = sum(1 for c in v.get("peer_classical", []) if c)
-        trust_how = ("chain also verified against cacertfile" if ca_on else "pins only, no cacertfile")
-        group_how = ("X25519MLKEM768" if not n_cl else f"X25519MLKEM768, classical X25519 only for {n_cl} marked whitelist "
-                     f"entr{'y' if n_cl == 1 else 'ies'}")
-        transport = (f"transport mutual TLS 1.3 (ALPN trust/1, {group_how}, peers by the SHA-512 of their certificate, "
-                     f"{trust_how}), " if v.get("tls") else "")
-        summ = (f"[trust] mode {v['mode']}, {transport}listen {v['listen_address']}:{v['port']}, whitelist {len(peers)} entries, "
-                f"pinned servers {len(servers)}, frame_size_max {v['frame_eff']}, "
-                f"args_len_max {v['args_eff']}, term_depth_max {v['term_depth_max']}, call_timeout_ms {v['call_timeout_ms']}, "
-                f"first_frame_timeout_ms {v['first_frame_timeout_ms']}, suspicion_limit {v['suspicion_limit']}, "
-                f"token_bytes {v['token_bytes']}, token_ttl_sec {v['token_ttl_sec']}, ")
-        if single:
-            summ += "one request per connection (B1)"
-        else:
-            summ += (f"sessions (B2): max_inflight {sess['max_inflight']}, max_calls {sess['max_calls']}, max_age_ms {sess['max_age_ms']}, "
-                     f"idle_ms {sess['idle_ms']}, drain_ms {drain_eff}"
-                     + (f", session_slots_max {v['session_slots_max']}" if v.get("session_slots_max") is not None else ""))
-    L.append(f"fn summary() -> string {{ {sstr(summ)} }}")
     L.append(f"fn active() -> boolean {{ {'true' if ok and v['active'] else 'false'} }}")
     L.append(f"fn listens() -> boolean {{ {'true' if ok and v['active'] and v['whitelist_file'] is not None else 'false'} }}")
     L.append(f"fn port() -> int64 {{ {g('port', 0)} }}")
-    L.append(f"fn listen_spec() -> string {{ {sstr(g('listen_prefix', 'listen:') + str(g('port', 0)))} }}")
-    for name, key in (("call_timeout_ms", "call_timeout_ms"), ("first_frame_timeout_ms", "first_frame_timeout_ms"),
-                      ("handshake_timeout_ms", "client_handshake_timeout"), ("connect_timeout_ms", "connect_timeout_ms")):
-        L.append(f"fn {name}() -> uint64 {{ {g(key, 1000)} }}")
-    L.append(f"fn dial_text() -> string {{ {sstr(str(g('connect_timeout_ms', 1000)))} }}")
-    L.append(f"fn suspicion_limit() -> int64 {{ {g('suspicion_limit', 0)} }}")
-    L.append(f"fn token_bytes() -> int64 {{ {g('token_bytes', 48)} }}")
-    L.append(f"fn token_ttl_ns() -> int64 {{ {g('token_ttl_sec', 300) * 1000000000} }}")
-    L.append(f"fn frame_size_max() -> int64 {{ {g('frame_eff', 512)} }}")
-    L.append(f"fn args_len_max() -> int64 {{ {g('args_eff', 0)} }}")
-    L.append(f"fn term_depth_max() -> int64 {{ {g('term_depth_max', 1)} }}")
-    # N5: the session window (multiplexing design; bees-config-file.md 5.3). mux: this node runs the session actors;
-    # session_single: its limits are 1 and 1 (or it does not multiplex), so it never offers, acknowledges or sends goaway.
-    # The idle check runs every max(10, idle_ms / 10) ms: a timer's delay cannot be computed at run time (no int64 to uint64).
+    # mux: the application's choice to multiplex (trust.session written); the session units are then built too (below)
     L.append(f"fn mux() -> boolean {{ {'true' if mux else 'false'} }}")
-    L.append(f"fn session_single() -> boolean {{ {'true' if single else 'false'} }}")
-    L.append(f"fn session_max_inflight() -> int64 {{ {sess['max_inflight']} }}")
-    L.append(f"fn session_max_calls() -> int64 {{ {sess['max_calls']} }}")
-    L.append(f"fn session_max_age_ms() -> uint64 {{ {sess['max_age_ms']} }}")
-    L.append(f"fn session_idle_ns() -> int64 {{ {sess['idle_ms'] * 1000000} }}")
-    L.append(f"fn session_idle_tick_ms() -> uint64 {{ {max(10, sess['idle_ms'] // 10)} }}")
-    L.append(f"fn session_drain_ms() -> uint64 {{ {drain_eff} }}")
-    L.append(f"fn session_drain() -> int64 {{ {drain_eff} }}")
-    L.append(f"fn session_slots_max() -> int64 {{ {(v.get('session_slots_max') or 0) if mux else 0} }}")
     L.append(f"fn peer_count() -> int64 {{ {len(peers)} }}")
-    L.append(f"fn peer_index(h: string) -> int64 {{ {chain('h', [(fp, str(i)) for i, (_, fp, _) in enumerate(peers)], '0 - 1')} }}")
-    L.append("fn peer_hex(i: int64) -> string {")
-    L.append("    case i of {")
-    for i, (_, fp, _) in enumerate(peers):
-        L.append(f"        {i} -> {sstr(fp)};")
-    L.append('        _: int64 -> "-"')
-    L += ["    }", "}"]
-    L.append("fn peer_name(i: int64) -> atom {")
-    L.append("    case i of {")
-    for i in range(len(peers)):
-        L.append(f"        {i} -> bees_atoms@a_bees_trust_peer_{i}();")
-    L.append("        _: int64 -> bees_atoms@a_error()")
-    L += ["    }", "}"]
-    L.append("// the permission gate (inter-nodal-modes 3.3): the whitelist spec of the peer's fingerprint; the forbidden guard runs first")
-    for i, (cert, _, spec) in enumerate(peers):
-        L.append(f"// {i}: {cert}")
-        L.append(f"fn perm_{i}(ms: string, fs: string, a: int64) -> boolean {{ {perm_expr(spec)} }}")
-    L.append("// D44: a peer whose whitelist entry is marked classical-allowed (bees.config classical_allowed_certs) may negotiate X25519")
-    L.append("fn peer_classical(i: int64) -> boolean {")
-    L.append("    case i of {")
-    for i, c in enumerate(g("peer_classical", [])):
-        L.append(f"        {i} -> {'true' if c else 'false'};")
-    L.append("        _: int64 -> false")
-    L += ["    }", "}"]
-    L.append("fn permitted(i: int64, m: atom, f: atom, a: int64) -> boolean {")
-    L.append("    case i of {")
-    for i in range(len(peers)):
-        L.append(f"        {i} -> perm_{i}(bees_atoms@spelling(m), bees_atoms@spelling(f), a);")
-    L.append("        _: int64 -> false")
-    L += ["    }", "}"]
     L.append(f"fn server_count() -> int64 {{ {len(servers)} }}")
-    L.append(f"fn server_index(addr: string) -> int64 {{ {chain('addr', [(a, str(i)) for i, (a, _) in enumerate(servers)], '0 - 1')} }}")
-    L.append("fn server_name(i: int64) -> atom {")
-    L.append("    case i of {")
-    for i in range(len(servers)):
-        L.append(f"        {i} -> bees_atoms@a_bees_trust_srv_{i}();")
-    L.append("        _: int64 -> bees_atoms@a_error()")
-    L += ["    }", "}"]
-    L.append("// N5: the pinned address of server i, as the pin file writes it")
+    L.append("// the pinned address of server i, as the pin file writes it")
     L.append("fn server_addr(i: int64) -> string {")
     L.append("    case i of {")
     for i, (a, _) in enumerate(servers):
         L.append(f"        {i} -> {sstr(a)};")
     L.append('        _: int64 -> ""')
     L += ["    }", "}"]
-    L.append("// N5: the registered session manager of pinned server i (a session node only)")
-    L.append("fn mgr_name(i: int64) -> atom {")
-    L.append("    case i of {")
-    for i in range(len(servers) if mux else 0):
-        L.append(f"        {i} -> bees_atoms@a_bees_trust_mgr_{i}();")
-    L.append("        _: int64 -> bees_atoms@a_error()")
-    L += ["    }", "}"]
-    # N4.1: TRUST over mutual TLS 1.3 unless plaintext_test_only. The engine (native/tls) is given the node's own paths, made
-    # absolute here: certfile, keyfile and cacertfile (empty when none is configured, D43: pins only) and a flag "1" when any
-    # whitelist entry is marked classical-allowed (D44: the engine then also offers X25519), each ended by a NUL byte (written
-    # as bytes: a string literal cannot hold NUL). The pins are not the engine's: the TLS link compares the server's fingerprint with tls_server_pin(i)
-    tls_on = bool(ok and v.get("tls"))
-    L.append(f"fn tls() -> boolean {{ {'true' if tls_on else 'false'} }}")
-    paths = g("tls_paths", {})
-    def spec_fn(name, which):
-        k = which if (which, "certfile") in paths else "tls_opts"
-        raw = b"".join(paths.get((k, kk), "").encode() + b"\0" for kk in ("certfile", "keyfile", "cacertfile")) if tls_on else b""
-        if raw:
-            raw += (b"1" if any(g("peer_classical", [])) else b"0") + b"\0"
-        if not raw:
-            return [f'fn {name}() -> string {{ "" }}']
-        return [f"fn {name}() -> string {{", "    sequence proc[mem(normal), transport]",
-                f"        xs: List[int64, mem(normal)] <- [{', '.join(str(b) for b in raw)}];", "        s: string <- bytes_of(xs)",
-                "    produces pure s end", "}"]
-    L += spec_fn("tls_server_spec", "tls_opts")
-    L += spec_fn("tls_client_spec", "client_tls_opts")
-    # the fingerprint pinned for server i (hex of the SHA-512 of its certificate's DER): the TLS link compares the server's with it
-    L.append("fn tls_server_pin(i: int64) -> string {")
-    L.append("    case i of {")
-    for i, (_, sfp) in enumerate(servers):
-        L.append(f"        {i} -> {sstr(sfp if tls_on else '')};")
-    L.append('        _: int64 -> ""')
-    L += ["    }", "}"]
     fp = g("self_fp", "")
     if fp:
         bs = ", ".join(str(b) for b in bytes.fromhex(fp))
-        L += ["// the node's own TEST-ONLY identity: the stand-in fingerprint it sends first as a client (R5)",
+        L += ["// the stand-in identity of the retired plaintext trials (plaintext_test_only; BEES has no plaintext link any more)",
               "fn self_fp() -> string {", "    sequence proc[mem(normal), transport]",
               f"        xs: List[int64, mem(normal)] <- [{bs}];", "        s: string <- bytes_of(xs)", "    produces pure s end", "}"]
     else:
         L.append('fn self_fp() -> string { "" }')
+    L += cfg_fns(v, ok, sess, mux)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "bees_trust_conf.silica"), "w") as fh:
         fh.write("\n".join(L) + "\n")
     with open(os.path.join(out_dir, "bees_trust_conf.atoms"), "w") as fh:
-        fh.write("# generated by tools/bees_config_trust.py: the registered names of the per-fingerprint and per-server actors\n")
+        fh.write("# generated by tools/bees_config_trust.py: the registered names this application gives the per-fingerprint and per-server actors\n")
         fh.write("error\n")
         for i in range(len(peers)):
             fh.write(f"bees_trust_peer_{i}\n")
@@ -252,6 +245,12 @@ def gen(out_dir, v, notes, err):
             fh.write(f"bees_trust_srv_{i}\n")
         for i in range(len(servers) if mux else 0):
             fh.write(f"bees_trust_mgr_{i}\n")
+    # the session code is a build option of the program; this application's build takes it when its bees.config multiplexes
+    import bees_trust_mux_gen as M
+    if mux:
+        M.generate(out_dir, sess["max_inflight"])
+    else:
+        M.remove(out_dir)
 
 
 def run(cfg):

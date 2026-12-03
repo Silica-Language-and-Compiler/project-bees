@@ -5,3 +5,5 @@ export demo slow 1 n5_demo@slow args int64 result int64
 export demo crash 1 n5_demo@crash args int64 result int64
 export demo note 1 n5_demo@note args int64 result int64
 export demo secret 0 n5_demo@secret args int64 result int64
+# the decode limits of args: the program's, compiled into the generated decoder (bees_trust_mfa); they were bees.config's
+term_depth_max 32

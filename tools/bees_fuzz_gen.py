@@ -9,9 +9,10 @@ Surfaces (SURFACES below says which are live):
   beam_dial     a dialing BEAM-mode node asks the driver's EPMD and dials the driver's listener: hostile EPMD replies, a hostile
                 acceptor handshake, hostile frames
   epmd_register a listening node registers with the driver's EPMD at boot: hostile ALIVE2 replies
-  trust_plain   the driver dials a TRUST server over plaintext test mode: fingerprint stand-in, token step, request frames
-  trust_tls     the same frames inside mutual TLS 1.3, and raw bytes at the TLS listener
-  trust_client  a TRUST client (plaintext test mode) dials the driver: hostile token_issue and result frames
+  trust_tls     the driver dials a TRUST server over mutual TLS 1.3: token step, request frames, and raw bytes at the TLS listener
+  trust_plain   RETIRED: TRUST has no plaintext link (config-passed-in step 3b). The generator is kept: trust_tls's cases are its frames
+  trust_client  NOT LIVE: a TRUST client dials the driver (hostile token_issue and result frames). The client is a TLS client now
+                and the driver has no TLS TRUST server yet; the generator is kept for it
   resolve       resolver answers through the one filter (bees_addr), as generated vectors compiled into a trial program
   tempus        NOT LIVE: a documented hook (development-plan/spikes/F1-fuzzer.md)
 
@@ -33,7 +34,7 @@ HELD = ["hello", "reply", "inc", "probe"]            # op atoms the BEAM nodes u
 SOME_ATOMS = HELD + ["op", "n", "inbox", "outbox", "", "ok", "true", "false", "undefined", "nonode@nohost", PEER]
 
 SURFACES = {
-    "beam_accept": True, "beam_dial": True, "epmd_register": True, "trust_plain": True, "trust_tls": True, "trust_client": True, "resolve": True,
+    "beam_accept": True, "beam_dial": True, "epmd_register": True, "trust_plain": False, "trust_tls": True, "trust_client": False, "resolve": True,
     "tempus": False,
 }
 TEMPUS_REASON = "TEMPUS has no live wire surface yet (frames exist in memory only, no node listens or dials; src/tempus is in flux)"

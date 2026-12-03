@@ -142,7 +142,7 @@ fn raw(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_fail
 }
 fn raw_open(step: int64, out: string, driver: actor_ref, loud: boolean) -> atom {
     sequence proc[concurrency]
-        c: dangerous_actor_ref <- trust_link(carrier_new());
+        c: dangerous_actor_ref <- trust_link(carrier_new(), server());
         t: actor_ref <- trust_raw_writer(c);
         r: actor_ref <- spawn({ c: c, tx: t, driver: driver, step: step, got: 0, done: false, loud: loud, out: out }, raw, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(c, (:open, r, server()) impl ActorMessage {})

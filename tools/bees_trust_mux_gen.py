@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""bees_trust_mux_gen: the generators of a TRUST session node's units (N5, B2: windowed multiplexing;
-development-plan/spikes/N5-multiplexing.md). Called by tools/bees_trust_gen.py (its `mfa` step, when the node's bees.config
-multiplexes); it can also be run by hand:
+"""bees_trust_mux_gen: the generators of the session units of a TRUST program (N5, B2: windowed multiplexing;
+development-plan/spikes/N5-multiplexing.md). The session code is a BUILD OPTION of the program, not a configuration value
+(development-plan/config-passed-in.md, step 3b): its tables are records of scalars, so their size (ROWS, the largest
+session.max_inflight the program can run) is fixed when the program is built. Whether a node multiplexes is the application's
+choice at start (trust_start's mux), and trust_boot refuses a session.max_inflight above ROWS. Called by
+tools/bees_trust_gen.py (`mfa --sessions ROWS`); the trials' application-side tool tools/bees_config_trust.py calls generate()
+for a trial whose bees.config writes trust.session; it can also be run by hand:
 
-    bees_trust_mux_gen.py OUT_DIR BEES_CONFIG      write the session units of that node into OUT_DIR (its lib/)
+    bees_trust_mux_gen.py OUT_DIR ROWS             write the session units into OUT_DIR (the program's lib/)
 
 Written into OUT_DIR:
     bees_trust_slots.silica            generated: the per-connection supervisor `msup` (the table of requests in work: a req_id
                                        as three words, a sequence number, flags, the start time; refuses a duplicate req_id,
                                        starts one worker per request, arms the call timer), the client's pending table `mpend`
                                        (who waits for which result) and the metrics actor `mmet`. Their tables are records of
-                                       scalars sized by trust.session.max_inflight, because an actor that lives as long as a
+                                       scalars with ROWS rows, because an actor that lives as long as a
                                        session may hold no heap value (SD-35).
     dangerous_bees_trust_mux.silica    src/trust/dangerous_bees_trust_mux.silica.in with its record macros expanded (expand())
     bees_trust_mux_frame.silica, bees_trust_mux.atoms    links to src/trust (the pure frame unit and the session atoms)
@@ -140,7 +144,7 @@ def pick(n, field, default):
 
 
 def gen_sup(n):
-    st = "{ conn: actor_ref, n: int64, seq: int64, det: boolean, " + ", ".join(
+    st = "{ conn: actor_ref, n: int64, seq: int64, det: boolean, kt: int64, " + ", ".join(
         f"a{i}: int64, b{i}: int64, c{i}: int64, m{i}: int64, t{i}: int64" for i in range(n)) + " }"
     L = []
     L.append("// ---- msup: the per-connection supervisor (a plain behaviour with a table; N5 Q11). Messages (:bees, k, s1, s2, n):")
@@ -160,16 +164,17 @@ def gen_sup(n):
     L.append(f"fn sup_free(st: {st}) -> int64 {{ {chain(n, lambda i: f'st.c{i} == 0', '0 - 1')} }}")
     L.append(f"fn sup_m(st: {st}, i: int64) -> int64 {{ {pick(n, 'm', '0')} }}")
     L.append(f"fn sup_t(st: {st}, i: int64) -> int64 {{ {pick(n, 't', '0')} }}")
-    L.append("fn sup_arm(me: actor_ref, rid: string, seq: int64) -> boolean {")
+    L.append("// kt: bees_trust_values@word_t, the node's timeouts (the state keeps scalars only, SD-35)")
+    L.append("fn sup_arm(me: actor_ref, rid: string, seq: int64, kt: int64) -> boolean {")
     L.append("    sequence proc[concurrency]")
-    L.append("        t: timer_ref <- send_after(bees_trust_conf@call_timeout_ms(), me, (:bees, 5, rid, \"\", seq) impl ActorMessage {})")
+    L.append("        t: timer_ref <- send_after(bees_trust_values@t_call_ms(kt), me, (:bees, 5, rid, \"\", seq) impl ActorMessage {})")
     L.append("    produces pure true end")
     L.append("}")
-    L.append("fn sup_run(me: actor_ref, slot: int64, args: string, rid: string, k: int64, seq: int64) -> boolean {")
+    L.append("fn sup_run(me: actor_ref, slot: int64, args: string, rid: string, k: int64, seq: int64, kt: int64) -> boolean {")
     L.append("    sequence proc[concurrency]")
     L.append(f"        w: actor_ref <- spawn(0, bees_trust_work@twork, {POL});")
     L.append("        ok: boolean <- cast(w, (slot, args, rid, me) impl ActorMessage {});")
-    L.append("        _: boolean <- case k == 1 of { true -> sup_arm(me, rid, seq); false -> true }")
+    L.append("        _: boolean <- case k == 1 of { true -> sup_arm(me, rid, seq, kt); false -> true }")
     L.append("    produces pure ok end")
     L.append("}")
     L.append("fn sup_to(conn: actor_ref, k: int64, s1: string, s2: string, n: int64) -> boolean {")
@@ -195,7 +200,7 @@ def gen_sup(n):
     L.append("        put: int64 <- case req and hit < 0 of { true -> free; false -> 0 - 1 };")
     L.append("        seq1: int64 <- st.seq + 1;")
     L.append("        hm: int64 <- sup_m(st, hit);")
-    L.append("        _: boolean <- case put >= 0 of { true -> sup_run(me, n, s1, rid, k, seq1); false -> true };")
+    L.append("        _: boolean <- case put >= 0 of { true -> sup_run(me, n, s1, rid, k, seq1, st.kt); false -> true };")
     L.append("        _: boolean <- case req of {")
     L.append("            true -> case put >= 0 of { true -> sup_to(st.conn, 30, rid, \"\", k); false -> sup_to(st.conn, 31, rid, \"\", case hit >= 0 of { true -> 0; false -> 2 }) };")
     L.append("            false -> true")
@@ -212,7 +217,7 @@ def gen_sup(n):
     L.append("        m1: int64 <- 4 * seq1 + case k == 2 of { true -> 2; false -> 0 };")
     L.append("        _: atom <- case det1 and n1 == 0 of { true -> stop_self(:normal); false -> :ok }")
     L.append("    produces pure (:no_reply, {")
-    L.append("        conn: st.conn, n: n1, seq: case put >= 0 of { true -> seq1; false -> st.seq }, det: det1,")
+    L.append("        conn: st.conn, n: n1, seq: case put >= 0 of { true -> seq1; false -> st.seq }, det: det1, kt: st.kt,")
     rows = []
     for i in range(n):
         rows.append(f"        a{i}: case put == {i} of {{ true -> a; false -> case clr == {i} of {{ true -> 0; false -> st.a{i} }} }}, "
@@ -224,9 +229,9 @@ def gen_sup(n):
     L.append("}")
     zero = ", ".join(f"a{i}: 0, b{i}: 0, c{i}: 0, m{i}: 0, t{i}: 0" for i in range(n))
     L.append("// a new supervisor for the connection actor conn")
-    L.append("fn sup_start(conn: actor_ref) -> actor_ref {")
+    L.append("fn sup_start(conn: actor_ref, kt: int64) -> actor_ref {")
     L.append("    sequence proc[concurrency]")
-    L.append(f"        s: actor_ref <- spawn({{ conn: conn, n: 0, seq: 0, det: false, {zero} }}, msup, {POL})")
+    L.append(f"        s: actor_ref <- spawn({{ conn: conn, n: 0, seq: 0, det: false, kt: kt, {zero} }}, msup, {POL})")
     L.append("    produces pure s end")
     L.append("}")
     return L
@@ -234,7 +239,7 @@ def gen_sup(n):
 
 def gen_pend(n):
     st = ("{ tx: actor_ref, srv: int64, gen: int64, phase: int64, told: boolean, acked: boolean, txdone: boolean, seq: int64, fk: int64, fm: atom, ff: atom, "
-          "fa: int64, fargs: string, fwho: actor_ref, freq: int64, "
+          "fa: int64, fargs: string, fwho: actor_ref, freq: int64, mgr: atom, kt: int64, mc: int64, "
           + ", ".join(f"w{i}: actor_ref, r{i}: int64, q{i}: int64" for i in range(n)) + " }")
     PM = f"{WHO} | {M5}"
     L = []
@@ -272,14 +277,16 @@ def gen_pend(n):
     L.append("        ok: boolean <- cast(tx, (:bees, kind, s1, s2, m, f, n) impl ActorMessage {})")
     L.append("    produces pure ok end")
     L.append("}")
-    L.append("fn pend_mgr(srv: int64, k: int64, m: atom, f: atom, a: int64, args: string, who: actor_ref, req: int64) -> boolean {")
+    L.append("// mgr: the registered name of the server's session manager (the application's, T's servers entry); kt the timeouts word;")
+    L.append("// mc session.max_calls: scalars of the state (SD-35)")
+    L.append("fn pend_mgr(mgr: atom, k: int64, m: atom, f: atom, a: int64, args: string, who: actor_ref, req: int64) -> boolean {")
     L.append("    sequence proc[concurrency]")
-    L.append("        ok: boolean <- cast_registered(bees_trust_conf@mgr_name(srv), (:who, k, m, f, a, args, who, req) impl ActorMessage {})")
+    L.append("        ok: boolean <- cast_registered(mgr, (:who, k, m, f, a, args, who, req) impl ActorMessage {})")
     L.append("    produces pure ok end")
     L.append("}")
-    L.append("fn pend_arm(me: actor_ref, rid: string) -> boolean {")
+    L.append("fn pend_arm(me: actor_ref, rid: string, kt: int64) -> boolean {")
     L.append("    sequence proc[concurrency]")
-    L.append("        t: timer_ref <- send_after(bees_trust_conf@call_timeout_ms(), me, (:bees, 5, rid, \"\", 0) impl ActorMessage {})")
+    L.append("        t: timer_ref <- send_after(bees_trust_values@t_call_ms(kt), me, (:bees, 5, rid, \"\", 0) impl ActorMessage {})")
     L.append("    produces pure true end")
     L.append("}")
     L.append(f"fn pend_flush(st: {st}, what: atom) -> boolean {{")
@@ -313,11 +320,11 @@ def gen_pend(n):
     if os.environ.get("BEES_MUX_DEBUG"):
         L.append("        _: atom <- println(concat(concat(\"[mpend] put=\", bees_trust_frame@int_text(put)), concat(concat(\" rk=\", bees_trust_frame@int_text(rk)), concat(\" ridlen=\", bees_trust_frame@int_text(length_bytes(rid))))));")
     L.append("        _: boolean <- case sent of { true -> pend_tx(st.tx, case rk == 1 of { true -> 7; false -> 8 }, rid, rargs, rm, rf, ra); false -> true };")
-    L.append("        _: boolean <- case put >= 0 of { true -> pend_arm(me, rid); false -> true };")
+    L.append("        _: boolean <- case put >= 0 of { true -> pend_arm(me, rid, st.kt); false -> true };")
     L.append("        _: boolean <- case sent and rk == 2 of { true -> pend_answer(rwho, rreq, bees_atoms@a_cast(), \"\"); false -> true };")
     L.append("        // not taken: the table is full (its own connection), or the session is not one (any more): a new connection")
-    L.append("        _: boolean <- case can and rk == 1 and put < 0 of { true -> pend_mgr(st.srv, 20 + rk, rm, rf, ra, rargs, rwho, rreq); false -> true };")
-    L.append("        _: boolean <- case isreq and st.phase != 2 of { true -> pend_mgr(st.srv, 10 + rk, rm, rf, ra, rargs, rwho, rreq); false -> true };")
+    L.append("        _: boolean <- case can and rk == 1 and put < 0 of { true -> pend_mgr(st.mgr, 20 + rk, rm, rf, ra, rargs, rwho, rreq); false -> true };")
+    L.append("        _: boolean <- case isreq and st.phase != 2 of { true -> pend_mgr(st.mgr, 10 + rk, rm, rf, ra, rargs, rwho, rreq); false -> true };")
     L.append("        // a result, or a call's timer: the row named by the req_id, if it still holds that sequence number")
     L.append("        s1: string <- pargs(msg);")
     L.append("        hs: int64 <- case k == 1002 or k == 1005 of { true -> bees_trust_mux_frame@id_slot(s1); false -> 0 - 1 };")
@@ -328,7 +335,7 @@ def gen_pend(n):
     L.append("        _: boolean <- case clr >= 0 of { true -> pend_answer(cw, pend_r(st, clr), case k == 1002 of { true -> bees_atoms@a_ok(); false -> bees_atoms@a_timeout() }, case k == 1002 of { true -> val; false -> \"\" }); false -> true };")
     L.append("        // the server acknowledged the offer: the manager may route requests here")
     L.append("        act: boolean <- k == 1022 and st.phase == 1;")
-    L.append("        _: boolean <- case act of { true -> pend_mgr(st.srv, 100, bees_atoms@a_error(), bees_atoms@a_error(), 0, \"\", me, st.gen); false -> true };")
+    L.append("        _: boolean <- case act of { true -> pend_mgr(st.mgr, 100, bees_atoms@a_error(), bees_atoms@a_error(), 0, \"\", me, st.gen); false -> true };")
     L.append("        // the end: by the connection (24), or asked by trpc_close (30: the send actor closes the carrier, the server sees a")
     L.append("        // client close, which cancels the session; every waiting call is answered `closed`)")
     L.append("        ended: boolean <- k == 1024 and st.phase != 4;")
@@ -343,17 +350,17 @@ def gen_pend(n):
     L.append("        // new connection). A server with the same max_calls sends its goaway at that request, and nothing was written")
     L.append("        // behind it; without this, the calls written behind a window's last request end `closed` (they are never re-sent,")
     L.append("        // N5 Q5). The server tells the client nothing: the number is the client's own configuration.")
-    L.append("        lim: boolean <- sent and isgo == false and seq1 >= bees_trust_conf@session_max_calls();")
+    L.append("        lim: boolean <- sent and isgo == false and seq1 >= st.mc;")
     L.append("        drain: boolean <- (k == 1023 or lim) and st.phase == 2;")
     L.append("        tell: boolean <- (ended or closing or drain) and st.told == false;")
-    L.append("        _: boolean <- case tell of { true -> pend_mgr(st.srv, 110, bees_atoms@a_error(), bees_atoms@a_error(), 0, \"\", me, st.gen); false -> true };")
+    L.append("        _: boolean <- case tell of { true -> pend_mgr(st.mgr, 110, bees_atoms@a_error(), bees_atoms@a_error(), 0, \"\", me, st.gen); false -> true };")
     L.append("        acked1: boolean <- st.acked or k == 120;")
     L.append("        phase1: int64 <- case ended of { true -> 4; false -> case closing or drain of { true -> 3; false -> case act of { true -> 2; false -> case isgo of { true -> 1; false -> st.phase } } } };")
     L.append("        wipe: boolean <- ended or closing;")
     L.append("        _: atom <- case phase1 == 4 and acked1 of { true -> stop_self(:normal); false -> :ok }")
     L.append("    produces pure (:no_reply, {")
     L.append("        tx: st.tx, srv: st.srv, gen: st.gen, phase: phase1, told: st.told or tell, acked: acked1, txdone: st.txdone or closing or ended,")
-    L.append("        seq: case sent of { true -> seq1; false -> st.seq }, fk: st.fk, fm: st.fm, ff: st.ff, fa: st.fa, fargs: st.fargs, fwho: st.fwho, freq: st.freq,")
+    L.append("        seq: case sent of { true -> seq1; false -> st.seq }, fk: st.fk, fm: st.fm, ff: st.ff, fa: st.fa, fargs: st.fargs, fwho: st.fwho, freq: st.freq, mgr: st.mgr, kt: st.kt, mc: st.mc,")
     rows = []
     for i in range(n):
         rows.append(f"        w{i}: case put == {i} of {{ true -> rwho; false -> st.w{i} }}, r{i}: case put == {i} of {{ true -> rreq; false -> st.r{i} }}, "
@@ -363,11 +370,12 @@ def gen_pend(n):
     zero = ", ".join(f"w{i}: tx, r{i}: 0, q{i}: 0" for i in range(n))
     L.append("// the pending table of a new client connection to pinned server srv (the manager's session number gen), holding the")
     L.append("// connection's first request until the handshake frames are written")
-    L.append(f"fn pend_start(tx: actor_ref, srv: int64, gen: int64, first: {WHO}) -> actor_ref {{")
+    L.append("// lim: what the table keeps of the node's values: the manager's registered name, the timeouts word and session.max_calls")
+    L.append(f"fn pend_start(tx: actor_ref, srv: int64, gen: int64, first: {WHO}, lim: {{ mgr: atom, kt: int64, mc: int64 }}) -> actor_ref {{")
     L.append("    sequence proc[concurrency]")
     L.append("        p: actor_ref <- case first of {")
     L.append("            (:who, k: int64, m: atom, f: atom, a: int64, args: string, who: actor_ref, req: int64) ->")
-    L.append(f"                spawn({{ tx: tx, srv: srv, gen: gen, phase: 0, told: false, acked: false, txdone: false, seq: 0, fk: k % 10, fm: m, ff: f, fa: a, fargs: args, fwho: who, freq: req, {zero} }}, mpend, {POL})")
+    L.append(f"                spawn({{ tx: tx, srv: srv, gen: gen, phase: 0, told: false, acked: false, txdone: false, seq: 0, fk: k % 10, fm: m, ff: f, fa: a, fargs: args, fwho: who, freq: req, mgr: lim.mgr, kt: lim.kt, mc: lim.mc, {zero} }}, mpend, {POL})")
     L.append("        }")
     L.append("    produces pure p end")
     L.append("}")
@@ -420,20 +428,23 @@ def gen_met():
 
 
 def gen_slots(out_dir, n):
-    L = ["// Generated by tools/bees_trust_mux_gen.py for trust.session.max_inflight = %d. Do not edit. The tables of a TRUST session node" % n,
+    L = ["// Generated by tools/bees_trust_mux_gen.py with %d rows (the largest session.max_inflight this program can run). Do not edit. The tables of a TRUST session node" % n,
          "// (N5, B2; development-plan/spikes/N5-multiplexing.md section 4): records of scalars, because an actor that lives as long as",
          "// a session may hold no heap value (SD-35).",
-         "module bees_trust_slots;", "use bees_atoms;", "use bees_trust_frame;", "use bees_trust_mux_frame;", "use bees_trust_conf;",
-         "use bees_trust_work;", "", "export msup/2;", "export sup_start/1;", "export mpend/2;", "export pend_start/4;", "export mmet/2;",
-         "export met_start/0;", ""]
+         "module bees_trust_slots;", "use bees_atoms;", "use bees_trust_frame;", "use bees_trust_mux_frame;", "use bees_trust_values;",
+         "use bees_trust_work;", "", "export rows/0;", "export msup/2;", "export sup_start/2;", "export mpend/2;", "export pend_start/5;", "export mmet/2;",
+         "export met_start/0;", "", "// the rows of the tables: trust_boot refuses a session.max_inflight above it",
+         "fn rows() -> int64 { %d }" % n, ""]
     L += gen_sup(n) + [""] + gen_pend(n) + [""] + gen_met() + [""]
     with open(os.path.join(out_dir, "bees_trust_slots.silica"), "w") as fh:
         fh.write("\n".join(L))
 
 
-def generate(out_dir, max_inflight):
+def generate(out_dir, rows):
+    if not 1 <= rows <= 64:
+        raise SystemExit("bees_trust_mux_gen: the session tables have 1 to 64 rows (session.max_inflight's bounds), not %r" % (rows,))
     os.makedirs(out_dir, exist_ok=True)
-    gen_slots(out_dir, max_inflight)
+    gen_slots(out_dir, rows)
     text = expand(open(TEMPLATE).read())
     with open(os.path.join(out_dir, "dangerous_bees_trust_mux.silica"), "w") as fh:
         fh.write("// Generated by tools/bees_trust_mux_gen.py from src/trust/dangerous_bees_trust_mux.silica.in. Do not edit.\n" + text)
@@ -444,7 +455,7 @@ def generate(out_dir, max_inflight):
 
 
 def remove(out_dir):
-    """a node that does not multiplex has none of the session units"""
+    """a program built without the session code has none of the session units"""
     for name in ("bees_trust_slots.silica", "dangerous_bees_trust_mux.silica") + LINKS:
         p = os.path.join(out_dir, name)
         if os.path.lexists(p):
@@ -455,10 +466,10 @@ def main(argv):
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2
-    sys.path.insert(0, HERE)
-    import bees_conf as C
-    t = C.validate(argv[2], None)["trust"]
-    generate(argv[1], t["session"]["max_inflight"])
+    if not argv[2].isdigit():
+        print("error: ROWS is not a number: %r" % argv[2], file=sys.stderr)
+        return 2
+    generate(argv[1], int(argv[2]))
     return 0
 
 

@@ -160,16 +160,21 @@ Design, probe results and the migration plan: `development-plan/spikes/N0d-store
 
 Design and results: `development-plan/spikes/N5-multiplexing.md`.
 
-- `bees_trust_mux_gen.py OUT_DIR BEES_CONFIG` writes a session node's units into its `lib/`: `bees_trust_slots.silica` (the
-  per-connection supervisor's table, the client's pending table and the metrics actor, sized by `trust.session.max_inflight`),
+- `bees_trust_mux_gen.py OUT_DIR ROWS` writes the session units into a program's `lib/`: `bees_trust_slots.silica` (the
+  per-connection supervisor's table, the client's pending table and the metrics actor, each with ROWS rows),
   `dangerous_bees_trust_mux.silica` (the expansion of `src/trust/dangerous_bees_trust_mux.silica.in`, whose record macros are
-  described in the tool's header), and links to `bees_trust_mux_frame.silica` and `bees_trust_mux.atoms`. A leaf does not call
-  it: `bees_trust_gen.py mfa ... --config bees.config` does, when the config multiplexes, and removes those files when it does
-  not. `bees_trust_gen.py edge` then pastes `src/shim/bees_trust_mux.part` into the root unit (`trust_start`, `trpc_call`,
-  `trpc_cast` keep their names; `trpc_close`, `trust_shutdown`, `trust_metrics_dump` are added). A node that does not multiplex
-  gets the root unit it got before.
-- When a node multiplexes: `bees_config_trust.py` writes `mux()`, `session_single()` and the `session_*` values into
-  `bees_trust_conf`. A node multiplexes when its `bees.config` writes `trust.session`. `SESSION_DEFAULT_ON` in `bees_conf.py` is
+  described in the tool's header), and links to `bees_trust_mux_frame.silica` and `bees_trust_mux.atoms`.
+  - The session code is a build option of the program, not a configuration value (`config-passed-in.md`, step 3b). ROWS is the
+    largest `session.max_inflight` the program can run. `trust_boot` refuses a larger one.
+  - `bees_trust_gen.py mfa --sessions ROWS` calls it. A trial leaf does not: `bees_config_trust.py conf`, the trials'
+    application-side tool, writes the units when the leaf's `bees.config` writes `trust.session`, and removes them when it
+    does not.
+  - `bees_trust_gen.py edge` pastes `src/shim/bees_trust_mux.part` into the root unit when the session units are in `lib/`
+    (`trust_start`, `trpc_call`, `trpc_cast` keep their names; `trpc_close`, `trust_shutdown`, `trust_metrics_dump` are
+    added). Whether the node multiplexes is `trust_start`'s `mux` argument at run time.
+- `bees_config_trust.py` writes the trials' application-side unit `bees_trust_conf`: `cfg()`, `names()` and `mux()`, which a
+  role passes to `trust_boot` and `trust_start`. BEES reads none of it. `mux()` is true when the `bees.config` writes
+  `trust.session`. `SESSION_DEFAULT_ON` in `bees_conf.py` is
   the one switch for a node that does not write it: `False` today (one request per connection, as before N5); `True` is the
   ruled target (the defaults 8 and 100), to be flipped together with the re-recording of the existing TRUST goldens (the list
   is in section 12 of the spike note). `{session, #{max_inflight => 1, max_calls => 1}}` keeps a node at one request per

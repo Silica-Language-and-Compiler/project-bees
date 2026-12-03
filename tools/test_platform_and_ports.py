@@ -225,29 +225,29 @@ class Ports(unittest.TestCase):
             self.assertLessEqual(b1 + T.BLOCK, b2, f"{t1} / {t2}")
 
     def test_port_and_owner(self):
-        self.assertEqual(T.port("n3_trust", 3), 22403)
-        self.assertEqual(T.owner(22403), "n3_trust")
+        self.assertEqual(T.port("n4_trust_tls", 3), 22503)
+        self.assertEqual(T.owner(22503), "n4_trust_tls")
         self.assertIsNone(T.owner(47311))
         with self.assertRaises(ValueError):
-            T.port("n3_trust", 100)
+            T.port("n4_trust_tls", 100)
         with self.assertRaises(KeyError):
             T.port("no_such_trial")
 
     def test_overlap_is_detected(self):
         saved = dict(T.TABLE)
         try:
-            T.TABLE["x"] = (T.base("n3_trust") + 50, "clash")
+            T.TABLE["x"] = (T.base("n4_trust_tls") + 50, "clash")
             self.assertTrue(T.problems_in_table())
         finally:
             T.TABLE.clear()
             T.TABLE.update(saved)
 
     def test_foreign_port_in_a_leaf_is_detected(self):
-        self.assertEqual(T.problems_in_text("n3_trust", "peer a@h 127.0.0.1 22400 dial\nlisten:22401\n{port, 22403}\n"), [])
-        bad = T.problems_in_text("n3_trust", "peer a@h 127.0.0.1 22500 dial\n")
+        self.assertEqual(T.problems_in_text("n4_trust_tls", "peer a@h 127.0.0.1 22500 dial\nlisten:22501\n{port, 22503}\n"), [])
+        bad = T.problems_in_text("n4_trust_tls", "peer a@h 127.0.0.1 22600 dial\n")
         self.assertEqual(len(bad), 1)
-        self.assertIn("n4_trust_tls", bad[0])
-        self.assertTrue(T.problems_in_text("n3_trust", 'x "127.0.0.1:29999"'))
+        self.assertIn("n2_mesh", bad[0])
+        self.assertTrue(T.problems_in_text("n4_trust_tls", 'x "127.0.0.1:29999"'))
 
     def test_every_leaf_keeps_to_its_block(self):
         self.assertEqual(T.problems_in_leaves(), [])

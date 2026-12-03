@@ -1,21 +1,35 @@
-// ---- BEES TRUST link over mutual TLS 1.3 (N4.1): pasted by tools/bees_trust_gen.py into the root unit of a TRUST node whose
-// bees.config does not set plaintext_test_only. A connection's link is a TLS worker (dangerous_bees_tls@ttls) that owns the
-// language's (:tcp) carrier c and speaks the carrier contract upward, so the node edge (bees_trust_node.part) and TRUST's
-// connection actors use it as they use a carrier. The worker's spawn_dangerous site is here, in the root unit, as for the
-// carrier (SD-17); the listener (dangerous_bees_tls@ttlsl) starts one carrier and one
+// ---- BEES TRUST link over mutual TLS 1.3 (N4.1): pasted by tools/bees_trust_gen.py into the root unit of every TRUST node
+// (TRUST is always TLS: the user, 2026-12-02; the plaintext link is gone). A connection's link is a TLS worker
+// (dangerous_bees_tls@ttls) that owns the language's (:tcp) carrier c and speaks the carrier contract upward, so the node edge
+// (bees_trust_node.part) and TRUST's connection actors use it as they use a carrier. The worker's spawn_dangerous site is
+// here, in the root unit, as for the carrier (SD-17); the listener (dangerous_bees_tls@ttlsl) starts one carrier and one
 // worker per accepted connection itself.
-fn trust_link(c: dangerous_actor_ref) -> dangerous_actor_ref {
+// srv: the pinned server the link dials (the index of its entry in the configuration's pins; -1 for none: the pin check then
+// refuses every server). h: the holder of the node's values (bees_trust_values@hold), asked for the credential text and the
+// pin. tm: bees_trust_values@word_l (connect_timeout_ms and client_handshake_timeout). The link's state keeps no text (SD-35).
+fn trust_link_new(c: dangerous_actor_ref, srv: int64, h: actor_ref, tm: int64) -> dangerous_actor_ref {
     sequence proc[concurrency]
-        l: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), car: c, w: c, h: 0 - 1, role: 0, phase: 0, credit: 0, car_out: false, srv: 0 - 1, told: false, fp_sent: false }, dangerous_bees_tls@ttls, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+        l: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), car: c, w: c, h: 0 - 1, role: 0, phase: 0, credit: 0, car_out: false, srv: srv, told: false, fp_sent: false, kh: h, tm: tm }, dangerous_bees_tls@ttls, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+    produces pure l end
+}
+// a link to the pinned server at addr ("host:port"), for a program that speaks the wire itself (the trials' hostile clients):
+// the node must have been started (trust_start), because the values are asked of its holder
+fn trust_link(c: dangerous_actor_ref, addr: string) -> dangerous_actor_ref {
+    sequence
+        h: actor_ref <- trust_holder();
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- trust_held(h);
+        srv: int64 <- bees_trust_values@server_index(t, addr);
+        tm: int64 <- bees_trust_values@word_l(t);
+        l: dangerous_actor_ref <- trust_link_new(c, srv, h, tm)
     produces pure l end
 }
 // the listening link: a plain listener actor (dangerous_bees_tls@ttlsl) that owns the listening carrier c and starts one link
 // per accepted connection
-fn trust_listen_link(c: dangerous_actor_ref, l: actor_ref, spec: string) -> boolean {
+fn trust_listen_link(c: dangerous_actor_ref, l: actor_ref, spec: string, h: actor_ref, tm: int64) -> boolean {
     sequence proc[concurrency]
-        ll: actor_ref <- spawn({ owner: actor_ref_of_word(0), car: c }, dangerous_bees_tls@ttlsl, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ll: actor_ref <- spawn({ owner: actor_ref_of_word(0), car: c, kh: h, tm: tm }, dangerous_bees_tls@ttlsl, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         ok: boolean <- cast(ll, (:open, l, spec) impl ActorMessage {})
     produces pure ok end
 }
-// the TLS link adds the dial budget itself when it opens its carrier (dangerous_bees_tls@ttls), the pinned-server lookup needs "host:port"
+// the TLS link adds the dial budget itself when it opens its carrier (dangerous_bees_tls@ttls), so the address is "host:port"
 fn trust_dial_address(addr: string) -> string { addr }

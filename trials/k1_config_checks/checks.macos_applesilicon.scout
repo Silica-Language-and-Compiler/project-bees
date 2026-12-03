@@ -38,8 +38,6 @@ trust_port_zero: refused trust.port: 0 is below 1 (bounds 1 to 65535; never clam
 trust_listen_missing: refused trust.listen_address: required in mode trust; there is no default (R6)
 trust_listen_other: refused trust.listen_address: 192.168.1.9 is not built yet: the language's (:tcp) carrier binds only 127.0.0.1 or every IPv4 interface, 0.0.0.0 (silica-defects.md SR-1)
 trust_frame_small: refused trust.frame_size_max: 100 is below 512 (bounds 512 to 4294967295; never clamped)
-trust_args_above_frame: refused trust.args_len_max: 9000 is above frame_size_max 8192
-trust_depth_above: refused trust.term_depth_max: 129 is above 128 (bounds 1 to 128; never clamped)
 trust_suspicion_above: refused trust.suspicion_limit: 1001 is above 1000 (bounds 0 to 1000; never clamped)
 trust_call_timeout_zero: refused trust.call_timeout_ms: 0 is below 1 (bounds 1 to 600000; never clamped)
 trust_dns_order: refused trust.dns_ns_timeout_ms: 6000 is above dns_total_timeout_ms 5000

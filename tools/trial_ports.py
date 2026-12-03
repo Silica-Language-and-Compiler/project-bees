@@ -44,13 +44,13 @@ TABLE = {
     "n2_multilink": (22100, "+0 hub, +1 ea, +2 ec"),
     "n2_reconnect": (22200, "+0 h, +1 e, +2 d"),
     "n2_soak": (22300, "+0 m3l, +1 m3d, +2 bl, +3 bd (a measurement; make measure)"),
-    "n3_trust": (22400, "+0 s, +1 c, +2 g1, +3 g2"),
+    # "n3_trust": (22400, "+0 s, +1 c, +2 g1, +3 g2"),  (retired 2026-12-03, config-passed-in: TRUST is always TLS; the block stays unused)
     "n4_trust_tls": (22500, "+0 s, +1 c, +2 m, +3 q"),
     "n2_mesh": (22600, "+0 a (dials only), +1 b's listener (a dials it), +2 c's one listener (a and b dial it)"),
     "m3_mesh": (22700, "+0 a (dials only), +1 b's listener (a dials it), +2 c's one listener (a and b dial it)"),
     "x1_interchange_beam": (22800, "two machines (tools/bees_interchange.py): +0 node tl's listener on the remote, every IPv4 interface, dialed directly; +1 node hl's listener here, 127.0.0.1, reached from the remote through an ssh -R forward; +2 hd, +3 td (dial only); +10 node el's listener (127.0.0.1, forwarded); +11 the stock erl node's distribution listener (127.0.0.1, forwarded); +90 the private EPMD beside the stock node (127.0.0.1, forwarded)"),
     "x2_interchange_trust": (22900, "two machines (tools/bees_interchange.py): +0 node there's TLS listener on the remote, every IPv4 interface, dialed directly; +1 node here's TLS listener, 127.0.0.1, reached from the remote through an ssh -R forward; +2 node p, +3 node u (clients, never dialed)"),
-    "n5_trust_mux": (23000, "+0 s (the B2 server), +1 c (B2 client), +2 k (session 1 and 1: the compat server), +3 b (a B1 server), +4 d (a B1 client), +5 w (small-window server), +6 kc (the compat client), +7 r and +8 rc (the soak, make measure)"),
+    # "n5_trust_mux": (23000, "+0 s (the B2 server), +1 c (B2 client), +2 k (session 1 and 1: the compat server), +3 b (a B1 server), +4 d (a B1 client), +5 w (small-window server), +6 kc (the compat client), +7 r and +8 rc (the soak, make measure)"),  (retired 2026-12-03, config-passed-in: TRUST is always TLS; the block stays unused)
     "n5_trust_mux_tls": (23100, "+0 s (the B2 server over TLS), +1 c (B2 client), +3 b (a B1 server), +4 d (a B1 client), +7 r and +8 rc (the soak, make measure)"),
     "n2t_pair": (23200, "BEAM mode over TLS, BEES to BEES: +0 h (the one TLS listener of every scenario), +1 a, +2 b, +3 p (a plaintext listener)"),
     "n2t_live": (23300, "BEAM mode over TLS against stock erl -proto_dist inet_tls: +0 BEES node l's TLS listener; +90 the trial's private EPMD"),

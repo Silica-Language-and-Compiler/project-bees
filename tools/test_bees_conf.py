@@ -395,10 +395,16 @@ class N1(Base):
         self.assertIn("auth none, a loopback-only test setting", cm.exception.text)
 
     def test_trust_args_limits_reach_the_mfa_table(self):
+        # the decode limits are the program's, from its .trust manifest (the user, 2026-12-03), not bees.config's
         import bees_trust_gen as T
-        self.assertEqual(T.limits(self.write("bees.config", TRUST % ", {frame_size_max, 65536}, {args_len_max, 1024}, "
-                                                                 "{term_depth_max, 5}")),
-                         "{ max_bytes: 1025, max_depth: 5, max_length: 1024 }")
+        entries, lim = T.parse_all([self.write("m.trust", "args_len_max 1024\nterm_depth_max 5   # a comment\n")])
+        self.assertEqual(entries, [])
+        self.assertEqual(T.limits(lim), (1024, 5, "{ max_bytes: 1025, max_depth: 5, max_length: 1024 }"))
+        self.assertEqual(T.limits({}), (-1, 32, "{ max_bytes: 4294967296, max_depth: 32, max_length: 4294967295 }"))
+        self.assertEqual(T.limits({"term_depth_max": 5}, 12)[1], 12)        # --depth (a node that serves TEMPUS calls)
+        for bad in ("term_depth_max 0\n", "term_depth_max 129\n", "args_len_max 4294967296\n", "args_len_max 1\nargs_len_max 1\n"):
+            with self.assertRaises(SystemExit):
+                T.parse_all([self.write("b.trust", bad)])
 
 
 class CheckAtomManifestTests(unittest.TestCase):

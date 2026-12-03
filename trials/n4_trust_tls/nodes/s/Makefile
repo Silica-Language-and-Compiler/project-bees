@@ -6,9 +6,9 @@ LEAF_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ROLES := $(BEES_ROOT)/trials/n4_trust_tls/roles
 GEN := $(BEES_ROOT)/tools/bees_trust_gen.py
 CONF := $(BEES_ROOT)/tools/bees_config_trust.py
-_ := $(shell cd "$(LEAF_DIR)" && chmod 600 ../../certs/*-key.pem && python3 "$(CONF)" conf -o lib bees.config && python3 "$(GEN)" mfa -o lib --config bees.config demo.trust && \
-	python3 "$(GEN)" edge dangerous_s_main dangerous_s_main.silica $(ROLES)/server.role $(ROLES)/operator_none.role && \
-	python3 "$(GEN)" edge dangerous_s_negative dangerous_s_negative.silica $(ROLES)/server.role $(ROLES)/operator_reset.role)
+_ := $(shell cd "$(LEAF_DIR)" && chmod 600 ../../certs/*-key.pem && python3 "$(CONF)" conf -o lib bees.config && python3 "$(GEN)" mfa -o lib demo.trust && \
+	python3 "$(GEN)" edge --use bees_trust_conf dangerous_s_main dangerous_s_main.silica $(ROLES)/server.role $(ROLES)/operator_none.role && \
+	python3 "$(GEN)" edge --use bees_trust_conf dangerous_s_negative dangerous_s_negative.silica $(ROLES)/server.role $(ROLES)/operator_reset.role)
 include $(BEES_ROOT)/tools/trial.mk
 
 clean: clean-generated

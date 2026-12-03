@@ -926,6 +926,7 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
     # the TEST-ONLY stand-in identity (R5) exists only under plaintext_test_only; over TLS the identity is the certificate
     v["self_fp"] = fingerprint(os.path.join(base, own[0])) if (own and not v["tls"]) else ""
     v["peers"] = []
+    v["peer_paths"] = []        # each whitelist entry's certificate path, beside peers (the record an application passes names it)
     if v["whitelist_file"] is not None:
         wl_full = check_file(base, v["whitelist_file"], lines["whitelist_file"], "trust.whitelist_file", "whitelist file")
         try:
@@ -956,6 +957,7 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
                 continue
             seen[fp] = cert
             v["peers"].append((cert, fp, spec))
+            v["peer_paths"].append(os.path.abspath(cpath))
         names = [c for c, _, _ in v["peers"]]
         for c in v["classical_allowed_certs"]:
             if c not in names:
@@ -969,6 +971,7 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
         raise E(lines["classical_allowed_certs"], "trust.classical_allowed_certs", "has no meaning under plaintext_test_only (no TLS)")
     v["peer_classical"] = [c in v["classical_allowed_certs"] for c, _, _ in v["peers"]]
     v["servers"] = []
+    v["server_paths"] = []      # each pinned server's certificate path, beside servers
     if v["server_pins_file"] is not None:
         pf = check_file(base, v["server_pins_file"], lines["server_pins_file"], "trust.server_pins_file", "pin file")
         try:
@@ -994,6 +997,7 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
                 raise ConfError(cn.line, "(pins)", f'{addr}: pinned certificate "{cert}" is missing or unreadable '
                                 f'(in {v["whitelist_cert_dir"]})', v["server_pins_file"])
             v["servers"].append((addr, fp))
+            v["server_paths"].append(os.path.abspath(cpath))
     return v
 
 
