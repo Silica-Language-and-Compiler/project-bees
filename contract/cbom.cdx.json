@@ -1,0 +1,1263 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:12fac30e-d793-42cc-84fc-447466cdb4a4",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-03T00:00:00Z",
+    "component": {
+      "type": "application",
+      "bom-ref": "project-bees",
+      "name": "project-bees",
+      "version": "unreleased",
+      "description": "Cryptographic bill of materials (CBOM) for Project BEES. Facts only: what BEES uses, where, and with what parameters. Compliance judgments are kept outside this file.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "bees:readable-view",
+        "value": "contract/cryptography.md"
+      },
+      {
+        "name": "bees:rule",
+        "value": "Update this file in the same commit as any change to the cryptography it describes."
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "lib/openssl",
+      "name": "OpenSSL",
+      "version": "4.1.0",
+      "description": "TLS engine and crypto library on macOS and Linux (D40). Installed by the programmer; BEES ships no TLS library.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "minimum 4.1.0, refused when older at compile time, build time and run time"
+        },
+        {
+          "name": "bees:platforms",
+          "value": "macos_applesilicon, linux_aarch64, linux_x86_64"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib/mbedtls",
+      "name": "Mbed TLS",
+      "version": "4.2.0",
+      "description": "Planned TLS engine on the NUCLEO-L476RG and ESP32-S3 (D40). Not built yet. No ML-KEM, hybrid groups or Ed25519 in any release up to 4.2.0, so the boards use classical X25519 (D41).",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:status",
+          "value": "planned, not built"
+        },
+        {
+          "name": "bees:platforms",
+          "value": "nucleo, esp32s3"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib/commoncrypto",
+      "name": "CommonCrypto (libSystem)",
+      "description": "macOS system library: CSPRNG (CCRandomGenerateBytes) and MD5 for BEAM mode's cookie digest.",
+      "properties": [
+        {
+          "name": "bees:platforms",
+          "value": "macos_applesilicon"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/x25519mlkem768",
+      "name": "X25519MLKEM768",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ],
+          "parameterSetIdentifier": "768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 145,
+            "additionalContext": "SSL_CTX_set1_groups_list"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TLS key exchange: TRUST and TEMPUS (the only group unless a peer is classical-allowed), BEAM mode (preferred)"
+        },
+        {
+          "name": "bees:note",
+          "value": "Hybrid of X25519 and ML-KEM-768; IANA TLS group 0x11EC (OpenSSL reports 0x10011EC)."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/ml-kem-768",
+      "name": "ML-KEM-768",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ],
+          "parameterSetIdentifier": "768",
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 145
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Post-quantum half of X25519MLKEM768"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/x25519",
+      "name": "X25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "Curve25519",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.110"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 145
+          },
+          {
+            "location": "src/trust/dangerous_bees_tls.silica",
+            "line": 210,
+            "additionalContext": "group_allowed"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Classical half of X25519MLKEM768; alone: TRUST peers marked classical_allowed_certs (D44), any verified BEAM-mode peer, the boards (D41)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/aes-256-gcm",
+      "name": "AES-256-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt",
+            "tag"
+          ],
+          "parameterSetIdentifier": "256",
+          "mode": "gcm",
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "2.16.840.1.101.3.4.1.46"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 142
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TLS record protection (TLS_AES_256_GCM_SHA384), all profiles"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/chacha20-poly1305",
+      "name": "ChaCha20-Poly1305",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt",
+            "tag"
+          ],
+          "parameterSetIdentifier": "256",
+          "classicalSecurityLevel": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 142
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TLS record protection (TLS_CHACHA20_POLY1305_SHA256), all profiles"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/sha-256",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 142
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 146
+          },
+          {
+            "location": ".github/workflows/release.yml",
+            "line": 69
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TLS_CHACHA20_POLY1305_SHA256 key schedule; ecdsa_secp256r1_sha256 and rsa_pss_*_sha256 signatures; release checksum"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/sha-384",
+      "name": "SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.2"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 142
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 72
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TLS_AES_256_GCM_SHA384 key schedule; rsa_pss_*_sha384 signatures (BEAM mode)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/sha-512",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.3"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 365,
+            "additionalContext": "X509_digest"
+          },
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 70,
+            "additionalContext": "bees_tempus_sha512"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TRUST peer identity (SHA-512 of the certificate DER, D11); TEMPUS peer_id (SHA-512 of the public key); rsa_pss_*_sha512 (BEAM mode)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/ed25519",
+      "name": "Ed25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "curve": "Ed25519",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 146
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 383,
+            "additionalContext": "bees_tls_peer_key: Ed25519 only"
+          },
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 26,
+            "additionalContext": "bees_tempus_ed25519_verify"
+          },
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 41,
+            "additionalContext": "bees_tempus_ed25519_sign"
+          },
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 58,
+            "additionalContext": "bees_tempus_ed25519_public"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TLS certificates and handshake signatures (all profiles); TEMPUS identity keys, producer tokens and proof of possession"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/ecdsa-p256-sha256",
+      "name": "ECDSA P-256 with SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "curve": "secp256r1",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.2.840.10045.4.3.2"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 146
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TLS certificates and handshake signatures (ecdsa_secp256r1_sha256), all profiles"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/rsa-pss",
+      "name": "RSASSA-PSS",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "parameterSetIdentifier": "2048",
+          "classicalSecurityLevel": 112,
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.2.840.113549.1.1.10"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 72
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 139
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "BEAM-mode TLS only: certificates and handshake signatures (rsa_pss_rsae_* and rsa_pss_pss_*, SHA-256/384/512); keys of at least 2048 bits (security level 2)"
+        },
+        {
+          "name": "bees:note",
+          "value": "PKCS#1 v1.5 signatures are not accepted."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/md5",
+      "name": "MD5",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "1.2.840.113549.2.5"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/src/silica_bees_beam.c",
+            "line": 88
+          },
+          {
+            "location": "native/macos/bees_platform_md5.c"
+          },
+          {
+            "location": "native/linux/bees_platform_md5.c"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "BEAM mode only: Erlang distribution cookie digest over the cookie and a 32-bit challenge"
+        },
+        {
+          "name": "bees:note",
+          "value": "Required by Erlang's cookie scheme; not used for any other purpose."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/platform-csprng",
+      "name": "Platform CSPRNG",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "drbg",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "generate"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/macos/bees_platform_random.c",
+            "additionalContext": "CCRandomGenerateBytes"
+          },
+          {
+            "location": "native/linux/bees_platform_random.c",
+            "line": 13,
+            "additionalContext": "getrandom(2), flags 0, no /dev/urandom fallback"
+          },
+          {
+            "location": "native/trust/silica_bees_trust.c",
+            "line": 16
+          },
+          {
+            "location": "native/src/silica_bees_beam.c",
+            "line": 72
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TRUST tokens, TEMPUS nonces, BEAM-mode challenges, key generation"
+        },
+        {
+          "name": "bees:note",
+          "value": "macOS: CommonCrypto CCRandomGenerateBytes. Linux: getrandom(2). Planned: STM32L476RG hardware RNG (NUCLEO), ESP32-S3 hardware RNG with its physical entropy source enabled."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "proto/tls13-trust",
+      "name": "TLS 1.3, TRUST profile (ALPN trust/1)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "algorithms": [
+                "algo/aes-256-gcm",
+                "algo/sha-384"
+              ],
+              "identifiers": [
+                "0x13,0x02"
+              ]
+            },
+            {
+              "name": "TLS_CHACHA20_POLY1305_SHA256",
+              "algorithms": [
+                "algo/chacha20-poly1305",
+                "algo/sha-256"
+              ],
+              "identifiers": [
+                "0x13,0x03"
+              ]
+            }
+          ],
+          "cryptoRefArray": [
+            "algo/x25519mlkem768",
+            "algo/x25519",
+            "algo/ed25519",
+            "algo/ecdsa-p256-sha256"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 145
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 146
+          },
+          {
+            "location": "src/trust/dangerous_bees_tls.silica",
+            "line": 400,
+            "additionalContext": "tls_established audit line"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TRUST: node-to-node RPC, mutual TLS, SEMP default mode"
+        },
+        {
+          "name": "bees:groups",
+          "value": "X25519MLKEM768; X25519 added only when a whitelist entry is in classical_allowed_certs (D44), and then accepted only from those peers"
+        },
+        {
+          "name": "bees:signature-algorithms",
+          "value": "ed25519, ecdsa_secp256r1_sha256"
+        },
+        {
+          "name": "bees:options",
+          "value": "TLS 1.3 only; no tickets, resumption, 0-RTT, renegotiation or compression; client certificate required"
+        },
+        {
+          "name": "bees:peer-trust",
+          "value": "SHA-512 pin of the certificate DER plus whitelist; cacertfile optional (D43)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "proto/tls13-tempus",
+      "name": "TLS 1.3, TEMPUS profile (ALPN tempus/1)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "algorithms": [
+                "algo/aes-256-gcm",
+                "algo/sha-384"
+              ],
+              "identifiers": [
+                "0x13,0x02"
+              ]
+            },
+            {
+              "name": "TLS_CHACHA20_POLY1305_SHA256",
+              "algorithms": [
+                "algo/chacha20-poly1305",
+                "algo/sha-256"
+              ],
+              "identifiers": [
+                "0x13,0x03"
+              ]
+            }
+          ],
+          "cryptoRefArray": [
+            "algo/x25519mlkem768",
+            "algo/ed25519",
+            "algo/ecdsa-p256-sha256"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 145
+          },
+          {
+            "location": "src/tempus/dangerous_bees_tempus_tls.silica",
+            "line": 381,
+            "additionalContext": "tls_established audit line"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TEMPUS: transient node membership, admission and calls; mutual TLS"
+        },
+        {
+          "name": "bees:groups",
+          "value": "X25519MLKEM768 only (no classical opt-in, NQ-8)"
+        },
+        {
+          "name": "bees:signature-algorithms",
+          "value": "ed25519 (self-signed certificate over the node's identity key)"
+        },
+        {
+          "name": "bees:options",
+          "value": "TLS 1.3 only; no tickets, resumption, 0-RTT, renegotiation or compression; client certificate required"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "proto/tls13-beam",
+      "name": "TLS 1.3, BEAM-mode profile (no ALPN, inet_tls_dist compatible)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "algorithms": [
+                "algo/aes-256-gcm",
+                "algo/sha-384"
+              ],
+              "identifiers": [
+                "0x13,0x02"
+              ]
+            },
+            {
+              "name": "TLS_CHACHA20_POLY1305_SHA256",
+              "algorithms": [
+                "algo/chacha20-poly1305",
+                "algo/sha-256"
+              ],
+              "identifiers": [
+                "0x13,0x03"
+              ]
+            }
+          ],
+          "cryptoRefArray": [
+            "algo/x25519mlkem768",
+            "algo/x25519",
+            "algo/ed25519",
+            "algo/ecdsa-p256-sha256",
+            "algo/rsa-pss"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 72
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 139
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 145
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 146
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "BEAM mode with transport tls: Erlang distribution to stock Erlang/OTP nodes"
+        },
+        {
+          "name": "bees:groups",
+          "value": "X25519MLKEM768 preferred, X25519 accepted from any verified peer"
+        },
+        {
+          "name": "bees:signature-algorithms",
+          "value": "ed25519, ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256/384/512, rsa_pss_pss_sha256/384/512"
+        },
+        {
+          "name": "bees:options",
+          "value": "TLS 1.3 only; security level 2; cacertfile required; server name checked and sent as SNI"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "proto/erlang-dist-cookie",
+      "name": "Erlang distribution handshake (cookie authentication)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other",
+          "cryptoRefArray": [
+            "algo/md5",
+            "algo/platform-csprng"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/src/silica_bees_beam.c"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "BEAM mode, inside TLS (transport tls) or in plaintext (transport tcp)"
+        },
+        {
+          "name": "bees:note",
+          "value": "With transport tcp there is no encryption. EPMD (name-to-port lookup) is always plaintext."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/trust-token",
+      "name": "TRUST session token",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "token",
+          "algorithmRef": "algo/platform-csprng",
+          "size": 384
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/trust/silica_bees_trust.c",
+            "line": 16
+          },
+          {
+            "location": "development-plan/inter-nodal-modes.md",
+            "line": 274,
+            "additionalContext": "section 3.5"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TRUST fast path after admission: one per peer fingerprint, memory only, revoked on quarantine"
+        },
+        {
+          "name": "bees:note",
+          "value": "48 random bytes by default, configurable from 32 to 64; TTL 300 s by default (10 to 3600 s); compared in constant time."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/trust-peer-fingerprint",
+      "name": "TRUST peer identity (certificate fingerprint)",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "digest",
+          "algorithmRef": "algo/sha-512",
+          "size": 512
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 365
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Whitelist key and client-side pin"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/tempus-identity-key",
+      "name": "TEMPUS node identity key pair",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "private-key",
+          "algorithmRef": "algo/ed25519",
+          "size": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 41
+          },
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 58
+          },
+          {
+            "location": "development-plan/tempus-design.md",
+            "line": 252
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Per-install identity made on first run; also the key of the node's self-signed TEMPUS certificate"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/tempus-peer-id",
+      "name": "TEMPUS peer_id",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "digest",
+          "algorithmRef": "algo/sha-512",
+          "size": 512
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 70
+          },
+          {
+            "location": "development-plan/tempus-design.md",
+            "line": 260
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Node identifier: SHA-512 of the 32-byte public key (OQ-8)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/tempus-producer-token",
+      "name": "TEMPUS producer token",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "token",
+          "algorithmRef": "algo/ed25519"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tempus/silica_bees_tempus.c",
+            "line": 26
+          },
+          {
+            "location": "development-plan/tempus-design.md",
+            "line": 268
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Admission credential: an ETF map of five fields signed by the producer's key, pinned by kid, rotated by configuration (key_rotated)"
+        },
+        {
+          "name": "bees:note",
+          "value": "Short-lived (normally a few minutes). The token format has no algorithm field."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/tempus-pop-nonce",
+      "name": "TEMPUS proof-of-possession challenge",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "nonce",
+          "algorithmRef": "algo/platform-csprng",
+          "size": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "development-plan/tempus-design.md",
+            "line": 293
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "32-byte nonce in both directions on every connection; answered by an Ed25519 signature over nonce || token"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/release-checksum",
+      "name": "Release checksum",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "digest",
+          "algorithmRef": "algo/sha-256",
+          "size": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": ".github/workflows/release.yml",
+            "line": 69
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Integrity of project-bees.zip on GitHub releases (no signature)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "cert/trust-node",
+      "name": "TRUST node certificate",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateFormat": "X.509"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 146
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Each TRUST node's identity (certfile, keyfile; cacertfile optional)"
+        },
+        {
+          "name": "bees:note",
+          "value": "Provided by the deployment, not by BEES. Accepted key types: Ed25519 or ECDSA P-256."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "cert/tempus-node",
+      "name": "TEMPUS node certificate (self-signed)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateFormat": "X.509",
+          "signatureAlgorithmRef": "algo/ed25519",
+          "subjectPublicKeyRef": "material/tempus-identity-key"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 383
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "Each TEMPUS node: self-signed over its identity key (identity_certfile)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "cert/beam-node",
+      "name": "BEAM-mode node certificate and CA",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateFormat": "X.509"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 146
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "BEAM mode with transport tls (tls_opts: certfile, keyfile, cacertfile required)"
+        },
+        {
+          "name": "bees:note",
+          "value": "Provided by the deployment. Accepted key types: Ed25519, ECDSA P-256, or RSA of at least 2048 bits with RSA-PSS signatures."
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "project-bees",
+      "dependsOn": [
+        "lib/openssl",
+        "lib/mbedtls",
+        "lib/commoncrypto"
+      ]
+    },
+    {
+      "ref": "lib/openssl",
+      "provides": [
+        "algo/x25519mlkem768",
+        "algo/ml-kem-768",
+        "algo/x25519",
+        "algo/aes-256-gcm",
+        "algo/chacha20-poly1305",
+        "algo/sha-256",
+        "algo/sha-384",
+        "algo/sha-512",
+        "algo/ed25519",
+        "algo/ecdsa-p256-sha256",
+        "algo/rsa-pss",
+        "proto/tls13-trust",
+        "proto/tls13-tempus",
+        "proto/tls13-beam",
+        "algo/md5"
+      ]
+    },
+    {
+      "ref": "lib/mbedtls",
+      "provides": [
+        "algo/x25519",
+        "algo/aes-256-gcm",
+        "algo/chacha20-poly1305",
+        "algo/sha-256",
+        "algo/sha-384",
+        "algo/sha-512",
+        "algo/ecdsa-p256-sha256",
+        "algo/md5"
+      ]
+    },
+    {
+      "ref": "lib/commoncrypto",
+      "provides": [
+        "algo/platform-csprng",
+        "algo/md5"
+      ]
+    }
+  ]
+}

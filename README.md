@@ -2,6 +2,14 @@
 
 **BEAM Elastic Execution Surface**
 
+> [!IMPORTANT]
+> **Cryptography: what BEES uses, and where**
+>
+> - **[Cryptography in BEES](contract/cryptography.md)**: every algorithm, protocol, key, token and certificate BEES uses, with parameters and source locations.
+> - **[Cryptographic bill of materials (CBOM)](contract/cbom.cdx.json)**: the same facts in machine-readable form (CycloneDX 1.6).
+>
+> Post-quantum readiness is tracked in [PQC-Gap-Analysis](https://github.com/Silica-Language-and-Compiler/PQC-Gap-Analysis).
+
 This file records the **intended scope** of Project BEES.
 
 Project BEES is the **shim that lets BEAM languages** (Erlang, Elixir, Gleam, LFE) **be compiled to Silica and its constructs**. It is not a reproduction of the BEAM's code API for Silica programmers. Each BEAM language is compiled to Silica by its own language-to-Silica compiler. Those compilers are separate projects, and all of them target the BEES target contract. BEAM processes become plain Silica actors, BEAM atoms are Silica atoms held in Silica's atom table, and OTP's supervisors, gen_servers, and state machines become Silica's own constructs. BEES supplies the rest of what compiled BEAM code needs and Silica lacks: the term model, BIFs, ETS, ports, and distribution (timers are Silica's own). BEES does not duplicate every BEAM type or behaviour: its aim is to make compiling a BEAM language to Silica **possible, not easy**. It is built **in Silica**, as a transport and core management **extension** for Silica (a reusable package written in Silica): it adds mutual TLS, core balancing, Erlang distribution and other BEAM behaviours, and it uses the transport behaviours Silica provides. It is a platform for transpiling BEAM-language applications to Silica, and it is meant to **sit where a conventional BEAM would**, while adding **first-class support for running and balancing work across many cores** and **across a network**—so placement, migration, and integration with I/O and clustering are not afterthoughts.
