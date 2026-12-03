@@ -334,11 +334,15 @@ class ServedCall:
       fail(why)      the request failed: the connection closes with no reply (no error body crosses)
       run()          the node runs the exported function in a thread of its own
     There is no fourth answer: a tempus node has no TRUST side. kind is "call" or "cast"; export, args and mfa say what
-    was called."""
+    was called. peer_id and peer_type say who called: peer_id is the admitted caller's peer id, the SHA-512 of the
+    Ed25519 key it proved in the TLS handshake (64 bytes), the id admission established and never one a frame or an
+    advert claims; peer_type is the caller's type as its token states it ("tempus_edge", "tempus_bridge" or
+    "tempus_sentinel")."""
 
-    def __init__(self, node, n, kind, export, args, req_id):
+    def __init__(self, node, n, kind, export, args, req_id, peer_id, peer_type):
         self._node, self._n, self._req_id = node, n, req_id
         self.kind, self.export, self.args = kind, export, args
+        self.peer_id, self.peer_type = bytes(peer_id), peer_type
         self._answered = False
         self._lock = threading.Lock()
 
@@ -1072,7 +1076,7 @@ class Node:
         n = self._served_n
         self._served[n] = _Served(pid, cid, reply)
         self._later(t.limits.call_timeout_ms, lambda: self._served_outcome(n, 2, b""), "call timeout")
-        self._tell("served", request=ServedCall(self, n, r.kind, fn, args, r.req_id))
+        self._tell("served", request=ServedCall(self, n, r.kind, fn, args, r.req_id, pid, peer.typ))
 
     def _served_outcome(self, n, how, body):
         """a served request's first outcome (trq, outcome): how 0 success (body: a call's result frame, empty for a

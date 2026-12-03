@@ -225,6 +225,8 @@ Serving. `Node(..., serving=Serving(exports, limits), atoms=...)` on a node of r
 - Each admitted request is told as `Event("served", request=...)`. The application answers it once:
   `request.result(value)`, `request.fail(why)` or `request.run()` (the node runs the export in a thread of its own).
   The call timeout bounds every answer. No error body crosses: a refused or failed call is a closed connection.
+  Each `ServedCall` also carries `peer_id`, the admitted caller's peer id (the SHA-512 of the key it proved in TLS),
+  and `peer_type`, the type its token states, so the application can tell callers apart.
 - The checks, their order and their audit lines are the Silica table actor's (`src/tempus/bees_tempus_bridge.silica`),
   with their `bridge_` names (NQ-29): the score above the limit (`bridge_refused`), the requests in flight
   (`bridge_busy`, `bridge_inflight`), the rate (`bridge_rate`), TRUST's request check (`protocol_error`), the forbidden
