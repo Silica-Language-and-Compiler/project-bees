@@ -1,0 +1,291 @@
+// The values a trust-mode node runs on, worked out at run time from what the application passes in
+// (development-plan/config-passed-in.md, step 3). A PLAIN unit: no actor, no foreign call. It replaces the generated unit
+// bees_trust_conf (tools/bees_config_trust.py), which held the same values as constants written at build time. The
+// application passes three things:
+//   cfg     the configuration record bees_check_trust describes (what the configuration says, nothing derived)
+//   names   the registered names (atoms of the application's program, the user's ruling of 2026-12-03): one per whitelist
+//           entry (peers), one per pinned server's token cache (servers), and, on a node that multiplexes, one per pinned
+//           server's session manager (mgrs; empty otherwise). They are atoms of the program's bees_atoms (its .atoms
+//           manifest; D30, SD-3), so their numbering is the same in every unit
+//   mux     whether the node multiplexes (sessions, B2): the application's choice through the API, not a configuration value
+// names_why/3 checks the names against the record; derive/3 expects a record bees_check_trust@check has accepted and names
+// names_why accepted.
+//
+//   names_why(cfg, names, mux)   "" or "FIELD: TEXT": one name per entry, no atom twice
+//   derive(cfg, names, mux)      the node's values, T below
+//   peer_index(t, hex)           the whitelist entry whose fingerprint is hex, or -1
+//   peer_of(t, i), server_of(t, i)   entry i (an empty entry when there is none)
+//   server_index(t, addr)        the pinned server whose address is addr, or -1
+//   permitted(t, i, ms, fs, a)   entry i's spec allows module ms, function fs, arity a (the spellings of the atoms; the
+//                                forbidden guard, bees_trust_guard, runs first)
+//   hold                         the behaviour of an actor that keeps T and answers every call with it, its state unchanged
+//                                (SD-35: a long-lived actor keeps no list or string in its state; bees_beam_conf@hold's twin)
+//
+// T:
+// { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }
+//
+//   listens          the node accepts connections: it has a whitelist (a node without one accepts nothing, "TRUST
+//                    standalone", and opens no listener)
+//   listen_spec      the carrier's listen text, "listen:PORT" (127.0.0.1, localhost) or "listen:any:PORT" (0.0.0.0)
+//   tls_server_spec  the engine's credential text: certfile NUL keyfile NUL cacertfile NUL flag NUL, the flag "1" when any
+//                    whitelist entry is marked classical (D44: the engine then also offers X25519), else "0";
+//                    tls_client_spec the same from the client paths, or the server's when no client paths are given
+//   session          single: the node does not multiplex, or its limits are 1 and 1 (it never offers, acknowledges or sends
+//                    goaway); idle_tick_ms max(10, idle_ms / 10); drain the smaller of drain_ms and idle_ms
+//   summary          the boot line tools/bees_config_trust.py wrote, from the same values
+use bees_check;
+module bees_trust_values;
+
+export names_why/3;
+export derive/3;
+export peer_index/2;
+export peer_of/2;
+export server_of/2;
+export server_index/2;
+export permitted/5;
+export hold/2;
+
+fn num(n: int64) -> string { bees_check@num(n) }
+fn nul() -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [0];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn z(s: string) -> string { concat(s, nul()) }
+fn cat3(a: string, b: string, c: string) -> string { concat(concat(a, b), c) }
+
+// ---- counts and the names
+fn n_atoms(xs: List[atom, mem(normal)]) -> int64 {
+    case xs of {
+        []: List[atom, mem(normal)] -> 0;
+        [_h: atom, t: List[atom, mem(normal)]] -> 1 + n_atoms(t)
+    }
+}
+fn has_atom(xs: List[atom, mem(normal)], a: atom) -> boolean {
+    case xs of {
+        []: List[atom, mem(normal)] -> false;
+        [h: atom, t: List[atom, mem(normal)]] -> case h == a of { true -> true; false -> has_atom(t, a) }
+    }
+}
+// no atom of xs is in seen or twice in xs
+fn twice(xs: List[atom, mem(normal)], seen: List[atom, mem(normal)]) -> boolean {
+    case xs of {
+        []: List[atom, mem(normal)] -> false;
+        [h: atom, t: List[atom, mem(normal)]] -> case has_atom(seen, h) or has_atom(t, h) of { true -> true; false -> twice(t, seen) }
+    }
+}
+fn n_peers(xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]) -> int64 {
+    case xs of {
+        []: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> 0;
+        [_h: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> 1 + n_peers(t)
+    }
+}
+fn n_pins(xs: List[{ addr: string, cert: string, fp: string }, mem(normal)]) -> int64 {
+    case xs of {
+        []: List[{ addr: string, cert: string, fp: string }, mem(normal)] -> 0;
+        [_h: { addr: string, cert: string, fp: string }, t: List[{ addr: string, cert: string, fp: string }, mem(normal)]] -> 1 + n_pins(t)
+    }
+}
+fn count_why(field: string, got: int64, want: int64, what: string) -> string {
+    case got == want of {
+        true -> "";
+        false -> concat(concat(concat(concat(concat(field, ": "), num(got)), " names for "), num(want)), what)
+    }
+}
+fn first_of(a: string, b: string) -> string { case length_bytes(a) > 0 of { true -> a; false -> b } }
+fn cat_atoms(a: List[atom, mem(normal)], b: List[atom, mem(normal)]) -> List[atom, mem(normal)] {
+    case a of {
+        []: List[atom, mem(normal)] -> b;
+        [h: atom, t: List[atom, mem(normal)]] -> {
+            sequence proc[mem(normal)]
+                r: List[atom, mem(normal)] <- prepend[atom, mem(normal)](h, cat_atoms(t, b))
+            produces pure r end
+        }
+    }
+}
+fn names_why(c: { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, nm: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> string {
+    np: int64 <- n_peers(c.peers);
+    ns: int64 <- n_pins(c.pins);
+    all: List[atom, mem(normal)] <- cat_atoms(nm.peers, cat_atoms(nm.servers, nm.mgrs));
+    first_of(count_why("names.peers", n_atoms(nm.peers), np, " whitelist entries"),
+        first_of(count_why("names.servers", n_atoms(nm.servers), ns, " pinned servers"),
+            first_of(count_why("names.mgrs", n_atoms(nm.mgrs), case mux of { true -> ns; false -> 0 }, case mux of { true -> " pinned servers (a node that multiplexes has one session manager per pinned server)"; false -> " (a node that does not multiplex has no session managers)" }),
+                case twice(all, no_atoms()) of { true -> "names: an atom is given twice (every registered name is one actor's)"; false -> "" })))
+}
+fn no_atoms() -> List[atom, mem(normal)] {
+    sequence proc[mem(normal)]
+        e: List[atom, mem(normal)] <- []
+    produces pure e end
+}
+
+// ---- the derived lists
+fn no_tp() -> List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+    sequence proc[mem(normal)]
+        e: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- []
+    produces pure e end
+}
+fn push_tp(x: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, xs: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]) -> List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+    sequence proc[mem(normal)]
+        r: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- prepend[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)](x, xs)
+    produces pure r end
+}
+fn rev_tp(xs: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], acc: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]) -> List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+    case xs of {
+        []: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> acc;
+        [h: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> rev_tp(t, push_tp(h, acc))
+    }
+}
+fn atom_at(xs: List[atom, mem(normal)], i: int64, dflt: atom) -> atom {
+    case xs of {
+        []: List[atom, mem(normal)] -> dflt;
+        [h: atom, t: List[atom, mem(normal)]] -> case i <= 0 of { true -> h; false -> atom_at(t, i - 1, dflt) }
+    }
+}
+fn peers_from(xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], names: List[atom, mem(normal)], i: int64, acc: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]) -> List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+    case xs of {
+        []: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> rev_tp(acc, no_tp());
+        [h: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> {
+            x: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- { classical: h.classical, fp: h.fp, name: atom_at(names, i, :ok), spec: h.spec };
+            peers_from(t, names, i + 1, push_tp(x, acc))
+        }
+    }
+}
+fn no_ts() -> List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] {
+    sequence proc[mem(normal)]
+        e: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] <- []
+    produces pure e end
+}
+fn push_ts(x: { addr: string, fp: string, mgr: atom, name: atom }, xs: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)]) -> List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] {
+    sequence proc[mem(normal)]
+        r: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] <- prepend[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)](x, xs)
+    produces pure r end
+}
+fn rev_ts(xs: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], acc: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)]) -> List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] {
+    case xs of {
+        []: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] -> acc;
+        [h: { addr: string, fp: string, mgr: atom, name: atom }, t: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)]] -> rev_ts(t, push_ts(h, acc))
+    }
+}
+fn servers_from(xs: List[{ addr: string, cert: string, fp: string }, mem(normal)], nm: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, i: int64, acc: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)]) -> List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] {
+    case xs of {
+        []: List[{ addr: string, cert: string, fp: string }, mem(normal)] -> rev_ts(acc, no_ts());
+        [h: { addr: string, cert: string, fp: string }, t: List[{ addr: string, cert: string, fp: string }, mem(normal)]] -> {
+            x: { addr: string, fp: string, mgr: atom, name: atom } <- { addr: h.addr, fp: h.fp, mgr: atom_at(nm.mgrs, i, :ok), name: atom_at(nm.servers, i, :ok) };
+            servers_from(t, nm, i + 1, push_ts(x, acc))
+        }
+    }
+}
+fn n_classical(xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]) -> int64 {
+    case xs of {
+        []: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> 0;
+        [h: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> case h.classical of { true -> 1 + n_classical(t); false -> n_classical(t) }
+    }
+}
+
+fn listen_form(a: string) -> string { case a == "0.0.0.0" of { true -> "listen:any:"; false -> "listen:" } }
+fn spec_text(t: { ca_file: string, cert_file: string, key_file: string }, flag: string) -> string {
+    concat(concat(z(t.cert_file), z(t.key_file)), concat(z(t.ca_file), z(flag)))
+}
+fn least(a: int64, b: int64) -> int64 { case a < b of { true -> a; false -> b } }
+fn most(a: int64, b: int64) -> int64 { case a > b of { true -> a; false -> b } }
+
+fn summary(c: { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, single: boolean, drain: int64) -> string {
+    nc: int64 <- n_classical(c.peers);
+    ca_on: boolean <- length_bytes(c.tls.ca_file) > 0 or length_bytes(c.tls.client.ca_file) > 0;
+    group: string <- case nc == 0 of {
+        true -> "X25519MLKEM768";
+        false -> cat3("X25519MLKEM768, classical X25519 only for ", num(nc), case nc == 1 of { true -> " marked whitelist entry"; false -> " marked whitelist entries" })
+    };
+    how: string <- case ca_on of { true -> "chain also verified against cacertfile"; false -> "pins only, no cacertfile" };
+    s1: string <- cat3(cat3("[trust] mode trust, transport mutual TLS 1.3 (ALPN trust/1, ", group, ", peers by the SHA-512 of their certificate, "), how, "), ");
+    s2: string <- cat3(cat3("listen ", c.net.listen_address, ":"), num(c.net.port), cat3(", whitelist ", num(n_peers(c.peers)), cat3(" entries, pinned servers ", num(n_pins(c.pins)), ", ")));
+    s3: string <- cat3(cat3("frame_size_max ", num(c.limits.frame_size_max), ", args_len_max "), num(c.limits.args_len_max), cat3(", term_depth_max ", num(c.limits.term_depth_max), ", "));
+    s4: string <- cat3(cat3("call_timeout_ms ", num(c.time.call_timeout_ms), ", first_frame_timeout_ms "), num(c.time.more.first_frame_timeout_ms), cat3(", suspicion_limit ", num(c.limits.suspicion_limit), ", "));
+    s5: string <- cat3(cat3("token_bytes ", num(c.token.token_bytes), ", token_ttl_sec "), num(c.token.token_ttl_sec), ", ");
+    se: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } } <- c.session;
+    s6: string <- case single of {
+        true -> "one request per connection (B1)";
+        false -> concat(cat3(cat3("sessions (B2): max_inflight ", num(se.max_inflight), ", max_calls "), num(se.more.max_calls), cat3(", max_age_ms ", num(se.max_age_ms), cat3(", idle_ms ", num(se.idle_ms), cat3(", drain_ms ", num(drain), "")))),
+            case se.more.slots_max > 0 of { true -> concat(", session_slots_max ", num(se.more.slots_max)); false -> "" })
+    };
+    concat(cat3(s1, s2, s3), cat3(s4, s5, s6))
+}
+
+fn derive(c: { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, nm: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
+    se: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } } <- c.session;
+    single: boolean <- mux == false or (se.max_inflight == 1 and se.more.max_calls == 1);
+    drain: int64 <- least(se.more.drain_ms, se.idle_ms);
+    flag: string <- case n_classical(c.peers) > 0 of { true -> "1"; false -> "0" };
+    client_none: boolean <- length_bytes(c.tls.client.cert_file) == 0;
+    srv: string <- spec_text({ ca_file: c.tls.ca_file, cert_file: c.tls.cert_file, key_file: c.tls.key_file }, flag);
+    cli: string <- case client_none of { true -> srv; false -> spec_text(c.tls.client, flag) };
+    sess: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 } <- { drain: drain, drain_ms: to_uint64(drain), idle_ns: se.idle_ms * 1000000, idle_tick_ms: to_uint64(most(10, se.idle_ms / 10)),
+        max_age_ms: to_uint64(se.max_age_ms), max_calls: se.more.max_calls, max_inflight: se.max_inflight, single: single,
+        slots_max: case mux of { true -> se.more.slots_max; false -> 0 } };
+    { args_len_max: c.limits.args_len_max, call_timeout_ms: to_uint64(c.time.call_timeout_ms), connect_timeout_ms: to_uint64(c.time.connect_timeout_ms),
+      dial_text: num(c.time.connect_timeout_ms), first_frame_timeout_ms: to_uint64(c.time.more.first_frame_timeout_ms), frame_size_max: c.limits.frame_size_max,
+      handshake_timeout_ms: to_uint64(c.time.more.client_handshake_timeout), listen_spec: concat(listen_form(c.net.listen_address), num(c.net.port)),
+      listens: n_peers(c.peers) > 0, mux: mux, peers: peers_from(c.peers, nm.peers, 0, no_tp()), servers: servers_from(c.pins, nm, 0, no_ts()),
+      session: sess, summary: summary(c, single, drain), suspicion_limit: c.limits.suspicion_limit, term_depth_max: c.limits.term_depth_max,
+      tls_client_spec: cli, tls_server_spec: srv, token_bytes: c.token.token_bytes, token_ttl_ns: c.token.token_ttl_sec * 1000000000 }
+}
+
+// ---- lookups
+fn empty_tp() -> { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } {
+    sequence proc[mem(normal)]
+        ps: List[{ a: int64, f: string, m: string }, mem(normal)] <- []
+    produces pure { classical: false, fp: "", name: :ok, spec: { all: "none", perms: ps } } end
+}
+fn empty_ts() -> { addr: string, fp: string, mgr: atom, name: atom } { { addr: "", fp: "", mgr: :ok, name: :ok } }
+fn tp_at(xs: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], i: int64) -> { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } {
+    case xs of {
+        []: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> empty_tp();
+        [h: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> case i <= 0 of { true -> h; false -> tp_at(t, i - 1) }
+    }
+}
+fn ts_at(xs: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], i: int64) -> { addr: string, fp: string, mgr: atom, name: atom } {
+    case xs of {
+        []: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] -> empty_ts();
+        [h: { addr: string, fp: string, mgr: atom, name: atom }, t: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)]] -> case i <= 0 of { true -> h; false -> ts_at(t, i - 1) }
+    }
+}
+fn peer_of(t: { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }, i: int64) -> { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } { case i < 0 of { true -> empty_tp(); false -> tp_at(t.peers, i) } }
+fn server_of(t: { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }, i: int64) -> { addr: string, fp: string, mgr: atom, name: atom } { case i < 0 of { true -> empty_ts(); false -> ts_at(t.servers, i) } }
+fn tp_index(xs: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], hex: string, i: int64) -> int64 {
+    case xs of {
+        []: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> 0 - 1;
+        [h: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> case h.fp == hex of { true -> i; false -> tp_index(t, hex, i + 1) }
+    }
+}
+fn ts_index(xs: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], addr: string, i: int64) -> int64 {
+    case xs of {
+        []: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)] -> 0 - 1;
+        [h: { addr: string, fp: string, mgr: atom, name: atom }, t: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)]] -> case h.addr == addr of { true -> i; false -> ts_index(t, addr, i + 1) }
+    }
+}
+fn peer_index(t: { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }, hex: string) -> int64 { tp_index(t.peers, hex, 0) }
+fn server_index(t: { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }, addr: string) -> int64 { ts_index(t.servers, addr, 0) }
+fn perm_in(xs: List[{ a: int64, f: string, m: string }, mem(normal)], ms: string, fs: string, a: int64) -> boolean {
+    case xs of {
+        []: List[{ a: int64, f: string, m: string }, mem(normal)] -> false;
+        [h: { a: int64, f: string, m: string }, t: List[{ a: int64, f: string, m: string }, mem(normal)]] -> case h.m == ms and ((length_bytes(h.f) == 0 and h.a == 0 - 1) or (h.f == fs and h.a == a)) of {
+            true -> true;
+            false -> perm_in(t, ms, fs, a)
+        }
+    }
+}
+fn permitted(t: { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }, i: int64, ms: string, fs: string, a: int64) -> boolean {
+    p: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- peer_of(t, i);
+    case i < 0 of {
+        true -> false;
+        false -> case p.spec.all == "any" of {
+            true -> true;
+            false -> case p.spec.all == "list" of { true -> perm_in(p.spec.perms, ms, fs, a); false -> false }
+        }
+    }
+}
+
+fn hold(m: int64, st: { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }) -> (:reply, { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }, { args_len_max: int64, call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, suspicion_limit: int64, term_depth_max: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }) {
+    (:reply, st, st)
+}

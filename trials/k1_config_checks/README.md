@@ -24,6 +24,8 @@ and prints one line: the case name and `ok`, or `refused` followed by the field 
 A last part prints the values `bees_beam_conf@derive` works out for three beam records (step 2a): the boot summary and banner, the
 listener and EPMD texts, each link's address and EPMD lookup, and the TLS credential texts (a NUL byte prints as `|`). Then
 it spawns a holder (`bees_beam_conf@hold`) with one K and asks it twice.
+The last part checks the registered names the application passes for a trust node (`bees_trust_values@names_why`), then
+prints the values `bees_trust_values@derive` works out for one record, one per connection and with sessions (step 3a).
 
 The ports in the records are values only: nothing listens or dials (`tools/trial_ports.py` lists the leaf in `DATA_ONLY`).
 Checks that need the file system or OpenSSL are not made yet: whether a file is readable, whether a key file is

@@ -239,6 +239,43 @@ Results on the Mac:
 W2300 in the BEAM build: asm (`rx`, known, SD-35's one worked-around actor), epm (short-lived), the trial's raw owner, and
 the language's `dangerous_tcp_carrier`. None for conn, lsn, tx, slot, nrd or the TLS link actors.
 
+## 5d. Step 3 decisions (the user, 2026-12-03)
+
+- **Registered names come from the application.** TRUST registers one actor name (an atom) per whitelisted peer, per
+  pinned server, and per pinned server's session manager on a multiplexing node. They used to be generated from the
+  whitelist at build time (`a_bees_trust_peer_i` and the rest).
+  - Now the application passes them to BEES through the API as lists, one per kind, and they are atoms of the
+    application's own program.
+  - BEES checks them as unchecked input: each list matches its entries (the peers, the pins) one to one, and no atom is
+    given twice.
+- **Plaintext trials.** n3_trust and n5_trust_mux are retired; n4_trust_tls and n5_trust_mux_tls cover the same behaviour
+  over TLS. f1_fuzz_wire's two plaintext TRUST leaves are converted to TLS, or retired if the fuzzer cannot speak TLS.
+
+## 5e. Step 3a status (2026-12-03)
+
+**Built and run on the Mac.** `src/config/bees_trust_values.silica` works out at run time every value the generated
+`bees_trust_conf` held:
+- `names_why(cfg, names, mux)`: one name per whitelist entry and per pinned server, one session manager per pinned server
+  when the node multiplexes and none otherwise, and no atom twice;
+- `derive(cfg, names, mux) -> T`: the listen text, the timeouts as uint64, the TLS credential texts with the D44 flag, the
+  session values, and the summary in tools/bees_config_trust.py's words;
+- `peer_index`, `peer_of`, `server_index`, `server_of`, and `permitted`: the whitelist gate as a table lookup, given the
+  atoms' spellings;
+- `hold`: T's holder, bees_beam_conf@hold's twin.
+
+The TRUST record gains `session.more.slots_max` (session_slots_max; 0 for no limit). k1_config_checks prints the names
+cases and T for one record, one per connection and with sessions.
+
+**Next, step 3b, the node code.** `bees_trust_node.part`, `bees_trust_mux.part`, `dangerous_bees_trust.silica`,
+`dangerous_bees_tls.silica` and `dangerous_bees_trust_mux.silica.in` move from `bees_trust_conf@...` to T, in the same
+way as step 2: scalars in long-lived actor states, texts and names from the holder.
+- `trust_boot(cfg, names, mux)` and `trust_start(cfg, names, mux)` replace the argument-less pair.
+- The plaintext link and `self_fp` go.
+- `tools/bees_trust_gen.py` stops choosing parts from the configuration.
+- The decode literals of `bees_trust_mfa` (args_len_max + 1, term_depth_max) cannot come from the configuration at build
+  time any more. They become the ceilings (4294967295 and 128), with the configured limits checked at run time before
+  `decode`: step 5's work, needed here.
+
 ## 6. Open points
 
 - **Passing a record through `spawn`.** Each node's `cfg` must reach its actors' state. Large records in actor state
