@@ -495,9 +495,43 @@ fn loopback(listen: string) -> boolean {
 fn store_why(name: string, cap: int64, count: int64, tick: uint64) -> string {
     case cap < 1 or cap > 256 of { true -> concat(name, ": capacity is not 1 to 256"); false ->
     case count < 1 or count > 64 or count > cap of { true -> concat(name, ": shuffle_length is not 1 to 64 and at most the capacity"); false ->
-    case tick < 1 of { true -> concat(name, ": tick_ms is below 1"); false -> "" } } }
+    case tick < 100 or tick > 3600000 of { true -> concat(name, ": tick_ms is not 100 to 3600000"); false -> "" } } }
 }
 fn first_of(a: string, b: string) -> string { case length_bytes(a) > 0 of { true -> a; false -> b } }
+// the carrier's listen text as tools/bees_tempus_conf.py writes it: "listen:PORT" (127.0.0.1) or "listen:any:PORT" (every
+// IPv4 interface), the port 1 to 65535 (the language's (:tcp) carrier binds no other address: silica-defects.md SR-1)
+fn listen_ok(listen: string) -> boolean {
+    rest: string <- case starts_with(listen, "listen:any:") of {
+        true -> bees_trust_frame@cut(listen, 11, length_bytes(listen));
+        false -> case starts_with(listen, "listen:") of { true -> bees_trust_frame@cut(listen, 7, length_bytes(listen)); false -> "" }
+    };
+    p: int64 <- port_from(rest, 0, 0);
+    length_bytes(rest) >= 1 and length_bytes(rest) <= 5 and p >= 1 and p <= 65535
+}
+// the sentinels: "" (a node that joins through nobody: a first sentinel, or a bridge or node that is only dialed), or 1 to
+// 16 addresses this build dials, "a.b.c.d:port,...". tools/bees_tempus_conf.py requires sentinels of every role but sentinel;
+// that rule is not made here, because bridges and tempus nodes that are only dialed are started with "" today
+fn sents_from(s: string, k: int64, n: int64) -> boolean {
+    case k >= n of { true -> true; false -> addr_ok(csv_nth(s, k)) and sents_from(s, k + 1, n) }
+}
+fn sents_why(s: string) -> string {
+    n: int64 <- csv_count(s);
+    case n == 0 or (n <= 16 and sents_from(s, 0, n)) of { true -> ""; false -> "the sentinels are not 1 to 16 addresses a.b.c.d:port" }
+}
+// the engine's credential text (tempus_spec): certfile NUL keyfile NUL NUL, both paths given. TEMPUS is always TLS (the
+// user, 2026-12-02): a node without its certificate or its key does not start
+fn nul_at(s: string, i: int64) -> int64 {
+    case i >= length_bytes(s) of { true -> 0 - 1; false -> case at(s, i) == 0 of { true -> i; false -> nul_at(s, i + 1) } }
+}
+fn spec_why(spec: string) -> string {
+    a: int64 <- nul_at(spec, 0);
+    b: int64 <- case a < 0 of { true -> 0 - 1; false -> nul_at(spec, a + 1) };
+    n: int64 <- length_bytes(spec);
+    case a < 1 or b < a + 2 or b + 2 != n or at(spec, n - 1) != 0 of {
+        true -> "the TLS credentials do not name a certificate and a key (tempus_spec(certfile, keyfile))";
+        false -> ""
+    }
+}
 fn boot_why(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> string {
     t: { ok: boolean, why: string, kid: string, sub: string, typ: int64, nbf: int64, exp: int64, payload: string, sig: string } <- bees_tempus_frame@tok(idn.token);
     w1: string <- case idn.typ < 1 or idn.typ > 3 of { true -> "the node's type is not edge, bridge or sentinel"; false ->
@@ -507,23 +541,30 @@ fn boot_why(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> string {
         case t.sub != idn.pub of { true -> "the node's token names another key"; false -> "" } } } } };
     w2: string <- case length_bytes(net.kid) < 1 or length_bytes(net.kid) > 64 or length_bytes(net.ppub) != 32 of { true -> "the producer key is not a kid of 1 to 64 bytes and a 32-byte key"; false ->
         case net.max < 1 or net.max > 64 of { true -> "inflight_max is not 1 to 64"; false ->
-        case net.ms < 1 of { true -> "shuffle_timeout_ms is below 1"; false ->
-        case net.j0 < 1 or net.j1 < net.j0 of { true -> "the join's initial delay is below 1 or above its maximum"; false ->
-        case net.skew < 0 of { true -> "clock_skew is below 0"; false ->
-        case length_bytes(net.wl) % 128 != 0 of { true -> "the tempus whitelist is not 128 hex characters per certificate"; false -> "" } } } } } };
+        case net.ms < 100 or net.ms > 60000 of { true -> "shuffle_timeout_ms is not 100 to 60000"; false ->
+        case net.mst != num(to_int64(net.ms)) of { true -> "shuffle_timeout_ms as text is not the same number"; false ->
+        case net.j0 < 100 or net.j0 > 3600000 or net.j1 < 100 or net.j1 > 3600000 of { true -> "join_retry_initial_ms or join_retry_max_ms is not 100 to 3600000"; false ->
+        case net.j1 < net.j0 of { true -> "the join's initial delay is above its maximum"; false ->
+        case net.skew < 0 or net.skew > 300 of { true -> "clock_skew is not 0 to 300 seconds (clock_skew_ms 0 to 300000)"; false ->
+        case length_bytes(net.wl) % 128 != 0 of { true -> "the tempus whitelist is not 128 hex characters per certificate"; false ->
+        "" } } } } } } } };
     w3: string <- first_of(store_why("tempus_edge", sz.k1, sz.c1, sz.t1), first_of(store_why("tempus_bridge", sz.k2, sz.c2, sz.t2), store_why("tempus_sentinel", sz.k3, sz.c3, sz.t3)));
     // an externally driven node hands frames of no tempus/1 kind to its extension actor, so it listens on loopback only
     w4: string <- case drv.driven and loopback(net.listen) == false of { true -> "an externally driven node on a listen address that is not loopback"; false -> "" };
     // the clock's choices (ruling NQ-22, 2026-11-20): none has a default, so a value outside its set refuses the start.
     // The limit is read only under stop (3); under follow and hold it does not apply and is not looked at.
     w5: string <- case net.back < 1 or net.back > 3 of { true -> "clock_back is not follow (1), hold (2) or stop (3)"; false ->
-        case net.back == 3 and net.blim < 0 of { true -> "clock_back_limit_s is below 0"; false ->
+        case net.back == 3 and (net.blim < 0 or net.blim > 86400) of { true -> "clock_back_limit_s is not 0 to 86400"; false ->
         case net.fail < 1 or net.fail > 2 of { true -> "clock_fail is not continue (1) or pause (2)"; false ->
-        case net.every < 1 of { true -> "clock_read_ms is below 1"; false -> "" } } } };
+        case net.every < 100 or net.every > 60000 of { true -> "clock_read_ms is not 100 to 60000"; false -> "" } } } };
     // the nesting limit of a call, cast or result frame (ruling NQ-28, 2026-11-30): a value of the configuration under the
     // literal ceiling of bees_tempus_frame@depth_max(); a program whose configuration has no term_depth_max passes 6
     w6: string <- case net.depth < 1 or net.depth > bees_tempus_frame@depth_max() of { true -> "term_depth_max is not 1 to 128"; false -> "" };
-    first_of(w4, first_of(w1, first_of(w2, first_of(w3, first_of(w5, w6)))))
+    // added 2026-12-02 (development-plan/config-passed-in.md): the listen text, the TLS credentials and the sentinel list.
+    // Checked after every earlier refusal, so that a start refused before is refused with the same line
+    w7: string <- case listen_ok(net.listen) == false of { true -> "the listen text is not listen:PORT or listen:any:PORT with a port of 1 to 65535"; false ->
+        first_of(spec_why(net.spec), sents_why(net.sents)) };
+    first_of(w4, first_of(w1, first_of(w2, first_of(w3, first_of(w5, first_of(w6, w7))))))
 }
 
 // ---- the system clock's readings (rulings NQ-11 and NQ-22; design section 10). Pure: the node part (tn_clock) does what

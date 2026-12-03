@@ -1,0 +1,216 @@
+// K1: the checks of a configuration the application passes in (development-plan/config-passed-in.md, step 1), in memory:
+// no file, no carrier, no actor but the failure reporter. One good beam-mode record and one good trust-mode record, then one
+// record per check with one value wrong. Each case prints one line: its name and "ok", or "refused" and the field and text
+// bees_check_beam@check / bees_check_trust@check answer. The ports are values only: nothing listens or dials.
+use bees_check_beam;
+use bees_check_trust;
+use bees_reporter;
+
+fn say(s: string) -> atom {
+    sequence proc[device_io]
+        _: atom <- println(s)
+    produces pure :ok end
+}
+fn k_line(name: string, r: (:ok, { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) | (:error, { field: string, text: string })) -> atom {
+    case r of {
+        (:ok, _c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> say(concat(name, ": ok"));
+        (:error, e: { field: string, text: string }) -> say(concat(concat(concat(concat(name, ": refused "), e.field), ": "), e.text))
+    }
+}
+fn k_tline(name: string, r: (:ok, { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string })) -> atom {
+    case r of {
+        (:ok, _c: { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> say(concat(name, ": ok"));
+        (:error, e: { field: string, text: string }) -> say(concat(concat(concat(concat(name, ": refused "), e.field), ": "), e.text))
+    }
+}
+
+// ---- beam mode: the good record and the pieces a case changes
+fn k_auth(a: string, cookie: string, on: boolean, i: int64, m: int64, verify: string, transport: string) -> { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string } {
+    { auth: a, cookie_file: cookie, redial: { initial_ms: i, max_ms: m, on: on }, tls_verify: verify, transport: transport }
+}
+fn k_auth_ok() -> { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string } { k_auth("cookie", "cookie", true, 500, 8000, "", "tcp") }
+fn k_link(name: string, dials: boolean, host: string, port: int64, by_epmd: boolean) -> { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 } {
+    { by_epmd: by_epmd, dials: dials, host: host, name: name, port: port }
+}
+fn k_two(a: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, b: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }) -> List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] <- [a, b]
+    produces pure xs end
+}
+fn k_one(a: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }) -> List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] <- [a]
+    produces pure xs end
+}
+fn k_none() -> List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] <- []
+    produces pure xs end
+}
+fn k_listen_b() -> { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 } { k_link("b@localhost", false, "", 0, false) }
+fn k_dial_c(host: string, port: int64, by_epmd: boolean) -> { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 } { k_link("c@localhost", true, host, port, by_epmd) }
+fn k_links_ok() -> List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] { k_two(k_listen_b(), k_dial_c("127.0.0.1", 23411, false)) }
+fn k_net(addr: string, port: int64, mode: string) -> { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 } { { epmd: { mode: mode, port: 4369 }, listen_address: addr, listen_port: port } }
+fn k_net_ok() -> { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 } { k_net("127.0.0.1", 23410, "none") }
+fn k_node(name: string, creation: int64) -> { creation: int64, name: string } { { creation: creation, name: name } }
+fn k_time(frame: int64, io: int64, open: int64, tick: int64) -> { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } { { frame_max: frame, io_ms: io, open_ms: open, tick_ms: tick } }
+fn k_time_ok() -> { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } { k_time(4096, 60000, 7000, 15000) }
+fn k_tls(ca: string, cert: string, key: string) -> { ca_file: string, cert_file: string, key_file: string } { { ca_file: ca, cert_file: cert, key_file: key } }
+fn k_tls_none() -> { ca_file: string, cert_file: string, key_file: string } { k_tls("", "", "") }
+fn k_tls_all() -> { ca_file: string, cert_file: string, key_file: string } { k_tls("certs/ca.pem", "certs/a.pem", "certs/a.key") }
+fn k_beam(a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, l: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], n: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, o: { creation: int64, name: string }, t: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, s: { ca_file: string, cert_file: string, key_file: string }) -> { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } } { { auth: a, links: l, net: n, node: o, time: t, tls: s } }
+fn k_bk(name: string, a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, l: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], n: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, o: { creation: int64, name: string }, t: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, s: { ca_file: string, cert_file: string, key_file: string }) -> atom { k_line(name, bees_check_beam@check(k_beam(a, l, n, o, t, s))) }
+
+fn part_beam() -> atom {
+    a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string } <- k_auth_ok();
+    l: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] <- k_links_ok();
+    n: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 } <- k_net_ok();
+    o: { creation: int64, name: string } <- k_node("a@localhost", 1);
+    t: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } <- k_time_ok();
+    s: { ca_file: string, cert_file: string, key_file: string } <- k_tls_none();
+    sequence
+        _: atom <- k_bk("beam_ok", a, l, n, o, t, s);
+        _: atom <- k_bk("beam_tls_ok", k_auth("cookie", "cookie", true, 500, 8000, "verify_peer", "tls"), l, n, o, t, k_tls_all());
+        _: atom <- k_bk("beam_dial_name_ok", a, k_two(k_listen_b(), k_dial_c("localhost", 23411, false)), n, o, t, s);
+        _: atom <- k_bk("beam_epmd_lookup_ok", a, k_two(k_listen_b(), k_dial_c("127.0.0.1", 0, true)), k_net("127.0.0.1", 0, "external"), o, t, s);
+        _: atom <- k_bk("beam_name_bad", a, l, n, k_node("a b@localhost", 1), t, s);
+        _: atom <- k_bk("beam_creation_negative", a, l, n, k_node("a@localhost", 0 - 1), t, s);
+        _: atom <- k_bk("beam_transport_other", k_auth("cookie", "cookie", true, 500, 8000, "", "udp"), l, n, o, t, s);
+        _: atom <- k_bk("beam_auth_other", k_auth("secret", "cookie", true, 500, 8000, "", "tcp"), l, n, o, t, s);
+        _: atom <- k_bk("beam_epmd_other", a, l, k_net("127.0.0.1", 23410, "local"), o, t, s);
+        _: atom <- k_bk("beam_frame_small", a, l, n, o, k_time(100, 60000, 7000, 15000), s);
+        _: atom <- k_bk("beam_open_zero", a, l, n, o, k_time(4096, 60000, 0, 15000), s);
+        _: atom <- k_bk("beam_tick_above_io", a, l, n, o, k_time(4096, 60000, 7000, 70000), s);
+        _: atom <- k_bk("beam_tls_auth_none", k_auth("none", "", true, 500, 8000, "verify_peer", "tls"), l, n, o, t, k_tls_all());
+        _: atom <- k_bk("beam_tls_no_verify", k_auth("cookie", "cookie", true, 500, 8000, "", "tls"), l, n, o, t, k_tls_all());
+        _: atom <- k_bk("beam_tls_no_ca", k_auth("cookie", "cookie", true, 500, 8000, "verify_peer", "tls"), l, n, o, t, k_tls("", "certs/a.pem", "certs/a.key"));
+        _: atom <- k_bk("beam_tcp_tls_file", a, l, n, o, t, k_tls("", "certs/a.pem", ""));
+        _: atom <- k_bk("beam_no_cookie_file", k_auth("cookie", "", true, 500, 8000, "", "tcp"), l, n, o, t, s);
+        _: atom <- k_bk("beam_listen_missing", a, l, k_net("", 23410, "none"), o, t, s);
+        _: atom <- k_bk("beam_listen_bad", a, l, k_net("not an address!", 23410, "none"), o, t, s);
+        _: atom <- k_bk("beam_listen_other", a, l, k_net("10.0.0.7", 23410, "none"), o, t, s);
+        _: atom <- k_bk("beam_listen_v6", a, l, k_net("::1", 23410, "none"), o, t, s);
+        _: atom <- k_bk("beam_auth_none_wildcard", k_auth("none", "", true, 500, 8000, "", "tcp"), l, k_net("0.0.0.0", 23410, "none"), o, t, s);
+        _: atom <- k_bk("beam_ephemeral_no_epmd", a, l, k_net("127.0.0.1", 0, "none"), o, t, s);
+        _: atom <- k_bk("beam_dial_v6", a, k_two(k_listen_b(), k_dial_c("fe80::1", 23411, false)), n, o, t, s);
+        _: atom <- k_bk("beam_dial_wildcard", a, k_two(k_listen_b(), k_dial_c("0.0.0.0", 23411, false)), n, o, t, s);
+        _: atom <- k_bk("beam_dial_port_zero", a, k_two(k_listen_b(), k_dial_c("127.0.0.1", 0, false)), n, o, t, s);
+        _: atom <- k_bk("beam_epmd_lookup_none", a, k_two(k_listen_b(), k_dial_c("127.0.0.1", 0, true)), n, o, t, s);
+        _: atom <- k_bk("beam_listen_link_host", a, k_two(k_link("b@localhost", false, "127.0.0.1", 0, false), k_dial_c("127.0.0.1", 23411, false)), n, o, t, s);
+        _: atom <- k_bk("beam_peer_twice", a, k_two(k_listen_b(), k_listen_b()), n, o, t, s);
+        _: atom <- k_bk("beam_no_peers", a, k_none(), n, o, t, s);
+        _: atom <- k_bk("beam_redial_order", k_auth("cookie", "cookie", true, 9000, 8000, "", "tcp"), l, n, o, t, s);
+        _: atom <- k_bk("beam_redial_off_delays", k_auth("cookie", "cookie", false, 500, 8000, "", "tcp"), l, n, o, t, s);
+        _: atom <- k_bk("beam_redial_no_dial", a, k_one(k_listen_b()), n, o, t, s)
+    produces pure :ok end
+}
+
+// ---- trust mode
+fn k_rep(s: string, n: int64, acc: string) -> string { case n <= 0 of { true -> acc; false -> k_rep(s, n - 1, concat(acc, s)) } }
+fn k_fp(c: string) -> string { k_rep(c, 128, "") }
+fn k_perm(m: string, f: string, a: int64) -> { a: int64, f: string, m: string } { { a: a, f: f, m: m } }
+fn k_perms3(a: { a: int64, f: string, m: string }, b: { a: int64, f: string, m: string }, c: { a: int64, f: string, m: string }) -> List[{ a: int64, f: string, m: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ a: int64, f: string, m: string }, mem(normal)] <- [a, b, c]
+    produces pure xs end
+}
+fn k_perms2(a: { a: int64, f: string, m: string }, b: { a: int64, f: string, m: string }) -> List[{ a: int64, f: string, m: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ a: int64, f: string, m: string }, mem(normal)] <- [a, b]
+    produces pure xs end
+}
+fn k_perms0() -> List[{ a: int64, f: string, m: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ a: int64, f: string, m: string }, mem(normal)] <- []
+    produces pure xs end
+}
+fn k_spec(all: string, ps: List[{ a: int64, f: string, m: string }, mem(normal)]) -> { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } { { all: all, perms: ps } }
+fn k_spec_b() -> { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } { k_spec("list", k_perms3(k_perm("demo", "add", 2), k_perm("demo", "echo", 1), k_perm("math", "", 0 - 1))) }
+fn k_peer(cert: string, f: string, s: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] }) -> { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } { { cert: cert, classical: false, fp: f, spec: s } }
+fn k_peers2(a: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, b: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }) -> List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- [a, b]
+    produces pure xs end
+}
+fn k_peers_with(b: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] }) -> List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] { k_peers2(k_peer("certs/b.pem", k_fp("a"), b), k_peer("certs/n.pem", k_fp("b"), k_spec("none", k_perms0()))) }
+fn k_peers_ok() -> List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] { k_peers_with(k_spec_b()) }
+fn k_pin(addr: string) -> { addr: string, cert: string, fp: string } { { addr: addr, cert: "certs/s.pem", fp: k_fp("c") } }
+fn k_pins1(a: { addr: string, cert: string, fp: string }) -> List[{ addr: string, cert: string, fp: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ addr: string, cert: string, fp: string }, mem(normal)] <- [a]
+    produces pure xs end
+}
+fn k_pins2(a: { addr: string, cert: string, fp: string }, b: { addr: string, cert: string, fp: string }) -> List[{ addr: string, cert: string, fp: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ addr: string, cert: string, fp: string }, mem(normal)] <- [a, b]
+    produces pure xs end
+}
+fn k_lim(frame: int64, args: int64, depth: int64, susp: int64) -> { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 } { { args_len_max: args, frame_size_max: frame, suspicion_limit: susp, term_depth_max: depth } }
+fn k_sess(idle: int64, age: int64, inflight: int64) -> { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } } { { idle_ms: idle, max_age_ms: age, max_inflight: inflight, more: { drain_ms: 1000, max_calls: 100 } } }
+fn k_tim(call: int64, ns: int64, total: int64) -> { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } } {
+    { call_timeout_ms: call, connect_stagger_ms: 250, connect_timeout_ms: 3000, more: { client_handshake_timeout: 5000, dns_ns_timeout_ms: ns, dns_total_timeout_ms: total, first_frame_timeout_ms: 2000 } }
+}
+fn k_ttls(cert: string, key: string, c: { ca_file: string, cert_file: string, key_file: string }) -> { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string } { { ca_file: "", cert_file: cert, client: c, key_file: key } }
+fn k_tok(nbytes: int64, dspec: string) -> { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } { { token_bytes: nbytes, token_ttl_sec: 300, whitelist_autoload: false, whitelist_default_spec: dspec } }
+fn k_head(l: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, n: { listen_address: string, port: int64 }, o: { creation: int64, name: string }) -> { l: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, n: { listen_address: string, port: int64 }, o: { creation: int64, name: string } } { { l: l, n: n, o: o } }
+fn k_tail(se: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, ti: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tt: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, tkn: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string }) -> { se: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, ti: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tt: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, tkn: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } { { se: se, ti: ti, tt: tt, tkn: tkn } }
+fn k_trust(h: { l: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, n: { listen_address: string, port: int64 }, o: { creation: int64, name: string } }, pe: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pns: List[{ addr: string, cert: string, fp: string }, mem(normal)], t: { se: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, ti: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tt: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, tkn: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
+    { limits: h.l, net: h.n, node: h.o, peers: pe, pins: pns, session: t.se, time: t.ti, tls: t.tt, token: t.tkn }
+}
+fn k_tk(name: string, h: { l: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, n: { listen_address: string, port: int64 }, o: { creation: int64, name: string } }, pe: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pns: List[{ addr: string, cert: string, fp: string }, mem(normal)], t: { se: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, ti: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tt: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, tkn: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> atom {
+    k_tline(name, bees_check_trust@check(k_trust(h, pe, pns, t)))
+}
+
+fn part_trust() -> atom {
+    l: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 } <- k_lim(8192, 4096, 32, 8);
+    n: { listen_address: string, port: int64 } <- { listen_address: "127.0.0.1", port: 23412 };
+    o: { creation: int64, name: string } <- k_node("a@127.0.0.1", 1);
+    pe: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- k_peers_ok();
+    pns: List[{ addr: string, cert: string, fp: string }, mem(normal)] <- k_pins1(k_pin("127.0.0.1:23413"));
+    se: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } } <- k_sess(5000, 60000, 8);
+    ti: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } } <- k_tim(5000, 2000, 5000);
+    tt: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string } <- k_ttls("certs/a.pem", "certs/a.key", k_tls_none());
+    tkn: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } <- k_tok(48, "none");
+    sequence
+        _: atom <- k_tk("trust_ok", k_head(l, n, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_client_ok", k_head(l, n, o), pe, pns, k_tail(se, ti, k_ttls("certs/a.pem", "certs/a.key", k_tls("certs/ca.pem", "certs/c.pem", "certs/c.key")), tkn));
+        _: atom <- k_tk("trust_name_bad", k_head(l, n, k_node("a b", 1)), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_port_zero", k_head(l, { listen_address: "127.0.0.1", port: 0 }, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_listen_missing", k_head(l, { listen_address: "", port: 23412 }, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_listen_other", k_head(l, { listen_address: "192.168.1.9", port: 23412 }, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_frame_small", k_head(k_lim(100, 50, 32, 8), n, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_args_above_frame", k_head(k_lim(8192, 9000, 32, 8), n, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_depth_above", k_head(k_lim(8192, 4096, 129, 8), n, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_suspicion_above", k_head(k_lim(8192, 4096, 32, 1001), n, o), pe, pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_call_timeout_zero", k_head(l, n, o), pe, pns, k_tail(se, k_tim(0, 2000, 5000), tt, tkn));
+        _: atom <- k_tk("trust_dns_order", k_head(l, n, o), pe, pns, k_tail(se, k_tim(5000, 6000, 5000), tt, tkn));
+        _: atom <- k_tk("trust_token_small", k_head(l, n, o), pe, pns, k_tail(se, ti, tt, k_tok(16, "none")));
+        _: atom <- k_tk("trust_default_spec", k_head(l, n, o), pe, pns, k_tail(se, ti, tt, k_tok(48, "list")));
+        _: atom <- k_tk("trust_idle_above_age", k_head(l, n, o), pe, pns, k_tail(k_sess(70000, 60000, 8), ti, tt, tkn));
+        _: atom <- k_tk("trust_inflight_above", k_head(l, n, o), pe, pns, k_tail(k_sess(5000, 60000, 65), ti, tt, tkn));
+        _: atom <- k_tk("trust_no_cert", k_head(l, n, o), pe, pns, k_tail(se, ti, k_ttls("", "certs/a.key", k_tls_none()), tkn));
+        _: atom <- k_tk("trust_client_no_key", k_head(l, n, o), pe, pns, k_tail(se, ti, k_ttls("certs/a.pem", "certs/a.key", k_tls("", "certs/c.pem", "")), tkn));
+        _: atom <- k_tk("trust_fp_short", k_head(l, n, o), k_peers2(k_peer("certs/b.pem", "abcd", k_spec_b()), k_peer("certs/n.pem", k_fp("b"), k_spec("none", k_perms0()))), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_fp_upper", k_head(l, n, o), k_peers2(k_peer("certs/b.pem", k_fp("A"), k_spec_b()), k_peer("certs/n.pem", k_fp("b"), k_spec("none", k_perms0()))), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_fp_twice", k_head(l, n, o), k_peers2(k_peer("certs/b.pem", k_fp("a"), k_spec_b()), k_peer("certs/n.pem", k_fp("a"), k_spec("none", k_perms0()))), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_spec_other", k_head(l, n, o), k_peers_with(k_spec("some", k_perms0())), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_spec_none_entries", k_head(l, n, o), k_peers_with(k_spec("none", k_perms2(k_perm("demo", "add", 2), k_perm("demo", "echo", 1)))), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_spec_arity", k_head(l, n, o), k_peers_with(k_spec("list", k_perms2(k_perm("demo", "add", 256), k_perm("demo", "echo", 1)))), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_spec_every_arity", k_head(l, n, o), k_peers_with(k_spec("list", k_perms2(k_perm("demo", "", 2), k_perm("math", "", 0 - 1)))), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_spec_twice", k_head(l, n, o), k_peers_with(k_spec("list", k_perms2(k_perm("math", "", 0 - 1), k_perm("math", "add", 2)))), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_spec_list_empty_ok", k_head(l, n, o), k_peers_with(k_spec("list", k_perms0())), pns, k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_pin_no_port", k_head(l, n, o), pe, k_pins1(k_pin("127.0.0.1")), k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_pin_port_above", k_head(l, n, o), pe, k_pins1(k_pin("127.0.0.1:70000")), k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_pin_wildcard", k_head(l, n, o), pe, k_pins1(k_pin("0.0.0.0:23413")), k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_pin_twice", k_head(l, n, o), pe, k_pins2(k_pin("127.0.0.1:23413"), k_pin("127.0.0.1:23413")), k_tail(se, ti, tt, tkn));
+        _: atom <- k_tk("trust_pin_name_ok", k_head(l, n, o), pe, k_pins1(k_pin("localhost:23413")), k_tail(se, ti, tt, tkn))
+    produces pure :ok end
+}
+
+fn main() -> int64 {
+    sequence
+        _: atom <- bees_reporter@start();
+        _: atom <- part_beam();
+        _: atom <- part_trust()
+    produces pure 0 end
+}

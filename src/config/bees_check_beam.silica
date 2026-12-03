@@ -1,0 +1,229 @@
+// The check of a beam-mode configuration the application passes in (development-plan/config-passed-in.md, step 1). A PLAIN
+// unit: no actor, no foreign call. The application read bees.config (and whatever else it reads) itself and passes the
+// EFFECTIVE values: defaults applied, the manifest's peers merged with the file's (bees-config-file.md section 2). BEES takes
+// every value as unchecked: check/1 makes the checks tools/bees_conf.py makes on the text (beam_section, node_section,
+// cookie_check's path rules), restated over values, and the bounds of bees_cfg_beam.
+//
+//   check(cfg)   (:ok, cfg) | (:error, { field, text }): the first problem, in the order below; nothing is clamped,
+//                rounded or defaulted around a bad value
+//
+// The record (Silica has no type alias, so an application spells it):
+// { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string },
+//   links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)],
+//   net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 },
+//   node: { creation: int64, name: string },
+//   time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 },
+//   tls: { ca_file: string, cert_file: string, key_file: string } }
+//
+//   auth.auth          "cookie" | "none" (none: the loopback-only test wire of M3; not inside TLS)
+//   auth.cookie_file   the cookie file's path, required under cookie (the file stays read in C at each handshake,
+//                      native/src/silica_bees_beam.c, which checks its mode and contents); "" or a path under none
+//   auth.redial        on: dial a lost dial-role link again, after initial_ms doubling to max_ms. A node with a dial-role
+//                      link states it; a node without one has on false and both delays 0; under on false both are 0
+//   auth.transport     "tcp" (Erlang's plaintext distribution, inet_tcp_dist) | "tls" (inside TLS, inet_tls_dist)
+//   auth.tls_verify    "verify_peer" under tls, "" under tcp
+//   links              one per peer, in the manifest's order (the index is the peer's): its node name, whether this node
+//                      dials it, whether its port comes from EPMD, the host to dial, the port to dial (a listen-role link
+//                      has host "" and port 0: it is listened for on the node's one listener)
+//   net                the listen address and port (0: ephemeral, only with EPMD external), EPMD's mode and port
+//   node               the node's name and creation
+//   time               frame_max (the largest frame), io_ms, open_ms (the dial budget), tick_ms (the net tick)
+//   tls                the CA, certificate and key paths under tls (OpenSSL opens them); all "" under tcp
+//
+// Checks that need the file system (a path names a readable file; a key file's mode & 077 is 0) are not made here: step 1b of
+// the plan, files_why below, is where they will be called.
+use bees_check;
+module bees_check_beam;
+
+export check/1;
+
+fn ok() -> { field: string, text: string } { bees_check@ok() }
+fn bad(f: string, t: string) -> { field: string, text: string } { bees_check@bad(f, t) }
+fn either(a: { field: string, text: string }, b: { field: string, text: string }) -> { field: string, text: string } { bees_check@either(a, b) }
+
+fn node_why(n: { creation: int64, name: string }) -> { field: string, text: string } {
+    either(bees_check@name_why("node.name", n.name), bees_check@int_why("node.creation", n.creation, 0, 4294967295))
+}
+
+fn choice2(field: string, s: string, a: string, b: string) -> { field: string, text: string } {
+    case s == a or s == b of {
+        true -> ok();
+        false -> bad(field, concat(concat(concat("expected ", a), " or "), b))
+    }
+}
+fn choices_why(a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, n: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }) -> { field: string, text: string } {
+    either(choice2("beam.transport", a.transport, "tcp", "tls"),
+        either(choice2("beam.auth", a.auth, "cookie", "none"),
+            choice2("beam.epmd", n.epmd.mode, "external", "none")))
+}
+
+fn time_why(t: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }) -> { field: string, text: string } {
+    either(bees_check@int_why("beam.frame_size_max", t.frame_max, 512, 4294967295),
+        either(bees_check@int_why("beam.open_timeout_ms", t.open_ms, 1, 60000),
+            either(bees_check@int_why("beam.time.io_ms", t.io_ms, 4000, 3600000),
+                case t.tick_ms < 1 or t.tick_ms > t.io_ms of {
+                    true -> bad("beam.time.tick_ms", concat(concat("outside 1..io_ms (", bees_check@num(t.io_ms)), ")"));
+                    false -> ok()
+                })))
+}
+
+// TLS (spikes/N2T-beam-tls.md): under tls every link is inside TLS, auth is cookie, tls_verify is verify_peer and all three
+// paths are given (a peer is verified against the CA; pins without a CA are TRUST's rule, D43); under tcp none is given
+fn tls_why(a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, t: { ca_file: string, cert_file: string, key_file: string }) -> { field: string, text: string } {
+    case a.transport == "tls" of {
+        true -> either(
+            case a.auth == "cookie" of {
+                true -> ok();
+                false -> bad("beam.auth", "none is the loopback test wire of M3 and is not built inside TLS: with transport tls use cookie")
+            },
+            either(case a.tls_verify == "verify_peer" of { true -> ok(); false -> bad("beam.tls_verify", "required when transport is tls: verify_peer") },
+                either(bees_check@path_why("beam.tls_opts.cacertfile", t.ca_file),
+                    either(bees_check@path_why("beam.tls_opts.certfile", t.cert_file),
+                        bees_check@path_why("beam.tls_opts.keyfile", t.key_file)))));
+        false -> case length_bytes(a.tls_verify) == 0 and length_bytes(t.ca_file) == 0 and length_bytes(t.cert_file) == 0 and length_bytes(t.key_file) == 0 of {
+            true -> ok();
+            false -> bad("beam.tls_opts", "transport is tcp, so there is no TLS to configure: no tls_verify and no TLS files")
+        }
+    }
+}
+
+fn cookie_why(a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }) -> { field: string, text: string } {
+    case a.auth == "cookie" of {
+        true -> case length_bytes(a.cookie_file) == 0 of {
+            true -> bad("beam.cookie_file", "required when auth is cookie");
+            false -> bees_check@path_why("beam.cookie_file", a.cookie_file)
+        };
+        false -> case length_bytes(a.cookie_file) == 0 of {
+            true -> ok();
+            false -> bees_check@path_why("beam.cookie_file", a.cookie_file)
+        }
+    }
+}
+
+// the links: names, roles, hosts and ports; `seen` holds the names before this one
+fn no_strs() -> List[string, mem(normal)] {
+    sequence proc[mem(normal)]
+        e: List[string, mem(normal)] <- []
+    produces pure e end
+}
+fn push(s: string, xs: List[string, mem(normal)]) -> List[string, mem(normal)] {
+    sequence proc[mem(normal)]
+        r: List[string, mem(normal)] <- prepend[string, mem(normal)](s, xs)
+    produces pure r end
+}
+fn listed(seen: List[string, mem(normal)], s: string) -> boolean {
+    case seen of {
+        []: List[string, mem(normal)] -> false;
+        [h: string, t: List[string, mem(normal)]] -> case h == s of { true -> true; false -> listed(t, s) }
+    }
+}
+fn link_why(l: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, auth_none: boolean, epmd_none: boolean, seen: List[string, mem(normal)]) -> { field: string, text: string } {
+    f: string <- concat("beam.peers.", l.name);
+    named: { field: string, text: string } <- either(bees_check@name_why("beam.peers (a peer's name)", l.name),
+        case listed(seen, l.name) of { true -> bad(f, "listed twice"); false -> ok() });
+    role: { field: string, text: string } <- case l.dials of {
+        true -> either(bees_check@dial_why(concat(f, ".host"), l.host),
+            either(case auth_none of { true -> bees_check@loopback_why(concat(f, ".host"), l.host, "auth none"); false -> ok() },
+                case l.by_epmd of {
+                    true -> case epmd_none of {
+                        true -> bad(concat(f, ".port"), "epmd, but beam.epmd is none");
+                        false -> case l.port == 0 of { true -> ok(); false -> bad(concat(f, ".port"), "a port from EPMD is given as 0") }
+                    };
+                    false -> bees_check@int_why(concat(f, ".port"), l.port, 1, 65535)
+                }));
+        false -> case l.by_epmd or length_bytes(l.host) != 0 or l.port != 0 of {
+            true -> bad(f, "a listen-role link has no host, no port and no EPMD lookup of its own (it is listened for on the node's listener)");
+            false -> ok()
+        }
+    };
+    either(named, role)
+}
+fn links_why(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], auth_none: boolean, epmd_none: boolean, seen: List[string, mem(normal)], n: int64) -> { field: string, text: string } {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> case n == 0 of {
+            true -> bad("beam.peers", "a beam node has at least one peer");
+            false -> ok()
+        };
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] -> case n >= 1024 of {
+            true -> bad("beam.peers", "more than 1024 peers");
+            false -> {
+                r: { field: string, text: string } <- link_why(h, auth_none, epmd_none, seen);
+                case bees_check@is_ok(r) of {
+                    true -> links_why(t, auth_none, epmd_none, push(h.name, seen), n + 1);
+                    false -> r
+                }
+            }
+        }
+    }
+}
+fn any_role(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], dials: boolean) -> boolean {
+    case xs of {
+        []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> false;
+        [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] -> case h.dials == dials of { true -> true; false -> any_role(t, dials) }
+    }
+}
+
+// the listener: one address the carrier can bind, a port, and EPMD's part in it (rule 6)
+fn net_why(n: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, auth_none: boolean, listens: boolean) -> { field: string, text: string } {
+    either(case length_bytes(n.listen_address) == 0 of {
+            true -> bad("beam.listen_address", "required, no built-in default (R6)");
+            false -> bees_check@listen_why("beam.listen_address", n.listen_address)
+        },
+        either(case auth_none of { true -> bees_check@loopback_why("beam.listen_address", n.listen_address, "auth none"); false -> ok() },
+            either(bees_check@int_why("beam.listen_port", n.listen_port, 0, 65535),
+                either(bees_check@int_why("beam.epmd_port", n.epmd.port, 1, 65535),
+                    case listens and n.listen_port == 0 and n.epmd.mode != "external" of {
+                        true -> bad("beam.listen_port", "0 (ephemeral) needs epmd external");
+                        false -> ok()
+                    }))))
+}
+
+// redial (user ruling 2026-11-17: no default): a node with a dial-role link states it; one without has none
+fn redial_why(r: { initial_ms: int64, max_ms: int64, on: boolean }, dials: boolean) -> { field: string, text: string } {
+    case dials of {
+        false -> case r.on or r.initial_ms != 0 or r.max_ms != 0 of {
+            true -> bad("beam.redial", "this node has no dial-role peer, so nothing is dialed again: redial false, both delays 0");
+            false -> ok()
+        };
+        true -> case r.on of {
+            true -> either(bees_check@int_why("beam.redial_initial_ms", r.initial_ms, 10, 60000),
+                either(bees_check@int_why("beam.redial_max_ms", r.max_ms, 10, 600000),
+                    case r.initial_ms > r.max_ms of {
+                        true -> bad("beam.redial_initial_ms", concat(concat(bees_check@num(r.initial_ms), " is above redial_max_ms "), bees_check@num(r.max_ms)));
+                        false -> ok()
+                    }));
+            false -> case r.initial_ms != 0 or r.max_ms != 0 of {
+                true -> bad("beam.redial_initial_ms", "redial is false, so there is no delay to set: both delays 0");
+                false -> ok()
+            }
+        }
+    }
+}
+
+// step 1b (needs C): each TLS path names a readable regular file, the key file's mode & 077 is 0, and the cookie file is a
+// regular file of mode & 077 == 0. Until then nothing is checked here; OpenSSL and the cookie reader refuse what they cannot use.
+fn files_why(_a: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, _t: { ca_file: string, cert_file: string, key_file: string }) -> { field: string, text: string } {
+    ok()
+}
+
+fn why(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> { field: string, text: string } {
+    auth_none: boolean <- c.auth.auth == "none";
+    epmd_none: boolean <- c.net.epmd.mode == "none";
+    either(node_why(c.node),
+        either(choices_why(c.auth, c.net),
+            either(time_why(c.time),
+                either(tls_why(c.auth, c.tls),
+                    either(cookie_why(c.auth),
+                        either(net_why(c.net, auth_none, any_role(c.links, false)),
+                            either(links_why(c.links, auth_none, epmd_none, no_strs(), 0),
+                                either(redial_why(c.auth.redial, any_role(c.links, true)),
+                                    files_why(c.auth, c.tls)))))))))
+}
+
+fn check(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> (:ok, { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) | (:error, { field: string, text: string }) {
+    r: { field: string, text: string } <- why(c);
+    case bees_check@is_ok(r) of {
+        true -> (:ok, c);
+        false -> (:error, r)
+    }
+}

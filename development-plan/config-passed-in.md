@@ -117,6 +117,41 @@ them, so each one moves into `beam_check`, `trust_check` or `boot_why`:
 6. **Move the readers** out of `src`, and update `bees-config-file.md`, `src/README.md` and the roadmap's D46 and
    D47 lines.
 
+## 5a. Step 1 status (2026-12-03, written by Opus while Fable was rate-limited)
+
+Written and run on the Mac on 2026-12-03 (k1_config_checks: every case gives the line expected; c4_tempus_boot, t0_tempus_clock and t3_tempus_nodes pass with the edited boot check). The Linux goldens of k1 are not recorded yet:
+- `src/config/bees_check.silica`: the shared checks (address kinds, host names, loopback, listen and dial forms, node names,
+  paths, integer and length bounds).
+- `src/config/bees_check_beam.silica` (`check/1`) and `src/config/bees_check_trust.silica` (`check/1`): each answers
+  `(:ok, cfg) | (:error, { field, text })`. The record shapes are in each file's head.
+- TEMPUS `boot_why` (`src/tempus/bees_tempus_node.silica.in`):
+  - the exact ranges of `tools/bees_tempus_conf.py`: `shuffle_timeout_ms` 100..60000, the join delays 100..3600000,
+    `clock_skew` 0..300 s, `clock_back_limit_s` 0..86400, `clock_read_ms` 100..60000, store `tick_ms` 100..3600000;
+  - `mst` must be `ms` as text;
+  - new and checked after every earlier refusal, so earlier refusals keep their lines: the listen text, the TLS
+    credentials (`tempus_spec` names a certificate and a key), and the sentinel list's form.
+- `trials/k1_config_checks`: one line per case; the Mac golden is `checks.macos_applesilicon.scout`.
+
+Decisions made while writing (to confirm):
+- **Derived values leave the records.** The application passes what the configuration says. BEES derives the carrier
+  texts (`listener`, a link's `address`, `resolve`) in step 2. So the BEAM record has no `listener`, and a link is
+  `{ name, dials, by_epmd, host, port }`.
+- **BEAM timing is checked as values.** `io_ms` must be 4000..3600000 (`net_ticktime_s` 4..3600 in ms), and `tick_ms`
+  must be 1..io_ms. The manifest's own timing, used when the file has no `net_ticktime_s`, may need a wider range.
+  The trials will show.
+- **Trust pins carry the server certificate's path**, `{ addr, cert, fp }`, so step 1b can compare the fingerprint.
+- **The trust whitelist's default spec is `none` or `any` only**, as the store's 16-byte field allows today.
+- **Sentinels are not required.** `tools/bees_tempus_conf.py` requires sentinels of every role but sentinel. That rule
+  is NOT made in `boot_why`, because bridges and some tempus nodes are started with `sents: ""` today (c3, c11, c16,
+  c19, c20). If the rule should hold, those trials change.
+
+Deferred to step 1b (needs C and OpenSSL):
+- every path names a readable regular file;
+- a key file's and the cookie file's mode & 077 is 0;
+- each peer's and pin's `fp` is the SHA-512 of its certificate's DER.
+
+Each check module has a `files_why` placeholder where these will be called.
+
 ## 6. Open points
 
 - **Passing a record through `spawn`.** Each node's `cfg` must reach its actors' state. Large records in actor state
