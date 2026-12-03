@@ -70,7 +70,12 @@ none: a call or a cast sent to its peer is closed with no reply, and the peer's 
 - To serve: paste `src/tempus/bees_tempus_serve.part` after the node part, list the units it names, generate the MFA
   table (`tools/bees_trust_gen.py mfa --depth N`) and the spec unit (`tools/bees_tempus_gen.py spec --tempus-node`),
   and start the node with `tempus_node_serve(app, idn, net, sz, drv, lim)` in place of `tempus_peer_start`. `lim` is
-  the record of bounds a bridge's application passes; there are no defaults.
+  the record of bounds a bridge's application passes; there are no defaults. Each admitted call or cast comes as
+  `(:bees, 90, args, "m:f/arity", slot, 1 call or 2 cast, rq)`, which the application answers once with
+  `bees_tempus_bridge@rq_result`, `rq_fail` or `rq_run`. Just before it comes `(:bees, 91, peer id, peer type,
+  type code, 1 call or 2 cast, rq)`, with the same `rq`: the admitted caller's peer id (the SHA-512 of the key it
+  proved in TLS) and the type its token states, so the application can tell callers apart. An application that does
+  not need them ignores op 91.
 - `net.depth`: every program passes `term_depth_max` in `net` (1 to 128). It is the nesting limit of a call, cast or
   result frame, and the `N` of `--depth`. The driver passes 6, which is what a configuration without the key means.
 

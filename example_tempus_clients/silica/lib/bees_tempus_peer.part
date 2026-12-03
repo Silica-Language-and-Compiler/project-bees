@@ -32,7 +32,11 @@
 // src/tempus/bees_tempus_serve.part after the node part and starts its node with tempus_node_serve (not externally
 // driven: drv { driven: false, ext: its own actor, draws: "" }), lists the units that part names, and generates its
 // MFA table and its spec unit (tools/bees_trust_gen.py mfa --depth, tools/bees_tempus_gen.py spec --tempus-node).
-// This part is not changed for it, so that a program that serves nothing does not have to list those units.
+// This part is not changed for it, so that a program that serves nothing does not have to list those units. Such an
+// application is told each admitted call or cast as (:bees, 90, args, "m:f/arity", slot, 1 call or 2 cast, rq), and
+// just before it who called: (:bees, 91, peer id, "tempus_edge", 1, 1 call or 2 cast, rq), the same rq, with the
+// admitted caller's peer id (the SHA-512 of the key it proved in TLS; never an id a frame or an advert claims) and its
+// token's type. One that does not need them ignores op 91.
 //
 // How the application learns who the peer knows: it asks, as any admitted peer may, with a `sample` request to the
 // peer's own listen address (bees_tempus_client.part: tempus_client_dial). There is no other way into a store, by

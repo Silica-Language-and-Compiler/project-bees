@@ -21,6 +21,10 @@
 // The application gets what a node tells its application (80, 81, 86, 87, 88, 89; the table actor passes them on) and
 // every admitted call or cast of a tempus node:
 //   (:bees, 90, args span, "m:f/arity", slot, 1 call or 2 cast, rq)
+// told, just before it, who called (an application that does not need it ignores op 91):
+//   (:bees, 91, peer id, "tempus_edge", 1, 1 call or 2 cast, rq)
+// the admitted caller's peer id (the SHA-512 of the Ed25519 key it proved in TLS, 64 bytes; never an id a frame or an
+// advert claims) and its token's type (on a tempus node only tempus_edge may call, ruling NQ-26),
 // and answers each exactly once: bees_tempus_bridge@rq_result(rq, value span), bees_tempus_bridge@rq_fail(rq, why) or
 // bees_tempus_bridge@rq_run(rq) (BEES runs the program's MFA table function in a per-request worker). There is no
 // fourth answer. It may make a call of its own (tempus_node_call) and answer with rq_result when that returns.
