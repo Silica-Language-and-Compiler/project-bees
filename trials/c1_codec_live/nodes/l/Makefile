@@ -10,7 +10,7 @@ CROLES := $(BEES_ROOT)/trials/c1_codec_nodes/roles
 LROLES := $(BEES_ROOT)/trials/c1_codec_live/roles
 EDGE_GEN := $(BEES_ROOT)/tools/bees_edge_gen.py
 PART := $(BEES_ROOT)/src/shim/beam_node_edge.part
-USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net --use bees_term_wire --use bees_codec_kinds
+USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use bees_check_beam --use bees_beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net --use bees_term_wire --use bees_codec_kinds
 _ := $(shell $(MAKE) -s -C "$(BEES_ROOT)/trials/c1_codec_live" cookies >/dev/null && cd "$(LEAF_DIR)" && \
 	"$(BEES_ROOT)/tools/bees_config_beam.py" generate --config bees.config --beam node.beam -o lib node.wire 1>&2 && \
 	"$(EDGE_GEN)" dangerous_beesl dangerous_beesl.silica $(USES) $(PART) $(ROLES)/node.role $(ROLES)/cookie_conf.role $(ROLES)/timing_conf.role $(CROLES)/show.role $(CROLES)/send.role $(LROLES)/live.role)

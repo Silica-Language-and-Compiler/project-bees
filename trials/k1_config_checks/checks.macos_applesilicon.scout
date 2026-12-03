@@ -9,7 +9,7 @@ beam_auth_other: refused beam.auth: expected cookie or none
 beam_epmd_other: refused beam.epmd: expected external or none
 beam_frame_small: refused beam.frame_size_max: 100 is below 512 (bounds 512 to 4294967295; never clamped)
 beam_open_zero: refused beam.open_timeout_ms: 0 is below 1 (bounds 1 to 60000; never clamped)
-beam_tick_above_io: refused beam.time.tick_ms: outside 1..io_ms (60000)
+beam_tick_above_io: refused beam.time.tick_ms: outside 0..io_ms (0: no net tick) (60000)
 beam_tls_auth_none: refused beam.auth: none is the loopback test wire of M3 and is not built inside TLS: with transport tls use cookie
 beam_tls_no_verify: refused beam.tls_verify: required when transport is tls: verify_peer
 beam_tls_no_ca: refused beam.tls_opts.cacertfile: a file path of 1 to 4096 bytes is required

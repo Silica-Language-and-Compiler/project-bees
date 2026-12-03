@@ -8,7 +8,7 @@ ROLES := $(BEES_ROOT)/trials/n2_dist/roles
 FROLES := $(BEES_ROOT)/trials/f1_fuzz_wire/roles
 EDGE_GEN := $(BEES_ROOT)/tools/bees_edge_gen.py
 PART := $(BEES_ROOT)/src/shim/beam_node_edge.part
-USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net --resolve
+USES := --use bees_msgs --use bees_dist --use bees_ingress --use bees_peers --use beam_dist --use beam_conf --use bees_check_beam --use bees_beam_conf --use beam_peers --use dangerous_beam_auth --use dangerous_beam_net --resolve
 _ := $(shell cd "$(LEAF_DIR)" && printf 'f1-fuzz-cookie\n' > ../cookie && chmod 600 ../cookie && \
 	"$(BEES_ROOT)/tools/bees_config_beam.py" generate --config bees.config -o lib node.wire 1>&2 && \
 	"$(EDGE_GEN)" dangerous_bd dangerous_bd.silica $(USES) $(PART) $(FROLES)/fuzz_node.role $(ROLES)/cookie_conf.role $(ROLES)/timing_conf.role $(FROLES)/fuzz_dial.role)

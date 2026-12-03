@@ -4,7 +4,10 @@
 fn node_start(io_ms: uint64, tick_ms: uint64) -> actor_ref {
     sequence
         c: dangerous_actor_ref <- carrier_new();
-        n: actor_ref <- beam_start(c, io_ms, tick_ms, cookie())
+        // the application's configuration (beam_conf: what this program read from bees.config) with this program's timing and
+        // cookie file; BEES checks every value (config-passed-in step 2)
+        cfg: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } } <- beam_conf@cfg_with(io_ms, tick_ms, cookie());
+        n: actor_ref <- beam_start(c, cfg)
     produces pure n end
 }
 fn say(s: string) -> atom {

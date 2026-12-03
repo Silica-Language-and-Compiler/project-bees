@@ -136,9 +136,9 @@ Decisions made while writing (the user approved the first and the last on 2026-1
 - **Derived values leave the records.** The application passes what the configuration says. BEES derives the carrier
   texts (`listener`, a link's `address`, `resolve`) in step 2. So the BEAM record has no `listener`, and a link is
   `{ name, dials, by_epmd, host, port }`.
-- **BEAM timing is checked as values.** `io_ms` must be 4000..3600000 (`net_ticktime_s` 4..3600 in ms), and `tick_ms`
-  must be 1..io_ms. The manifest's own timing, used when the file has no `net_ticktime_s`, may need a wider range.
-  The trials will show.
+- **BEAM timing is checked as values.** `io_ms` must be 1..3600000 and `tick_ms` 0..io_ms (0: no net tick). This is wider
+  than `net_ticktime_s` (4..3600 s) allows, because the trials' M3-style variants pass io_ms 1500 or 3000 and tick_ms 0,
+  values that used to bypass the configuration (beam_start took them as arguments).
 - **Trust pins carry the server certificate's path**, `{ addr, cert, fp }`, so step 1b can compare the fingerprint.
 - **The trust whitelist's default spec is `none` or `any` only**, as the store's 16-byte field allows today.
 - **Sentinels are not required.** `tools/bees_tempus_conf.py` requires sentinels of every role but sentinel. That rule
@@ -209,6 +209,35 @@ writes an APPLICATION-side unit for the trials, `beam_app.silica`, with `fn cfg(
 call `beam_start(c, beam_app@cfg())`. The roles that read `beam_conf@...` themselves (nine files, n2_*) read the record
 or K instead. The boot summary and banner keep their text, so the goldens should not change except where a line came
 from the old start signature.
+
+## 5c. Step 2 status (2026-12-03, written by Opus while Fable was rate-limited)
+
+**Built and run on the Mac.** The BEAM node takes its configuration at run time:
+- **`beam_boot(cfg)`** runs the checks and the D16 match with the manifest, and refuses a tls configuration in a program
+  built without the TLS link. **`beam_start(c, cfg)`** boots, derives K and starts the holder and the node.
+- **Long-lived actors keep scalars** (kc, fm, the holder's reference). The texts come from the holder.
+- **`tools/bees_config_beam.py`** still writes `beam_conf.silica`, now as the trials' APPLICATION-side unit. It adds
+  `cfg()` and `cfg_with(io_ms, tick_ms, cookie)`, and BEES reads none of it.
+- **Every BEAM leaf** (49 Makefiles) uses `bees_check_beam` and `bees_beam_conf`, and its lib links `bees_check`,
+  `bees_check_beam`, `bees_beam_conf` and `bees_addr`.
+
+Results on the Mac:
+- **Pass unchanged:** n2_gen, f1_fuzz_wire, c1_codec_live, n2_live and n2t_live (stock OTP), n1_frames, k1_config_checks
+  (one line changed by the widened timing check).
+- **n2_dist, n2t_pair, n1_addr, n2_reconnect, n2_mesh, n2_multilink:** every difference is the first boot line. The
+  summary now prints the timing the node runs with, which is a test variant's io_ms and tick_ms where one is passed. It
+  used to print bees.config's values even when the variant overrode them.
+  - The goldens were updated for that line only: 63 Mac goldens, and the same line in 126 Linux goldens, changed only where
+    the Linux line matched the Mac's old line.
+  - The Linux goldens were not recorded by running.
+- **Not run:** n2_soak, x1_interchange_beam (needs the Linux hosts).
+- **Not caused by this change:** n1_addr's build prints `(manifest):1: redial: required ...` from its `bees_atoms` step for
+  five leaves without failing them. The tools that print it are unchanged on this branch. It was not investigated.
+- **`tools/test_bees_beam_tls.py`:** its three text checks of the parts were updated to the new hook signatures; 15 of
+  15 pass.
+
+W2300 in the BEAM build: asm (`rx`, known, SD-35's one worked-around actor), epm (short-lived), the trial's raw owner, and
+the language's `dangerous_tcp_carrier`. None for conn, lsn, tx, slot, nrd or the TLS link actors.
 
 ## 6. Open points
 

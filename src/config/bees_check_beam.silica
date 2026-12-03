@@ -60,9 +60,9 @@ fn choices_why(a: { auth: string, cookie_file: string, redial: { initial_ms: int
 fn time_why(t: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }) -> { field: string, text: string } {
     either(bees_check@int_why("beam.frame_size_max", t.frame_max, 512, 4294967295),
         either(bees_check@int_why("beam.open_timeout_ms", t.open_ms, 1, 60000),
-            either(bees_check@int_why("beam.time.io_ms", t.io_ms, 4000, 3600000),
-                case t.tick_ms < 1 or t.tick_ms > t.io_ms of {
-                    true -> bad("beam.time.tick_ms", concat(concat("outside 1..io_ms (", bees_check@num(t.io_ms)), ")"));
+            either(bees_check@int_why("beam.time.io_ms", t.io_ms, 1, 3600000),
+                case t.tick_ms < 0 or t.tick_ms > t.io_ms of {
+                    true -> bad("beam.time.tick_ms", concat(concat("outside 0..io_ms (0: no net tick) (", bees_check@num(t.io_ms)), ")"));
                     false -> ok()
                 })))
 }
