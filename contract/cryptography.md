@@ -1,0 +1,99 @@
+# Cryptography in BEES
+
+**Status: written 2026-12-03, describing `main` at `cfbade3`.** This page lists every cryptographic algorithm, protocol, key, token and certificate that BEES uses, where it is used, and with what parameters. It is the readable view of the machine-readable cryptographic bill of materials (CBOM), [`cbom.cdx.json`](cbom.cdx.json) (CycloneDX 1.6).
+
+- **Facts only.** This page and the CBOM record what BEES does. Whether each item meets a given standard (for example CNSA 2.0), and the plan to change it, are kept in [PQC-Gap-Analysis](https://github.com/Silica-Language-and-Compiler/PQC-Gap-Analysis).
+- **BEES owns all of its cryptography.** Every algorithm here, post-quantum included, is implemented and configured by BEES, through its native edge over the TLS library the programmer installs ([what-is-required-to-use.md](what-is-required-to-use.md)). Silica provides no cryptography to BEES.
+- **Keep it in step.** A change to any item below updates this page and `cbom.cdx.json` in the same commit.
+
+## 1. Libraries
+
+| Library | Version | Platforms | Used for | Status |
+|---|---|---|---|---|
+| OpenSSL | 4.1.0 minimum, refused when older at compile time, build time and run time | macOS (Apple Silicon), Linux (AArch64, x86_64) | TLS 1.3 engine; Ed25519 and SHA-512 for TEMPUS; MD5 on Linux | Built. Installed by the programmer (D40). |
+| Mbed TLS | 4.2.0 | NUCLEO-L476RG, ESP32-S3 | TLS 1.3 engine; MD5 | Planned, not built. No ML-KEM, hybrid groups or Ed25519, so the boards use classical X25519 (D41). |
+| CommonCrypto (libSystem) | System | macOS | CSPRNG; MD5 | Built |
+
+## 2. Protocols
+
+### 2.1 TLS profiles
+
+All profiles are set in `make_ctx` in `native/tls/silica_bees_tls.c` (lines 139 to 146). The engine owns no transport: ciphertext passes through memory buffers.
+
+| | TRUST (profile 0) | TEMPUS (profile 1) | BEAM mode (profile 16) |
+|---|---|---|---|
+| Used for | Node-to-node RPC, SEMP default | Transient nodes: admission, membership, calls | Erlang distribution with `transport tls` |
+| ALPN | `trust/1` | `tempus/1` | none (as `inet_tls_dist`) |
+| Version | TLS 1.3 only | TLS 1.3 only | TLS 1.3 only |
+| Key exchange groups | `X25519MLKEM768`. `X25519` is added only when a whitelist entry is in `classical_allowed_certs`, and is then accepted only from those peers (D44). | `X25519MLKEM768` only (NQ-8) | `X25519MLKEM768` preferred, `X25519` accepted from any verified peer |
+| Cipher suites | `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256` | same | same |
+| Signature algorithms | `ed25519`, `ecdsa_secp256r1_sha256` | `ed25519` (self-signed certificate over the node's identity key) | `ed25519`, `ecdsa_secp256r1_sha256`, `rsa_pss_rsae_sha256/384/512`, `rsa_pss_pss_sha256/384/512`; security level 2 (RSA of at least 2048 bits) |
+| Client certificate | Required | Required | Required |
+| Peer trust | SHA-512 pin of the certificate DER plus whitelist; `cacertfile` optional (D43) | Producer token and proof of possession; a `tempus` whitelist keyed by the SHA-512 of a certificate's DER | `cacertfile` required; server name checked and sent as SNI |
+| Turned off | Tickets, resumption, 0-RTT, renegotiation, compression | same | same |
+| Audit | `tls_established` names the group and suite (`src/trust/dangerous_bees_tls.silica`, line 400) | `tls_established` (`src/tempus/dangerous_bees_tempus_tls.silica`, line 381) | `tls_established` |
+
+### 2.2 Erlang distribution (BEAM mode)
+
+| Item | Cryptography | Source |
+|---|---|---|
+| Cookie handshake | MD5 over the cookie and a 32-bit random challenge, as Erlang defines it | `native/src/silica_bees_beam.c` |
+| `transport tls` | The handshake runs inside the BEAM-mode TLS profile above | `bees-config-file.md` |
+| `transport tcp` | No encryption | `bees-config-file.md` |
+| EPMD | No encryption, with either transport | `bees-config-file.md` |
+
+## 3. Algorithms
+
+| Algorithm | Parameters | Where it is used | Source |
+|---|---|---|---|
+| X25519MLKEM768 | Hybrid of X25519 and ML-KEM-768; IANA TLS group 0x11EC | TLS key exchange, all three profiles | `silica_bees_tls.c:145` |
+| ML-KEM-768 | FIPS 203, parameter set 768 | Post-quantum half of X25519MLKEM768 | `silica_bees_tls.c:145` |
+| X25519 | Curve25519 | Classical half of the hybrid; alone for D44 peers, BEAM-mode peers and the boards | `silica_bees_tls.c:145` |
+| AES-256-GCM | 256-bit key | TLS records (`TLS_AES_256_GCM_SHA384`) | `silica_bees_tls.c:142` |
+| ChaCha20-Poly1305 | 256-bit key | TLS records (`TLS_CHACHA20_POLY1305_SHA256`) | `silica_bees_tls.c:142` |
+| SHA-256 | | ChaCha20 suite key schedule; `ecdsa_secp256r1_sha256`; `rsa_pss_*_sha256`; release checksum | `silica_bees_tls.c:142, 146`; `release.yml:69` |
+| SHA-384 | | AES-256-GCM suite key schedule; `rsa_pss_*_sha384` | `silica_bees_tls.c:142, 72` |
+| SHA-512 | | TRUST peer identity; TEMPUS `peer_id`; `rsa_pss_*_sha512` | `silica_bees_tls.c:365`; `silica_bees_tempus.c:70` |
+| Ed25519 | | TLS certificates and signatures; TEMPUS identity keys, producer tokens, proof of possession | `silica_bees_tls.c:146, 383`; `silica_bees_tempus.c:26, 41, 58` |
+| ECDSA P-256 with SHA-256 | secp256r1 | TLS certificates and signatures | `silica_bees_tls.c:146` |
+| RSASSA-PSS | Keys of at least 2048 bits; SHA-256/384/512 | BEAM-mode TLS only (PKCS#1 v1.5 not accepted) | `silica_bees_tls.c:72, 139` |
+| MD5 | | BEAM-mode cookie digest only | `silica_bees_beam.c:88`; `native/*/bees_platform_md5.c` |
+| Platform CSPRNG | macOS: `CCRandomGenerateBytes`; Linux: `getrandom(2)`, no `/dev/urandom` fallback; planned: STM32L476RG and ESP32-S3 hardware RNGs | Tokens, nonces, challenges, keys | `native/*/bees_platform_random.c` |
+
+## 4. Keys, tokens and identities
+
+| Item | Algorithm | Size | Lifetime and handling | Source |
+|---|---|---|---|---|
+| TRUST session token | Platform CSPRNG | 48 bytes by default (32 to 64) | One per peer fingerprint; memory only; TTL 300 s by default (10 to 3600 s); compared in constant time; revoked on quarantine | `silica_bees_trust.c`; `inter-nodal-modes.md` §3.5 |
+| TRUST peer identity | SHA-512 of the certificate DER (D11) | 64 bytes | Whitelist key and client-side pin | `silica_bees_tls.c:365` |
+| TEMPUS identity key pair | Ed25519 | 32-byte keys | Made on first run, stored by the application | `silica_bees_tempus.c`; `tempus-design.md` |
+| TEMPUS `peer_id` | SHA-512 of the 32-byte public key (OQ-8) | 64 bytes | Node identifier | `tempus-design.md` |
+| TEMPUS producer token | Ed25519 signature over an ETF map of five fields (OQ-7) | 64-byte signature | Normally a few minutes; pinned by `kid`; rotation by configuration (`key_rotated`, OQ-10); the format has no algorithm field | `tempus-design.md` |
+| TEMPUS proof of possession | Ed25519 signature over `nonce ‖ token` | 32-byte nonces, both directions | Every connection (OQ-9) | `tempus-design.md` |
+| BEAM-mode challenge | Platform CSPRNG | 32 bits | One per handshake | `silica_bees_beam.c:72` |
+
+## 5. Certificates
+
+BEES ships no production certificates. The deployment provides them. The trials use test certificates from `tools/bees_test_certs.sh`, `tools/bees_tempus_certs.py` and `tools/bees_beam_tls_certs.py`.
+
+| Certificate | Key types accepted | Trust |
+|---|---|---|
+| TRUST node | Ed25519, ECDSA P-256 | SHA-512 pin and whitelist; CA optional (D43) |
+| TEMPUS node | Ed25519, self-signed over the identity key | Producer token and proof of possession; `tempus` whitelist (SHA-512 of the certificate DER) |
+| BEAM-mode node and CA | Ed25519, ECDSA P-256, RSA of at least 2048 bits (RSA-PSS signatures) | `cacertfile` only, no system store |
+
+## 6. Distribution of BEES itself
+
+| Item | Cryptography | Source |
+|---|---|---|
+| Release archive `project-bees.zip` | SHA-256 checksum file; no signature | `.github/workflows/release.yml:69` |
+
+## 7. Owners
+
+| Surface | Owner |
+|---|---|
+| TLS profiles (`native/tls`, the TLS links) | Not yet named |
+| TEMPUS token and identity formats | Not yet named |
+| Test PKI (`tools/*certs*`) | Not yet named |
+| Release integrity (`release.yml`) | Not yet named |
+| This page and `cbom.cdx.json` | Not yet named |
