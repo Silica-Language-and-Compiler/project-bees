@@ -1,7 +1,10 @@
 // BEES TRUST mode, sessions (N5, B2: windowed multiplexing; development-plan/spikes/N5-multiplexing.md). THE SOURCE OF A GENERATED
-// UNIT: tools/bees_trust_gen.py mux expands the record macros below and writes lib/dangerous_bees_trust_mux.silica into a node
-// whose bees.config writes trust.session. A node without that key does not use this unit (it runs N3's dangerous_bees_trust,
-// one request per connection). TRUST's own implementation (D36): nothing of BEAM mode is used.
+// UNIT: tools/bees_trust_mux_gen.py expands the record macros below and writes lib/dangerous_bees_trust_mux.silica into a
+// program built with the session code (tools/bees_trust_gen.py mfa --sessions N: a build option of the program, not a
+// configuration value). Whether the node multiplexes is the application's choice at start (trust_start's mux); a node that
+// does not runs N3's dangerous_bees_trust, one request per connection. The configuration is passed in at run time
+// (development-plan/config-passed-in.md, step 3b): the states keep the packed words of bees_trust_values (ka, kt, ks, kv), the
+// holder's reference h and, in the client, its cache's registered name; texts and table lookups are asked of the holder. TRUST's own implementation (D36): nothing of BEAM mode is used.
 //
 // Macros (expanded by the generator; Silica has no record update and no type names, and these records have many fields):
 //   a line `//@type NAME = field: type, ...` defines the record NAME; an at-sign and braces around NAME is its type; around
@@ -21,14 +24,14 @@
 //             20 SESSION active   21 SESSION draining (goaway limit_reached or shutdown was sent)
 //             30, 31 refused at accept (session_slots_max; shutdown)   9 closed   10 ended
 //           SINGLE is one request with N3's timers and closes: a client that made no session offer, or a node whose limits
-//           are 1 and 1 (bees_trust_conf@session_single: then also no telemetry line; the N3 goldens come out byte for byte).
+//           are 1 and 1 (bees_trust_values@a_single: then also no telemetry line; the N3 goldens come out byte for byte).
 //           SESSION: ok is sent after the token step; then requests until a limit. Backpressure: the next frame's assembler
 //           is created HELD (it has no receive credit and decodes nothing) and is released only when the session may take
 //           another request: after the supervisor's verdict, and only while inflight < max_inflight. There is no queue.
 //   mtx     the SEND ACTOR: encodes and frames typed values and hands them to the carrier; kind 3 closes the carrier after
 //           what it holds and ends, kind 10 only ends (the carrier has already ended with its link, SD-43).
-//   mcli    the receive actor of a CLIENT connection that offers a session: connect, token cache, the pipelined stand-in
-//           fingerprint (plaintext_test_only), hello or token_present with the offer; then token_issue, ok, result, goaway.
+//   mcli    the receive actor of a CLIENT connection that offers a session: connect, token cache, the pipelined
+//           hello or token_present with the offer; then token_issue, ok, result, goaway.
 //           The calls waiting for results are in the pending table (bees_trust_slots@mpend), which also ends the send actor.
 // The per-connection supervisor (msup), the pending table (mpend) and the metrics actor (mmet) are generated into
 // bees_trust_slots (their tables are sized by session.max_inflight). The per-frame assembler is N3's tasm.
@@ -39,7 +42,7 @@ module dangerous_bees_trust_mux;
 use bees_atoms;
 use bees_trust_frame;
 use bees_trust_mux_frame;
-use bees_trust_conf;
+use bees_trust_values;
 use bees_trust_guard;
 use bees_trust_mfa;
 use bees_trust_slots;
@@ -52,9 +55,9 @@ export msess/2;
 export mtx/2;
 export mcli/2;
 
-//@type S = asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, lsn: actor_ref, sup: actor_ref, cid: int64, phase: int64, peer: int64, down: boolean, live: boolean, held: boolean, multi: boolean, wait: boolean, paused: boolean, inflight: int64, calls: int64, peak: int64, refused: int64, dups: int64, t0: int64, last: int64, tp: int64, supst: int64, qwait: int64, reaped: boolean, why: int64
+//@type S = asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, lsn: actor_ref, sup: actor_ref, cid: int64, phase: int64, peer: int64, down: boolean, live: boolean, held: boolean, multi: boolean, wait: boolean, paused: boolean, inflight: int64, calls: int64, peak: int64, refused: int64, dups: int64, t0: int64, last: int64, tp: int64, supst: int64, qwait: int64, reaped: boolean, why: int64, h: actor_ref, ka: int64, kt: int64, ks: int64, kv: int64
 //@type V = asm: actor_ref, sup: actor_ref, phase: int64, peer: int64, down: boolean, live: boolean, held: boolean, multi: boolean, wait: boolean, paused: boolean, inflight: int64, calls: int64, peak: int64, refused: int64, dups: int64, t0: int64, last: int64, tp: int64, supst: int64, qwait: int64, reaped: boolean, why: int64
-//@type K = asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, pend: actor_ref, srv: int64, kind: int64, phase: int64, live: boolean, acked: boolean, grace: boolean
+//@type K = asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, pend: actor_ref, srv: int64, kind: int64, phase: int64, live: boolean, acked: boolean, grace: boolean, cname: atom, ka: int64, kt: int64
 //@type KV = asm: actor_ref, phase: int64, live: boolean, acked: boolean, grace: boolean
 
 // ======================================================================== shared helpers
@@ -82,9 +85,9 @@ fn to_tx(tx: actor_ref, kind: int64, s1: string, s2: string, m: atom, f: atom, n
 }
 fn tx_simple(tx: actor_ref, kind: int64, s1: string, s2: string) -> boolean { to_tx(tx, kind, s1, s2, err_atom(), err_atom(), 0) }
 fn tx_end(tx: actor_ref, down: boolean) -> boolean { tx_simple(tx, case down of { true -> 10; false -> 3 }, "", "") }
-fn asm_new(core: actor_ref, fixed: int64, pending: string, go: boolean) -> actor_ref {
+fn asm_new(core: actor_ref, fixed: int64, pending: string, go: boolean, fmax: int64) -> actor_ref {
     sequence proc[concurrency]
-        a: actor_ref <- spawn({ core: core, fixed: fixed, max: bees_trust_conf@frame_size_max(), rx: { mode: :stream, expected: 0, pending: pending } }, dangerous_bees_trust@tasm, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        a: actor_ref <- spawn({ core: core, fixed: fixed, max: fmax, rx: { mode: :stream, expected: 0, pending: pending } }, dangerous_bees_trust@tasm, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- case go of { true -> cast(a, (:bees, 1, "") impl ActorMessage {}); false -> true }
     produces pure a end
 }
@@ -103,12 +106,51 @@ fn asm_stop(a: actor_ref, live: boolean) -> boolean {
         }
     }
 }
-fn peer_tell(idx: int64, op: int64, tok: string, me: actor_ref, n: int64) -> boolean {
+// the node's values, from their holder: asked only at the moments that need a text, a name or a table lookup (SD-35)
+fn vals(h: actor_ref) -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
+    sequence proc[concurrency]
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- call(h, 0 impl ActorMessage {})
+    produces pure t end
+}
+fn peer_hex_of(h: actor_ref, idx: int64) -> string {
+    case idx < 0 of {
+        true -> "-";
+        false -> {
+            t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+            p: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, idx);
+            p.fp
+        }
+    }
+}
+fn peer_name_of(h: actor_ref, idx: int64) -> atom {
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    p: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, idx);
+    p.name
+}
+fn peer_index_of(h: actor_ref, hex: string) -> int64 {
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    bees_trust_values@peer_index(t, hex)
+}
+fn permitted_of(h: actor_ref, idx: int64, m: atom, f: atom, a: int64) -> boolean {
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    bees_trust_values@permitted(t, idx, bees_atoms@spelling(m), bees_atoms@spelling(f), a)
+}
+fn listens_any(h: actor_ref) -> boolean {
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    starts_with(t.listen_spec, "listen:any:")
+}
+// the limit of a request's args value: the program's .trust manifest's args_len_max (bees_trust_mfa; -1 when it gives none:
+// the args are inside one frame, so the frame cap bounds them)
+fn args_max(ka: int64) -> int64 {
+    case bees_trust_mfa@args_len_max() < 0 of { true -> bees_trust_values@a_frame_max(ka); false -> bees_trust_mfa@args_len_max() }
+}
+fn peer_tell(h: actor_ref, idx: int64, op: int64, tok: string, me: actor_ref, n: int64) -> boolean {
     case idx < 0 of {
         true -> true;
         false -> {
             sequence proc[concurrency]
-                ok: boolean <- cast_registered(bees_trust_conf@peer_name(idx), (:bees, op, tok, me, n) impl ActorMessage {})
+                nm: atom <- peer_name_of(h, idx);
+                ok: boolean <- cast_registered(nm, (:bees, op, tok, me, n) impl ActorMessage {})
             produces pure ok end
         }
     }
@@ -128,12 +170,12 @@ fn mfa_text(m: atom, f: atom, a: int64) -> string {
     concat(concat(bees_atoms@spelling(m), ":"), concat(bees_atoms@spelling(f), concat("/", bees_trust_frame@int_text(a))))
 }
 // telemetry and metrics: none on a node whose limits are 1 and 1 (it behaves as a B1 node, line for line)
-fn quiet() -> boolean { bees_trust_conf@session_single() }
-fn tel(event: string, fields: string, cid: int64) -> atom {
-    case quiet() of { true -> :ok; false -> bees_trust_mux_frame@tel(event, fields, cid) }
+fn quiet(ka: int64) -> boolean { bees_trust_values@a_single(ka) }
+fn tel(ka: int64, event: string, fields: string, cid: int64) -> atom {
+    case quiet(ka) of { true -> :ok; false -> bees_trust_mux_frame@tel(event, fields, cid) }
 }
-fn met(idx: int64, d: int64) -> boolean {
-    case quiet() of {
+fn met(ka: int64, idx: int64, d: int64) -> boolean {
+    case quiet(ka) of {
         true -> true;
         false -> {
             sequence proc[concurrency]
@@ -193,17 +235,17 @@ fn say(s: string) -> atom {
     produces pure :ok end
 }
 // how a new connection starts: 0 served; 30 refused, session_slots_max connections are open; 31 refused, the node is shutting down
-fn accept_phase(st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean }) -> int64 {
+fn accept_phase(st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean, h: actor_ref, ka: int64, kt: int64, ks: int64, kv: int64 }) -> int64 {
     case st.shut of {
         true -> 31;
-        false -> case bees_trust_conf@session_slots_max() > 0 and st.open >= bees_trust_conf@session_slots_max() of { true -> 30; false -> 0 }
+        false -> case bees_trust_values@v_slots_max(st.kv) > 0 and st.open >= bees_trust_values@v_slots_max(st.kv) of { true -> 30; false -> 0 }
     }
 }
-fn accept_one(car: dangerous_actor_ref, st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean }, me: actor_ref) -> boolean {
+fn accept_one(car: dangerous_actor_ref, st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean, h: actor_ref, ka: int64, kt: int64, ks: int64, kv: int64 }, me: actor_ref) -> boolean {
     sequence proc[concurrency]
         t: actor_ref <- spawn({ c: car, n: 0 }, mtx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         p: int64 <- accept_phase(st);
-        k: actor_ref <- spawn({ asm: t, c: car, tx: t, edge: st.edge, lsn: me, sup: t, cid: st.n, phase: p, peer: 0 - 1, down: false, live: false, held: false, multi: false, wait: false, paused: false, inflight: 0, calls: 0, peak: 0, refused: 0, dups: 0, t0: 0, last: 0, tp: 0, supst: 0, qwait: 0, reaped: false, why: 0 }, msess, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        k: actor_ref <- spawn({ asm: t, c: car, tx: t, edge: st.edge, lsn: me, sup: t, cid: st.n, phase: p, peer: 0 - 1, down: false, live: false, held: false, multi: false, wait: false, paused: false, inflight: 0, calls: 0, peak: 0, refused: 0, dups: 0, t0: 0, last: 0, tp: 0, supst: 0, qwait: 0, reaped: false, why: 0, h: st.h, ka: st.ka, kt: st.kt, ks: st.ks, kv: st.kv }, msess, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         ok: boolean <- cast(car, (:open, k, "") impl ActorMessage {})
     produces pure ok end
 }
@@ -214,11 +256,11 @@ fn lsn_reply(who: actor_ref, shut: boolean) -> boolean {
 }
 // what one message does: 1 a connection was accepted and is served, 2 accepted and refused, 4 a served connection ended,
 // 5 shut down, 0 nothing
-fn on_listen(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, actor_ref, int64), st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean }, me: actor_ref) -> int64 {
+fn on_listen(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, actor_ref, int64), st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean, h: actor_ref, ka: int64, kt: int64, ks: int64, kv: int64 }, me: actor_ref) -> int64 {
     case msg of {
         (:accepted, car: dangerous_actor_ref, _i: string) -> { sequence _: boolean <- accept_one(car, st, me) produces pure case accept_phase(st) == 0 of { true -> 1; false -> 2 } end };
         (:link_up, info: string) -> case starts_with(info, "port:") of {
-            true -> { sequence _: atom <- say(concat(case starts_with(bees_trust_conf@listen_spec(), "listen:any:") of { true -> "[trust] listening on 0.0.0.0:"; false -> "[trust] listening on 127.0.0.1:" }, substring(info, 5, length_bytes(info)))) produces pure 0 end };
+            true -> { sequence _: atom <- say(concat(case listens_any(st.h) of { true -> "[trust] listening on 0.0.0.0:"; false -> "[trust] listening on 127.0.0.1:" }, substring(info, 5, length_bytes(info)))) produces pure 0 end };
             false -> 0
         };
         (:rx, _s: string) -> 0;
@@ -233,15 +275,15 @@ fn on_listen(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) 
         }
     }
 }
-fn mlsn(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, actor_ref, int64), st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean }) -> (:no_reply, { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean }) {
+fn mlsn(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, actor_ref, int64), st: { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean, h: actor_ref, ka: int64, kt: int64, ks: int64, kv: int64 }) -> (:no_reply, { edge: dangerous_actor_ref, n: int64, open: int64, shut: boolean, h: actor_ref, ka: int64, kt: int64, ks: int64, kv: int64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         got: int64 <- on_listen(msg, st, me)
-    produces pure (:no_reply, { edge: st.edge, n: st.n + b2i(got == 1 or got == 2), open: st.open + b2i(got == 1) - b2i(got == 4), shut: st.shut or got == 5 }) end
+    produces pure (:no_reply, { edge: st.edge, n: st.n + b2i(got == 1 or got == 2), open: st.open + b2i(got == 1) - b2i(got == 4), shut: st.shut or got == 5, h: st.h, ka: st.ka, kt: st.kt, ks: st.ks, kv: st.kv }) end
 }
 
 // ======================================================================== msess (server)
-fn fp_of(st: @{S}) -> string { bees_trust_conf@peer_hex(st.peer) }
+fn fp_of(st: @{S}) -> string { peer_hex_of(st.h, st.peer) }
 fn keep(st: @{S}) -> @{V} { @{V st} }
 fn why_text(why: int64) -> string {
     case why of {
@@ -251,7 +293,7 @@ fn why_text(why: int64) -> string {
 }
 // the end of a connection that got as far as the request stage: one telemetry line and the session metrics
 fn end_tel(st: @{S}, why: int64) -> atom {
-    case st.t0 == 0 or quiet() of {
+    case st.t0 == 0 or quiet(st.ka) of {
         true -> :ok;
         false -> {
             sequence
@@ -259,10 +301,10 @@ fn end_tel(st: @{S}, why: int64) -> atom {
                 f1: string <- sp2(kvt("reason", why_text(why)), kvi("age_ms", age));
                 f2: string <- sp2(kvi("calls_total", st.calls), kvi("inflight_peak", st.peak));
                 f3: string <- sp2(kvi("refused", st.refused), kvi("duplicates", st.dups));
-                _: atom <- tel("session.end", sp2(sp2(f1, f2), f3), st.cid);
-                _: boolean <- met(1, 0 - 1);
-                _: boolean <- met(case why >= 1 and why <= 5 of { true -> 1 + why; false -> 7 }, 1);
-                _: boolean <- met(26, age)
+                _: atom <- tel(st.ka, "session.end", sp2(sp2(f1, f2), f3), st.cid);
+                _: boolean <- met(st.ka, 1, 0 - 1);
+                _: boolean <- met(st.ka, case why >= 1 and why <= 5 of { true -> 1 + why; false -> 7 }, 1);
+                _: boolean <- met(st.ka, 26, age)
             produces pure :ok end
         }
     }
@@ -292,19 +334,19 @@ fn goaway_frame(st: @{S}, code: int64, drain: int64) -> boolean {
     sequence
         _: boolean <- case st.down of { true -> true; false -> to_tx(st.tx, 13, "", "", bees_trust_mux_frame@reason_atom(code), err_atom(), drain) };
         f: string <- sp2(sp2(kvt("reason", bees_trust_mux_frame@reason_text(code)), kvi("drain_ms", drain)), kvi("inflight", st.inflight));
-        _: atom <- tel("goaway", f, st.cid);
-        ok: boolean <- met(7 + code, 1)
+        _: atom <- tel(st.ka, "goaway", f, st.cid);
+        ok: boolean <- met(st.ka, 7 + code, 1)
     produces pure ok end
 }
 fn goaway(st: @{S}, me: actor_ref, code: int64) -> @{V} {
     sequence
-        drain: int64 <- case code <= 2 of { true -> bees_trust_conf@session_drain(); false -> 0 };
+        drain: int64 <- case code <= 2 of { true -> bees_trust_values@s_drain(st.ks); false -> 0 };
         _: boolean <- goaway_frame(st, code, drain);
         v: @{V} <- case code >= 3 or (st.inflight == 0 and st.wait == false) or drain == 0 of {
             true -> shut(st, me, code);
             false -> {
                 sequence
-                    _: boolean <- arm(me, bees_trust_conf@session_drain_ms(), 22);
+                    _: boolean <- arm(me, bees_trust_values@s_drain_ms(st.ks), 22);
                     _: boolean <- case st.held of { true -> asm_go(st.asm); false -> true }
                 produces pure @{V st | phase: 21, held: false, paused: false, why: code} end
             }
@@ -317,10 +359,10 @@ fn refuse(st: @{S}, me: actor_ref, event: string, what: string, code: int64) -> 
         _: atom <- audit(event, fp_of(st), what, st.cid);
         sess: boolean <- st.multi and st.phase != 21;
         _: boolean <- case sess of { true -> goaway_frame(st, code, 0); false -> true };
-        _: boolean <- case sess and code == 4 of { true -> met(23, 1); false -> true };
+        _: boolean <- case sess and code == 4 of { true -> met(st.ka, 23, 1); false -> true };
         v: @{V} <- shut(st, me, case st.multi of { true -> code; false -> 8 });
         // the fingerprint's actor prints its own lines (suspicion, quarantine): it is told after this actor's last line
-        _: boolean <- peer_tell(st.peer, 2, event, me, 1)
+        _: boolean <- peer_tell(st.h, st.peer, 2, event, me, 1)
     produces pure v end
 }
 fn stage(phase: int64) -> string {
@@ -330,8 +372,8 @@ fn c_up(st: @{S}, me: actor_ref) -> @{V} {
     case st.phase of {
         0 -> {
             sequence
-                a: actor_ref <- asm_new(me, 64, "", true);
-                _: boolean <- arm(me, bees_trust_conf@handshake_timeout_ms(), 1)
+                a: actor_ref <- asm_new(me, 64, "", true, bees_trust_values@a_frame_max(st.ka));
+                _: boolean <- arm(me, bees_trust_values@t_handshake_ms(st.kt), 1)
             produces pure @{V st | asm: a, phase: 1, live: true} end
         };
         // refused at accept (N5 Q8, ruled 2026-11-18): closed before a byte is read, one audit line, no suspicion
@@ -378,8 +420,8 @@ fn c_down(st: @{S}, me: actor_ref) -> @{V} {
 fn c_cancel(st: @{S}, me: actor_ref) -> @{V} {
     sequence
         busy: boolean <- st.inflight > 0 or st.wait;
-        _: atom <- case busy of { true -> tel("client_cancel", kvi("inflight_at_cancel", st.inflight), st.cid); false -> :ok };
-        _: boolean <- case busy of { true -> met(21, 1); false -> true };
+        _: atom <- case busy of { true -> tel(st.ka, "client_cancel", kvi("inflight_at_cancel", st.inflight), st.cid); false -> :ok };
+        _: boolean <- case busy of { true -> met(st.ka, 21, 1); false -> true };
         v: @{V} <- shut(st, me, case busy of { true -> 5; false -> 6 })
     produces pure v end
 }
@@ -388,18 +430,18 @@ fn c_reject(st: @{S}, me: actor_ref, code: int64) -> @{V} {
     sequence
         d: @{S} <- @{S st | live: false, held: false};
         what: string <- concat("frame refused before decoding: ", concat(bees_atoms@spelling(bees_trust_frame@reason(code)), concat(" ", bees_trust_frame@int_text(code))));
-        _: atom <- case st.multi and st.phase == 20 of { true -> tel("request.refuse", "reason=malformed", st.cid); false -> :ok };
-        _: boolean <- case st.multi and st.phase == 20 of { true -> met(18, 1); false -> true };
+        _: atom <- case st.multi and st.phase == 20 of { true -> tel(st.ka, "request.refuse", "reason=malformed", st.cid); false -> :ok };
+        _: boolean <- case st.multi and st.phase == 20 of { true -> met(st.ka, 18, 1); false -> true };
         v: @{V} <- refuse(d, me, "protocol_error", what, 4)
     produces pure v end
 }
 // the session's limits by time: 20 max_age_ms; 21 the idle tick (also asks the listener for the shutdown flag); 22 the drain
 fn c_tick(st: @{S}, me: actor_ref) -> @{V} {
-    case now_ns() - st.last >= bees_trust_conf@session_idle_ns() of {
+    case now_ns() - st.last >= bees_trust_values@s_idle_ns(st.ks) of {
         true -> goaway(st, me, 1);
         false -> {
             sequence
-                _: boolean <- arm(me, bees_trust_conf@session_idle_tick_ms(), 21);
+                _: boolean <- arm(me, bees_trust_values@s_idle_tick_ms(st.ks), 21);
                 _: boolean <- lsn_tell(st.lsn, 3, me)
             produces pure @{V st | qwait: st.qwait + 1} end
         }
@@ -417,14 +459,14 @@ fn c_timer(st: @{S}, me: actor_ref, tag: int64) -> @{V} {
         _: int64 -> keep(st)
     }
 }
-// phase 1: the 64 bytes that name the peer (the certificate's SHA-512 over TLS; the TEST ONLY stand-in under plaintext, R5)
+// phase 1: the 64 bytes that name the peer (the certificate's SHA-512, handed up by the TLS link)
 fn c_fp(st: @{S}, me: actor_ref, body: string) -> @{V} {
     sequence
         h: string <- bees_trust_frame@hex(body);
-        idx: int64 <- bees_trust_conf@peer_index(h);
+        idx: int64 <- peer_index_of(st.h, h);
         s: @{V} <- case idx < 0 of {
             true -> { sequence _: atom <- audit("whitelist_reject", h, "fingerprint not in the whitelist, connection closed", st.cid) produces pure shut(st, me, 8) end };
-            false -> { sequence _: boolean <- peer_tell(idx, 1, "", me, 0) produces pure @{V st | phase: 2, peer: idx} end }
+            false -> { sequence _: boolean <- peer_tell(st.h, idx, 1, "", me, 0) produces pure @{V st | phase: 2, peer: idx} end }
         }
     produces pure s end
 }
@@ -439,7 +481,7 @@ fn c_gate(st: @{S}, me: actor_ref, quarantined: int64) -> @{V} {
                 false -> {
                     sequence
                         _: boolean <- asm_go(st.asm);
-                        _: boolean <- arm(me, bees_trust_conf@first_frame_timeout_ms(), 3)
+                        _: boolean <- arm(me, bees_trust_values@t_first_ms(st.kt), 3)
                     produces pure @{V st | phase: 3} end
                 }
             }
@@ -471,11 +513,11 @@ fn c_first(st: @{S}, me: actor_ref, p: { code: int64, what: string, kind: int64,
         false -> case p.kind of {
             1 -> {
                 sequence proc[concurrency]
-                    n: int64 <- bees_trust_conf@token_bytes();
+                    n: int64 <- bees_trust_values@a_token_bytes(st.ka);
                     _: boolean <- cast(st.edge, (1, "", "", n, me) impl ActorMessage {})
                 produces pure @{V st | phase: 4, multi: offer} end
             };
-            2 -> { sequence _: boolean <- peer_tell(st.peer, 5, p.token, me, 0) produces pure @{V st | phase: 5, multi: offer} end };
+            2 -> { sequence _: boolean <- peer_tell(st.h, st.peer, 5, p.token, me, 0) produces pure @{V st | phase: 5, multi: offer} end };
             _: int64 -> refuse(st, me, "protocol_error", concat("request before the token step, frame dropped: t=", p.what), 4)
         }
     }
@@ -483,16 +525,16 @@ fn c_first(st: @{S}, me: actor_ref, p: { code: int64, what: string, kind: int64,
 // the token step is done: SINGLE waits for its one request; a SESSION is acknowledged with ok and becomes active
 fn ready(st: @{S}, me: actor_ref) -> @{V} {
     sequence
-        sup: actor_ref <- bees_trust_slots@sup_start(me);
+        sup: actor_ref <- bees_trust_slots@sup_start(me, st.kt);
         _: boolean <- case st.multi of { true -> tx_simple(st.tx, 12, "", ""); false -> true };
         _: boolean <- asm_go(st.asm);
         _: boolean <- case st.multi of {
-            false -> arm(me, bees_trust_conf@first_frame_timeout_ms(), 6);
-            true -> { sequence _: boolean <- arm(me, bees_trust_conf@session_max_age_ms(), 20) produces pure arm(me, bees_trust_conf@session_idle_tick_ms(), 21) end }
+            false -> arm(me, bees_trust_values@t_first_ms(st.kt), 6);
+            true -> { sequence _: boolean <- arm(me, bees_trust_values@v_max_age_ms(st.kv), 20) produces pure arm(me, bees_trust_values@s_idle_tick_ms(st.ks), 21) end }
         };
-        _: atom <- tel("session.start", kvt("client_id", concat("fp:", bees_trust_frame@short(fp_of(st)))), st.cid);
-        _: boolean <- met(0, 1);
-        _: boolean <- met(1, 1);
+        _: atom <- tel(st.ka, "session.start", kvt("client_id", concat("fp:", bees_trust_frame@short(fp_of(st)))), st.cid);
+        _: boolean <- met(st.ka, 0, 1);
+        _: boolean <- met(st.ka, 1, 1);
         t: int64 <- now_ns()
     produces pure @{V st | sup: sup, supst: 1, phase: case st.multi of { true -> 20; false -> 6 }, held: false, t0: t, last: t} end
 }
@@ -513,11 +555,11 @@ fn c_random(st: @{S}, me: actor_ref, etf: string) -> @{V} {
     }
 }
 fn c_issue(st: @{S}, me: actor_ref, tok: string) -> @{V} {
-    case length_bytes(tok) == bees_trust_conf@token_bytes() of {
+    case length_bytes(tok) == bees_trust_values@a_token_bytes(st.ka) of {
         false -> { sequence _: atom <- audit("internal_error", fp_of(st), "random bytes refused", 0) produces pure shut(st, me, 8) end };
         true -> {
             sequence
-                _: boolean <- peer_tell(st.peer, 4, tok, me, 0);
+                _: boolean <- peer_tell(st.h, st.peer, 4, tok, me, 0);
                 _: atom <- audit("token_issued", fp_of(st), "new token for this fingerprint (the token itself is never logged)", st.cid);
                 _: boolean <- tx_simple(st.tx, 1, tok, "");
                 s: @{V} <- ready(st, me)
@@ -548,14 +590,14 @@ fn c_request(st: @{S}, me: actor_ref, r: { code: int64, what: string, kind: int6
     case r.code != 0 of {
         true -> {
             sequence
-                _: atom <- case st.multi of { true -> tel("request.refuse", "reason=malformed", st.cid); false -> :ok };
-                _: boolean <- case st.multi of { true -> met(18, 1); false -> true };
+                _: atom <- case st.multi of { true -> tel(st.ka, "request.refuse", "reason=malformed", st.cid); false -> :ok };
+                _: boolean <- case st.multi of { true -> met(st.ka, 18, 1); false -> true };
                 v: @{V} <- refuse(st, me, "protocol_error", r.what, 4)
             produces pure v end
         };
         false -> case bees_trust_guard@forbidden(r.m, r.f) of {
             true -> refuse(st, me, "forbidden_mfa", mfa_text(r.m, r.f, r.a), 3);
-            false -> case bees_trust_conf@permitted(st.peer, r.m, r.f, r.a) of {
+            false -> case permitted_of(st.h, st.peer, r.m, r.f, r.a) of {
                 false -> refuse(st, me, "permission_denied", mfa_text(r.m, r.f, r.a), 3);
                 true -> c_slot(st, me, r, bees_trust_mfa@slot_of(r.m, r.f, r.a))
             }
@@ -582,7 +624,7 @@ fn c_typed(st: @{S}, me: actor_ref, r: { code: int64, what: string, kind: int64,
 // the supervisor's verdict: 30 the request is in work (kind 1 call, 2 cast); 31 it was not taken (0 a duplicate req_id in
 // work, 2 no free row). The next frame is released only now, and only below max_inflight.
 fn accept_tel(st: @{S}, rid: string, kind: int64) -> atom {
-    tel("request.accept", sp2(kvt("type", case kind == 1 of { true -> "call"; false -> "cast" }), kvt("req_id", bees_trust_frame@hex(rid))), st.cid)
+    tel(st.ka, "request.accept", sp2(kvt("type", case kind == 1 of { true -> "call"; false -> "cast" }), kvt("req_id", bees_trust_frame@hex(rid))), st.cid)
 }
 fn c_admitted(st: @{S}, me: actor_ref, rid: string, kind: int64) -> @{V} {
     sequence
@@ -601,10 +643,10 @@ fn c_admitted(st: @{S}, me: actor_ref, rid: string, kind: int64) -> @{V} {
                     produces pure @{V d | phase: 8, live: false, held: false} end
                 }
             };
-            20 -> case c1 >= bees_trust_conf@session_max_calls() of {
+            20 -> case c1 >= bees_trust_values@s_max_calls(st.ks) of {
                 true -> goaway(d, me, 1);
-                false -> case n1 >= bees_trust_conf@session_max_inflight() of {
-                    true -> { sequence _: atom <- tel("pause", kvi("inflight", n1), st.cid) produces pure @{V d | paused: true, tp: now_ns()} end };
+                false -> case n1 >= bees_trust_values@s_max_inflight(st.ks) of {
+                    true -> { sequence _: atom <- tel(st.ka, "pause", kvi("inflight", n1), st.cid) produces pure @{V d | paused: true, tp: now_ns()} end };
                     false -> release(d)
                 }
             };
@@ -625,12 +667,12 @@ fn c_not_taken(st: @{S}, me: actor_ref, n: int64) -> @{V} {
             61 -> shut(d, me, 8);
             20 -> {
                 sequence
-                    _: atom <- tel("request.refuse", "reason=duplicate", st.cid);
-                    _: boolean <- met(17, 1);
-                    _: boolean <- met(20, 1)
+                    _: atom <- tel(st.ka, "request.refuse", "reason=duplicate", st.cid);
+                    _: boolean <- met(st.ka, 17, 1);
+                    _: boolean <- met(st.ka, 20, 1)
                 produces pure release(d) end
             };
-            21 -> { sequence _: atom <- tel("request.refuse", "reason=duplicate", st.cid); _: boolean <- met(17, 1) produces pure keep(d) end };
+            21 -> { sequence _: atom <- tel(st.ka, "request.refuse", "reason=duplicate", st.cid); _: boolean <- met(st.ka, 17, 1) produces pure keep(d) end };
             _: int64 -> keep(d)
         }
     produces pure v end
@@ -644,7 +686,7 @@ fn c_timeout(st: @{S}, me: actor_ref) -> @{V} {
                 _: atom <- audit("timeout", fp_of(st), stage(7), st.cid);
                 _: boolean <- tx_end(st.tx, st.down);
                 _: boolean <- asm_stop(st.asm, st.live);
-                _: boolean <- peer_tell(st.peer, 2, "timeout", me, 1)
+                _: boolean <- peer_tell(st.h, st.peer, 2, "timeout", me, 1)
             produces pure @{V st | phase: 8, live: false, held: false} end
         };
         20 -> c_timeout_s(st, me);
@@ -655,8 +697,8 @@ fn c_timeout(st: @{S}, me: actor_ref) -> @{V} {
 fn c_timeout_s(st: @{S}, me: actor_ref) -> @{V} {
     sequence
         _: atom <- audit("timeout", fp_of(st), stage(7), st.cid);
-        _: boolean <- peer_tell(st.peer, 2, "timeout", me, 1);
-        _: boolean <- peer_tell(st.peer, 1, "", me, 0)
+        _: boolean <- peer_tell(st.h, st.peer, 2, "timeout", me, 1);
+        _: boolean <- peer_tell(st.h, st.peer, 1, "", me, 0)
     produces pure @{V st | qwait: st.qwait + 1} end
 }
 // the worker's answer, through the supervisor: n = code + 10 * cast + 100 * timed_out + 1000 * duration_ms; code 0 the value
@@ -664,9 +706,9 @@ fn c_timeout_s(st: @{S}, me: actor_ref) -> @{V} {
 fn finish_tel(st: @{S}, rid: string, good: boolean, dur: int64, cast_k: boolean) -> atom {
     sequence
         f: string <- sp2(sp2(kvt("req_id", bees_trust_frame@hex(rid)), kvt("outcome", case good of { true -> "ok"; false -> "error" })), kvi("duration_ms", dur));
-        _: atom <- tel("request.finish", f, st.cid);
-        _: boolean <- met(12 + 2 * b2i(cast_k) + b2i(good == false), 1);
-        _: boolean <- met(28, dur)
+        _: atom <- tel(st.ka, "request.finish", f, st.cid);
+        _: boolean <- met(st.ka, 12 + 2 * b2i(cast_k) + b2i(good == false), 1);
+        _: boolean <- met(st.ka, 28, dur)
     produces pure :ok end
 }
 fn c_done(st: @{S}, me: actor_ref, s1: string, rid: string, n: int64) -> @{V} {
@@ -681,7 +723,7 @@ fn c_done(st: @{S}, me: actor_ref, s1: string, rid: string, n: int64) -> @{V} {
                         _: boolean <- case st.down of { true -> true; false -> tx_simple(st.tx, 2, rid, s1) };
                         _: atom <- finish_tel(st, rid, true, dur, false);
                         s: @{V} <- shut(@{S st | inflight: 0}, me, 7);
-                        _: boolean <- peer_tell(st.peer, 3, "", me, 0)
+                        _: boolean <- peer_tell(st.h, st.peer, 3, "", me, 0)
                     produces pure s end
                 };
                 false -> {
@@ -704,7 +746,7 @@ fn c_done(st: @{S}, me: actor_ref, s1: string, rid: string, n: int64) -> @{V} {
                         _: atom <- case code == 0 of { true -> :ok; false -> audit("user_code_error", fp_of(st), s1, st.cid) };
                         _: atom <- finish_tel(st, rid, code == 0, dur, true);
                         s: @{V} <- fin(@{S st | inflight: 0}, me, 7);
-                        _: boolean <- case code == 0 of { true -> peer_tell(st.peer, 3, "", me, 0); false -> peer_tell(st.peer, 2, "user_code_error", me, 1) }
+                        _: boolean <- case code == 0 of { true -> peer_tell(st.h, st.peer, 3, "", me, 0); false -> peer_tell(st.h, st.peer, 2, "user_code_error", me, 1) }
                     produces pure s end
                 }
             };
@@ -727,30 +769,30 @@ fn c_done_s(st: @{S}, me: actor_ref, s1: string, rid: string, n: int64) -> @{V} 
         _: atom <- case timed of { true -> audit("late_result_dropped", fp_of(st), "the call had timed out", st.cid); false -> :ok };
         _: boolean <- case good and cast_k == false and st.down == false of { true -> tx_simple(st.tx, 2, rid, s1); false -> true };
         _: atom <- case bad of { true -> audit("user_code_error", fp_of(st), s1, st.cid); false -> :ok };
-        _: atom <- case bad of { true -> tel("worker.crash", sp2(sp2(kvt("req_id", bees_trust_frame@hex(rid)), "class=error"), kvt("reason", s1)), st.cid); false -> :ok };
-        _: boolean <- case bad of { true -> met(22, 1); false -> true };
+        _: atom <- case bad of { true -> tel(st.ka, "worker.crash", sp2(sp2(kvt("req_id", bees_trust_frame@hex(rid)), "class=error"), kvt("reason", s1)), st.cid); false -> :ok };
+        _: boolean <- case bad of { true -> met(st.ka, 22, 1); false -> true };
         _: atom <- finish_tel(st, rid, good, dur, cast_k);
         n1: int64 <- st.inflight - 1;
         d: @{S} <- @{S st | inflight: n1, last: now_ns(), qwait: st.qwait + b2i(bad)};
         v: @{V} <- case st.phase == 21 and n1 == 0 and st.wait == false of {
             true -> shut(d, me, st.why);
-            false -> case st.paused and st.phase == 20 and n1 < bees_trust_conf@session_max_inflight() of {
+            false -> case st.paused and st.phase == 20 and n1 < bees_trust_values@s_max_inflight(st.ks) of {
                 true -> c_resume(d);
                 false -> keep(d)
             }
         };
         // the fingerprint's actor prints its own lines: it is told after this actor's last line for this event
-        _: boolean <- case good of { true -> peer_tell(st.peer, 3, "", me, 0); false -> true };
-        _: boolean <- case bad of { true -> peer_tell(st.peer, 2, "user_code_error", me, 1); false -> true };
-        _: boolean <- case bad of { true -> peer_tell(st.peer, 1, "", me, 0); false -> true }
+        _: boolean <- case good of { true -> peer_tell(st.h, st.peer, 3, "", me, 0); false -> true };
+        _: boolean <- case bad of { true -> peer_tell(st.h, st.peer, 2, "user_code_error", me, 1); false -> true };
+        _: boolean <- case bad of { true -> peer_tell(st.h, st.peer, 1, "", me, 0); false -> true }
     produces pure v end
 }
 fn c_resume(st: @{S}) -> @{V} {
     sequence
         ms: int64 <- (now_ns() - st.tp) / 1000000;
-        _: atom <- tel("resume", kvi("paused_ms", ms), st.cid);
-        _: boolean <- met(24, 1);
-        _: boolean <- met(30, ms);
+        _: atom <- tel(st.ka, "resume", kvi("paused_ms", ms), st.cid);
+        _: boolean <- met(st.ka, 24, 1);
+        _: boolean <- met(st.ka, 30, ms);
         v: @{V} <- release(@{S st | paused: false})
     produces pure v end
 }
@@ -764,10 +806,10 @@ fn c_frame(st: @{S}, me: actor_ref, body: string, rest: string) -> @{V} {
         // draining: the frame is not decoded; it is counted and the next one is read (N5 Q7, ruled 2026-11-18)
         21 -> {
             sequence
-                a: actor_ref <- asm_new(me, 0, rest, true);
+                a: actor_ref <- asm_new(me, 0, rest, true, bees_trust_values@a_frame_max(st.ka));
                 // one line for the first such frame of a session (the design: rate-limit request logs); all are counted
-                _: atom <- case st.refused == 0 of { true -> tel("request.refuse", "reason=draining", st.cid); false -> :ok };
-                _: boolean <- met(16, 1)
+                _: atom <- case st.refused == 0 of { true -> tel(st.ka, "request.refuse", "reason=draining", st.cid); false -> :ok };
+                _: boolean <- met(st.ka, 16, 1)
             produces pure @{V st | asm: a, live: true, held: false, refused: st.refused + 1} end
         };
         _: int64 -> @{V st | live: false, held: false}
@@ -775,7 +817,7 @@ fn c_frame(st: @{S}, me: actor_ref, body: string, rest: string) -> @{V} {
 }
 fn c_frame_new(st: @{S}, me: actor_ref, body: string, rest: string) -> @{V} {
     sequence
-        a: actor_ref <- asm_new(me, 0, rest, false);
+        a: actor_ref <- asm_new(me, 0, rest, false, bees_trust_values@a_frame_max(st.ka));
         st2: @{S} <- @{S st | asm: a, live: true, held: true};
         s: @{V} <- c_frame_in(st2, me, body)
     produces pure s end
@@ -785,14 +827,14 @@ fn c_frame_in(st: @{S}, me: actor_ref, body: string) -> @{V} {
         1 -> c_fp(st, me, body);
         3 -> {
             sequence
-                p: { code: int64, what: string, kind: int64, token: string } <- bees_trust_frame@parse_first(body, bees_trust_conf@term_depth_max(), bees_trust_conf@args_len_max());
-                offer: boolean <- case p.code == 0 and bees_trust_conf@session_single() == false of { true -> bees_trust_mux_frame@offers(body); false -> false };
+                p: { code: int64, what: string, kind: int64, token: string } <- bees_trust_frame@parse_first(body, bees_trust_mfa@term_depth_max(), args_max(st.ka));
+                offer: boolean <- case p.code == 0 and bees_trust_values@a_single(st.ka) == false of { true -> bees_trust_mux_frame@offers(body); false -> false };
                 s: @{V} <- c_first(st, me, p, offer)
             produces pure s end
         };
         _: int64 -> {
             sequence
-                r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string } <- bees_trust_frame@parse_req(body, bees_trust_conf@term_depth_max(), bees_trust_conf@args_len_max());
+                r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string } <- bees_trust_frame@parse_req(body, bees_trust_mfa@term_depth_max(), args_max(st.ka));
                 s: @{V} <- c_request(st, me, r)
             produces pure s end
         }
@@ -835,7 +877,7 @@ fn msess(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_fa
         // ended: closed and reaped, the supervisor's detach answered (or none was started), no answer still on its way
         over: boolean <- s.phase == 10 or (s.phase == 9 and s.reaped and s.qwait == 0 and (s.supst == 0 or s.supst == 3));
         _: atom <- case over of { true -> stop_self(:normal); false -> :ok }
-    produces pure (:no_reply, { asm: s.asm, c: st.c, tx: st.tx, edge: st.edge, lsn: st.lsn, sup: s.sup, cid: st.cid, phase: s.phase, peer: s.peer, down: s.down, live: s.live, held: s.held, multi: s.multi, wait: s.wait, paused: s.paused, inflight: s.inflight, calls: s.calls, peak: s.peak, refused: s.refused, dups: s.dups, t0: s.t0, last: s.last, tp: s.tp, supst: s.supst, qwait: s.qwait, reaped: s.reaped, why: s.why }) end
+    produces pure (:no_reply, { asm: s.asm, c: st.c, tx: st.tx, edge: st.edge, lsn: st.lsn, sup: s.sup, cid: st.cid, phase: s.phase, peer: s.peer, down: s.down, live: s.live, held: s.held, multi: s.multi, wait: s.wait, paused: s.paused, inflight: s.inflight, calls: s.calls, peak: s.peak, refused: s.refused, dups: s.dups, t0: s.t0, last: s.last, tp: s.tp, supst: s.supst, qwait: s.qwait, reaped: s.reaped, why: s.why, h: st.h, ka: st.ka, kt: st.kt, ks: st.ks, kv: st.kv }) end
 }
 
 // ======================================================================== mcli (client)
@@ -850,9 +892,9 @@ fn pend_tell(p: actor_ref, k: int64, s1: string, s2: string, n: int64) -> boolea
         ok: boolean <- cast(p, (:bees, k, s1, s2, n) impl ActorMessage {})
     produces pure ok end
 }
-fn cache_tell(srv: int64, op: int64, tok: string, me: actor_ref) -> boolean {
+fn cache_tell(cname: atom, op: int64, tok: string, me: actor_ref) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(bees_trust_conf@server_name(srv), (:bees, op, tok, me, 0) impl ActorMessage {})
+        ok: boolean <- cast_registered(cname, (:bees, op, tok, me, 0) impl ActorMessage {})
     produces pure ok end
 }
 // the end of the connection: status 1 closed, 2 protocol_error, 3 timeout, 4 connect_failed, 5 server_not_pinned; down: the
@@ -860,23 +902,22 @@ fn cache_tell(srv: int64, op: int64, tok: string, me: actor_ref) -> boolean {
 // that server (the server may have revoked or forgotten it), as N3's client does.
 fn kfail(st: @{K}, me: actor_ref, status: int64, down: boolean, forget: boolean) -> @{KV} {
     sequence
-        _: boolean <- case forget of { true -> cache_tell(st.srv, 3, "", me); false -> true };
+        _: boolean <- case forget of { true -> cache_tell(st.cname, 3, "", me); false -> true };
         _: boolean <- pend_tell(st.pend, 24, "", "", status + 100 * b2i(down));
         _: boolean <- asm_stop(st.asm, st.live);
         _: boolean <- arm(me, 500, 9)
     produces pure @{KV st | phase: 9, live: false} end
 }
-// the cache answered (phase 0): everything the client says, pipelined: the stand-in fingerprint (plaintext_test_only only),
+// the cache answered (phase 0): everything the client says, pipelined:
 // token_present or hello WITH THE SESSION OFFER, then the first request (the pending table sends it: 21)
 fn k_cache(st: @{K}, me: actor_ref, tok: string, has: int64) -> @{KV} {
     case st.phase of {
         0 -> {
             sequence
-                _: boolean <- case bees_trust_conf@tls() of { true -> true; false -> tx_simple(st.tx, 4, bees_trust_conf@self_fp(), "") };
                 _: boolean <- case has == 1 of { true -> tx_simple(st.tx, 15, tok, ""); false -> tx_simple(st.tx, 14, "", "") };
                 _: boolean <- pend_tell(st.pend, 21, "", "", 0);
-                a: actor_ref <- asm_new(me, 0, "", true);
-                _: boolean <- arm(me, bees_trust_conf@call_timeout_ms() + bees_trust_conf@handshake_timeout_ms(), 100)
+                a: actor_ref <- asm_new(me, 0, "", true, bees_trust_values@a_frame_max(st.ka));
+                _: boolean <- arm(me, bees_trust_values@t_call_ms(st.kt) + bees_trust_values@t_handshake_ms(st.kt), 100)
             produces pure @{KV st | asm: a, phase: case has == 1 of { true -> 3; false -> 2 }, live: true} end
         };
         6 -> kfail(st, me, 1, true, true);
@@ -888,7 +929,7 @@ fn k_frame(st: @{K}, me: actor_ref, r: { code: int64, what: string, kind: int64,
         true -> kfail(st, me, 2, false, true);
         false -> case r.kind of {
             1 -> case st.phase == 2 of {
-                true -> { sequence _: boolean <- cache_tell(st.srv, 2, r.a, me) produces pure @{KV st | phase: 3} end };
+                true -> { sequence _: boolean <- cache_tell(st.cname, 2, r.a, me) produces pure @{KV st | phase: 3} end };
                 false -> kfail(st, me, 2, false, true)
             };
             4 -> case st.phase == 3 and st.acked == false of {
@@ -937,7 +978,7 @@ fn k_timer(st: @{K}, me: actor_ref, tag: int64) -> @{KV} {
 fn k_up(st: @{K}, me: actor_ref) -> @{KV} {
     case st.phase == 1 of {
         false -> kkeep(st);
-        true -> { sequence _: boolean <- cache_tell(st.srv, 1, "", me) produces pure @{KV st | phase: 0} end }
+        true -> { sequence _: boolean <- cache_tell(st.cname, 1, "", me) produces pure @{KV st | phase: 0} end }
     }
 }
 fn k_bees(st: @{K}, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -> @{KV} {
@@ -948,9 +989,9 @@ fn k_bees(st: @{K}, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -
                 // once it could end itself (a frame or a refusal in the bytes that followed) before a refusal of this frame
                 // stopped it, and a cast to an ended actor ends the sender (F1-3)
                 sequence
-                    a: actor_ref <- asm_new(me, 0, s2, false);
+                    a: actor_ref <- asm_new(me, 0, s2, false, bees_trust_values@a_frame_max(st.ka));
                     st2: @{K} <- @{K st | asm: a, live: true};
-                    r: { code: int64, what: string, kind: int64, a: string, b: string, n: int64 } <- bees_trust_mux_frame@parse_session(s1, bees_trust_conf@term_depth_max(), bees_trust_conf@frame_size_max());
+                    r: { code: int64, what: string, kind: int64, a: string, b: string, n: int64 } <- bees_trust_mux_frame@parse_session(s1, bees_trust_mfa@term_depth_max(), bees_trust_values@a_frame_max(st.ka));
                     out: @{KV} <- k_frame(st2, me, r);
                     _: boolean <- case out.live and out.phase != 9 of { true -> asm_go(a); false -> true }
                 produces pure out end
@@ -991,5 +1032,5 @@ fn mcli(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_fai
         me: actor_ref <- self();
         s: @{KV} <- cli_handle(st, me, msg);
         _: atom <- case s.phase == 10 of { true -> stop_self(:normal); false -> :ok }
-    produces pure (:no_reply, { asm: s.asm, c: st.c, tx: st.tx, pend: st.pend, srv: st.srv, kind: st.kind, phase: s.phase, live: s.live, acked: s.acked, grace: s.grace }) end
+    produces pure (:no_reply, { asm: s.asm, c: st.c, tx: st.tx, pend: st.pend, srv: st.srv, kind: st.kind, phase: s.phase, live: s.live, acked: s.acked, grace: s.grace, cname: st.cname, ka: st.ka, kt: st.kt }) end
 }

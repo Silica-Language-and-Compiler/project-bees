@@ -11,8 +11,8 @@ _ := $(shell cd "$(LEAF_DIR)" && [ "$$(cat .gen.root 2>/dev/null)" = "$(BEES_ROO
 -include $(LEAF_DIR)/.gen.mk
 $(LEAF_DIR)/.gen.mk: $(LEAF_DIR)/.gen.root bees.config trust_whitelist.config demo.trust $(ROLES)/t_server.role $(ROLES)/operator_none.role $(T)/bees_trust_gen.py $(BEES_ROOT)/src/shim/bees_trust_node.part
 	@cd "$(LEAF_DIR)" && chmod 600 ../../../n4_trust_tls/certs/*-key.pem && python3 "$(T)/bees_config_trust.py" conf -o lib bees.config && \
-	python3 "$(T)/bees_trust_gen.py" mfa -o lib --config bees.config demo.trust && \
-	python3 "$(T)/bees_trust_gen.py" edge dangerous_t dangerous_t.silica "$(ROLES)/t_server.role" "$(ROLES)/operator_none.role" && \
+	python3 "$(T)/bees_trust_gen.py" mfa -o lib demo.trust && \
+	python3 "$(T)/bees_trust_gen.py" edge --use bees_trust_conf dangerous_t dangerous_t.silica "$(ROLES)/t_server.role" "$(ROLES)/operator_none.role" && \
 	echo "# written by the rule of this file in the Makefile: the generated units are current" > .gen.mk
 include $(BEES_ROOT)/tools/trial.mk
 PAIRED := $(ENTRIES)

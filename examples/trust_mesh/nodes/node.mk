@@ -12,8 +12,8 @@ ROLES := $(BEES_ROOT)/examples/trust_mesh/roles
 GEN := $(BEES_ROOT)/tools/bees_trust_gen.py
 CONF := $(BEES_ROOT)/tools/bees_config_trust.py
 _ := $(shell cd "$(LEAF_DIR)" && chmod 600 ../../certs/*-key.pem && python3 "$(CONF)" conf -o lib bees.config && \
-	python3 "$(GEN)" mfa -o lib --config bees.config "$(ROLES)/mesh.trust" && \
-	python3 "$(GEN)" edge dangerous_mesh_node dangerous_mesh_node.silica "$(ROLES)/mesh.role")
+	python3 "$(GEN)" mfa -o lib "$(ROLES)/mesh.trust" && \
+	python3 "$(GEN)" edge --use bees_trust_conf dangerous_mesh_node dangerous_mesh_node.silica "$(ROLES)/mesh.role")
 include $(BEES_ROOT)/tools/trial.mk
 
 clean: clean-generated

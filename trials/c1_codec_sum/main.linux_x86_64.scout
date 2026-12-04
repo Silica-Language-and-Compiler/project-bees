@@ -95,7 +95,7 @@ an integer: 7: rejected bad_variant
 a float: 1.5: rejected bad_variant
 a list: [none]: rejected bad_variant
 a map: #{}: rejected bad_variant
-a binary whose length says 4294967295: {s,<<...>>}: rejected too_long
+a binary whose length says 4294967295: {s,<<...>>}: rejected truncated
 -- refusals in the other types
 colour, a known atom that is not a variant: none: rejected bad_variant
 colour, a tuple: {red,1}: rejected bad_variant
@@ -105,7 +105,7 @@ shape, a map with an unknown field: #{x=>1,y=><<>>,z=>1}: rejected unknown_field
 shape, wrong arity: {pt,3}: rejected bad_tag
 item, a list element that is no variant: [{i,1},red]: rejected bad_variant
 item, st is not a variant: st=>gap: rejected bad_variant
-item, a list whose count says 4294967295: rejected too_long
+item, a list whose count says 4294967295: rejected bad_variant
 item, a list deeper than the type: [[gap]]: rejected bad_variant
 wrap, v is a variant of another sum: v=>gap: rejected bad_variant
 wrap, the tag alone: {wrap}: rejected bad_tag

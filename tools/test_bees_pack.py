@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests of the configuration packer (tools/bees_pack.py, bees_pack_store.py, bees_pack_gen.py): the on-medium layout
 against vectors written by hand from Silica's design, the ETF forms, the record table against the reader's effective values,
-and that the generated units in src/config are what the generator writes. The Silica side is tried by trials/d1_store_layout,
+and that the generated units in examples/config_reader are what the generator writes. The Silica side is tried by trials/d1_store_layout,
 d2_store_config and d3_store_node."""
 import os
 import stat
@@ -193,8 +193,8 @@ class Pack(unittest.TestCase):
 class Generated(unittest.TestCase):
     def test_src_config_is_what_the_generator_writes(self):
         for name, text in G.files().items():
-            with open(os.path.join(ROOT, "src", "config", name), encoding="utf-8") as f:
-                self.assertEqual(f.read(), text, f"src/config/{name}: run tools/bees_pack_gen.py write")
+            with open(os.path.join(ROOT, "examples", "config_reader", name), encoding="utf-8") as f:
+                self.assertEqual(f.read(), text, f"examples/config_reader/{name}: run tools/bees_pack_gen.py write")
 
     def test_every_decode_carries_the_one_literal_ceiling(self):
         import re
@@ -234,7 +234,7 @@ class StoreAtoms(unittest.TestCase):
 
     def test_every_atom_of_the_store_units_passes_the_check(self):
         import bees_config
-        units = [os.path.join(ROOT, "src", "config", n) for n in G.files() if n.endswith(".silica")]
+        units = [os.path.join(ROOT, "examples", "config_reader", n) for n in G.files() if n.endswith(".silica")]
         units.append(os.path.join(ROOT, "examples", "store_node", "dangerous_store_node.silica"))
         for u in units:
             with open(u, encoding="utf-8") as f:

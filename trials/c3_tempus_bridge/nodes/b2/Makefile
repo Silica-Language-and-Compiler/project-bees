@@ -17,11 +17,11 @@ _ := $(shell cd "$(LEAF_DIR)" && [ "$$(cat .gen.root 2>/dev/null)" = "$(BEES_ROO
 -include $(LEAF_DIR)/.gen.mk
 $(LEAF_DIR)/.gen.mk: $(LEAF_DIR)/.gen.root bees.config trust_servers.config edge.trust edge.spec $(ROLES)/b2.role $(ROLES)/bridge.role $(T)/bees_tempus_gen.py $(T)/bees_trust_gen.py $(SRC_T)/bees_tempus_node.silica.in $(SRC_T)/bees_tempus_node.part $(SRC_T)/bees_tempus_bridge.part $(SRC_T)/bees_tempus_link.part $(BEES_ROOT)/src/shim/bees_trust_node.part
 	@cd "$(LEAF_DIR)" && chmod 600 ../../../n4_trust_tls/certs/*-key.pem && python3 "$(T)/bees_config_trust.py" conf -o lib bees.config && \
-	python3 "$(T)/bees_trust_gen.py" mfa -o lib --config bees.config edge.trust && \
+	python3 "$(T)/bees_trust_gen.py" mfa -o lib edge.trust && \
 	python3 "$(T)/bees_tempus_gen.py" spec edge.spec lib/bees_tempus_spec.silica && \
 	python3 "$(T)/bees_tempus_gen.py" unit "$(SRC_T)/bees_tempus_node.silica.in" lib/bees_tempus_node.silica && \
 	python3 "$(T)/bees_tempus_ids.py" write lib/tempus_ids.silica ../../../t5_tempus_tls/certs/ && \
-	python3 "$(T)/bees_trust_gen.py" edge dangerous_b2 trust_root.part /dev/null && \
+	python3 "$(T)/bees_trust_gen.py" edge --use bees_trust_conf dangerous_b2 trust_root.part /dev/null && \
 	python3 "$(T)/bees_tempus_gen.py" bridge dangerous_b2 dangerous_b2.silica trust_root.part $(USES) --part bees_tempus_node.part --part bees_tempus_bridge.part "$(ROLES)/b2.role" "$(ROLES)/bridge.role" && \
 	echo "# written by the rule of this file in the Makefile: the generated units are current" > .gen.mk
 include $(BEES_ROOT)/tools/trial.mk

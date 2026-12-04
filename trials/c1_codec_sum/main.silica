@@ -6,6 +6,65 @@
 // Then the refusals, each printing the language's rejection atom. The frame cap is bees.config's beam.frame_size_max (1024).
 use bees_atoms;
 use bees_msgs;
+use bees_peers;
+use wireframe;
+use carrier;
+
+// ---- the node's run-time frame check (D47; development-plan/config-passed-in.md 5g). The decode literals of bees_msgs are the
+// one ceiling (4294967295), whatever bees.config says, so the configured cap (beam.frame_size_max, bees_peers@frame_max()) is
+// checked here as a node checks it: by the language's wireframe@unframe, before any decode. cap_why gives unframe the frame as
+// a carrier would: first the 4-byte length (a frame above the cap is refused from it, too_large, before any byte of its body),
+// then the body. :ok when unframe hands the frame on. in_<name> and cap_named are bees_msgs@dec_<name> and
+// bees_msgs@validate_named behind that check: every frame this trial decodes goes through them.
+fn cap_len(n: int64) -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [(n / 16777216) % 256, (n / 65536) % 256, (n / 256) % 256, n % 256];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn cap_body(r: (:more, { mode: atom, expected: int64, pending: string }) | (:frame, string, { mode: atom, expected: int64, pending: string }) | (:rejected, atom)) -> atom {
+    case r of {
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:more, _s: { mode: atom, expected: int64, pending: string }) -> :truncated;
+        (:rejected, w: atom) -> w
+    }
+}
+fn cap_why(frame: string) -> atom {
+    cap: int64 <- bees_peers@frame_max();
+    case wireframe@unframe(wireframe@fresh(:stream), cap_len(length_bytes(frame)), cap) of {
+        (:more, st: { mode: atom, expected: int64, pending: string }) -> cap_body(wireframe@unframe(st, frame, cap));
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:rejected, w: atom) -> w
+    }
+}
+fn cap_named(frame: string, name: atom) -> atom {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@validate_named(frame, name); false -> w }
+}
+fn in_colour(frame: string) -> (:ok, :red | :green | :blue) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_colour(frame); false -> (:rejected, w) }
+}
+fn in_item(frame: string) -> (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_item(frame); false -> (:rejected, w) }
+}
+fn in_ping(frame: string) -> (:ok, (:ping, string) | :ping) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_ping(frame); false -> (:rejected, w) }
+}
+fn in_shape(frame: string) -> (:ok, (:pt, int64, int64) | { x: int64, y: string } | :nil) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_shape(frame); false -> (:rejected, w) }
+}
+fn in_val(frame: string) -> (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_val(frame); false -> (:rejected, w) }
+}
+fn in_wrap(frame: string) -> (:ok, (:wrap, { k: :a | :b, v: (:some, int64) | :none })) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_wrap(frame); false -> (:rejected, w) }
+}
 
 fn say(s: string) -> atom {
     sequence proc[device_io]
@@ -83,17 +142,17 @@ fn go_colour(label: string, v: :red | :green | :blue, erl: string) -> atom {
     sequence
         f: string <- bees_msgs@enc_colour(v);
         _: atom <- say(concat(concat(concat(label, " "), hex(f)), same(f, erl)));
-        r: (:ok, :red | :green | :blue) | (:rejected, atom) <- bees_msgs@dec_colour(f);
+        r: (:ok, :red | :green | :blue) | (:rejected, atom) <- in_colour(f);
         _: atom <- say(concat("  decoded: ", r_colour(r)));
         fe: string <- unhex(erl);
-        e: (:ok, :red | :green | :blue) | (:rejected, atom) <- bees_msgs@dec_colour(fe);
+        e: (:ok, :red | :green | :blue) | (:rejected, atom) <- in_colour(fe);
         _: atom <- say(concat("  erl's bytes decoded: ", r_colour(e)))
     produces pure :ok end
 }
 fn x_colour(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h);
-        r: (:ok, :red | :green | :blue) | (:rejected, atom) <- bees_msgs@dec_colour(f)
+        r: (:ok, :red | :green | :blue) | (:rejected, atom) <- in_colour(f)
     produces pure say(concat(concat(label, ": "), r_colour(r))) end
 }
 
@@ -120,10 +179,10 @@ fn go_val(label: string, v: (:i, int64) | (:s, string) | (:f, float64) | (:u, ui
     sequence
         f: string <- bees_msgs@enc_val(v);
         _: atom <- say(concat(concat(concat(label, " "), hex(f)), same(f, erl)));
-        r: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- bees_msgs@dec_val(f);
+        r: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- in_val(f);
         _: atom <- say(concat("  decoded: ", r_val(r)));
         fe: string <- unhex(erl);
-        e: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- bees_msgs@dec_val(fe);
+        e: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- in_val(fe);
         _: atom <- say(concat("  erl's bytes decoded: ", r_val(e)))
     produces pure :ok end
 }
@@ -131,7 +190,7 @@ fn go_val(label: string, v: (:i, int64) | (:s, string) | (:f, float64) | (:u, ui
 fn x_val(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h);
-        r: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- bees_msgs@dec_val(f)
+        r: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- in_val(f)
     produces pure say(concat(concat(label, ": "), r_val(r))) end
 }
 
@@ -145,10 +204,10 @@ fn go_ping(label: string, v: (:ping, string) | :ping, erl: string) -> atom {
     sequence
         f: string <- bees_msgs@enc_ping(v);
         _: atom <- say(concat(concat(concat(label, " "), hex(f)), same(f, erl)));
-        r: (:ok, (:ping, string) | :ping) | (:rejected, atom) <- bees_msgs@dec_ping(f);
+        r: (:ok, (:ping, string) | :ping) | (:rejected, atom) <- in_ping(f);
         _: atom <- say(concat("  decoded: ", r_ping(r)));
         fe: string <- unhex(erl);
-        e: (:ok, (:ping, string) | :ping) | (:rejected, atom) <- bees_msgs@dec_ping(fe);
+        e: (:ok, (:ping, string) | :ping) | (:rejected, atom) <- in_ping(fe);
         _: atom <- say(concat("  erl's bytes decoded: ", r_ping(e)))
     produces pure :ok end
 }
@@ -170,17 +229,17 @@ fn go_shape(label: string, v: (:pt, int64, int64) | { x: int64, y: string } | :n
         f: string <- bees_msgs@enc_shape(v);
         note: string <- case has_map of { true -> "  (a map: erl's bytes are decoded, not compared)"; false -> same(f, erl) };
         _: atom <- say(concat(concat(concat(label, " "), hex(f)), note));
-        r: (:ok, (:pt, int64, int64) | { x: int64, y: string } | :nil) | (:rejected, atom) <- bees_msgs@dec_shape(f);
+        r: (:ok, (:pt, int64, int64) | { x: int64, y: string } | :nil) | (:rejected, atom) <- in_shape(f);
         _: atom <- say(concat("  decoded: ", r_shape(r)));
         fe: string <- unhex(erl);
-        e: (:ok, (:pt, int64, int64) | { x: int64, y: string } | :nil) | (:rejected, atom) <- bees_msgs@dec_shape(fe);
+        e: (:ok, (:pt, int64, int64) | { x: int64, y: string } | :nil) | (:rejected, atom) <- in_shape(fe);
         _: atom <- say(concat("  erl's bytes decoded: ", r_shape(e)))
     produces pure :ok end
 }
 fn x_shape(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h);
-        r: (:ok, (:pt, int64, int64) | { x: int64, y: string } | :nil) | (:rejected, atom) <- bees_msgs@dec_shape(f)
+        r: (:ok, (:pt, int64, int64) | { x: int64, y: string } | :nil) | (:rejected, atom) <- in_shape(f)
     produces pure say(concat(concat(label, ": "), r_shape(r))) end
 }
 
@@ -218,17 +277,17 @@ fn go_item(label: string, v: { id: int64, st: :on | :off, items: List[(:i, int64
     sequence
         f: string <- bees_msgs@enc_item(v);
         _: atom <- say(concat(concat(concat(label, " "), hex(f)), "  (a map: erl's bytes are decoded, not compared)"));
-        r: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- bees_msgs@dec_item(f);
+        r: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- in_item(f);
         _: atom <- say(concat("  decoded: ", r_item(r)));
         fe: string <- unhex(erl);
-        e: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- bees_msgs@dec_item(fe);
+        e: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- in_item(fe);
         _: atom <- say(concat("  erl's bytes decoded: ", r_item(e)))
     produces pure :ok end
 }
 fn x_item(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h);
-        r: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- bees_msgs@dec_item(f)
+        r: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- in_item(f)
     produces pure say(concat(concat(label, ": "), r_item(r))) end
 }
 fn many(n: int64, acc: List[(:i, int64) | (:s, string) | :gap, mem(normal)]) -> List[(:i, int64) | (:s, string) | :gap, mem(normal)] {
@@ -263,17 +322,17 @@ fn go_wrap(label: string, v: (:wrap, { k: :a | :b, v: (:some, int64) | :none }),
     sequence
         f: string <- bees_msgs@enc_wrap(v);
         _: atom <- say(concat(concat(concat(label, " "), hex(f)), "  (a map: erl's bytes are decoded, not compared)"));
-        r: (:ok, (:wrap, { k: :a | :b, v: (:some, int64) | :none })) | (:rejected, atom) <- bees_msgs@dec_wrap(f);
+        r: (:ok, (:wrap, { k: :a | :b, v: (:some, int64) | :none })) | (:rejected, atom) <- in_wrap(f);
         _: atom <- say(concat("  decoded: ", r_wrap(r)));
         fe: string <- unhex(erl);
-        e: (:ok, (:wrap, { k: :a | :b, v: (:some, int64) | :none })) | (:rejected, atom) <- bees_msgs@dec_wrap(fe);
+        e: (:ok, (:wrap, { k: :a | :b, v: (:some, int64) | :none })) | (:rejected, atom) <- in_wrap(fe);
         _: atom <- say(concat("  erl's bytes decoded: ", r_wrap(e)))
     produces pure :ok end
 }
 fn x_wrap(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h);
-        r: (:ok, (:wrap, { k: :a | :b, v: (:some, int64) | :none })) | (:rejected, atom) <- bees_msgs@dec_wrap(f)
+        r: (:ok, (:wrap, { k: :a | :b, v: (:some, int64) | :none })) | (:rejected, atom) <- in_wrap(f)
     produces pure say(concat(concat(label, ": "), r_wrap(r))) end
 }
 
@@ -363,35 +422,36 @@ fn refusals() -> atom {
     produces pure :ok end
 }
 
-// the limits: max_bytes and max_length are the frame cap (1024). {s,<<...>>} is 11 bytes and the string.
+// the limits: the frame cap (1024) is unframe's, checked before the decode (in_<name>; the decode's own max_bytes and max_length
+// are the ceiling, D47). {s,<<...>>} is 11 bytes and the string.
 fn limits() -> atom {
     sequence proc[mem(normal)]
         _: atom <- say("-- limits (frame cap 1024)");
         s1: string <- mk("y", 1013);
         v1: (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none <- (:s, s1);
         f1: string <- bees_msgs@enc_val(v1);
-        r1: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- bees_msgs@dec_val(f1);
+        r1: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- in_val(f1);
         _: atom <- say(concat(concat(concat("{s, 1013 bytes}, a frame of ", int_text(length_bytes(f1))), ": "), r_val(r1)));
         s2: string <- mk("y", 1014);
         v2: (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none <- (:s, s2);
         f2: string <- bees_msgs@enc_val(v2);
-        r2: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- bees_msgs@dec_val(f2);
+        r2: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- in_val(f2);
         _: atom <- say(concat(concat(concat("{s, 1014 bytes}, a frame of ", int_text(length_bytes(f2))), ": "), r_val(r2)));
         s3: string <- mk("y", 100000);
         v3: (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none <- (:s, s3);
         f3: string <- bees_msgs@enc_val(v3);
-        r3: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- bees_msgs@dec_val(f3);
+        r3: (:ok, (:i, int64) | (:s, string) | (:f, float64) | (:u, uint64) | (:n, int64) | :none) | (:rejected, atom) <- in_val(f3);
         _: atom <- say(concat(concat(concat("{s, 100000 bytes}, a frame of ", int_text(length_bytes(f3))), ": "), r_val(r3)));
         e0: List[(:i, int64) | (:s, string) | :gap, mem(normal)] <- [];
         l100: List[(:i, int64) | (:s, string) | :gap, mem(normal)] <- many(100, e0);
         v4: { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] } <- { id: 1, st: :on, items: l100 };
         f4: string <- bees_msgs@enc_item(v4);
-        r4: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- bees_msgs@dec_item(f4);
+        r4: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- in_item(f4);
         _: atom <- say(concat(concat(concat("item with 100 elements, a frame of ", int_text(length_bytes(f4))), ": "), r_item(r4)));
         l200: List[(:i, int64) | (:s, string) | :gap, mem(normal)] <- many(200, e0);
         v5: { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] } <- { id: 1, st: :on, items: l200 };
         f5: string <- bees_msgs@enc_item(v5);
-        r5: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- bees_msgs@dec_item(f5);
+        r5: (:ok, { id: int64, st: :on | :off, items: List[(:i, int64) | (:s, string) | :gap, mem(normal)] }) | (:rejected, atom) <- in_item(f5);
         _: atom <- say(concat(concat(concat("item with 200 elements, a frame of ", int_text(length_bytes(f5))), ": "), r_item(r5)))
     produces pure :ok end
 }
@@ -401,11 +461,11 @@ fn named() -> atom {
     sequence
         _: atom <- say("-- validate_named");
         good: string <- unhex("8368027701696107");
-        a1: atom <- bees_msgs@validate_named(good, bees_atoms@a_val());
+        a1: atom <- cap_named(good, bees_atoms@a_val());
         _: atom <- say(concat("{i,7} as val: ", verdict(a1)));
-        a2: atom <- bees_msgs@validate_named(good, bees_atoms@a_colour());
+        a2: atom <- cap_named(good, bees_atoms@a_colour());
         _: atom <- say(concat("{i,7} as colour: ", verdict(a2)));
-        a3: atom <- bees_msgs@validate_named(good, bees_atoms@a_red());
+        a3: atom <- cap_named(good, bees_atoms@a_red());
         _: atom <- say(concat("{i,7} as red (not a message name): ", verdict(a3)))
     produces pure :ok end
 }

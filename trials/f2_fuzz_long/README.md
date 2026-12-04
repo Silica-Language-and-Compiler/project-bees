@@ -6,7 +6,7 @@ Spike document: [development-plan/spikes/F1-fuzzer.md](../../development-plan/sp
 ```
 make -f fuzz.mk nodes     SILICA_COMPILER=/path/to/silica-compiler            # once, and after a change of the BEES sources
 make -f fuzz.mk fuzz-long SILICA_COMPILER=/path/to/silica-compiler SEED=20261118 DURATION=86400
-make -f fuzz.mk replay    SEED=20261118 SURFACE=trust_plain CASE=1234 [BEFORE=50]
+make -f fuzz.mk replay    SEED=20261118 SURFACE=trust_tls CASE=1234 [BEFORE=50]
 ```
 
 - `nodes/` and `resolve/` are copies of `trials/f1_fuzz_wire`'s, written by `tools/bees_fuzz.py prepare` with the ports of this

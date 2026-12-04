@@ -57,7 +57,6 @@ class Deterministic(unittest.TestCase):
 
     def test_every_kind_family_appears(self):
         want = {"beam_accept": {"frames", "pre", "name", "auth", "slow"}, "beam_dial": {"epmd", "acceptor", "frames"},
-                "trust_plain": {"request", "request_token", "first", "length", "identity", "token", "order", "slow"},
                 "trust_tls": {"tls_raw", "request"}, "epmd_register": {"alive2"}, "resolve": {"answer"}}
         for s, fams in want.items():
             seen = {G.case(1, s, i)["kind"].split("/")[0] for i in range(600)}

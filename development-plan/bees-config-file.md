@@ -254,9 +254,9 @@ Verification marks: **[run]** a small `erl -noshell -eval` experiment on 2026-11
 | Send-side buffering | 1,048,576 bytes busy limit (`dist_buf_busy_limit`), back-pressure on the sender, **not a message-size cap** | **[run]** `erlang:system_info(dist_buf_busy_limit)` | none |
 | Atom length | **255 characters** (a UTF-8 atom may take up to 1020 bytes; the length byte of SMALL_ATOM_UTF8 is at most 255 bytes) | **[run]** `list_to_atom` of 255 characters works, of 256 raises; `ATOM_UTF8_EXT` of 255 two-byte characters (510 bytes) accepted, of 256 characters refused; `ATOM_EXT` of 256 refused | 255 **bytes**, ASCII only: equal to BEAM's for ASCII text, below it for non-ASCII |
 | Tuple arity | **16777215** (2^24 minus 1) | **[run]** `make_tuple(16777215, 0)` works and round-trips through `term_to_binary`/`binary_to_term`; arity 16777216 raises `system_limit`/`badarg`, also as a `LARGE_TUPLE_EXT` | a typed message's tuples have their declared arity (the language's decode; the M1b codec's 256 for a skipped tuple no longer applies to node programs) |
-| List length | no fixed limit below memory; the ETF count is 32 bits (up to 4294967295) | **[run]** a 10,000,000-element list round-trips; a LIST_EXT count of 4294967295 with no elements behind it is refused. The 32-bit width: **argued, not checked** | N1: `max_length` of the generated decode is the frame cap, so a list is bounded only by the frame (a list longer than its frame cannot exist) |
+| List length | no fixed limit below memory; the ETF count is 32 bits (up to 4294967295) | **[run]** a 10,000,000-element list round-trips; a LIST_EXT count of 4294967295 with no elements behind it is refused. The 32-bit width: **argued, not checked** | N1: `max_length` of the generated decode is the frame cap, so a list is bounded only by the frame (a list longer than its frame cannot exist). Since 2026-12-04 `max_length` is the ceiling 4294967295 and the frame is bounded by `unframe`'s cap: the same bound |
 | Map size | no fixed limit below memory; 32-bit arity in ETF | **[run]** a 1,000,000-key map round-trips; larger and the width: **argued, not checked** | maps only as records of declared keys: below |
-| Binary size | up to the packet: a binary in a term is at most 4294967295 bytes (32-bit length) | **[run]** a 1 GiB binary encodes (1,073,741,830 bytes); above that **argued, not checked** | N1: up to the frame cap (`max_length` = `frame_size_max`); a string of exactly the cap minus its 14 bytes of framing decodes, one byte more is `too_large` (`trials/n1_limits`) |
+| Binary size | up to the packet: a binary in a term is at most 4294967295 bytes (32-bit length) | **[run]** a 1 GiB binary encodes (1,073,741,830 bytes); above that **argued, not checked** | N1: up to the frame cap (`max_length` = `frame_size_max`); a string of exactly the cap minus its 14 bytes of framing decodes, one byte more is `too_large` (`trials/n1_limits`; since 2026-12-04 the refusal is `unframe`'s, from the frame's length, and the decode's own `max_length` is the ceiling) |
 | Nesting depth | **no limit** other than memory | **[run]** 5,000,000 nested one-tuples round-trip | N1: BEAM mode: the declared type's own nesting plus one (a typed decode cannot go deeper than its type; BEAM has none); TRUST: `term_depth_max` (default 32), BEES's own guard, now also the generated `max_depth` of `args` |
 | Big integer | **4,194,239 bits** in this build (2^4194239 minus 1 encodes, one more bit raises `system_limit`); in ETF `SMALL_BIG_EXT` carries up to 255 digit bytes and `LARGE_BIG_EXT` has a 32-bit count, which the VM limit overrides | **[run]** binary search with `term_to_binary`; `LARGE_BIG_EXT` of 16,777,216 digit bytes refused. The documented figure of the OTP reference: **not available locally, not checked** | 64 bits: below, by the type (`int64` max round-trips, 2^63 is `out_of_range`: `trials/n1_limits`) |
 | Atom table | 1,048,576 atoms by default | **[run]** `system_info(atom_limit)` | BEES creates no atoms from the wire (D16) |
@@ -266,7 +266,11 @@ Verification marks: **[run]** a small `erl -noshell -eval` experiment on 2026-11
 it; `trust.args_len_max` defaults to the frame cap. (2) **Updated 2026-11-10 (N1): the build implements every cap up to 4294967295.** The receive path is the language's
 `wireframe@unframe` (the cap is a run-time argument, checked against the 4-byte length before the body is stored) and `decode`
 (its `max_bytes` and `max_length` are the cap, written into the generated decoder at build time because the language takes the
-limits as literals). What remains below BEAM is memory and time, not a fixed number: a frame is held whole while it is assembled
+limits as literals). **Changed 2026-12-04 (D47, config-passed-in.md 5g):** the generated `max_bytes` and `max_length` of `bees_msgs`
+are always the one literal ceiling, 4294967295, whatever the file says. The configured cap is enforced only by `unframe` (and by
+the send cap), at run time: a term, and every list and binary in it, is inside one frame, so the cap still bounds every decode. A
+program that decodes a frame that did not come through `unframe` must make that check itself (the in-memory codec trials do,
+with `wireframe@unframe` and `bees_peers@frame_max()`). What remains below BEAM is memory and time, not a fixed number: a frame is held whole while it is assembled
 and the per-frame assembler's state copy (SD-35) makes the peak about 75 times the frame (8 MiB frame: 626 MiB on the receiver,
 `trials/n1_frames`); a 4 GiB frame is not practical. A cap above available memory is the operator's responsibility (3). (3) A cap above available memory is the operator's responsibility; a refusal still happens
 before anything is allocated for what the cap guards. (4) SEMP's 8 MiB (README, `semp_util:recv_frame`) and 4 MiB args, and the
@@ -460,6 +464,17 @@ Note on `frame_size_max`: its run-time half (the `unframe` cap and the send cap)
 literal is build-time. A boot-time reader would keep the generated decode limits at the build's value and refuse at boot a file
 whose cap is above it (rule 9), the "not built yet" form of section 4.
 
+**Changed 2026-12-04 (D47; config-passed-in.md 5f and 5g).** No `decode` literal comes from the file any more, so the four
+"decode literal" rows of the table above are history:
+- **`beam.frame_size_max` and `trust.frame_size_max`** are run-time values only (the `unframe` cap and the send cap, from the
+  record the application passes). The generated literals are the ceiling 4294967295 whatever the file says, so no file is
+  refused for a cap above "the build's value": there is none.
+- **`trust.args_len_max` and `trust.term_depth_max`** are not configuration any more. They are the program's, from its `.trust`
+  manifest (5f).
+
+`tools/bees_conf.py`, now the trials' reader, still marks the four options `when="build"`. That mark no longer changes any
+generated code for the frame caps.
+
 **Proposal: a native-edge file reader (not built; reported to the user as a decision).** What it would take, within BEES's rules
 (macOS system libraries only, no download, the FFI's taint rules):
 
@@ -490,7 +505,9 @@ TRUST units). The stand-in stays and is marked as such everywhere.
 
 ## 12. Run-time configuration source and decode limits (rulings of 2026-11-18, roadmap D46 and D47)
 
-Status: decided, not built. This section replaces the native-edge file reader proposed in section 11.
+Status: decided. **Updated 2026-12-04 (config-passed-in step 6):** the reader is the application's, in `examples/config_reader`
+(an example, not BEES). BEES takes typed records through `beam_start` and `trust_start` and checks them itself
+(`bees_check_beam`, `bees_check_trust`). The text below says what the example reader does. This section replaces the native-edge file reader proposed in section 11.
 
 ### 12.1 The source is the storage carrier (D46)
 
@@ -526,6 +543,10 @@ a larger `frame_size_max` or `trust.args_len_max` is refused when it is validate
 The configured caps are enforced at run time, before decode: `wireframe@unframe` takes the frame cap as a run-time value
 and refuses a longer frame, and the proxies apply the same cap on send. A term cannot be larger than its frame, so the
 configured cap bounds every decode even though the literal is the ceiling. There are no limit tiers.
+
+**Updated 2026-12-04:** the ceiling is one literal for each decode. The frame cap is checked at run time from the record.
+TRUST's `args_len_max` and `term_depth_max` come from the program's `.trust` manifest at build time (5f of
+config-passed-in.md).
 
 The three hand-written decodes with small fixed limits (the TRUST frame header fields and the resolver result) keep their
 own literals.

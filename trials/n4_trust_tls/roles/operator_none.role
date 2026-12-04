@@ -1,1 +1,1 @@
-../../n3_trust/roles/operator_none.role
+fn operator_start() -> atom { :ok }

@@ -6,19 +6,20 @@
 #   beam_accept    nodes/bl, a listening BEAM-mode node: the driver dials it as a hostile peer (handshake, frames)
 #   beam_dial      nodes/bd, a dialing BEAM-mode node: the driver is its EPMD and the listener it dials
 #   epmd_register  nodes/bl registering with the driver's EPMD at boot
-#   trust_plain    nodes/ts, a TRUST server over plaintext test mode
 #   trust_tls      nodes/tt, a TRUST server over mutual TLS 1.3 (needs the TLS engine, as trials/n4_trust_tls)
 #   resolve        resolve/, generated resolver answers through the one filter (bees_addr), compiled into one program
-# nodes/tc (a TRUST client that dials the driver: the trust_client surface) is built here and fuzzed only in the long run: its
-# outcome depends on timing while the finding F1-3 of the spike document is open (an actor failure in the client's connection
-# actor on a hostile token step), so it cannot be in a golden yet.
+# TRUST is always TLS (development-plan/config-passed-in.md, step 3b): the plaintext server nodes/ts and its surface
+# trust_plain are retired (nodes/tt is the same server over TLS).
+# nodes/tc (a TRUST client that dials the driver: the trust_client surface) is built here and NOT FUZZED: it is a TLS client
+# now, and the driver has no TLS TRUST server to answer it (tools/bees_fuzz.py plays that server over plain TCP only). The
+# surface waits for one; README.md here says so.
 # The long run is trials/f2_fuzz_long (make -f fuzz.mk), never part of integrate.
 # A FINDING line in the golden is a known, reported defect (the spike document lists each); the golden changes when it is fixed.
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
-NODES := bl bd ts tt tc
-SMOKE_CASES := beam_accept=24,beam_dial=12,epmd_register=4,trust_plain=24,trust_tls=16,resolve=60
+NODES := bl bd tt tc
+SMOKE_CASES := beam_accept=24,beam_dial=12,epmd_register=4,trust_tls=16,resolve=60
 FUZZ = SILICA_COMPILER="$(SILICA_COMPILER)" python3 "$(BEES_ROOT)/tools/bees_fuzz.py"
 .PHONY: build run integrate record-golden clean tls
 # the TLS engine for node tt, or the leaf fails here with native/Makefile's refusal (as trials/n4_trust_tls)

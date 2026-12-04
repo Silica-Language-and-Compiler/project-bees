@@ -483,8 +483,9 @@ class NodeKinds(unittest.TestCase):
                 self.assertFalse(W.on_node_path([m]))
 
     def test_existing_manifests_generate_what_they_did(self):
-        """The n1_limits manifest (records of an int64 and of a string, a frame cap of 65536): bees_msgs is, byte for byte,
-        the text the generator wrote before the new kinds existed, and no .atoms file is written."""
+        """The n1_limits manifest (records of an int64 and of a string, a frame cap of 65536): bees_msgs is the text the
+        generator wrote before the new kinds existed, except that the decode limits are the one literal ceiling and not the
+        file's frame cap (D47, config-passed-in step 5), and no .atoms file is written."""
         leaf = os.path.join(ROOT, "trials", "n1_limits")
         with tempfile.TemporaryDirectory() as d:
             r = run(["generate", "-o", d, "--config", os.path.join(leaf, "bees.config"), os.path.join(leaf, "limits.wire")])
@@ -535,7 +536,7 @@ fn enc_str(msg: { s: string }) -> string {
 
 fn dec_str(frame: string) -> (:ok, { s: string }) | (:rejected, atom) {
     sequence proc[mem(normal), transport]
-        r: (:ok, { s: string }) | (:rejected, atom) <- decode((:etf), frame, { max_bytes: 65536, max_depth: 2, max_length: 65536 })
+        r: (:ok, { s: string }) | (:rejected, atom) <- decode((:etf), frame, { max_bytes: 4294967295, max_depth: 2, max_length: 4294967295 })
     produces pure r end
 }
 

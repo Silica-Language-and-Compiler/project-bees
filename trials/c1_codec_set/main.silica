@@ -8,6 +8,65 @@
 use bees_atoms;
 use bees_msgs;
 use bees_reporter;
+use bees_peers;
+use wireframe;
+use carrier;
+
+// ---- the node's run-time frame check (D47; development-plan/config-passed-in.md 5g). The decode literals of bees_msgs are the
+// one ceiling (4294967295), whatever bees.config says, so the configured cap (beam.frame_size_max, bees_peers@frame_max()) is
+// checked here as a node checks it: by the language's wireframe@unframe, before any decode. cap_why gives unframe the frame as
+// a carrier would: first the 4-byte length (a frame above the cap is refused from it, too_large, before any byte of its body),
+// then the body. :ok when unframe hands the frame on. in_<name> and cap_named are bees_msgs@dec_<name> and
+// bees_msgs@validate_named behind that check: every frame this trial decodes goes through them.
+fn cap_len(n: int64) -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [(n / 16777216) % 256, (n / 65536) % 256, (n / 256) % 256, n % 256];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn cap_body(r: (:more, { mode: atom, expected: int64, pending: string }) | (:frame, string, { mode: atom, expected: int64, pending: string }) | (:rejected, atom)) -> atom {
+    case r of {
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:more, _s: { mode: atom, expected: int64, pending: string }) -> :truncated;
+        (:rejected, w: atom) -> w
+    }
+}
+fn cap_why(frame: string) -> atom {
+    cap: int64 <- bees_peers@frame_max();
+    case wireframe@unframe(wireframe@fresh(:stream), cap_len(length_bytes(frame)), cap) of {
+        (:more, st: { mode: atom, expected: int64, pending: string }) -> cap_body(wireframe@unframe(st, frame, cap));
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:rejected, w: atom) -> w
+    }
+}
+fn cap_named(frame: string, name: atom) -> atom {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@validate_named(frame, name); false -> w }
+}
+fn in_enums(frame: string) -> (:ok, List[(:i, int64) | :none, mem(normal)]) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_enums(frame); false -> (:rejected, w) }
+}
+fn in_ints(frame: string) -> (:ok, List[int64, mem(normal)]) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_ints(frame); false -> (:rejected, w) }
+}
+fn in_pts(frame: string) -> (:ok, List[(:pt, int64, int64), mem(normal)]) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_pts(frame); false -> (:rejected, w) }
+}
+fn in_sets(frame: string) -> (:ok, List[(int64, List[int64, mem(normal)]), mem(normal)]) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_sets(frame); false -> (:rejected, w) }
+}
+fn in_strs(frame: string) -> (:ok, List[string, mem(normal)]) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_strs(frame); false -> (:rejected, w) }
+}
+fn in_tags(frame: string) -> (:ok, (:tags, int64, List[string, mem(normal)])) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_tags(frame); false -> (:rejected, w) }
+}
 
 fn say(s: string) -> atom {
     sequence proc[device_io]
@@ -131,15 +190,15 @@ fn r_ints(x: (:ok, List[int64, mem(normal)]) | (:rejected, atom)) -> string {
 fn c_ints(label: string, v: List[int64, mem(normal)], erl: string, cmp: int64) -> atom {
     sequence
         f: string <- bees_msgs@enc_ints(v);
-        own: string <- r_ints(bees_msgs@dec_ints(f));
+        own: string <- r_ints(in_ints(f));
         fe: string <- unhex(erl);
-        theirs: string <- r_ints(bees_msgs@dec_ints(fe))
+        theirs: string <- r_ints(in_ints(fe))
     produces pure report(label, f, erl, cmp, own, theirs) end
 }
 fn x_ints(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h)
-    produces pure say(cat3(label, ": ", r_ints(bees_msgs@dec_ints(f)))) end
+    produces pure say(cat3(label, ": ", r_ints(in_ints(f)))) end
 }
 fn range(lo: int64, hi: int64, acc: List[int64, mem(normal)]) -> List[int64, mem(normal)] {
     case hi < lo of {
@@ -240,22 +299,22 @@ fn r_sets(x: (:ok, List[(int64, List[int64, mem(normal)]), mem(normal)]) | (:rej
 fn x_pts(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h)
-    produces pure say(cat3(label, ": ", r_pts(bees_msgs@dec_pts(f)))) end
+    produces pure say(cat3(label, ": ", r_pts(in_pts(f)))) end
 }
 fn x_tags(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h)
-    produces pure say(cat3(label, ": ", r_tags(bees_msgs@dec_tags(f)))) end
+    produces pure say(cat3(label, ": ", r_tags(in_tags(f)))) end
 }
 fn x_sets(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h)
-    produces pure say(cat3(label, ": ", r_sets(bees_msgs@dec_sets(f)))) end
+    produces pure say(cat3(label, ": ", r_sets(in_sets(f)))) end
 }
 fn x_enums(label: string, h: string) -> atom {
     sequence
         f: string <- unhex(h)
-    produces pure say(cat3(label, ": ", r_enums(bees_msgs@dec_enums(f)))) end
+    produces pure say(cat3(label, ": ", r_enums(in_enums(f)))) end
 }
 fn other_values() -> atom {
     sequence proc[mem(normal)]
@@ -263,43 +322,43 @@ fn other_values() -> atom {
         p: List[(:pt, int64, int64), mem(normal)] <- [(:pt, 1, 2), (:pt, 3, 4)];
         fp: string <- bees_msgs@enc_pts(p);
         ep: string <- "837400000002680377027074610161026a680377027074610361046a";
-        op: string <- r_pts(bees_msgs@dec_pts(fp));
+        op: string <- r_pts(in_pts(fp));
         up: string <- unhex(ep);
-        tp: string <- r_pts(bees_msgs@dec_pts(up));
+        tp: string <- r_pts(in_pts(up));
         _: atom <- report("sets:from_list([{pt,1,2},{pt,3,4}])", fp, ep, 1, op, tp);
         _: atom <- say("-- Set[string]");
         s: List[string, mem(normal)] <- ["a", "b"];
         fs: string <- bees_msgs@enc_strs(s);
         es: string <- "8374000000026d00000001616a6d00000001626a";
-        os: string <- r_strs(bees_msgs@dec_strs(fs));
+        os: string <- r_strs(in_strs(fs));
         us: string <- unhex(es);
-        ts: string <- r_strs(bees_msgs@dec_strs(us));
+        ts: string <- r_strs(in_strs(us));
         _: atom <- report("sets:from_list([<<a>>,<<b>>])", fs, es, 1, os, ts);
         _: atom <- say("-- Set[(:i, int64) | :none]: a set of a sum");
         e: List[(:i, int64) | :none, mem(normal)] <- [:none, (:i, 1)];
         fe: string <- bees_msgs@enc_enums(e);
         ee: string <- "83740000000277046e6f6e656a680277016961016a";
-        oe: string <- r_enums(bees_msgs@dec_enums(fe));
+        oe: string <- r_enums(in_enums(fe));
         ue: string <- unhex(ee);
-        te: string <- r_enums(bees_msgs@dec_enums(ue));
+        te: string <- r_enums(in_enums(ue));
         _: atom <- report("sets:from_list([{i,1},none])", fe, ee, 1, oe, te);
         _: atom <- say("-- (:tags, int64, Set[string]): a set in a tagged tuple");
         xy: List[string, mem(normal)] <- ["x", "y"];
         tv: (:tags, int64, List[string, mem(normal)]) <- (:tags, 9, xy);
         ft: string <- bees_msgs@enc_tags(tv);
         et: string <- "836803770474616773610974000000026d00000001786a6d00000001796a";
-        ot: string <- r_tags(bees_msgs@dec_tags(ft));
+        ot: string <- r_tags(in_tags(ft));
         ut: string <- unhex(et);
-        tt: string <- r_tags(bees_msgs@dec_tags(ut));
+        tt: string <- r_tags(in_tags(ut));
         _: atom <- report("{tags,9,sets:from_list([<<x>>,<<y>>])}", ft, et, 1, ot, tt);
         _: atom <- say("-- Map[int64, Set[int64]]: sets as the values of a map");
         s12: List[int64, mem(normal)] <- [1, 2];
         m: List[(int64, List[int64, mem(normal)]), mem(normal)] <- [(1, s12), (2, no_ints())];
         fm: string <- bees_msgs@enc_sets(m);
         em: string <- "8374000000026101740000000261016a61026a61027400000000";
-        om: string <- r_sets(bees_msgs@dec_sets(fm));
+        om: string <- r_sets(in_sets(fm));
         um: string <- unhex(em);
-        tm: string <- r_sets(bees_msgs@dec_sets(um))
+        tm: string <- r_sets(in_sets(um))
     produces pure report("#{1=>sets:from_list([1,2]),2=>sets:new()}", fm, em, 1, om, tm) end
 }
 
@@ -308,13 +367,13 @@ fn limits() -> atom {
         _: atom <- say("-- the limit of 1024 elements, both directions");
         f1024: string <- bees_msgs@enc_ints(range(1, 1024, no_ints()));
         _: atom <- say(concat("encode, 1024 elements: ", sent(f1024)));
-        _: atom <- say(concat("  decoded: ", r_ints(bees_msgs@dec_ints(f1024))));
+        _: atom <- say(concat("  decoded: ", r_ints(in_ints(f1024))));
         f1025: string <- bees_msgs@enc_ints(range(1, 1025, no_ints()));
         _: atom <- say(concat("encode, 1025 elements: ", sent(f1025)));
         h1024: string <- hand_set(1024, 1024);
-        _: atom <- say(cat4("decode, a frame of 1024 elements written by hand (", int_text(length_bytes(h1024)), " bytes): ", r_ints(bees_msgs@dec_ints(h1024))));
+        _: atom <- say(cat4("decode, a frame of 1024 elements written by hand (", int_text(length_bytes(h1024)), " bytes): ", r_ints(in_ints(h1024))));
         h1025: string <- hand_set(1025, 1025);
-        _: atom <- say(cat4("decode, a frame of 1025 elements written by hand (", int_text(length_bytes(h1025)), " bytes): ", r_ints(bees_msgs@dec_ints(h1025))));
+        _: atom <- say(cat4("decode, a frame of 1025 elements written by hand (", int_text(length_bytes(h1025)), " bytes): ", r_ints(in_ints(h1025))));
         dup: List[int64, mem(normal)] <- [1, 2, 1];
         _: atom <- say(concat("encode, the element 1 twice: ", sent(bees_msgs@enc_ints(dup))));
         pd: List[(:pt, int64, int64), mem(normal)] <- [(:pt, 1, 2), (:pt, 1, 2)];
@@ -347,7 +406,7 @@ fn refusals() -> atom {
         _: atom <- x_ints("a trailing byte", "83740000000161016a00");
         _: atom <- x_ints("an element of another type: sets:from_list([<<a>>])", "8374000000016d00000001616a");
         big: string <- concat(unhex("8374000000016d00011170"), concat(mk("x", 70000), unhex("6a")));
-        _: atom <- say(cat4("a frame of ", int_text(length_bytes(big)), " bytes, above the cap of 65536: ", r_ints(bees_msgs@dec_ints(big))));
+        _: atom <- say(cat4("a frame of ", int_text(length_bytes(big)), " bytes, above the cap of 65536: ", r_ints(in_ints(big))));
         _: atom <- say("-- refusals inside other types");
         _: atom <- x_pts("pts, an element with another tag: {zz,1,2} (zz is not held)", "837400000001680377027a7a610161026a");
         _: atom <- x_pts("pts, an element of another arity: {pt,1}", "83740000000168027702707461016a");
@@ -369,7 +428,7 @@ fn count(i: int64, n: int64, frame: string, want: atom, hits: int64) -> int64 {
         true -> hits;
         false -> {
             sequence
-                a: atom <- bees_msgs@validate_named(frame, bees_atoms@a_ints());
+                a: atom <- cap_named(frame, bees_atoms@a_ints());
                 h: int64 <- case a == want of { true -> hits + 1; false -> hits }
             produces pure count(i + 1, n, frame, want, h) end
         }

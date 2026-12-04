@@ -27,11 +27,11 @@
 //          connection (SD-35: 2.0 GB after 2,000 connections, measured 2026-11-12); ttlsl's state is two references.
 // Roles of the link, chosen by how it is started (src/shim/bees_trust_link_tls.part, or by the listener):
 //   role 0, (:open, owner, "host:port")   a CLIENT: once the carrier is up, the handshake as the client with the fingerprint
-//                                         pinned for host:port (server_pins_file); the engine refuses any other server
+//                                         pinned for host:port (the pins entry srv of the configuration passed in); the engine refuses any other server
 //                                         (server_not_pinned);
 //   role 2, (:open, owner, _)             an accepted connection: the handshake as the server. Its first plaintext upward is
 //                                         the peer certificate's SHA-512 (64 bytes, D11), where TRUST's whitelist gate reads
-//                                         the identity N3 read from the test-only stand-in.
+//                                         the peer's identity.
 // (:link_up, _) reaches the owner only after the handshake and every check of the profile passed; a refusal is one audit line
 // (written by the owner: an FFI worker may not print, E2103) and (:link_down, reason) to the owner (server_not_pinned for an
 // unpinned server), and the peer gets no TRUST byte.
@@ -45,7 +45,7 @@
 module dangerous_bees_tls;
 use bees_atoms;
 use bees_trust_frame;
-use bees_trust_conf;
+use bees_trust_values;
 use dangerous_bees_tls_native;
 use dangerous_tcp_carrier;
 
@@ -241,11 +241,35 @@ fn tell_audit(owner: actor_ref, event: string, what: string) -> boolean {
 }
 
 // ======================================================================== ttls, the link
+// The node's values come from their holder (bees_trust_values@hold; development-plan/config-passed-in.md, step 3b), asked twice
+// in a connection's life, so the link's state keeps no text (SD-35): the engine's credential text when the carrier is up
+// (spec_of), and the pin and the D44 marker when the handshake has finished (post_of). kh is the holder; tm is
+// bees_trust_values@word_l (connect_timeout_ms and client_handshake_timeout); srv, a client's pinned server, is given by
+// whoever starts the link (the root unit knows the address it dials).
+fn vals(kh: actor_ref) -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
+    sequence proc[concurrency]
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- call(kh, 0 impl ActorMessage {})
+    produces pure t end
+}
+fn spec_of(kh: actor_ref, role: int64) -> string {
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(kh);
+    case role == 2 of { true -> t.tls_server_spec; false -> t.tls_client_spec }
+}
+// what the node's tables say of the certificate a peer presented (hex: its SHA-512): 1 when it is the one pinned for server
+// srv (a client's check), plus 2 when its whitelist entry is marked classical (D44)
+fn post_of(kh: actor_ref, srv: int64, hex: string) -> int64 {
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(kh);
+    sv: { addr: string, fp: string, mgr: atom, name: atom } <- bees_trust_values@server_of(t, srv);
+    pe: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, bees_trust_values@peer_index(t, hex));
+    pin: int64 <- case srv >= 0 and sv.fp == hex of { true -> 1; false -> 0 };
+    cls: int64 <- case pe.classical of { true -> 2; false -> 0 };
+    pin + cls
+}
 // The state holds no heap value (SD-35): the owner, the carrier, the writer (the carrier stands in until it is spawned; never
 // cast to before), the engine's handle, the role, the phase (0 fresh, 1 waiting for the carrier, 2 handshake, 3 up, 4 closing),
 // the owner's receive credit, whether the carrier holds a credit of the link's, the pinned server's index
-// (client), and whether the owner was told the link is down.
-fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean }) {
+// (client), whether the owner was told the link is down, the holder's reference and the timing word.
+fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean, kh: actor_ref, tm: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean, kh: actor_ref, tm: int64 }) {
     sequence proc[external_danger, concurrency, transport]
         me: actor_ref <- self();
         kind: atom <- m_kind(msg);
@@ -264,12 +288,12 @@ fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
             false -> st.w
         };
         has_w: boolean <- st.phase != 0 or do_dial or do_adopt;
-        ctext: string <- case do_adopt of { true -> ""; false -> concat(concat(text, ":"), bees_trust_conf@dial_text()) };
+        ctext: string <- case do_adopt of { true -> ""; false -> concat(concat(text, ":"), bees_trust_frame@int_text(bees_trust_values@l_connect_ms(st.tm))) };
         _: boolean <- case fresh of {
             true -> cast(st.car, (:open, me, ctext) impl ActorMessage {});
             false -> true
         };
-        srv: int64 <- case do_dial of { true -> bees_trust_conf@server_index(text); false -> st.srv };
+        srv: int64 <- st.srv;
         // ---- the carrier is up: the handshake starts (a client's ClientHello is ready for the writer at once)
         car_up: boolean <- kind == :link_up and st.phase == 1;
         // the OpenSSL minimum-version rule (contract/what-is-required-to-use.md: 4.1.0, 0x40100000 = 1074790400, no exception):
@@ -282,7 +306,7 @@ fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         ver: int64 <- pure_int(recreate(ver_raw));
         engine_ok: boolean <- ver >= 1074790400;
         res_open: { tag: int64, value: int64, error_code: int64 } <- case car_up and engine_ok of {
-            true -> dangerous_bees_tls_native@open_conn(case st.role == 2 of { true -> 2; false -> 1 }, case st.role == 2 of { true -> bees_trust_conf@tls_server_spec(); false -> bees_trust_conf@tls_client_spec() });
+            true -> dangerous_bees_tls_native@open_conn(case st.role == 2 of { true -> 2; false -> 1 }, spec_of(st.kh, st.role));
             false -> none_res()
         };
         open_tag_raw: int64 <- res_open.tag;
@@ -346,11 +370,12 @@ fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
             false -> ""
         };
         // the client's pin (server_pins_file): the server's SHA-512, in hex, against the pinned one (both public values)
-        pin_raw: int64 <- case need_pin and fp_tag == 0 and bees_trust_frame@hex(bytes_in) == bees_trust_conf@tls_server_pin(st.srv) of { true -> 1; false -> 0 };
-        pin_ok: boolean <- pure_int(recreate(pin_raw)) == 1;
-        // D44: the group is judged against the peer's whitelist entry, found by the peer certificate's SHA-512 (both roles)
-        class_raw: int64 <- case hs_finished and fp_tag == 0 and bees_trust_conf@peer_classical(bees_trust_conf@peer_index(bees_trust_frame@hex(bytes_in))) of { true -> 1; false -> 0 };
-        class_ok: boolean <- pure_int(recreate(class_raw)) == 1;
+        // D44: the group is judged against the peer's whitelist entry, found by the peer certificate's SHA-512 (both roles).
+        // Both answers come from the node's values in one question of the holder (post_of)
+        post_raw: int64 <- case hs_finished and fp_tag == 0 of { true -> post_of(st.kh, st.srv, bees_trust_frame@hex(bytes_in)); false -> 0 };
+        post_bits: int64 <- pure_int(recreate(post_raw));
+        pin_ok: boolean <- need_pin and post_bits % 2 == 1;
+        class_ok: boolean <- post_bits / 2 == 1;
         post_code: int64 <- case hs_finished of { true -> post_handshake_code(facts, st.role != 2, pin_ok, class_ok); false -> 0 };
         post_refused: boolean <- hs_finished and post_code != 0;
         hs_done_now: boolean <- hs_finished and post_code == 0;
@@ -437,7 +462,7 @@ fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         _: boolean <- case opened of {
             true -> {
                 sequence proc[concurrency]
-                    _: timer_ref <- send_after(bees_trust_conf@handshake_timeout_ms(), me, :timeout impl ActorMessage {})
+                    _: timer_ref <- send_after(bees_trust_values@l_handshake_ms(st.tm), me, :timeout impl ActorMessage {})
                 produces pure true end
             };
             false -> true
@@ -475,10 +500,12 @@ fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         told_next: boolean <- st.told or give_up;
         car_next: dangerous_actor_ref <- st.car;
         role_next: int64 <- st.role;
-        fp_sent_next: boolean <- st.fp_sent or (read_fp and fp_tag == 0)
+        fp_sent_next: boolean <- st.fp_sent or (read_fp and fp_tag == 0);
+        kh_next: actor_ref <- st.kh;
+        tm_next: int64 <- st.tm
     produces
         pure (:no_reply, { owner: owner, car: car_next, w: w, h: h, role: role_next, phase: phase_next,
-            credit: credit_next, car_out: car_out_next, srv: srv, told: told_next, fp_sent: fp_sent_next })
+            credit: credit_next, car_out: car_out_next, srv: srv, told: told_next, fp_sent: fp_sent_next, kh: kh_next, tm: tm_next })
     end
 }
 
@@ -570,7 +597,7 @@ fn ttlsw(msg: (:tx, string, actor_ref) | (:credit, int64) | :close | (:tx_credit
 }
 
 // ======================================================================== ttlsl, the listener
-fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref }, me: actor_ref) -> actor_ref {
+fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: int64 }, me: actor_ref) -> actor_ref {
     case msg of {
         (:open, o: actor_ref, a: string) -> {
             sequence proc[concurrency]
@@ -584,7 +611,7 @@ fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
                 // the listener hands over the accepted descriptor and starts no actor (the standard library's contract
                 // since 2026-11-20): the connection's carrier is started here, unsupervised, as the listener used to
                 c: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), fd: fd, rx_credit: 0, up: false, listening: false, link_spec: "" }, dangerous_tcp_carrier@carrier, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-                l: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), car: c, w: c, h: 0 - 1, role: 2, phase: 0, credit: 0, car_out: false, srv: 0 - 1, told: false, fp_sent: false }, ttls, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                l: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), car: c, w: c, h: 0 - 1, role: 2, phase: 0, credit: 0, car_out: false, srv: 0 - 1, told: false, fp_sent: false, kh: st.kh, tm: st.tm }, ttls, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
                 _: boolean <- cast(st.owner, (:accepted, l, "peer:accepted") impl ActorMessage {})
             produces pure st.owner end
         };
@@ -595,12 +622,15 @@ fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
     }
 }
 // The listening link: (:open, owner, "listen:...") from the node opens its carrier; the carrier's (:link_up, "port:N") and
-// (:link_down, _) go to the owner; every accepted connection gets its own link (role 2). The state is the owner and the carrier.
-fn ttlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref }) {
+// (:link_down, _) go to the owner; every accepted connection gets its own link (role 2). The state is the owner, the carrier, and what
+// every accepted link is given: the holder's reference and the timing word.
+fn ttlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: int64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         owner: actor_ref <- l_act(msg, st, me);
-        car: dangerous_actor_ref <- st.car
-    produces pure (:no_reply, { owner: owner, car: car }) end
+        car: dangerous_actor_ref <- st.car;
+        kh: actor_ref <- st.kh;
+        tm: int64 <- st.tm
+    produces pure (:no_reply, { owner: owner, car: car, kh: kh, tm: tm }) end
 }
 

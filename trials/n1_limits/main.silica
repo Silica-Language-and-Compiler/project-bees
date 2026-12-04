@@ -1,13 +1,49 @@
 // N1: the limits the build now implements, at and one above each, with no network. The frame cap is bees.config's
-// beam.frame_size_max (65536 here): the generated decode limits of bees_msgs (max_bytes and max_length, the language's decode)
-// and the unframe cap bees_peers@frame_max() (the language's wireframe@unframe) both come from it (tools/bees_conf.py, the one
-// reader, a build-time stand-in). Printed: each case and its result; then 200,000 refusals of a frame one byte above the cap,
+// beam.frame_size_max (65536 here): the unframe cap bees_peers@frame_max() (the language's wireframe@unframe). The decode limits
+// of bees_msgs (max_bytes and max_length, the language's decode) are the one literal ceiling, 4294967295 (D47), so every frame
+// decoded here goes through unframe with the cap first (in_<name> below), as a node's frames do. Printed: each case and its result; then 200,000 refusals of a frame one byte above the cap,
 // in one dispatch (the peak resident memory is measured with /usr/bin/time -l, spikes/N1-addresses-and-limits.md).
 use bees_atoms;
 use bees_msgs;
 use bees_peers;
 use wireframe;
 use carrier;
+
+// ---- the node's run-time frame check (D47; development-plan/config-passed-in.md 5g). The decode literals of bees_msgs are the
+// one ceiling (4294967295), whatever bees.config says, so the configured cap (beam.frame_size_max, bees_peers@frame_max()) is
+// checked here as a node checks it: by the language's wireframe@unframe, before any decode. cap_why gives unframe the frame as
+// a carrier would: first the 4-byte length (a frame above the cap is refused from it, too_large, before any byte of its body),
+// then the body. :ok when unframe hands the frame on. in_<name> and cap_named are bees_msgs@dec_<name> and
+// bees_msgs@validate_named behind that check: every frame this trial decodes goes through them.
+fn cap_len(n: int64) -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [(n / 16777216) % 256, (n / 65536) % 256, (n / 256) % 256, n % 256];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn cap_body(r: (:more, { mode: atom, expected: int64, pending: string }) | (:frame, string, { mode: atom, expected: int64, pending: string }) | (:rejected, atom)) -> atom {
+    case r of {
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:more, _s: { mode: atom, expected: int64, pending: string }) -> :truncated;
+        (:rejected, w: atom) -> w
+    }
+}
+fn cap_why(frame: string) -> atom {
+    cap: int64 <- bees_peers@frame_max();
+    case wireframe@unframe(wireframe@fresh(:stream), cap_len(length_bytes(frame)), cap) of {
+        (:more, st: { mode: atom, expected: int64, pending: string }) -> cap_body(wireframe@unframe(st, frame, cap));
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:rejected, w: atom) -> w
+    }
+}
+fn in_num(frame: string) -> (:ok, { n: int64 }) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_num(frame); false -> (:rejected, w) }
+}
+fn in_str(frame: string) -> (:ok, { s: string }) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_str(frame); false -> (:rejected, w) }
+}
 
 fn say(s: string) -> atom {
     sequence proc[device_io]
@@ -111,19 +147,19 @@ fn decodes() -> atom {
         v1: { s: string } <- { s: mk("y", cap - 14) };
         f1: string <- bees_msgs@enc_str(v1);
         _: atom <- num("encode, frame of { s } with a string of cap - 14 bytes", length_bytes(f1));
-        r1: (:ok, { s: string }) | (:rejected, atom) <- bees_msgs@dec_str(f1);
+        r1: (:ok, { s: string }) | (:rejected, atom) <- in_str(f1);
         _: atom <- say(concat("decode at the cap: ", why_str(r1)));
         v2: { s: string } <- { s: mk("y", cap - 13) };
         f2: string <- bees_msgs@enc_str(v2);
         _: atom <- num("encode, the same with one byte more", length_bytes(f2));
-        r2: (:ok, { s: string }) | (:rejected, atom) <- bees_msgs@dec_str(f2);
+        r2: (:ok, { s: string }) | (:rejected, atom) <- in_str(f2);
         _: atom <- say(concat("decode one byte above the cap: ", why_str(r2)));
         // int64: the largest value round-trips; 2^63 as a SMALL_BIG_EXT of 8 digit bytes is outside int64
         v3: { n: int64 } <- { n: 9223372036854775807 };
-        r3: (:ok, { n: int64 }) | (:rejected, atom) <- bees_msgs@dec_num(bees_msgs@enc_num(v3));
+        r3: (:ok, { n: int64 }) | (:rejected, atom) <- in_num(bees_msgs@enc_num(v3));
         _: atom <- say(concat("decode int64 max: ", why_num(r3)));
         big: string <- bs([131, 116, 0, 0, 0, 1, 119, 1, 110, 110, 8, 0, 0, 0, 0, 0, 0, 0, 0, 128]);
-        r4: (:ok, { n: int64 }) | (:rejected, atom) <- bees_msgs@dec_num(big);
+        r4: (:ok, { n: int64 }) | (:rejected, atom) <- in_num(big);
         _: atom <- say(concat("decode 2^63 as int64: ", why_num(r4)))
     produces pure :ok end
 }

@@ -13,6 +13,56 @@ use bees_msgs;
 use bees_peers;
 use bees_reporter;
 use bees_codec_kinds;
+use wireframe;
+use carrier;
+
+// ---- the node's run-time frame check (D47; development-plan/config-passed-in.md 5g). The decode literals of bees_msgs are the
+// one ceiling (4294967295), whatever bees.config says, so the configured cap (beam.frame_size_max, bees_peers@frame_max()) is
+// checked here as a node checks it: by the language's wireframe@unframe, before any decode. cap_why gives unframe the frame as
+// a carrier would: first the 4-byte length (a frame above the cap is refused from it, too_large, before any byte of its body),
+// then the body. :ok when unframe hands the frame on. in_<name> and cap_named are bees_msgs@dec_<name> and
+// bees_msgs@validate_named behind that check: every frame this trial decodes goes through them.
+fn cap_len(n: int64) -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [(n / 16777216) % 256, (n / 65536) % 256, (n / 256) % 256, n % 256];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn cap_body(r: (:more, { mode: atom, expected: int64, pending: string }) | (:frame, string, { mode: atom, expected: int64, pending: string }) | (:rejected, atom)) -> atom {
+    case r of {
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:more, _s: { mode: atom, expected: int64, pending: string }) -> :truncated;
+        (:rejected, w: atom) -> w
+    }
+}
+fn cap_why(frame: string) -> atom {
+    cap: int64 <- bees_peers@frame_max();
+    case wireframe@unframe(wireframe@fresh(:stream), cap_len(length_bytes(frame)), cap) of {
+        (:more, st: { mode: atom, expected: int64, pending: string }) -> cap_body(wireframe@unframe(st, frame, cap));
+        (:frame, _f: string, _s: { mode: atom, expected: int64, pending: string }) -> :ok;
+        (:rejected, w: atom) -> w
+    }
+}
+fn cap_named(frame: string, name: atom) -> atom {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@validate_named(frame, name); false -> w }
+}
+fn in_blob(frame: string, r: region(L, normal)) -> (:ok, { b: buf(L, normal, uint8, 8), n: int64 }) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_blob(frame, r); false -> (:rejected, w) }
+}
+fn in_pair(frame: string, r: region(L, normal)) -> (:ok, ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_pair(frame, r); false -> (:rejected, w) }
+}
+fn in_pkt(frame: string, r: region(L, normal)) -> (:ok, { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string }) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_pkt(frame, r); false -> (:rejected, w) }
+}
+fn in_tb(frame: string, r: region(L, normal)) -> (:ok, (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) {
+    w: atom <- cap_why(frame);
+    case w == :ok of { true -> bees_msgs@dec_tb(frame, r); false -> (:rejected, w) }
+}
 
 fn say(s: string) -> atom {
     sequence proc[device_io]
@@ -213,7 +263,7 @@ fn fresh_blob(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, { b: buf(L, normal, uint8, 8), n: int64 }) | (:rejected, atom) <- bees_msgs@dec_blob(frame, r)
+        x: (:ok, { b: buf(L, normal, uint8, 8), n: int64 }) | (:rejected, atom) <- in_blob(frame, r)
     produces pure r_blob(x, r) end
 }
 fn c_blob(label: string, xs: List[int64, mem(normal)], erl: string) -> atom {
@@ -271,7 +321,7 @@ fn fresh_pkt(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string }) | (:rejected, atom) <- bees_msgs@dec_pkt(frame, r)
+        x: (:ok, { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string }) | (:rejected, atom) <- in_pkt(frame, r)
     produces pure r_pkt(x, r) end
 }
 fn x_pkt(label: string, h: string) -> atom {
@@ -301,7 +351,7 @@ fn fresh_pair(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) <- bees_msgs@dec_pair(frame, r)
+        x: (:ok, ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) <- in_pair(frame, r)
     produces pure r_pair(x, r) end
 }
 fn x_pair(label: string, h: string) -> atom {
@@ -321,7 +371,7 @@ fn fresh_tb(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) <- bees_msgs@dec_tb(frame, r)
+        x: (:ok, (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) <- in_tb(frame, r)
     produces pure r_tb(x, r) end
 }
 fn x_tb(label: string, h: string) -> atom {
@@ -408,7 +458,7 @@ fn count(i: int64, n: int64, frame: string, want: atom, hits: int64) -> int64 {
         true -> hits;
         false -> {
             sequence
-                a: atom <- bees_msgs@validate_named(frame, bees_atoms@a_pkt());
+                a: atom <- cap_named(frame, bees_atoms@a_pkt());
                 h: int64 <- case a == want of { true -> hits + 1; false -> hits }
             produces pure count(i + 1, n, frame, want, h) end
         }

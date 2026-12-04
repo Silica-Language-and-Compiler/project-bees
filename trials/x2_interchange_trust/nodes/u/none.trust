@@ -1,1 +1,3 @@
 # no function is offered to TRUST peers on this node
+# the decode limits of args: the program's, compiled into the generated decoder (bees_trust_mfa); they were bees.config's
+term_depth_max 32

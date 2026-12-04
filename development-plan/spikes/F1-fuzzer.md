@@ -27,6 +27,14 @@ marker line `[fuzz actor failure report]`. `trials/f1_fuzz_wire/README.md` lists
 
 ## 2. Surfaces and what is generated
 
+**Changed on 2026-12-03 (TRUST is always TLS; `config-passed-in.md`, step 3b).** The text below is the record of the runs as
+they were made. Since then:
+
+- The surface `trust_plain` and its node `ts` are retired. The same server is fuzzed over TLS as `trust_tls`.
+- The surface `trust_client` is not run. Its node `tc` is a TLS client now, and the driver plays `tc`'s server over plain TCP
+  only. It waits for a TLS TRUST server in `tools/bees_fuzz.py`. `tc` is still built by the smoke trial.
+- The smoke case has 116 cases, not 140 (the 24 `trust_plain` cases are gone).
+
 | Surface | Node | The driver is | Generated (kinds) |
 | --- | --- | --- | --- |
 | `beam_accept` | `bl` (listens, cookie auth, cap 4096) | a peer dialing as `stock@localhost` | bytes instead of a handshake (random, zero bytes, a TLS record, a data frame); the name message damaged (flags, lengths, 0 to 4000-byte names, version 5 form, other node names); the challenge reply wrong, short, long, missing, wrong tag, each followed by good frames (nothing may be delivered); after a good handshake: payloads (byte damage, bad version, unknown atom, extra, missing and repeated key, wrong types, bignums at the int64 edges, every atom encoding, deep nesting, random terms), control messages (every operation 0 to 40 with right and wrong arities, foreign and never-handed-out pids, names nobody serves, `net_kernel`'s `is_auth` damaged, large tuples, nesting), the pass-through byte, lengths (above the cap up to 4294967295, at the cap, overstated, understated, partial prefix, partial frame), good and bad frames in one write, tick floods, everything again written 1 to 7 bytes at a time |

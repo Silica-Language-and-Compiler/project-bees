@@ -1,7 +1,7 @@
 // D2: an application root that reads its configuration through the (:store) carrier with BEES's reader units and prints
 // what it was given: the sanitized summary of an accepted configuration, or the reason of a refused one. A TEMPLATE: the
 // leaf's Makefile writes dangerous_d2_beam.silica and dangerous_d2_trust.silica from it (tools/bees_pack_gen.py root), which
-// spells the configuration type of the mode (Silica has no type alias; src/config/bees_cfg_@MODE@.shapes).
+// spells the configuration type of the mode (Silica has no type alias; examples/config_reader/bees_cfg_@MODE@.shapes).
 use bees_reporter;
 use carrier;
 use wireframe;

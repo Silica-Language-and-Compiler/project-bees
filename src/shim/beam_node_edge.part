@@ -147,7 +147,7 @@ fn beam_dial(i: int64, c0: dangerous_actor_ref, rd: actor_ref, nd: { a: dangerou
     sequence proc[concurrency]
         c: dangerous_actor_ref <- beam_tls_link(c0, i, k.tls, nd.h, k.open_ms);
         t: actor_ref <- spawn({ c: c, up: false, sent: 0, reaper: nd.me, cn: nd.me, tick_ms: nd.tick_ms }, dangerous_beam_net@tx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        r: actor_ref <- beam_peers@start_proxies(i, t, rd);
+        r: actor_ref <- beam_peers@start_proxies(i, t, rd, k.creation, nd.fm);
         _: boolean <- cast(t, (:who, r) impl ActorMessage {});
         n: actor_ref <- spawn({ asm: t, c: c, tx: t, auth: nd.a, mode: 0, step: 0, peer: i, ok: 0, dropped: 0, ticks: 0, seen: 0, io_ms: nd.io_ms, dial: true, lt: rd, ch: 0, e0: 0 - 1, e1: 0, e2: 0, e3: 0, ctl: 0, kc: nd.kc, fm: nd.fm, h: nd.h }, dangerous_beam_net@conn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(t, (:car, n) impl ActorMessage {});

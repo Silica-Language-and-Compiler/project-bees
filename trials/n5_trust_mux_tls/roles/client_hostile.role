@@ -1,0 +1,46 @@
+// F1-3 (fuzzer finding, development-plan/spikes/F1-fuzzer.md): calls to a hostile server (hostile_server.py), one after
+// another. The server answers calls 1 to 12 and 14 to 17 with answers a correct client refuses, each followed at once by more
+// bytes, and calls 13 and 18 rightly. Every call must end with exactly one outcome, the right answers must be accepted, and no
+// actor failure report may appear (before the fix the client's connection actor could end with actor_not_found). Used on a B1
+// node (tcli) and on a session node (mcli); written for both, so it needs nothing of the session units.
+fn label(step: int64) -> string {
+    concat(concat("call demo:add([", bees_trust_frame@int_text(step)), ", 1])")
+}
+fn step_line(r: { req: int64, what: atom, value: string }) -> atom {
+    say(concat(concat(concat("step ", bees_trust_frame@int_text(r.req)), concat(" ", label(r.req))), concat(": ", outcome(r))))
+}
+fn start(step: int64, me: actor_ref) -> atom {
+    case step <= 18 of {
+        true -> trpc_call(server(), bees_atoms@a_demo(), bees_atoms@a_add(), 2, ints2(step, 1), me, step);
+        false -> say("hostile done")
+    }
+}
+fn next(step: int64, me: actor_ref) -> atom {
+    wake(me, 150, step + 1)
+}
+fn driver(r: { req: int64, what: atom, value: string }, n: int64) -> (:no_reply, int64) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        _: atom <- case r.value == "go" of {
+            true -> start(r.req, me);
+            false -> { sequence _: atom <- step_line(r) produces pure next(r.req, me) end }
+        }
+    produces pure (:no_reply, n + 1) end
+}
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        // the application's side: what it read of its configuration (lib/bees_trust_conf, written by the trial's build), passed to BEES
+        tcfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
+        tnames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
+        tmux: boolean <- bees_trust_conf@mux();
+        b: int64 <- case bees_trust_conf@refused() == 1 of { true -> 1; false -> bees_trust_conf@noted(trust_boot(tcfg, tnames, tmux)) };
+        _: atom <- start_reporter();
+        scfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
+        snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
+        smux: boolean <- bees_trust_conf@mux();
+        _: atom <- trust_start(scfg, snames, smux);
+        d: actor_ref <- spawn(0, driver, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: atom <- start(1, d);
+        _: int64 <- wait_for_exit()
+    produces pure 0 end
+}

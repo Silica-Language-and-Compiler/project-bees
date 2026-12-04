@@ -8,12 +8,12 @@
 //                rounded or defaulted around a bad value
 //
 // The record (Silica has no type alias, so an application spells it):
-// { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 },
+// { limits: { frame_size_max: int64, suspicion_limit: int64 },
 //   net: { listen_address: string, port: int64 },
 //   node: { creation: int64, name: string },
 //   peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)],
 //   pins: List[{ addr: string, cert: string, fp: string }, mem(normal)],
-//   session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } },
+//   session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } },
 //   time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } },
 //   tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string },
 //   token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }
@@ -22,7 +22,7 @@
 //            the certificate's DER), the D44 classical marker, and its spec: all "none" | "any" | "list", and under "list"
 //            the permitted { m, f, a } (f "" and a -1: every function of module m), the form tools/bees_pack.py writes
 //   pins     one per pinned server: "host:port", the server certificate's path and its fingerprint
-//   session  the multiplexing values (bees-config-file.md 5.3); whether a node multiplexes is the application's choice at
+//   session  the multiplexing values (bees-config-file.md 5.3; slots_max 0: no limit on open connections); whether a node multiplexes is the application's choice at
 //            start, not a configuration value
 //   tls      the node's certificate and key paths (required) and CA path ("" for none: peer trust is then the pin and the
 //            whitelist alone, D43); client the paths a dialing node presents instead, all "" for the same as the server's
@@ -74,16 +74,12 @@ fn net_why(n: { listen_address: string, port: int64 }) -> { field: string, text:
         iw("trust.port", n.port, 1, 65535))
 }
 
-// D47: each configured cap is at or below the one decode ceiling, 4294967295
-fn limits_why(l: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }) -> { field: string, text: string } {
+// D47: the frame cap is at or below the one decode ceiling, 4294967295. args_len_max and term_depth_max are not configuration
+// (the user, 2026-12-03): they are the program's, from its .trust manifest, compiled into the generated decoder (bees_trust_mfa);
+// trust_boot refuses a manifest args_len_max above frame_size_max
+fn limits_why(l: { frame_size_max: int64, suspicion_limit: int64 }) -> { field: string, text: string } {
     either(iw("trust.frame_size_max", l.frame_size_max, 512, 4294967295),
-        either(iw("trust.args_len_max", l.args_len_max, 0, 4294967295),
-            either(case l.args_len_max > l.frame_size_max of {
-                    true -> bad("trust.args_len_max", concat(concat(bees_check@num(l.args_len_max), " is above frame_size_max "), bees_check@num(l.frame_size_max)));
-                    false -> ok()
-                },
-                either(iw("trust.term_depth_max", l.term_depth_max, 1, 128),
-                    iw("trust.suspicion_limit", l.suspicion_limit, 0, 1000)))))
+        iw("trust.suspicion_limit", l.suspicion_limit, 0, 1000))
 }
 
 fn time_why(t: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }) -> { field: string, text: string } {
@@ -109,16 +105,17 @@ fn token_why(t: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: 
             }))
 }
 
-fn session_why(s: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }) -> { field: string, text: string } {
+fn session_why(s: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }) -> { field: string, text: string } {
     either(iw("trust.session.max_inflight", s.max_inflight, 1, 64),
         either(iw("trust.session.max_age_ms", s.max_age_ms, 1000, 3600000),
             either(iw("trust.session.idle_ms", s.idle_ms, 100, 600000),
                 either(iw("trust.session.max_calls", s.more.max_calls, 1, 100000),
                     either(iw("trust.session.drain_ms", s.more.drain_ms, 0, 60000),
+                        either(iw("trust.session_slots_max", s.more.slots_max, 0, 1000000),
                         case s.idle_ms > s.max_age_ms of {
                             true -> bad("trust.session.idle_ms", concat(concat(bees_check@num(s.idle_ms), " is above max_age_ms "), bees_check@num(s.max_age_ms)));
                             false -> ok()
-                        })))))
+                        }))))))
 }
 
 // the node's own paths: certificate and key required, CA optional (D43); the client's all "" or certificate and key
@@ -277,7 +274,7 @@ fn files_why(_c: { ca_file: string, cert_file: string, client: { ca_file: string
     ok()
 }
 
-fn why(c: { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> { field: string, text: string } {
+fn why(c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> { field: string, text: string } {
     either(node_why(c.node),
         either(net_why(c.net),
             either(limits_why(c.limits),
@@ -290,7 +287,7 @@ fn why(c: { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limi
                                         files_why(c.tls))))))))))
 }
 
-fn check(c: { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> (:ok, { limits: { args_len_max: int64, frame_size_max: int64, suspicion_limit: int64, term_depth_max: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) {
+fn check(c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> (:ok, { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) {
     r: { field: string, text: string } <- why(c);
     case bees_check@is_ok(r) of {
         true -> (:ok, c);

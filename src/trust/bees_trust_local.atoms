@@ -1,0 +1,6 @@
+# BEES TRUST mode: atoms that are LOCAL to a TRUST program and never on the wire. Keep wire atoms out of this file: the wire's
+# atom set is src/trust/bees_trust.atoms and src/tempus/bees_tempus.atoms, and the extension clients check their own lists
+# against those two files. Every TRUST program links this manifest into its lib/ beside bees_trust.atoms.
+# the registered name of the actor that keeps the reference of the node's values holder (bees_trust_values@hold): the root
+# unit's trpc_call, trust_reset and the rest ask it (config-passed-in, step 3b)
+bees_trust_holder

@@ -170,7 +170,10 @@ class Conf(unittest.TestCase):
         B.gen(os.path.join(self.d, "lib"), v, notes, err)
         unit = slurp(os.path.join(self.d, "lib", "bees_trust_conf.silica"))
         self.assertIn('fn boot_error() -> string { "" }', unit)
-        self.assertIn('(ms == "demo" and ((fs == "add" and a == 2)))', unit)
+        # the whitelist is a table of the record the application passes (BEES looks it up at run time), not generated code
+        self.assertIn('[{ a: 2, f: "add", m: "demo" }]', unit)
+        self.assertIn('spec: { all: "list", perms: p0 }', unit)
+        self.assertIn("p0: atom <- bees_atoms@a_bees_trust_peer_0();", unit)
         self.assertIn(hashlib.sha512(b"raw stand-in").hexdigest(), unit)
         self.assertIn("bees_trust_peer_0", slurp(os.path.join(self.d, "lib", "bees_trust_conf.atoms")))
         v, notes, err = B.run(self.write("bees.config", "[{mode, 1}]."))
@@ -192,23 +195,21 @@ class Conf(unittest.TestCase):
         self.assertEqual(v["self_fp"], "")      # no stand-in identity over TLS
         B.gen(os.path.join(self.d, "lib"), v, notes, err)
         unit = slurp(os.path.join(self.d, "lib", "bees_trust_conf.silica"))
-        self.assertIn("fn tls() -> boolean { true }", unit)
-        # the engine's spec: certfile, keyfile, cacertfile, each ended by a NUL, written as bytes
-        key_bytes = ", ".join(str(b) for b in os.path.abspath(os.path.join(self.d, "node-key.pem")).encode())
-        self.assertIn(key_bytes + ", 0, ", unit)
-        self.assertIn("fn tls_client_spec() -> string {", unit)
-        # the pin is the TLS link's, not the engine's
-        self.assertIn('0 -> "' + hashlib.sha512(b"certs/a.pem").hexdigest() + '"', unit)
+        # the record carries the paths (BEES builds the engine's credential text at run time) and each pin's SHA-512
+        ab = lambda n: os.path.abspath(os.path.join(self.d, n))  # noqa: E731
+        self.assertIn('tls: { ca_file: "%s", cert_file: "%s", client: { ca_file: "", cert_file: "", key_file: "" }, key_file: "%s" }'
+                      % (ab("ca.pem"), ab("node.pem"), ab("node-key.pem")), unit)
+        self.assertIn('{ addr: "10.0.0.9:47601", cert: "%s", fp: "%s" }' % (ab("certs/a.pem"), hashlib.sha512(b"certs/a.pem").hexdigest()), unit)
+        self.assertIn("s0: atom <- bees_atoms@a_bees_trust_srv_0();", unit)
         self.refused("""[{mode, trust}, {trust, [{listen_address, "127.0.0.1"}, {tls_opts, [{certfile, "node.pem"}]}]}].""",
                      "trust.tls_opts", "needs certfile and keyfile")
-        # D43: no cacertfile is accepted; the engine's spec then has an empty third field and the summary says pins only
+        # D43: no cacertfile is accepted; the record's ca_file is then empty
         v, notes, err = self.verdict("""[{mode, trust}, {trust, [{listen_address, "0.0.0.0"}, {tls_opts, [{certfile, "node.pem"}, {keyfile, "node-key.pem"}]}]}].""")
         self.assertIsNone(err)
         B.gen(os.path.join(self.d, "lib2"), v, notes, err)
         unit2 = slurp(os.path.join(self.d, "lib2", "bees_trust_conf.silica"))
-        self.assertIn("pins only, no cacertfile", unit2)
-        self.assertIn(", 0, 0, 48, 0]", unit2)      # key NUL, empty cacertfile NUL, flag "0" NUL
-        # D44: a marked whitelist entry turns the engine's flag on, and the generated peer table says which entry
+        self.assertIn('tls: { ca_file: "", cert_file: "', unit2)
+        # D44: the record says which whitelist entry is marked
         self.write("certs/b.pem", "-----BEGIN CERTIFICATE-----\n" + base64.b64encode(b"b").decode() + "\n-----END CERTIFICATE-----\n")
         self.write("wl.config", """#{"a.pem" => none, "b.pem" => any}.""")
         base = """[{mode, trust}, {trust, [{listen_address, "0.0.0.0"}, {tls_opts, [{certfile, "node.pem"}, {keyfile, "node-key.pem"}]}, {whitelist_file, "wl.config"}, %s]}]."""
@@ -216,10 +217,8 @@ class Conf(unittest.TestCase):
         self.assertIsNone(err)
         B.gen(os.path.join(self.d, "lib3"), v, notes, err)
         unit3 = slurp(os.path.join(self.d, "lib3", "bees_trust_conf.silica"))
-        self.assertIn("fn peer_classical(i: int64) -> boolean {", unit3)
-        self.assertIn("        0 -> false;\n        1 -> true;", unit3)
-        self.assertIn(", 0, 49, 0]", unit3)         # empty cacertfile NUL, flag "1" NUL
-        self.assertIn("classical X25519 only for 1 marked whitelist entry", unit3)
+        self.assertIn('a.pem", classical: false,', unit3)
+        self.assertIn('b.pem", classical: true,', unit3)
         self.refused(base % '{classical_allowed_certs, ["zz.pem"]}', "trust.classical_allowed_certs", "names no whitelist entry")
         self.refused("""[{mode, trust}, {trust, [{listen_address, "0.0.0.0"}, {tls_opts, [{certfile, "node.pem"}, {keyfile, "node-key.pem"}]}, {classical_allowed_certs, ["b.pem"]}]}].""",
                      "trust.classical_allowed_certs", "needs a whitelist_file")

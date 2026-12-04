@@ -24,8 +24,8 @@
 // owner, with no heap value in its state (SD-35: the challenge and the expected digest are kept as five int64 slots); `asm`
 // assembles one frame; `tx` is the one writer and sends the net tick; `lsn` owns a listening carrier and starts a link on
 // each accepted connection, so no dangerous_actor_ref in a state is ever replaced (SD-39); `slot` (one per peer line, N2c) orders the
-// replacement of a peer's link by a newer connection of the same peer (spikes/N2b-multi-link.md). Every value of the build-time
-// configuration comes from beam_conf (tools/bees_config_beam.py); the node is started by the root unit's beam_launch
+// replacement of a peer's link by a newer connection of the same peer (spikes/N2b-multi-link.md). Every value of the
+// configuration comes at run time from the record the application passes (bees_beam_conf@derive); the node is started by the root unit's beam_launch
 // (src/shim/beam_node_edge.part), because a dangerous_ unit's functions may be called only from an FFI worker (E4042).
 module dangerous_beam_net;
 use bees_atoms;
@@ -293,9 +293,11 @@ fn violation(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: 
 // until the handshake names it: its conn starts that peer's proxies here (established), after the table lookup bees_peers@peer_index
 // found the name, so the registered names are exactly the remotes declared @ that peer. Every atom those names need is in
 // bees_atoms from the manifest at compile time (user ruling 2026-11-16): nothing is learned at run time.
-fn start_peer(tx: actor_ref, peer: int64, mgr: actor_ref) -> boolean {
+// cr and fm: the node's creation and frame cap (the conn's kc and fm), which the proxies and pending tables keep in their state: the
+// generated unit beam_peers reads no configuration unit (config-passed-in step 5).
+fn start_peer(tx: actor_ref, peer: int64, mgr: actor_ref, cr: int64, fm: int64) -> boolean {
     sequence proc[concurrency]
-        r: actor_ref <- beam_peers@start_proxies(peer, tx, mgr);
+        r: actor_ref <- beam_peers@start_proxies(peer, tx, mgr, cr, fm);
         ok: boolean <- cast(tx, (:who, r) impl ActorMessage {})
     produces pure ok end
 }
@@ -754,7 +756,7 @@ fn on_go(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, auth: dang
         true -> keep(st);
         false -> {
             sequence
-                _: boolean <- start_peer(st.tx, k, st.lt);
+                _: boolean <- start_peer(st.tx, k, st.lt, k_cre(st.kc), st.fm);
                 s: { asm: actor_ref, mode: int64, step: int64, peer: int64, ok: int64, dropped: int64, ticks: int64, seen: int64, ch: int64, e0: int64, e1: int64, e2: int64, e3: int64, ctl: int64 } <- keep(st)
             produces pure s end
         }
@@ -806,7 +808,7 @@ fn conn(
 // ======================================================================== lsn
 // The listening carrier's owner (through the carrier edge's carrier_listen on a {transport, tcp} node, through the BEAM TLS
 // listener on a {transport, tls} node; either starts each accepted connection's carrier from the descriptor the standard
-// library's listener hands over). Once bound ((:link_up, "port:N")) it registers the node with EPMD when beam_conf says so
+// library's listener hands over). Once bound ((:link_up, "port:N")) it registers the node with EPMD when the configuration says so (k_reg)
 // (an epm actor on the EPMD carrier ec); on each (:accepted, car, info) it starts a link on car.
 fn at(s: string, i: int64) -> int64 {
     sequence proc[transport]

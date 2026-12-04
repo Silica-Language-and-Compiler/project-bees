@@ -14,7 +14,7 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
-NODES := bl bd ts tt tc
+NODES := bl bd tt tc
 SEED ?= 20261118
 DURATION ?= 86400
 SLICE ?= 250
