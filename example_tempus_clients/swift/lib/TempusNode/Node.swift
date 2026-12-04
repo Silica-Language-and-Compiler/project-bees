@@ -699,7 +699,8 @@ public final class TempusNode: @unchecked Sendable {
         let n = servedCount, w = Waiter()
         served[n] = Pending(peerId: peer.id, reqId: r.reqId, isCall: r.isCall, slot: slot, args: args, cid: cid, waiter: w)
         after(serving.limits.callTimeoutMs, .callTimeout(n)) { [self] in answered(n, .timeout) }
-        serving.requests(ServedRequest(args: args, mfa: r.mfa, slot: slot, isCall: r.isCall, number: n, node: self))
+        serving.requests(ServedRequest(args: args, mfa: r.mfa, slot: slot, isCall: r.isCall, peerId: peer.id,
+                                       peerType: typ, number: n, node: self))
         return .wait(w)
     }
 

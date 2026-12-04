@@ -587,6 +587,72 @@ namespace Bees.Tempus.Tests
             });
         }
 
+        // ---------------------------------------------------------------- who called: CallRequest.PeerId and PeerType
+        static int FreePort()
+        {
+            var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            l.Start();
+            int p = ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            return p;
+        }
+
+        static void WhoCalled(string root)
+        {
+            var certs = new Certs(root);
+            T.Check("who called: each CallRequest carries the admitted caller's peer id (SHA-512 of its key, 64 bytes) and its token's type; a peer whose advert claims another's id is refused at admission and never reaches the application", () =>
+            {
+                // B a tempus node that serves demo:add/2 and keeps every request it is handed; A and C call it with the client
+                int port = FreePort();
+                var b = certs.Identity("node", "tempus_edge", 1000, 3000, "127.0.0.1:" + port);
+                var a = certs.Identity("x1", "tempus_edge", 1000, 3000, "127.0.0.1:1");
+                var c = certs.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:2");
+                var producerPub = Fixtures.Key(0).Pub;
+                var one = new[] { new SentinelAddress("127.0.0.1", FreePort(), "s1") };
+                var wl = new[] { new KeyValuePair<string, Certificate>("s1", certs.Cert("sentinel")) };
+                var store = new StoreConfig(4, 3, 1000);
+                var small = new StoreConfig(4, 2, 1000);
+                var config = new TempusConfig("edge", "127.0.0.1", port, one, store, small, small, T.B("k1"), producerPub, wl, 3000, 4, 10000, "follow", null, "pause",
+                    1000, 200, 800, edgeSpec: PermissionSpec.Any, termDepthMax: 6);
+                var add = new ExportedFunction("demo", "add", 2, xs => xs.All(x => x is TInt) ? null : "bad_variant",
+                    xs => new TInt(((TInt)xs[0]).Value + ((TInt)xs[1]).Value));
+                var handed = new List<NodeEvent.CallRequest>();
+                var lines = new Lines();
+                using var node = TempusNode.Serve(config, b, new CallTable(new[] { add }), new ServeLimits(100, 16, 1000, 60000, 4, 8, 2000), (_, e) =>
+                {
+                    if (e is NodeEvent.CallRequest rq) { lock (handed) handed.Add(rq); rq.Run(); }
+                }, TestEnvironment.Of(new TestClock(1500), new ManualTimers(), new long[] { 0, 1, 2, 3 }, lines));
+                T.Eq(lines.Await("listening on") != null, true);
+                var verifier = new Verifier(producerPub, T.B("k1"), () => 1500, 10, null);
+                var settings = new Settings(5000, 3);
+                var args = new Term[] { new TInt(1), new TInt(2) };
+                Outcome Send(Identity who, Request rq) => Client.Dial("127.0.0.1:" + port, who, verifier, rq, settings);
+                T.Eq(Send(a, new Request.Call(T.B("r1"), "demo", "add", args, EtfProfile.Trust)).What, "reply");
+                T.Eq(Send(a, new Request.Call(T.B("r2"), "demo", "add", args, EtfProfile.Trust)).What, "reply");
+                T.Eq(Send(c, new Request.Call(T.B("r3"), "demo", "add", args, EtfProfile.Trust)).What, "reply");
+                T.Eq(Send(a, new Request.Cast(T.B("r4"), "demo", "add", args, EtfProfile.Trust)).What, "closed");
+                T.Eq(lines.Await("bridge_done .* the cast ran") != null, true);
+                List<NodeEvent.CallRequest> h;
+                lock (handed) h = new List<NodeEvent.CallRequest>(handed);
+                T.Eq(h.Count, 4);
+                T.Eq(Hex.Of(h[0].PeerId), Hex.Of(Crypto.Sha512(a.Pub)));           // the SHA-512 of the caller's public key
+                T.Eq(h[0].PeerId.Length, 64);
+                T.Eq(Hex.Of(h[1].PeerId), Hex.Of(h[0].PeerId));                    // the same peer, the same id
+                T.Eq(Hex.Of(h[2].PeerId), Hex.Of(c.PeerId));
+                T.Eq(Hex.Of(h[2].PeerId) == Hex.Of(h[0].PeerId), false);           // another peer, another id
+                T.Eq(string.Join(",", h.Select(x => x.PeerType).Distinct()), "tempus_edge");
+                T.Eq(h[3].Kind + " " + Hex.Of(h[3].PeerId) + " " + h[3].PeerType, "cast " + Hex.Of(a.PeerId) + " tempus_edge");   // a cast carries them too
+                // C claims A's id in its advert: refused at admission, never handed to the application
+                var d = c.Descriptor();
+                var forged = Client.DialWithAdvert("127.0.0.1:" + port, c, new Descriptor(a.PeerId, d.Pub, d.Addr, d.Token), verifier,
+                    new Request.Call(T.B("r5"), "demo", "add", args, EtfProfile.Trust), settings);
+                T.Eq(forged.What == "reply", false);
+                T.Eq(lines.Await("admission_refused .*id is not the SHA-512 of pub") != null, true);
+                System.Threading.Thread.Sleep(200);
+                lock (handed) T.Eq(handed.Count, 4);
+            });
+        }
+
         public static int Run(string root, string cases)
         {
             Models(cases);
@@ -594,6 +660,7 @@ namespace Bees.Tempus.Tests
             Configuration(root);
             Admission(root);
             Calls(root);
+            WhoCalled(root);
             Console.WriteLine("[csharp node tests] " + T.Passed + " passed, " + T.Failed + " failed");
             return T.Failed == 0 ? 0 : 1;
         }

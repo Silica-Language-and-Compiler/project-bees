@@ -45,7 +45,12 @@
 // then on its way to it (a cast to an ended actor stops its sender on the pinned compiler, SD-43). A cast is closed
 // with no reply when its outcome is known, so that the bridge's lines about it come before the close.
 // The application is told (:bees, 90, args span, "m:f/arity", slot, 1 call or 2 cast, the request actor) and answers
-// every request exactly once.
+// every request exactly once. Just before each 90 it is told who called:
+//   (:bees, 91, peer id, "tempus_edge" | "tempus_bridge" | "tempus_sentinel", 1 | 2 | 3, 1 call or 2 cast, the same rq)
+// the admitted caller's peer id (the SHA-512 of the Ed25519 key it proved in the TLS handshake, 64 bytes: the id
+// admission established, never one a frame or an advert claims) and its token's type. An application that does not
+// need it ignores op 91 (its catch-all); one that does keeps it until the 90 with the same rq comes, which is the next
+// message tbr sends it.
 module bees_tempus_bridge;
 use bees_atoms;
 use bees_trust_frame;
@@ -242,24 +247,28 @@ fn checked(s: { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, iv
             true -> refuse(s, p, "forbidden_mfa", mfa_text(r.m, r.f, r.a), 1, cid, who);
             false -> case bees_tempus_spec@permitted(wm, r.m, r.f, r.a) of {
                 false -> refuse(s, p, "permission_denied", mfa_text(r.m, r.f, r.a), 1, cid, who);
-                true -> slotted(s, p, r, cid, who, bees_trust_mfa@slot_of(r.m, r.f, r.a))
+                true -> slotted(s, p, r, cid, wm, who, bees_trust_mfa@slot_of(r.m, r.f, r.a))
             }
         }
     }
 }
-fn slotted(s: { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 }, p: { id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, cid: int64, who: actor_ref, slot: int64) -> { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 } {
+fn slotted(s: { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 }, p: { id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, cid: int64, wm: int64, who: actor_ref, slot: int64) -> { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 } {
     case slot < 0 of {
         true -> refuse(s, p, "permission_denied", concat(mfa_text(r.m, r.f, r.a), " is not in the program"), 1, cid, who);
         false -> {
             why: atom <- bees_trust_mfa@check_args(slot, r.args);
             case why == :ok of {
                 false -> refuse(s, p, "protocol_error", concat(concat(mfa_text(r.m, r.f, r.a), ": args refused "), bees_atoms@spelling(why)), 1, cid, who);
-                true -> admit(s, p, r, cid, who, slot)
+                true -> admit(s, p, r, cid, wm, who, slot)
             }
         }
     }
 }
-fn admit(s: { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 }, p: { id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, cid: int64, who: actor_ref, slot: int64) -> { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 } {
+// the type of the admitted peer's token (wm % 4: 1 edge, 2 bridge, 3 sentinel), as its token writes it
+fn typ_text(t: int64) -> string {
+    case t of { 1 -> "tempus_edge"; 2 -> "tempus_bridge"; _: int64 -> "tempus_sentinel" }
+}
+fn admit(s: { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 }, p: { id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, cid: int64, wm: int64, who: actor_ref, slot: int64) -> { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }, tab: List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)], tot: int64 } {
     me: actor_ref <- self_ref();
     mt: string <- mfa_text(r.m, r.f, r.a);
     p1: { id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 } <- { id: p.id, exp: p.exp, sc: p.sc, w0: p.w0, wn: p.wn, inf: p.inf + 1 };
@@ -267,6 +276,7 @@ fn admit(s: { app: actor_ref, lim: { slim: int64, size: int64, rate: int64, ivl:
         _: atom <- audit(p.id, "bridge_admitted", concat(case r.kind == 1 of { true -> "call "; false -> "cast " }, mt), cid);
         q: actor_ref <- spawn({ b: me, app: s.app, who: who, id: p.id, rid: r.req_id, kind: r.kind, slot: slot, args: r.args, cid: cid, told: false, ran: false }, trq, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         t: timer_ref <- send_after(to_uint64(s.lim.cms), q, (:bees, 4, "", "", 0) impl ActorMessage {});
+        _: boolean <- cast(s.app, (:bees, 91, p.id, typ_text(wm % 4), wm % 4, r.kind, q) impl ActorMessage {});
         _: boolean <- cast(s.app, (:bees, 90, r.args, mt, slot, r.kind, q) impl ActorMessage {})
     produces pure bs_tab(s, pe_put(s.tab, p1), s.tot + 1) end
 }

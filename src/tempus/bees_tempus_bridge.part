@@ -12,6 +12,10 @@
 //         (bees_tempus_bridge@lim_why): one boot line, the application told (:bees, 84, why, ...), no node started.
 // The application gets, besides what a node tells its application (80, 81), every admitted call or cast of an edge:
 //   (:bees, 90, args span, "m:f/arity", slot, 1 call or 2 cast, rq)
+// told, just before it, who called (an application that does not need it ignores op 91):
+//   (:bees, 91, peer id, "tempus_edge", 1, 1 call or 2 cast, rq)
+// the admitted caller's peer id (the SHA-512 of the Ed25519 key it proved in TLS, 64 bytes; never an id a frame or an
+// advert claims) and its token's type,
 // and answers each exactly once: bees_tempus_bridge@rq_result(rq, value span), bees_tempus_bridge@rq_fail(rq, why),
 // bees_tempus_bridge@rq_run(rq) (BEES runs the program's MFA table function in a per-request worker), or
 // tempus_bridge_onward(rq, addr, m, f, arity, args): one TRUST call of the application's choosing (plain TRUST, under the

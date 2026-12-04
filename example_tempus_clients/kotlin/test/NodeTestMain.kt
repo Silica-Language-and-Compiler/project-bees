@@ -20,6 +20,7 @@ package bees.tempus.test
 
 import bees.tempus.*
 import java.net.ServerSocket
+import javax.net.ssl.SSLSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.system.exitProcess
@@ -583,6 +584,82 @@ private fun calls(root: Path) {
     }
 }
 
+// ---------------------------------------------------------------- group 7: who called (ServedCall.peerId, peerType)
+/**
+ * TEST ONLY: dial the node at port as `me` and send an advert whose id is `claimed` (with me's own pub, token and
+ * address), then `request`, as no client would. The kind of what came back after the node's own advert, or "closed".
+ */
+private fun forgedAdvert(port: Int, me: Identity, claimed: ByteArray, request: ByteArray): String {
+    val socket = context(me, SelfSignedEd25519()).socketFactory.createSocket() as SSLSocket
+    socket.connect(hostPort("127.0.0.1:$port"), 5000)
+    socket.useClientMode = true
+    restrict(socket)
+    socket.soTimeout = 5000
+    socket.startHandshake()
+    val conn = Conn(socket, System.nanoTime() + 5_000_000_000L)
+    try {
+        tlsChecks(socket)
+        val d = me.descriptor()
+        conn.send(frame(advert(Descriptor(claimed, d.pub, d.addr, d.token))))
+        val theirs = conn.read()
+        if (theirs !is Read.Frame || kindOf(theirs.body).first != "advert") return "no advert from the node"
+        conn.send(frame(request))
+        return when (val r = conn.read()) { is Read.Frame -> "a frame: " + kindOf(r.body).first; else -> "closed" }
+    } finally {
+        conn.close()
+    }
+}
+
+private fun whoCalled(root: Path) {
+    val certs = Certs(root)
+    // B a tempus node that serves calls, whose application keeps every request it is handed; A and C call it
+    val names = listOf("node", "x1", "other")
+    val (B, A, C) = listOf(0, 1, 2)
+    val ports = names.map { ServerSocket(0).use { s -> s.localPort } }
+    val ids = names.mapIndexed { k, n -> certs.identity(n, "tempus_edge", 1000, 3000, "127.0.0.1:${ports[k]}") }
+    val producerPub = unhex(constant(Files.readString(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")), "producer_pub_hex"))
+    val lines = Lines()
+    val handed = java.util.Collections.synchronizedList(ArrayList<ServedCall>())
+    val add = ExportedFunction("demo", "add", 2, { a -> if (a.all { it is TInt }) null else "bad_variant" }, { a -> TInt((a[0] as TInt).value + (a[1] as TInt).value) })
+    val config = TempusConfig("edge", "127.0.0.1", ports[B], listOf(SentinelAddress("127.0.0.1", ServerSocket(0).use { it.localPort }, "s")),
+        StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000), StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.cert("sentinel")),
+        3000, 4, 10000, "follow", null, "pause", 1000, 200, 800, termDepthMax = 6, edgeSpec = PermissionSpec.modules(mapOf("demo" to null)))
+    val verifier = Verifier(producerPub, "k1".toByteArray(), { 1500L }, 10, emptySet())
+    fun send(k: Int, rq: Request) = dial("127.0.0.1:${ports[B]}", ids[k], verifier, rq, Settings(5000, 3))
+    fun call(k: Int, rid: String) = send(k, Request.Call(rid.toByteArray(), "demo", "add", listOf(TInt(1), TInt(2)), EtfProfile.TRUST))
+    var b: TempusNode? = null
+    try {
+        check("who called: each ServedCall carries the admitted caller's peer id (SHA-512 of its key, 64 bytes) and its token's type") {
+            b = TempusNode.serve(config, ids[B], NodeListener { _, _ -> }, listOf(add), ServeLimits(100, 16, 1000, 60000, 4, 8, 2000),
+                CallHandler { _, rq -> handed.add(rq); rq.run() }, testEnvironment(TestClock(1500), ManualTimers(), listOf(0L, 1L, 2L, 3L), lines))
+            lines.await(Regex("listening on")) ?: throw AssertionError("B did not listen: ${lines.snapshot()}")
+            eq(call(A, "r1").what, "reply", "A's first call")
+            eq(call(A, "r2").what, "reply", "A's second call")
+            eq(call(C, "r3").what, "reply", "C's call")
+            eq(send(A, Request.Cast("r4".toByteArray(), "demo", "add", listOf(TInt(1), TInt(2)), EtfProfile.TRUST)).what, "closed", "A's cast")
+            lines.await(Regex("bridge_done .* the cast ran")) ?: throw AssertionError("the cast did not run")
+            val h = synchronized(handed) { ArrayList(handed) }
+            eq(h.size, 4, "requests handed")
+            eq(hex(h[0].peerId), hex(sha512(ids[A].pub)), "the peer id is the SHA-512 of the caller's public key")
+            eq(h[0].peerId.size, 64, "64 bytes")
+            eq(hex(h[1].peerId), hex(h[0].peerId), "the same peer, the same id")
+            eq(hex(h[2].peerId), hex(ids[C].peerId), "the other peer's id")
+            eq(h[2].peerId.contentEquals(h[0].peerId), false, "another peer, another id")
+            eq(h.map { it.peerType }.toSet(), setOf("tempus_edge"), "the type is the token's type")
+            eq(listOf(h[3].kind, hex(h[3].peerId), h[3].peerType), listOf("cast", hex(ids[A].peerId), "tempus_edge"), "a cast carries them too")
+        }
+        check("who called: a peer whose advert claims another's id is refused at admission and never reaches the application") {
+            val body = termRequestFrame("call", "r5".toByteArray(), "demo", "add", listOf(TInt(1), TInt(1)))
+            eq(forgedAdvert(ports[B], ids[C], ids[A].peerId, body), "closed", "the forger is closed on")
+            lines.await(Regex("admission_refused .*id is not the SHA-512 of pub")) ?: throw AssertionError("no admission refusal: ${lines.snapshot().takeLast(4)}")
+            Thread.sleep(200)
+            eq(handed.size, 4, "nothing more was handed to the application")
+        }
+    } finally {
+        b?.close()
+    }
+}
+
 fun main(argv: Array<String>) {
     val root = Path.of(argv.getOrElse(0) { "." })
     models(Path.of(argv[1]))
@@ -593,6 +670,7 @@ fun main(argv: Array<String>) {
     network(root)
     callConfiguration(root)
     calls(root)
+    whoCalled(root)
     println("$passed passed, $failed failed")
     exitProcess(if (failed == 0) 0 else 1)
 }

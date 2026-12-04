@@ -67,6 +67,14 @@ namespace Bees.Tempus
             public string Mfa { get; internal set; }
             public ExportedFunction Function { get; internal set; }
             public IReadOnlyList<Term> Args { get; internal set; }
+            /// <summary>
+            /// The admitted caller's peer id: the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes; a
+            /// copy). It is the id admission established, never an id a frame or an advert claims.
+            /// </summary>
+            public byte[] PeerId => (byte[])peerId.Clone();
+            /// <summary>The admitted caller's type, as its token states it: "tempus_edge", "tempus_bridge" or "tempus_sentinel".</summary>
+            public string PeerType { get; internal set; }
+            internal byte[] peerId;
             internal TempusNode Node;
             internal ServedRequest Served;
 
@@ -802,7 +810,8 @@ namespace Bees.Tempus
             if (a == null) { r.Answer.TrySetResult(null); return; }
             var s = new ServedRequest { A = a, R = r };
             env.Timers.After(limits.CallTimeoutMs, "call timeout a" + r.Cid, () => Post(() => Told(s, 2, null)));
-            Tell(new NodeEvent.CallRequest { Kind = a.Kind, Mfa = a.Mfa, Function = a.Function, Args = a.Args, Node = this, Served = s });
+            Tell(new NodeEvent.CallRequest { Kind = a.Kind, Mfa = a.Mfa, Function = a.Function, Args = a.Args, peerId = (byte[])r.Peer.Id.Clone(),
+                                             PeerType = r.Typ, Node = this, Served = s });
         }
 
         // the request's outcome, told once (how 0 answered, 1 failed, 2 timeout); the connection sends the reply or closes

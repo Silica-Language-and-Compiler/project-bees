@@ -11,7 +11,8 @@
 // (the trial's one caller is refused many times and must still be served), table of 8, 2 in flight per peer, 4 in
 // total, call timeout 2000 ms.
 // Every function (calls_fns.silica, nodes/b/edge.trust) is answered with bees_tempus_bridge@rq_run: BEES runs it in a
-// per-request worker. The application says so in one line. Its state is the number of requests it was handed.
+// per-request worker. The application says so in one line, after the line of who called (op 91: the admitted caller's
+// peer id, the SHA-512 of the key it proved in TLS, and its token's type). Its state is the number of requests it was handed.
 fn say(s: string) -> atom {
     sequence proc[device_io]
         _: atom <- println(s)
@@ -24,8 +25,17 @@ fn on_call(n: int64, mt: string, rq: actor_ref) -> int64 {
         _: boolean <- bees_tempus_bridge@rq_run(rq)
     produces pure n + 1 end
 }
+// who called (op 91, just before the 90 of the same request): the admitted caller's peer id, its length, its type
+fn on_caller(n: int64, id: string, typ: string, kind: int64) -> int64 {
+    sequence
+        _: atom <- say(concat(concat(concat("application: ", case kind == 1 of { true -> "call"; false -> "cast" }), " from "),
+                              concat(concat(bees_trust_frame@cut(bees_trust_frame@hex(id), 0, 16), concat(" (", bees_trust_frame@int_text(length_bytes(id)))),
+                                     concat(" bytes), ", typ))))
+    produces pure n end
+}
 fn app_bees(n: int64, b: $NB$) -> int64 {
     case b.op of {
+        91 -> on_caller(n, b.s1, b.s2, b.m);
         90 -> on_call(n, b.s2, b.who);
         80 -> { sequence _: atom <- say(concat("application: told that the node's own token is not valid any more: ", b.s1)) produces pure n end };
         81 -> { sequence _: atom <- say(concat("application: a peer answered key_rotated and named kid ", b.s1)) produces pure n end };

@@ -514,7 +514,18 @@ body, and the per-peer table with the bounds its application passes (design NQ-2
 and no second identity. It also needs the nesting limit of a call frame, `term_depth_max` (1 to 128, required of a
 node that serves calls; the frames of `tempus/1` keep 6; design NQ-28), and `bridge_spec` and `sentinel_spec` must be
 `none` on it (design NQ-26). Written in the Silica node (design milestone T9: `src/tempus/bees_tempus_serve.part`; not
-yet run), in no extension. To call another tempus node, a node takes it from a sample of its own tempus store and
+yet run), in no extension.
+
+What the application of a node that serves calls is handed for each admitted call or cast: the arguments, the
+`m:f/arity` text, the function's place in its table, whether it is a call or a cast, a way to answer it once, and who
+called: the admitted caller's peer id, the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes), and
+the type its token states. The id is the one admission established, never one a frame or an advert claims; a peer
+whose advert names an id that is not the SHA-512 of its key is refused at admission (`admission_refused`, "id is not
+the SHA-512 of pub") and its request never reaches the application. The Silica node tells the application
+`(:bees, 91, peer id, type, type code, kind, rq)` just before the `(:bees, 90, ...)` of the same request; the Swift
+`ServedRequest` (`peerId`, `peerType`), the Rust `ServedRequest` (`peer_id`, `peer_type`), the Python `ServedCall`
+(`peer_id`, `peer_type`), the Kotlin `ServedCall` (`peerId`, `peerType`) and the C# `NodeEvent.CallRequest` (`PeerId`,
+`PeerType`) carry the same two values. To call another tempus node, a node takes it from a sample of its own tempus store and
 removes one that cannot be reached (design NQ-24; `tempus_node_call` in `src/tempus/bees_tempus_node.part`).
 
 ## 18. What is open, and what was not verified

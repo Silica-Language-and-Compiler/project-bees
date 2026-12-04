@@ -97,6 +97,11 @@ pub struct ServedRequest {
     pub slot: usize,
     /// A cast is closed with no reply when its outcome is known; a call's result goes back as a result frame.
     pub cast: bool,
+    /// The admitted caller's peer id: the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes). It is
+    /// the id admission established, never an id a frame or an advert claims.
+    pub peer_id: Vec<u8>,
+    /// The admitted caller's type, as its token states it: "tempus_edge", "tempus_bridge" or "tempus_sentinel".
+    pub peer_type: String,
     n: u64,
     tx: Sender<Msg>,
 }
@@ -1090,7 +1095,8 @@ impl Core {
         let n = serve.next;
         serve.pending.insert(n, Pending { id: peer.id.clone(), req_id: r.req_id.clone(), cast: r.cast, slot, args: args.clone(), cid, reply });
         self.after(serve.table.limits.call_timeout_ms, TimerPurpose::CallTimeout(n), TimerEvent::CallTimeout(n));
-        self.tell(NodeEvent::Served(ServedRequest { args, mfa, slot, cast: r.cast, n, tx: self.tx.clone() }));
+        self.tell(NodeEvent::Served(ServedRequest { args, mfa, slot, cast: r.cast, peer_id: peer.id.clone(), peer_type: typ.to_string(), n,
+                                                    tx: self.tx.clone() }));
     }
 
     fn served_answer(&mut self, n: u64, what: ServedAnswer) {

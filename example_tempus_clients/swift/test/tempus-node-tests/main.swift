@@ -6,6 +6,7 @@ import Foundation
 import TempusClient
 import TempusNode
 import TempusClientTesting
+import COpenSSL
 
 nonisolated(unsafe) var passed = 0
 nonisolated(unsafe) var failed = 0
@@ -772,6 +773,137 @@ func callNetworkTests() {
     }
 }
 
+// ---------------------------------------------------------------- who called: ServedRequest.peerId and peerType
+/// The requests a serving node's application was handed, in order.
+final class Handed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [ServedRequest] = []
+    func add(_ r: ServedRequest) {
+        lock.lock()
+        list.append(r)
+        lock.unlock()
+    }
+    var all: [ServedRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return list
+    }
+}
+
+/// TEST ONLY: dial 127.0.0.1:port over mutual TLS 1.3 as `who`, and send an advert whose id is `claimed` (with `who`'s
+/// own pub, token and address), then the request frame `request`, as no library would. The words of how it ended:
+/// "closed" when the node closed with nothing more than its own advert, else what was read.
+func forgedAdvert(port: Int, who: Identity, claimed: Bytes, request: Bytes) -> String {
+    guard let ctx = try? TLSContext(server: false, identity: who) else { return "no TLS context" }
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return "no socket" }
+    var sa = sockaddr_in()
+    sa.sin_family = sa_family_t(AF_INET)
+    sa.sin_port = in_port_t(UInt16(port).bigEndian)
+    sa.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let rc = withUnsafePointer(to: &sa) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    guard rc == 0 else {
+        close(fd)
+        return "unreachable"
+    }
+    setNonBlocking(fd)
+    guard let ssl = SSL_new(ctx.ctx) else {
+        close(fd)
+        return "no TLS object"
+    }
+    SSL_set_fd(ssl, fd)
+    SSL_set_connect_state(ssl)
+    let conn = Conn(ssl: ssl, fd: fd, deadline: monotonic() + 5)
+    defer { conn.close() }
+    if conn.handshake() != nil { return "the handshake failed" }
+    guard let d = try? who.descriptor(), let ad = try? frame(try advert(Descriptor(id: claimed, pub: d.pub, addr: d.addr, token: d.token))),
+          let rq = try? frame(request) else { return "not encoded" }
+    conn.send(ad)
+    guard case .frame(let theirs) = conn.read(), case .advert? = try? readAny(theirs) else { return "no advert from the node" }
+    conn.send(rq)
+    switch conn.read() {
+    case .frame(let b): return "a frame: " + ((try? readAny(b)).map { "\($0.kind)" } ?? "unreadable")
+    default: return "closed"
+    }
+}
+
+/// Node B of this library serves demo:echo/1 and hands every admitted request to its application, which keeps it and
+/// answers run(); the tempus nodes A and C call it (the sentinel they name does not exist). Each ServedRequest carries
+/// the admitted caller's peer id (SHA-512 of the key it proved in TLS) and its token's type. A peer whose advert claims
+/// another peer's id is refused at admission and never reaches the application.
+func servedPeerTests() {
+    do {
+        let far: Int64 = 4_000_000_000
+        let producer = try SigningKey(seed: fixtureSeed(0))
+        let probe = try fixtureIdentity(96, typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:1")
+        let ports = try (0..<4).map { _ -> Int in
+            let l = try Listener(identity: probe, verifier: Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { 1500 }, skew: 10),
+                                 timeout: 1.0) { _ in .close }
+            defer { l.start().stop() }
+            return l.port
+        }
+        let firsts: [UInt8] = [32, 64, 160]          // A, B, C
+        let ids = try (0..<3).map { k in try fixtureIdentity(firsts[k], typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:\(ports[k])") }
+        let store = StoreConfig(capacity: 4, shuffleLength: 3, tickMs: 3_600_000)
+        let logB = Lines(), handed = Handed()
+        let echo = ExportedFunction(module: "demo", function: "echo", arity: 1, check: { _ in nil }, run: { $0[0] })
+        let lim = ServeLimits(scoreLimit: 10, tableSize: 16, rate: 100, rateIntervalMs: 1000, inflightPerPeer: 4, inflightTotal: 8, callTimeoutMs: 2000)
+        var nodes: [TempusNode] = []
+        for k in 0..<3 {
+            let config = TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: ports[k], sentinels: [Sentinel(host: "127.0.0.1", port: ports[3])],
+                                      edge: store, bridge: store, sentinel: store, producerKid: Array("k1".utf8), producerKey: producer.pub,
+                                      whitelist: [], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
+                                      clockBackLimitS: nil, clockFail: .continue, clockReadMs: 1000, joinRetryInitialMs: 60000,
+                                      joinRetryMaxMs: 60000, edgeSpec: k == 1 ? .list([ModulePermission(module: "demo", functions: nil)]) : .nothing,
+                                      termDepthMax: k == 1 ? 12 : nil, programAtoms: ["demo", "echo"])
+            let idn = NodeIdentity(seed: fixtureSeed(firsts[k]), certificateDER: ids[k].certDER, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
+            let node: TempusNode
+            if k == 1 {
+                node = try TempusNode(config: config, identity: idn,
+                                      serving: Serving(limits: lim, functions: [echo], requests: { handed.add($0); $0.run() }),
+                                      lines: { logB.add($0) }, events: { _ in })
+            } else {
+                node = try TempusNode(config: config, identity: idn, lines: { _ in }, events: { _ in })
+            }
+            node.start()
+            nodes.append(node)
+        }
+        let a = nodes[0], c = nodes[2], got = Outcomes()
+        let b = try ids[1].descriptor()
+        usleep(300_000)                                 // the first clock readings
+        func echoed(_ from: TempusNode, _ kind: String, _ id: UInt8) throws {
+            from.call(store: .edge, callee: b, request: try callFrame(kind: kind, reqId: [id], module: "demo", function: "echo", terms: [.int(Int64(id))])) { got.add($0) }
+            _ = got.next()
+        }
+        try echoed(a, "call", 1)
+        try echoed(a, "call", 2)
+        try echoed(c, "call", 3)
+        try echoed(a, "cast", 4)
+        let h = handed.all
+        check(h.count == 4, "who called: the application was handed the four requests; it was handed \(h.count)")
+        if h.count == 4 {
+            let aPub = try SigningKey(seed: fixtureSeed(32)).pub
+            check(h[0].peerId == sha512(aPub) && h[0].peerId.count == 64,
+                  "who called: peerId is the SHA-512 of the caller's public key, 64 bytes; got \(hex(h[0].peerId))")
+            check(h[0].peerId == h[1].peerId, "who called: two calls from the same peer carry the same peerId")
+            check(h[2].peerId == ids[2].peerId && h[2].peerId != h[0].peerId, "who called: a call from another peer carries its own peerId")
+            check(h[0].peerType == "tempus_edge" && h[2].peerType == "tempus_edge", "who called: peerType is the caller's token type, tempus_edge")
+            check(!h[3].isCall && h[3].peerId == ids[0].peerId && h[3].peerType == "tempus_edge", "who called: a cast carries peerId and peerType too")
+        }
+        // C dials B with an advert that claims A's id: admission refuses it, and the application is handed nothing
+        let ended = forgedAdvert(port: ports[1], who: ids[2], claimed: ids[0].peerId,
+                                 request: try callFrame(reqId: [5], module: "demo", function: "echo", terms: [.int(5)]))
+        usleep(200_000)
+        same(ended, "closed", "who called: a peer whose advert claims another's id is closed on")
+        check(logB.all.contains { $0.contains("admission_refused") && $0.contains("id is not the SHA-512 of pub") },
+              "who called: a peer whose advert claims another's id is refused at admission")
+        check(handed.all.count == 4, "who called: a peer whose advert claims another's id never reaches the application")
+        for x in nodes { x.stop() }
+    } catch {
+        check(false, "who called tests: \(error)")
+    }
+}
+
 let args = CommandLine.arguments
 if args.count == 2 && args[1] == "model" {
     model()
@@ -787,6 +919,7 @@ if args.count == 2 && args[1] == "model" {
     tableTests()
     networkTests()
     callNetworkTests()
+    servedPeerTests()
     print("tempus-node-tests: \(passed) passed, \(failed) failed")
     exit(failed == 0 ? 0 : 1)
 } else {
