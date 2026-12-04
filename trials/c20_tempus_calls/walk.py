@@ -29,6 +29,12 @@ Steps, each written to the transcript (walk.sout) as one line and checked here (
             frame keeps 6); a call nested to depth 7 is refused by N (its limit is 6).
   L1 to L3  node B is stopped. A's call finds it gone: closed, and B's entry is removed from A's tempus store (NQ-24);
             a sample of A's tempus store no longer shows it; the next relay finds no tempus node.
+  W1 to W3  the callee is checked before the request is sent (the design "check the callee before sending" of
+            2026-12-04). P shuffles into A's tempus store node B's descriptor with node N's address: a stale descriptor,
+            whose address another tempus node now serves. A's call dials that address, node N is admitted, and it is
+            not the callee: A's node closes with the request not sent, writes one line that names both ids and the
+            usual removal line, removes the callee from its tempus store and tells its application closed. Node N is handed no request (it would
+            write permission_denied for a call: it writes none). A sample of A's tempus store no longer shows it.
 What the driver sees of every refusal is the connection closed with no reply (no error body). What a node decided is
 read from its output, one line at a time, and written beside the step. Nothing of the wall clock is printed. Keys,
 certificates and tokens are TEST ONLY.
@@ -80,6 +86,8 @@ class Walk:
         self.x = self.listed(224, "tempus_bridge", "x4")
         self.z = self.listed(208, "tempus_sentinel", "x3")
         self.b_entry = c.fixture_identity(32, "tempus_edge", 1000, 3000, addr=B_ADDR).entry(0)   # node B ("node")
+        # node B's descriptor with node N's address: its id, key and token are node B's (an address is no part of a token)
+        self.b_moved = c.fixture_identity(32, "tempus_edge", 1000, 3000, addr=N_ADDR).entry(0)
 
     @staticmethod
     def listed(first, typ, certname):
@@ -225,6 +233,43 @@ class Walk:
                   audit(a, "user_code_error")]
         say("L3 call demo:relay again at node A: nothing is repeated, and its tempus store holds no tempus node -> %s; node A: %s"
             % (text, " | ".join(seen_a)))
+        T.quiet(1.0)
+        # ---- W: the callee is checked before the request is sent. Node B is stopped and out of A's tempus store; node N
+        # listens at its own address under its own identity.
+        n = self.nodes["n"]
+        out = self.ask(A_ADDR, c.shuffle("tempus_edge", [self.b_moved]))
+        T.check(out.what == "reply" and out.kind == "shuffle_reply", "w1: wanted a shuffle_reply, got: %s" % out.line())
+        T.quiet()
+        smp = self.ask(A_ADDR, c.sample("tempus_edge", 2))
+        T.check(smp.what == "reply" and smp.kind == "sample_reply", "w1: wanted a sample_reply, got: %s" % smp.line())
+        addrs = [e[1][A("addr")].decode() for e in smp.fields["entries"]]
+        T.check(addrs == [N_ADDR], "w1: node A's tempus store holds %r, not node B's descriptor at node N's address alone" % addrs)
+        say("W1 P shuffles into node A's tempus store node B's descriptor with node N's address -> a sample of it gives %s"
+            % ", ".join(addrs))
+        T.quiet()
+        before = len(n.text())
+        text = self.closed("w2", A_ADDR, c.call_frame_terms("w2", "demo", "relay", [(A("pt"), 1.5, 3)]))
+        seen_a = [audit(a, "bridge_admitted", r"call demo:relay/1")]
+        m = a.wait(r"^call: to (\S+) at (\S+) d\d+$")
+        callee, where = m.group(1), m.group(2)
+        m = a.wait(r"^call: to (\S+) at (\S+) d\d+: not the expected peer \(answered by (\S+)\)$")
+        T.check(m.group(1) == callee and m.group(2) == where == N_ADDR and m.group(3) != callee,
+                "w2: node A's line does not name the callee, node N's address and another peer: %s" % m.group(0))
+        line(a, r"^call: %s is removed from the tempus_edge store$" % callee)
+        seen_a += ["the node's call to B at node N's address: not the expected peer, answered by another peer",
+                   "B is removed from the tempus_edge store",
+                   line(a, r"^application: closed: .*$"), audit(a, "user_code_error")]
+        T.quiet(1.0)
+        got_n = n.text()[before:]
+        T.check("permission_denied" not in got_n and "protocol_error" not in got_n and "bridge_" not in got_n,
+                "w2: node N was handed a request:\n%s" % got_n)
+        say("W2 call demo:relay([(pt,1.5,3)]) at node A, whose tempus store names node B at the address node N serves -> %s; "
+            "node A: %s; node N: admitted the caller and was handed no request" % (text, " | ".join(seen_a)))
+        smp = self.ask(A_ADDR, c.sample("tempus_edge", 2))
+        T.check(smp.what in ("reply", "closed"), "w3: a sample of node A's tempus store: %s" % smp.line())
+        addrs = [e[1][A("addr")].decode() for e in smp.fields["entries"]] if smp.what == "reply" else []
+        T.check(N_ADDR not in addrs and B_ADDR not in addrs, "w3: the callee is still in node A's tempus store: %r" % addrs)
+        say("W3 a sample of node A's tempus store -> %s: the callee was removed" % ("no entry" if not addrs else ", ".join(addrs)))
         T.quiet(1.0)
 
 

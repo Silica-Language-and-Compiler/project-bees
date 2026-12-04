@@ -14,4 +14,7 @@ join: no sentinel is configured
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a3
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a3
 [tempus audit] protocol_error peer=1fae2ad7f75a0ded not a request: too_deep a3
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a4
+[tempus audit] admitted peer=9200d2990c3e9eb7 tempus_edge, token and proof of possession a4
+[tempus audit] closed_by_peer peer=(any) stage (any) a4
 exit=0

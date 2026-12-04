@@ -366,8 +366,15 @@ class Settings(val timeoutMs: Long, val shuffleLength: Int) {
  * Connect to the TEMPUS peer at "host:port", be admitted, send ONE request and read its reply. The reply must be the
  * one the request calls for: a sample_reply or shuffle_reply for the same store, whose every entry verifies for that
  * store, or a result with the request's req_id. A cast has no reply: its ordinary end is "closed" at stage "reply".
+ *
+ * [expect] is the peer id (64 bytes) the caller means to reach. When the admitted peer's id differs, the connection
+ * closes after admission and before the request is sent: "refused" at "advert", "not the expected peer" (the outcome's
+ * advert still says who answered). An id that is not 64 bytes is refused before anything is dialed: "unreachable" at
+ * "tls". null checks nothing.
  */
-fun dial(addr: String, me: Identity, verifier: Verifier, request: Request, settings: Settings, random: SecureRandom = SecureRandom()): Outcome {
+fun dial(addr: String, me: Identity, verifier: Verifier, request: Request, settings: Settings, random: SecureRandom = SecureRandom(),
+         expect: ByteArray? = null): Outcome {
+    if (expect != null && expect.size != 64) return Outcome("unreachable", "tls", "the expected peer id is not 64 bytes")
     val requestBody = when (request) {       // built before anything is sent: a request this client cannot make is the caller's fault
         is Request.Sample -> { require(request.n in 1..settings.shuffleLength) { "n is 1 to the shuffle length" }; request.body() }
         is Request.Shuffle -> { require(request.entries.size <= settings.shuffleLength) { "more entries than the shuffle length" }; request.body() }
@@ -408,6 +415,7 @@ fun dial(addr: String, me: Identity, verifier: Verifier, request: Request, setti
     // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's TLS
     // refusal shows as an alert on the first read, reported as tls_failed at "advert".
     admit(conn, me, verifier, certificate, settings.shuffleLength, random)?.let { return it }
+    if (expect != null && !(conn.advert?.id?.contentEquals(expect) ?: false)) return conn.end("refused", "advert", "not the expected peer")
     // a call or a cast goes to a bridge or a tempus node, never to a sentinel (design sections 7 and 17.8, NQ-27): a
     // sentinel serves no call. A tempus node that serves no call closes (permission_denied, NQ-25).
     if ((request is Request.Call || request is Request.Cast) && conn.typ == "tempus_sentinel") return conn.end("refused", "request", "a sentinel serves no call")

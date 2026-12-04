@@ -364,9 +364,16 @@ func checkEntries(_ f: Frame, _ verifier: Verifier) throws {
 /// `shuffleLength` is the value of the network. `verifyEntries` false leaves the entries of a reply unjudged, as the
 /// Python example does; the caller must then check each with Verifier.checkEntry before using it.
 /// When `request` is a cast, no reply comes: the outcome is "closed" at stage "reply".
+/// `expect` is the peer id (64 bytes) the caller means to reach. When it is given and the admitted peer's id differs,
+/// the connection closes after admission and before the request is sent: "refused" at "advert", reason
+/// "not the expected peer" (`Outcome.advert` still says who answered). An `expect` that is not 64 bytes is refused
+/// before anything is dialed: "unreachable" at "tls". nil checks nothing.
 public func dial(_ addr: String, identity: Identity, verifier: Verifier, request: Bytes, timeout: Double,
                  nonce: Bytes? = nil, shuffleLength: Int = entriesMax, verifyEntries: Bool = true,
-                 advertise: String? = nil) -> Outcome {
+                 advertise: String? = nil, expect: Bytes? = nil) -> Outcome {
+    if let expect, expect.count != 64 {
+        return Outcome("unreachable", "tls", reason: "the expected peer id is not 64 bytes")
+    }
     let deadline = monotonic() + timeout
     let state = State()
     guard let advertised = advertise ?? identity.addr, splitAddress(advertised) != nil else {
@@ -429,6 +436,9 @@ public func dial(_ addr: String, identity: Identity, verifier: Verifier, request
     if let out = admit(conn, me: identity, addr: advertised, verifier: verifier, nonce: nonce, certDER: certDER, state: state,
                        shuffleLength: shuffleLength) {
         return out
+    }
+    if let expect, state.advert?.id != expect {
+        return end(conn, "refused", "advert", state, "not the expected peer")
     }
     guard let framed = try? frame(request) else { return end(conn, "closed", "request", state, "internal error") }
     conn.send(framed)

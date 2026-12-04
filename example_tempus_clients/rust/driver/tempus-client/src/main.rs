@@ -376,7 +376,7 @@ fn main() {
             let peer = o.rest.first().unwrap_or_else(|| fail("dial HOST:PORT ..."));
             let me = identity(&o);
             let options = DialOptions { timeout: timeout(&o), nonce: o.one("--nonce").map(|_| o.need_hex("--nonce", Some(32))),
-                                        shuffle_length: o.need_int("--shuffle-length") as usize, verify_entries: o.one("--no-entry-check").is_none() };
+                                        shuffle_length: o.need_int("--shuffle-length") as usize, verify_entries: o.one("--no-entry-check").is_none(), expect: None };
             let out = dial(peer, &me, &verifier(&o), &request(&o.rest[1..], &me), options);
             say(&out.line());
         }

@@ -28,7 +28,10 @@
 // Calls between tempus nodes (T9; rulings OQ-26 and NQ-24 to NQ-29 of 2026-11-30). A peer started here serves no
 // call: a call or a cast sent to it is closed with no reply (its line: permission_denied m:f/arity). It may CALL a
 // tempus node or a bridge of its stores: tempus_node_call(peer, app, store, descriptor, frame, tag) of the node part,
-// with the descriptor bees_tempus_client@pick_peer takes from a sample. An application that also SERVES calls pastes
+// with the descriptor bees_tempus_client@pick_peer takes from a sample. The request goes to the peer with that
+// descriptor's id or to no one: when another peer is admitted at its address the node closes with nothing sent, removes
+// the callee and tells the application (:bees, 89, "closed", "not the expected peer", tag, 1, peer) (the node part's
+// head; the design "check the callee before sending" of 2026-12-04). An application that also SERVES calls pastes
 // src/tempus/bees_tempus_serve.part after the node part and starts its node with tempus_node_serve (not externally
 // driven: drv { driven: false, ext: its own actor, draws: "" }), lists the units that part names, and generates its
 // MFA table and its spec unit (tools/bees_trust_gen.py mfa --depth, tools/bees_tempus_gen.py spec --tempus-node).

@@ -528,6 +528,15 @@ the SHA-512 of pub") and its request never reaches the application. The Silica n
 `PeerType`) carry the same two values. To call another tempus node, a node takes it from a sample of its own tempus store and
 removes one that cannot be reached (design NQ-24; `tempus_node_call` in `src/tempus/bees_tempus_node.part`).
 
+A node's call checks the callee before it sends anything. The callee's descriptor names a peer id; its address is only
+where that peer was last seen, and another node may hold it now. After admission, and before the request frame, the
+node compares the admitted peer's id (the one admission established from the TLS key) with the callee's `id`. When
+they differ the node closes without sending the request. The call ends `closed`, with the callee removed from the store
+it was taken from (its descriptor no longer leads to its key) and the word `not the expected peer`, and the node writes
+`call: to ID8 at ADDR dN: not the expected peer (answered by ID8)`, the second ID8 being the peer that answered. That
+peer passed admission and did nothing wrong: nothing is sent to it, and its score does not change. Every extension does
+this. A node's own gossip dials (shuffles, samples, the join) carry no application request and take any admitted peer.
+
 ## 18. What is open, and what was not verified
 
 - Scoring. On a Silica node that is not a bridge, the connection code tells the node of every refused accepted peer,

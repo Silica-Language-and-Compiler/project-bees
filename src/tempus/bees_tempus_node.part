@@ -71,6 +71,23 @@
 //         could not be dialed, failed the handshake or admission, or timed out, and its entry was dropped from that
 //         store as a dead partner's is (ruling NQ-24); removed 0: it closed after the request was sent (a refusal, a
 //         failed function, and every cast, which has no reply) and stays. Nothing is repeated.
+// The callee is checked before the request is sent (the design "check the callee before sending" of 2026-12-04; every
+// library does the same). The call names its callee by the id in pd, and an address is only where that peer was last
+// seen to listen: another node may hold it now (the callee moved, the descriptor is stale, or a peer of the network
+// took the address). So the node's dialed connection is given the callee's id (tempus_dial_to) and, after admission
+// and before the request frame, compares it with the admitted peer's id: the one admission checked against the SHA-512
+// of the key of the peer's TLS certificate, never one a frame claims. When they differ the connection closes with
+// NOTHING sent, and `app` is told
+//   (:bees, 89, "closed", "not the expected peer", tag, 1, node)
+// The callee's entry is removed from that store, as for a callee that could not be reached: the descriptor no longer
+// leads to its key. The peer that answered is not scored and nothing about it changes: it passed admission and did
+// nothing wrong. The node writes two lines. The first stands where `call: ID8 closed, WHY dN` stands for any other
+// close; the second is the removal line every lost callee gets:
+//   call: to ID8 at ADDR dN: not the expected peer (answered by ID8 of the admitted peer)
+//   call: ID8 is removed from the STORE store
+// A descriptor whose id is not 64 bytes is not called at all (89 "the callee's descriptor does not read", removed 0).
+// The node's own dials (a store's shuffle, the join's samples) name nobody and are not checked: they carry no request
+// of the application and exchange descriptors with any admitted peer.
 // Only a tempus node calls (ruling NQ-26: a bridge or a sentinel calls no tempus node), and never a sentinel (ruling
 // NQ-27). The whole call is bounded on this side by shuffle_timeout_ms (one bound for a connection), so a caller sets
 // it above the callee's call timeout.
@@ -101,7 +118,8 @@
 //   k 2 with x 1: a sentinel's insert of the asking peer is still on its way; k 8: the sample is ready (s: the reply
 //       body, x: 1 ok) and waits for that insert, so the node's lines about one connection come before its reply
 //   k 10 the dialed connection cid of a call or cast the application asked for, to a peer of store st (x: the
-//       application's tag, who: the application's actor, s: the callee's peer id)
+//       application's tag, who: the application's actor, s: the callee's descriptor: its id is what the connection
+//       is told to expect and what is removed from the store; its address is for the node's line)
 fn tn_say(s: string) -> atom {
     sequence proc[device_io]
         _: atom <- println(s)
@@ -349,7 +367,9 @@ fn tn_call(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
     pd: { ok: boolean, d: $D$ } <- bees_tempus_frame@desc_of(b.s1);
     d: $D$ <- pd.d;
     cid: int64 <- v.nd + 1;
-    why: string <- tn_call_why(c, v, b.m, pd.ok, d.addr);
+    // an id that is not 64 bytes names no peer (and "" would name nobody to the connection): it does not read
+    reads: boolean <- pd.ok and length_bytes(d.id) == 64;
+    why: string <- tn_call_why(c, v, b.m, reads, d.addr);
     case length_bytes(why) > 0 of {
         true -> {
             sequence
@@ -359,10 +379,12 @@ fn tn_call(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
         };
         false -> {
             cfg: $CFG$ <- tn_cfg(c, v, me, tn_count(c, b.m));
-            p: $P$ <- { k: 10, cid: cid, st: b.m, x: b.n, who: b.who, s: d.id };
+            p: $P$ <- { k: 10, cid: cid, st: b.m, x: b.n, who: b.who, s: b.s1 };
             sequence
                 _: atom <- tn_say(concat(concat(concat("call: to ", bees_tempus_node@peer8(d.id)), concat(" at ", d.addr)), concat(" d", tn_num(cid))));
-                _: boolean <- tempus_dial(cfg, d.addr, b.s2, cid, c.spec, c.mst, c.ms);
+                // the connection is told whom the call means: it closes after admission, the request not sent, when the
+                // admitted peer has another id (61 "unexpected_peer": tn_call_wrong)
+                _: boolean <- tempus_dial_to(cfg, d.addr, b.s2, cid, c.spec, c.mst, c.ms, d.id);
                 v1: $NV$ <- tn_vq(v, bees_tempus_node@p_push(v.q, p))
             produces pure tn_vc(v1, v1.live, v1.na, cid) end
         }
@@ -377,34 +399,63 @@ fn tn_call_lost(op: int64, event: string, m: int64) -> boolean {
         true -> case event == "timeout" of { true -> true; false -> m == 0 and event != "internal_error" }
     }
 }
+// the callee of a call that waits (k 10): p.s is its descriptor, as the application gave it
+fn tn_callee(p: $P$) -> $D$ {
+    pd: { ok: boolean, d: $D$ } <- bees_tempus_frame@desc_of(p.s);
+    pd.d
+}
 fn tn_call_closed(c: $NC$, v: $NV$, me: actor_ref, p: $P$, what: string, lost: boolean) -> $NV$ {
-    who8: string <- bees_tempus_node@peer8(p.s);
+    d: $D$ <- tn_callee(p);
+    who8: string <- bees_tempus_node@peer8(d.id);
     sequence
         _: atom <- tn_say(concat(concat(concat("call: ", who8), concat(" closed, ", what)), concat(" d", tn_num(p.cid))));
         _: atom <- case lost of { true -> tn_say(concat(concat(concat("call: ", who8), " is removed from the "), concat(tn_typ(p.st), " store"))); false -> :ok };
-        _: boolean <- case lost of { true -> tn_to(v, p.st, 48, p.s, "", 0); false -> true };
+        _: boolean <- case lost of { true -> tn_to(v, p.st, 48, d.id, "", 0); false -> true };
         _: boolean <- tn_tell_call(p.who, me, 89, "closed", what, p.x, case lost of { true -> 1; false -> 0 })
+    produces pure v end
+}
+// The peer admitted at the callee's address is not the callee (61 "unexpected_peer" from the connection actor, which
+// closed after admission with the request not sent; pd: the descriptor of the peer that answered). One line names both
+// ids, in the place of the usual `closed,` line; then the usual removal line, as every library writes them;
+// the callee leaves the store it was taken from, because its descriptor no longer leads to its key; the
+// application is told closed, "not the expected peer", removed 1. The peer that answered is left as it is: nothing is
+// sent to it and no score of it changes (a calling node keeps none of a peer it dials).
+fn tn_call_wrong(c: $NC$, v: $NV$, me: actor_ref, p: $P$, pd: string) -> $NV$ {
+    d: $D$ <- tn_callee(p);
+    got: { ok: boolean, d: $D$ } <- bees_tempus_frame@desc_of(pd);
+    g: $D$ <- got.d;
+    head: string <- concat(concat(concat("call: to ", bees_tempus_node@peer8(d.id)), concat(" at ", d.addr)), concat(" d", tn_num(p.cid)));
+    sequence
+        _: atom <- tn_say(concat(concat(head, ": not the expected peer (answered by "), concat(bees_tempus_node@peer8(g.id), ")")));
+        _: atom <- tn_say(concat(concat(concat("call: ", bees_tempus_node@peer8(d.id)), " is removed from the "), concat(tn_typ(p.st), " store")));
+        _: boolean <- tn_to(v, p.st, 48, d.id, "", 0);
+        _: boolean <- tn_tell_call(p.who, me, 89, "closed", "not the expected peer", p.x, 1)
     produces pure v end
 }
 // the reply: a result within this node's term_depth_max, from a peer whose token has the type of the store
 fn tn_call_reply(c: $NC$, v: $NV$, me: actor_ref, p: $P$, body: string, m: int64) -> $NV$ {
+    d: $D$ <- tn_callee(p);
     case m % 4 != p.st of {
         true -> tn_call_closed(c, v, me, p, concat("the peer that answered is not a ", tn_typ(p.st)), false);
         false -> case bees_tempus_frame@kind_at(body, c.depth) == 14 of {
             false -> tn_call_closed(c, v, me, p, "the reply is not a result within term_depth_max", false);
             true -> {
                 sequence
-                    _: atom <- tn_say(concat(concat("call: ", bees_tempus_node@peer8(p.s)), concat(" answered d", tn_num(p.cid))));
+                    _: atom <- tn_say(concat(concat("call: ", bees_tempus_node@peer8(d.id)), concat(" answered d", tn_num(p.cid))));
                     _: boolean <- tn_tell_call(p.who, me, 88, body, "", p.x, 0)
                 produces pure v end
             }
         }
     }
 }
-fn tn_called(c: $NC$, v: $NV$, me: actor_ref, p: $P$, op: int64, s1: string, m: int64) -> $NV$ {
+// pd: with 61 "unexpected_peer", the descriptor of the peer that was admitted in the callee's place
+fn tn_called(c: $NC$, v: $NV$, me: actor_ref, p: $P$, op: int64, s1: string, m: int64, pd: string) -> $NV$ {
     case op == 60 of {
         true -> tn_call_reply(c, v, me, p, s1, m);
-        false -> tn_call_closed(c, v, me, p, case op == 62 of { true -> "key_rotated"; false -> s1 }, tn_call_lost(op, s1, m))
+        false -> case op == 61 and s1 == "unexpected_peer" of {
+            true -> tn_call_wrong(c, v, me, p, pd);
+            false -> tn_call_closed(c, v, me, p, case op == 62 of { true -> "key_rotated"; false -> s1 }, tn_call_lost(op, s1, m))
+        }
     }
 }
 fn tn_dialed(c: $NC$, v: $NV$, me: actor_ref, op: int64, s1: string, cid: int64, pd: string, m: int64) -> $NV$ {
@@ -417,7 +468,7 @@ fn tn_dialed(c: $NC$, v: $NV$, me: actor_ref, op: int64, s1: string, cid: int64,
         v2: $NV$ <- case p.k of {
             5 -> tn_dialed_shuffle(v1, p, op, s1, what);
             6 -> tn_dialed_join(c, v1, me, p, case op == 60 of { true -> s1; false -> "" }, what, case op == 60 and m % 4 == 3 of { true -> pd; false -> "" });
-            10 -> tn_called(c, v1, me, p, op, s1, m);
+            10 -> tn_called(c, v1, me, p, op, s1, m, pd);
             _: int64 -> v
         }
     produces pure v2 end
@@ -752,7 +803,8 @@ fn tn_bees(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
     case b.op of {
         1 -> tn_timer(c, v, me, b.m, b.n, b.who);
         60 -> tn_dialed(c, v, me, b.op, b.s1, b.n, b.s2, b.m);
-        61 -> tn_dialed(c, v, me, b.op, b.s1, b.n, "", b.m);
+        // 61's s2 is "" but for "unexpected_peer" (the descriptor of the peer that answered a call: tn_call_wrong)
+        61 -> tn_dialed(c, v, me, b.op, b.s1, b.n, b.s2, b.m);
         62 -> tn_dialed(c, v, me, b.op, b.s1, b.n, "", 0);
         67 -> tn_refused_peer(c, v, b);
         130 -> tn_clock_from(c, v, me, b);
@@ -822,7 +874,8 @@ fn tempus_node_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) 
 // a node that serves call and cast: `app` is the table actor of src/tempus/bees_tempus_bridge.silica. Not for an
 // application: tempus_bridge_start (bees_tempus_bridge.part) and tempus_node_serve (bees_tempus_serve.part) call it.
 fn tempus_node_start_serving(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> actor_ref { tn_start_checked(app, idn, net, sz, drv, true) }
-// one call or cast of the application's to a peer of the node's tempus store (st 1) or bridge store (st 2): see the top
+// one call or cast of the application's to a peer of the node's tempus store (st 1) or bridge store (st 2): see the top.
+// pd names the callee: the request goes to the peer with pd's id or to no one (closed, "not the expected peer", removed)
 fn tempus_node_call(node: actor_ref, app: actor_ref, st: int64, pd: string, req: string, tag: int64) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(node, (:bees, 74, pd, req, tag, st, app) impl ActorMessage {})

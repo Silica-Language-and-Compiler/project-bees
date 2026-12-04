@@ -623,6 +623,25 @@ private fun loopback(root: Path) {
             eq(lis.outcomes(3, 6000).map { (it.body as Body.Sample).n }, listOf(1, 2, 3))
         }
     }
+    check("loopback: dial with expect sends only to the expected peer; another id is refused at advert with no request; a 63-byte id dials nothing") {
+        var asked = 0
+        Listener(edge, verifier(), settings, "127.0.0.1", 0) { asked += 1; emptyList() }.use { lis ->
+            val ask = Request.Sample("tempus_edge", 1)
+            val right = dial(lis.address, dialer, verifier(), ask, settings, expect = edge.descriptor().id)
+            eq(right.what, "reply")
+            val wrong = dial(lis.address, dialer, verifier(), ask, settings, expect = third.descriptor().id)
+            eq(Triple(wrong.what, wrong.stage, wrong.reason), Triple("refused", "advert", "not the expected peer"))
+            eq(wrong.advert, edge.descriptor())
+            val short = dial(lis.address, dialer, verifier(), ask, settings, expect = edge.descriptor().id.copyOf(63))
+            eq(Triple(short.what, short.stage, short.reason), Triple("unreachable", "tls", "the expected peer id is not 64 bytes"))
+            eq(short.advert, null)
+            val heard = lis.outcomes(3, 1000)
+            eq(heard.size, 2)
+            eq(heard[0].what, "served")
+            if (heard[1].what == "served") throw AssertionError("the wrong dial sent a request: ${heard[1].line()}")
+            eq(asked, 1)
+        }
+    }
     check("loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection") {
         val free = java.net.ServerSocket(0).use { it.localPort }
         eq(dial("127.0.0.1:$free", dialer, verifier(), Request.Sample("tempus_edge", 1), settings).line(), "unreachable at=tls")

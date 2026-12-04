@@ -21,5 +21,8 @@ D5 call erlang:ok at node N (term_depth_max 6), the integer at depth 7 -> the pe
 L1 node B is stopped; call demo:relay([(pt,1.5,3)]) at node A -> the peer saw the connection closed, no reply; node A: bridge_admitted call demo:relay/1 | the node's call to B: closed, connect_failed | B is removed from the tempus_edge store | application: closed: the callee gave no result; the node removed it from its tempus store | user_code_error the function failed
 L2 a sample of node A's tempus store -> no entry: node B is not in it
 L3 call demo:relay again at node A: nothing is repeated, and its tempus store holds no tempus node -> the peer saw the connection closed, no reply; node A: bridge_admitted call demo:relay/1 | application: the tempus store holds no tempus node: closed | user_code_error the function failed
+W1 P shuffles into node A's tempus store node B's descriptor with node N's address -> a sample of it gives 127.0.0.1:26303
+W2 call demo:relay([(pt,1.5,3)]) at node A, whose tempus store names node B at the address node N serves -> the peer saw the connection closed, no reply; node A: bridge_admitted call demo:relay/1 | the node's call to B at node N's address: not the expected peer, answered by another peer | B is removed from the tempus_edge store | application: closed: the callee gave no result; the node removed it from its tempus store | user_code_error the function failed; node N: admitted the caller and was handed no request
+W3 a sample of node A's tempus store -> no entry: the callee was removed
 done
 exit=0

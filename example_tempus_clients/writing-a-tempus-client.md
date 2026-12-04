@@ -194,7 +194,13 @@ What your client does, in order:
 7. Where the node's challenge was due, the node may send `key_rotated` instead. That means your client's token is
    signed under a producer key the node no longer takes as current. The frame names the `kid` the node does take. The
    node then closes. Your application must get a new token; trying again with the same token will get the same answer.
-8. It sends its one request and reads the one reply. Then the connection is closed.
+8. If the caller named the peer it means to reach, it compares that peer id with the `id` of the node's advert, now
+   proven by admission. When they differ it closes without sending the request: the request goes to the peer the
+   caller named or to no one. Every library reports this as `refused` at `advert` with the reason `not the expected
+   peer` (the line `refused at=advert ... reason="not the expected peer"`), and still reports the advert, so the caller
+   knows who answered. An expected id that is not 64 bytes is a caller's error, refused before anything is dialed:
+   `unreachable` at `tls`, `the expected peer id is not 64 bytes`. The libraries take the id as `dial`'s `expect`.
+9. It sends its one request and reads the one reply. Then the connection is closed.
 
 The node makes the same checks on your client, in this order: the advert's bounds, the binding, the `kid` (answered
 with `key_rotated`), the time, `sub`, the whitelist rule, the `id` hash, the producer's signature, and then the proof

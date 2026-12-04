@@ -93,7 +93,7 @@ public final class TempusNode: @unchecked Sendable {
     private var joinState = 0               // 0 not begun, 1...3 the store being asked for, 4 done, 10 + store: waits for the clock
     private var joinDelay: Int
     private var joinPending: Set<PeerType> = []
-    private enum Dial { case shuffle(PeerType), join(PeerType, Int), call(PeerType, Bytes, @Sendable (CallOutcome) -> Void) }
+    private enum Dial { case shuffle(PeerType), join(PeerType, Int), call(PeerType, Bytes, String, @Sendable (CallOutcome) -> Void) }
     private var dials: [Int: Dial] = [:]
     private var listenFd: Int32 = -1
     /// A serving node's per-peer table, and the requests it admitted that have not ended (by number).
@@ -287,8 +287,8 @@ public final class TempusNode: @unchecked Sendable {
             dialedCount += 1
             let cid = dialedCount, addr = String(decoding: callee.addr, as: UTF8.self)
             say("call: to \(id8(callee.id)) at \(addr) d\(cid)")
-            dials[cid] = .call(store, callee.id, done)
-            dial(cid, addr, request, count(store))
+            dials[cid] = .call(store, callee.id, addr, done)
+            dial(cid, addr, request, count(store), expect: callee.id)
         }
     }
 
@@ -530,10 +530,11 @@ public final class TempusNode: @unchecked Sendable {
     }
 
     // ---------------------------------------------------------------- dialed connections
-    private func dial(_ cid: Int, _ addr: String, _ request: Bytes, _ count: Int) {
+    /// `expect`: the callee's id for a call; nil for gossip's own dials (a shuffle or a join takes any admitted peer).
+    private func dial(_ cid: Int, _ addr: String, _ request: Bytes, _ count: Int, expect: Bytes? = nil) {
         let v = snapshot(cid: cid, dialed: true, count: count)
         Thread.detachNewThread { [self] in
-            let out = NodeConnection(node: self, v: v).dial(addr, request: request)
+            let out = NodeConnection(node: self, v: v).dial(addr, request: request, expect: expect)
             queue.async { self.dialed(cid, out) }
         }
     }
@@ -548,10 +549,11 @@ public final class TempusNode: @unchecked Sendable {
         case .keyRotated(let named):
             tell(.keyRotated(kid: named, dialed: true))
             failure = "key_rotated"
+        case .unexpectedPeer: failure = "unexpected_peer"
         }
         switch what {
-        case .call(let st, let id, let done):
-            called(cid, st, id, out, done)
+        case .call(let st, let id, let addr, let done):
+            called(cid, st, id, addr, out, done)
         case .shuffle(let st):
             guard let reply else {
                 say("tick \(st.rawValue): the partner did not answer, \(failure) d\(cid)")
@@ -589,11 +591,14 @@ public final class TempusNode: @unchecked Sendable {
 
     /// The outcome of a call this node made (tn_called): a result within term_depth_max from a peer of the store's type,
     /// or closed; a callee lost before the request was sent (not this node's own signer or random source, not after a
-    /// key_rotated), or that timed out at any stage, is removed from the store.
-    private func called(_ cid: Int, _ st: PeerType, _ id: Bytes, _ out: DialOutcome, _ done: @escaping @Sendable (CallOutcome) -> Void) {
+    /// key_rotated), or that timed out at any stage, is removed from the store. A callee whose address was answered by
+    /// another admitted peer is removed too (its descriptor no longer leads to its key); nothing was sent to that peer,
+    /// and nothing of it changes.
+    private func called(_ cid: Int, _ st: PeerType, _ id: Bytes, _ addr: String, _ out: DialOutcome,
+                        _ done: @escaping @Sendable (CallOutcome) -> Void) {
         let who8 = id8(id)
-        func closed(_ what: String, lost: Bool) {
-            say("call: \(who8) closed, \(what) d\(cid)")
+        func closed(_ what: String, lost: Bool, line: String? = nil) {
+            say(line ?? "call: \(who8) closed, \(what) d\(cid)")
             if lost {
                 say("call: \(who8) is removed from the \(st.rawValue) store")
                 stores[st]!.drop(id)
@@ -615,6 +620,9 @@ public final class TempusNode: @unchecked Sendable {
             closed(event, lost: event == "timeout" || (!sent && event != "internal_error"))
         case .keyRotated:
             closed("key_rotated", lost: false)
+        case .unexpectedPeer(let answered):
+            closed("not the expected peer", lost: true,
+                   line: "call: to \(who8) at \(addr) d\(cid): not the expected peer (answered by \(id8(answered.id)))")
         }
     }
 

@@ -295,7 +295,10 @@ from that store (`removed` true) and nothing is repeated (ruling NQ-24); one tha
 alive and stays. Only a tempus node calls, never a sentinel, and only with a clock reading. Its lines are the Silica
 node's: `call: to ID8 at ADDR dN`, `call: ID8 answered dN`, `call: ID8 closed, WHY dN`, `call: ID8 is removed from
 the STORE store`, `call: not made: WHY`. The whole call is bounded by `shuffleTimeoutMs`, so a caller sets it above
-the callee's call timeout.
+the callee's call timeout. A callee is checked after admission and before the request: when the peer admitted at its
+address is not the callee (its id is not `callee.id`), the node closes without sending, gives
+`.closed(why: "not the expected peer", removed: true)`, removes the callee from the store, leaves the peer that answered
+as it was, and writes `call: to ID8 at ADDR dN: not the expected peer (answered by ID8)`.
 
 ## Testing a node with a clock, timers and draws of the test's own
 
@@ -522,6 +525,10 @@ Run the trial from the BEES root directory with `tools/run_all_trials.sh --local
 - `dial` advertises `identity.addr`, or the address given as its `advertise` argument, which wins when both are set
   (OI-12). An identity made without an address can dial when `advertise` is given; with neither, `dial` returns
   `unreachable` at `tls` and says so. Every TEMPUS peer still advertises a reachable address (design OQ-15).
+- `dial(..., expect:)` takes the peer id (64 bytes) the caller means to reach: when the admitted peer's id differs,
+  `dial` closes after admission and before sending the request, with `refused at=advert` and the reason
+  `not the expected peer` (`Outcome.advert` still says who answered); an `expect` that is not 64 bytes dials nothing
+  (`unreachable` at `tls`, `the expected peer id is not 64 bytes`).
 - It was built and run on macOS on Apple Silicon only. There is no Swift toolchain on the Linux machine the other
   trials also run on, so the trials have Mac goldens only. Each Swift trial names the Mac in its `platforms` file, so
   the trial runner reports it as not applicable on another platform; run by hand on a machine without Swift,

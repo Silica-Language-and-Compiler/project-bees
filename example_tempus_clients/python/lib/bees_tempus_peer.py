@@ -614,13 +614,18 @@ def _ended(why):
     return _outcome("refused", why.phase, "key_rotated" if why.event == "key_rotated" else why.what, why.peer)
 
 
-def dial(addr, identity, verifier, request, *, timeout, shuffle_length, random=os.urandom):
+def dial(addr, identity, verifier, request, *, timeout, shuffle_length, random=os.urandom, expect=None):
     """Connect to the TEMPUS peer at "host:port", be admitted, send ONE request body (shuffle(), sample(), or TRUST's
     call or cast for a bridge) and read its one reply, which is checked against the request and whose entries are
     verified (check_reply). Returns an Outcome. `timeout` (seconds) is one bound for the whole connection and
     `shuffle_length` the most entries a frame may hold in the network joined; neither has a default. A cast has no
     reply: its outcome is "closed" at stage "reply" when the bridge closes, which says nothing of what the bridge did.
-    random(n) gives n secure random bytes."""
+    random(n) gives n secure random bytes. `expect` is the peer id (64 bytes) the caller means to reach: when the
+    admitted peer's id differs, the connection closes after admission and before the request is sent, "refused" at
+    "advert", "not the expected peer" (the outcome's advert still says who answered); an id that is not 64 bytes is
+    refused before anything is dialed, "unreachable" at "tls". None checks nothing."""
+    if expect is not None and len(expect) != 64:
+        return Outcome("unreachable", "tls", "the expected peer id is not 64 bytes")
     deadline = time.monotonic() + timeout
     try:
         sock = socket.create_connection(_addr(addr), timeout=timeout)
@@ -635,6 +640,9 @@ def dial(addr, identity, verifier, request, *, timeout, shuffle_length, random=o
     wire = Wire(link.tls, deadline)
     try:
         peer = admit(wire, link, identity, verifier, random(32))
+        if expect is not None and peer.d[Atom("id")] != bytes(expect):
+            wire.close()
+            return _outcome("refused", "advert", "not the expected peer", peer.d, peer.typ)
         wire.send(frame(request))
         body = read_frame(wire, "reply", peer.d, True)
     except Ended as why:

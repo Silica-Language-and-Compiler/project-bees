@@ -38,6 +38,9 @@ pub(crate) enum DialOutcome {
     /// The audit event that ended it, or connect_failed.
     Failed(String),
     KeyRotated(Vec<u8>),
+    /// Admitted, but the admitted peer's id is not the callee's: closed before the request, nothing sent. The peer
+    /// that answered.
+    UnexpectedPeer(Descriptor),
 }
 
 pub(crate) struct NodeConn {
@@ -379,13 +382,14 @@ impl NodeConn {
     }
 
     // ---------------------------------------------------------------- a dialed connection
-    /// The outcome, and whether the request had been sent when it ended.
-    pub(crate) fn dial(mut self, addr: &str, request: &[u8]) -> (DialOutcome, bool) {
-        let out = self.dial_request(addr, request);
+    /// The outcome, and whether the request had been sent when it ended. `expect`: the callee's id for a call (the
+    /// request goes to that peer or to no one), None for gossip's own dials.
+    pub(crate) fn dial(mut self, addr: &str, request: &[u8], expect: Option<&[u8]>) -> (DialOutcome, bool) {
+        let out = self.dial_request(addr, request, expect);
         (out, self.sent)
     }
 
-    fn dial_request(&mut self, addr: &str, request: &[u8]) -> DialOutcome {
+    fn dial_request(&mut self, addr: &str, request: &[u8], expect: Option<&[u8]>) -> DialOutcome {
         let failed = || DialOutcome::Failed("connect_failed".into());
         let target: SocketAddr = match addr.parse() {
             Ok(a) => a,
@@ -409,6 +413,11 @@ impl NodeConn {
             Some(d) => d,
             None => return DialOutcome::Failed("closed".into()),
         };
+        // the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+        if expect.is_some_and(|want| d.id != want) {
+            self.finish();
+            return DialOutcome::UnexpectedPeer(d);
+        }
         let typ = read_token(&d.token).map(|t| t.fields.typ).unwrap_or_default();
         self.send(request);
         self.sent = true;

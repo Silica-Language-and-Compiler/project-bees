@@ -149,7 +149,10 @@ word is one of `reply`, `served`, `key_rotated`, `refused` (this client refused 
 ordinary end of a `cast`), `timeout`, `tls_failed` and `unreachable`.
 
 From Kotlin code, the entry points of the client half are `Identity.load`, `Verifier`, `Settings`, `dial` and
-`Listener`. The trial's `Walk.kt` uses them the way an application would.
+`Listener`. The trial's `Walk.kt` uses them the way an application would. `dial(..., expect = id)` (the 64-byte peer id
+the caller means to reach) closes after admission and before sending the request when the admitted peer's id differs,
+with `refused at=advert` and the reason `not the expected peer` (the outcome's `advert` still says who answered); an id
+that is not 64 bytes dials nothing (`unreachable` at `tls`, `the expected peer id is not 64 bytes`).
 
 ## The driver's gossip command
 
@@ -337,7 +340,11 @@ handshake or admission, or timed out is removed from the store (`removed`), as a
 that closed after the request was sent (a refusal, a failed function, every cast) stays. Nothing is repeated. Only a
 tempus node calls, never a sentinel (NQ-26, NQ-27). The node writes the Silica node's lines: `call: to ID8 at ADDR
 dN`, `call: ID8 answered dN`, `call: ID8 closed, WHY dN`, `call: ID8 is removed from the STORE store` and `call: not
-made: WHY`. The whole call is bounded by `shuffleTimeoutMs`, so set it above the callee's call timeout.
+made: WHY`. The whole call is bounded by `shuffleTimeoutMs`, so set it above the callee's call timeout. A callee is
+checked after admission and before the request: when the peer admitted at its address is not the callee (its id is not
+`callee.id`), the node closes without sending, completes with `CallOutcome.Closed("not the expected peer", true)`,
+removes the callee from the store, leaves the peer that answered as it was, and writes `call: to ID8 at ADDR dN: not
+the expected peer (answered by ID8)`.
 
 ### What the application is told
 

@@ -16,13 +16,29 @@
 //   own token checks, clock_skew, the most entries a frame may hold, and the bound of a connection as a number and as text.
 // What the application may ask of the client actor:
 //   tempus_client_dial(cl, addr, req, cid, flags)   one connection to "a.b.c.d:port" with the one request `req` (a frame
-//       body of bees_tempus_client; "" closes after admission); flags 1: the proof is signed by the second signer
+//       body of bees_tempus_client; "" closes after admission); flags 1: the proof is signed by the second signer.
+//       The request goes to whoever is admitted at that address: this dial names no peer
+//   tempus_client_dial_to(cl, addr, req, cid, flags, expect)   the same dial by a caller that names the peer it means:
+//       expect is that peer's id, 64 bytes (the SHA-512 of its public key). An address is only where a peer was last
+//       seen to listen, and any admitted peer may hold it now. After admission and before the request is sent, the
+//       admitted peer's id is compared with expect (the id admission checked against the SHA-512 of the key of the
+//       peer's TLS certificate, never one a frame claims). When it is another peer the connection closes with nothing
+//       sent and the application is told 61 "unexpected_peer" (below). An expect that is not 64 bytes is the caller's
+//       error: nothing is dialed and the application is told 61 "expect_not_64". With the right peer it is
+//       tempus_client_dial. (The design "check the callee before sending" of 2026-12-04; every library does the same.)
 //   tempus_client_set(cl, what, s, n)               a value for the connections that follow: what 3 the token (s), 4 the
 //       peer id (s), 5 the clock (n, seconds), 6 the current kid (s), 7 the public key in the advert (s), 8 the whitelist (s)
 // What the application is told, as (:bees, op, s1, s2, cid, m, who):
 //   66 the client listens (s1: "port:N")
 //   60 the reply of a dialed request (s1: the frame body, its entries verified; s2 and m: the admitted peer's descriptor
 //      and 4 * (whitelist index + 1) + its type)                                     61 the dialed connection failed (s1: why)
+//      Two values of 61's s1 come only from tempus_client_dial_to, both with m 0 (the request was not sent):
+//        "unexpected_peer"  another peer than `expect` was admitted; s2: that peer's descriptor (who answered), so the
+//                           application can report or forget it. In every library's words: refused at=advert not the
+//                           expected peer
+//        "expect_not_64"    expect was not 64 bytes; nothing was dialed. In every library's words: unreachable at=tls
+//                           the expected peer id is not 64 bytes
+//      bees_tempus_client@expect_text(s1) gives those words ("" for any other s1)
 //   62 the peer answered key_rotated (s1: the kid it named)                          65 admitted and closed (no request)
 //   63 an admitted peer's request to the listening client (s1: the frame body, s2: the peer's descriptor as ETF bytes;
 //      cid: the accepted connection's number; who: its actor). The application answers every one, when it chooses:
@@ -43,9 +59,27 @@ fn tc_tell(s: $CS$, me: actor_ref, op: int64, s1: string) -> boolean {
         ok: boolean <- cast(s.app, (:bees, op, s1, "", 0, 0, me) impl ActorMessage {})
     produces pure ok end
 }
+// a dial that names its peer (3): s1 is the 64 bytes of the expected id and then the address (tempus_client_dial_to
+// made it so). The id goes to the connection's own actor and is not kept here: this actor lives as long as the client
+fn tc_dial_to(s: $CS$, b: $NB$) -> $CS$ {
+    cfg: $CFG$ <- tc_cfg(s, b.m);
+    want: string <- bees_trust_frame@cut(b.s1, 0, 64);
+    addr: string <- bees_trust_frame@cut(b.s1, 64, length_bytes(b.s1));
+    sequence
+        _: boolean <- tempus_dial_to(cfg, addr, b.s2, b.n, s.c.spec, s.c.mst, s.c.ms, want)
+    produces pure s end
+}
+// a dial that was not made (4): the application is told 61 with why (s1), under the dial's own number
+fn tc_undialed(s: $CS$, me: actor_ref, b: $NB$) -> $CS$ {
+    sequence proc[concurrency]
+        ok: boolean <- cast(s.app, (:bees, 61, b.s1, "", b.n, 0, me) impl ActorMessage {})
+    produces pure s end
+}
 fn tc_bees(s: $CS$, me: actor_ref, b: $NB$) -> $CS$ {
     case b.op of {
         1 -> { sequence _: boolean <- tempus_dial(tc_cfg(s, b.m), b.s1, b.s2, b.n, s.c.spec, s.c.mst, s.c.ms) produces pure s end };
+        3 -> tc_dial_to(s, b);
+        4 -> tc_undialed(s, me, b);
         2 -> tc_with(s, s.na, tc_set(s.c, b.m, b.s1, b.n));
         _: int64 -> s
     }
@@ -78,6 +112,24 @@ fn tempus_client_dial(cl: actor_ref, addr: string, req: string, cid: int64, flag
     sequence proc[concurrency]
         ok: boolean <- cast(cl, (:bees, 1, addr, req, cid, flags, cl) impl ActorMessage {})
     produces pure ok end
+}
+// The dial of a caller that names its peer (the head of this part says what it does). The expected id travels to the
+// client actor in front of the address, in one string: a message has two strings and the request is the other. Its
+// length is checked here, before anything is dialed, so the client actor can cut it off again.
+fn tempus_client_dial_to(cl: actor_ref, addr: string, req: string, cid: int64, flags: int64, expect: string) -> boolean {
+    case length_bytes(expect) == 64 of {
+        true -> {
+            dest: string <- bees_trust_frame@cat2(expect, addr);
+            sequence proc[concurrency]
+                ok: boolean <- cast(cl, (:bees, 3, dest, req, cid, flags, cl) impl ActorMessage {})
+            produces pure ok end
+        };
+        false -> {
+            sequence proc[concurrency]
+                ok: boolean <- cast(cl, (:bees, 4, "expect_not_64", "", cid, 0, cl) impl ActorMessage {})
+            produces pure ok end
+        }
+    }
 }
 fn tempus_client_set(cl: actor_ref, what: int64, s: string, n: int64) -> boolean {
     sequence proc[concurrency]

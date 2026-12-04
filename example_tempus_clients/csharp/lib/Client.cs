@@ -299,9 +299,13 @@ namespace Bees.Tempus
         /// be the one the request calls for: a sample_reply or shuffle_reply for the same store, whose every entry
         /// verifies for that store, or a result with the request's req_id. A cast has no reply: its ordinary end is
         /// "closed" at stage "reply". ArgumentException for a request this client cannot make; nothing is sent then.
+        /// expect is the peer id (64 bytes) the caller means to reach. When the admitted peer's id differs, the
+        /// connection closes after admission and before the request is sent: "refused" at "advert", "not the expected
+        /// peer" (the outcome's Advert still says who answered). An id that is not 64 bytes is refused before anything
+        /// is dialed: "unreachable" at "tls". null checks nothing.
         /// </summary>
-        public static Outcome Dial(string addr, Identity me, Verifier verifier, Request request, Settings settings) =>
-            DialAs(addr, me, null, verifier, request, settings);
+        public static Outcome Dial(string addr, Identity me, Verifier verifier, Request request, Settings settings, byte[] expect = null) =>
+            DialAs(addr, me, null, verifier, request, settings, expect);
 
         /// <summary>
         /// TEST ONLY: Dial under me's key and certificate, sending advert in place of me's own advert: a peer that claims
@@ -313,8 +317,9 @@ namespace Bees.Tempus
         public static Outcome DialWithAdvert(string addr, Identity me, Descriptor advert, Verifier verifier, Request request, Settings settings) =>
             DialAs(addr, me, advert ?? throw new ArgumentNullException(nameof(advert)), verifier, request, settings);
 
-        static Outcome DialAs(string addr, Identity me, Descriptor claim, Verifier verifier, Request request, Settings settings)
+        static Outcome DialAs(string addr, Identity me, Descriptor claim, Verifier verifier, Request request, Settings settings, byte[] expect = null)
         {
+            if (expect != null && expect.Length != 64) return new Outcome("unreachable", "tls", "the expected peer id is not 64 bytes");
             // built before anything is sent: a request this client cannot make is the caller's fault
             if (request is Request.Sample rs && (rs.N < 1 || rs.N > settings.ShuffleLength)) throw new ArgumentException("n is 1 to the shuffle length");
             if (request is Request.Shuffle rsh && rsh.Entries.Count > settings.ShuffleLength) throw new ArgumentException("more entries than the shuffle length");
@@ -340,6 +345,7 @@ namespace Bees.Tempus
             // TLS refusal shows as an alert on the first read, reported as tls_failed at "advert".
             var ended = Admit(link, me, verifier, certificate, settings.ShuffleLength, claim);
             if (ended != null) return ended;
+            if (expect != null && (link.Advert == null || !link.Advert.Id.AsSpan().SequenceEqual(expect))) return link.End("refused", "advert", "not the expected peer");
             // a call or a cast goes to a bridge or a tempus node, never to a sentinel (design sections 7 and 17.8,
             // NQ-27): a sentinel serves no call. A tempus node that serves no call closes (permission_denied, NQ-25).
             if ((request is Request.Call || request is Request.Cast) && link.Typ == "tempus_sentinel") return link.End("refused", "request", "a sentinel serves no call");

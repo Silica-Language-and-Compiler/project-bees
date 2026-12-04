@@ -9,6 +9,7 @@
 // in the client's advert (0: deftok()), the identity whose peer id the advert claims, the current kid the client holds
 // for its own checks, the kid it holds for connections accepted while the step runs ("": the same), the client's clock,
 // flags (1: the proof is signed with another key), the address (0 the node under test, 1 node O, 2 nobody), the request.
+// flags 4, 5 and 6 make the step a dial that names its peer (tempus_client_dial_to; expect_of below says which id).
 // The next step starts 700 ms after the outcome of the one before, so that the node has printed everything about a step
 // before the next one reaches it (a node's connection actor is reaped 500 ms after its close).
 //$ CST = { tok: int64, idv: int64, kid: string, lkid: string, now: int64, flags: int64, to: int64, req: string, what: string }
@@ -57,6 +58,21 @@ fn hold(me: actor_ref, who: actor_ref) -> boolean {
         t: timer_ref <- send_after(2300, me, (:bees, 92, "", "", 0, 0, who) impl ActorMessage {})
     produces pure true end
 }
+// The peer a step's dial names (flags 4 to 6): 4 the node under test (every node here has identity 0), 5 another peer
+// (identity 1, which is not at that address), 6 the node's id without its last byte (63 bytes: the caller's error)
+fn expect_of(flags: int64) -> string {
+    case flags of {
+        4 -> hx(tempus_ids@id_hex(0));
+        5 -> hx(tempus_ids@id_hex(1));
+        _: int64 -> bees_trust_frame@cut(hx(tempus_ids@id_hex(0)), 0, 63)
+    }
+}
+fn dial_step(cl: actor_ref, p: $CST$, k: int64) -> boolean {
+    case p.flags >= 4 of {
+        true -> { want: string <- expect_of(p.flags); tempus_client_dial_to(cl, addr_of(p.to), p.req, k, 0, want) };
+        false -> tempus_client_dial(cl, addr_of(p.to), p.req, k, p.flags)
+    }
+}
 fn run_step(a: $CA$, k: int64) -> $CA$ {
     case k > steps() of {
         true -> { sequence _: atom <- say("done") produces pure { cl: a.cl, step: k, rq: a.rq, closed: a.closed } end };
@@ -68,7 +84,7 @@ fn run_step(a: $CA$, k: int64) -> $CA$ {
                 _: boolean <- tempus_client_set(a.cl, 4, hx(tempus_ids@id_hex(p.idv)), 0);
                 _: boolean <- tempus_client_set(a.cl, 6, p.kid, 0);
                 _: boolean <- tempus_client_set(a.cl, 5, "", p.now);
-                _: boolean <- tempus_client_dial(a.cl, addr_of(p.to), p.req, k, p.flags);
+                _: boolean <- dial_step(a.cl, p, k);
                 _: boolean <- case length_bytes(p.lkid) > 0 of { true -> tempus_client_set(a.cl, 6, p.lkid, 0); false -> true }
             produces pure { cl: a.cl, step: k, rq: a.rq, closed: a.closed } end
         }
@@ -77,7 +93,8 @@ fn run_step(a: $CA$, k: int64) -> $CA$ {
 fn outcome(op: int64, s1: string) -> string {
     case op of {
         60 -> concat("reply ", bees_tempus_client@show(s1, 8));
-        61 -> concat("failed: ", s1);
+        // the two outcomes only a dial that names its peer has are printed in the words every library uses for them
+        61 -> { t: string <- bees_tempus_client@expect_text(s1); case length_bytes(t) > 0 of { true -> t; false -> concat("failed: ", s1) } };
         62 -> concat("key_rotated, the peer's current kid is ", s1);
         _: int64 -> "admitted and closed"
     }

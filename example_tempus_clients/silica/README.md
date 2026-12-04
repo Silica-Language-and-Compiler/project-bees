@@ -14,7 +14,7 @@ The directory has two parts: a library, and a driver application that uses it.
 | Path | What it is |
 | --- | --- |
 | `lib/bees_tempus_client.silica` | A pure unit. For each request a client can make it gives the frame to send, and it reads the replies. It also builds deliberately wrong frames, each by a named function, for the trials. |
-| `lib/bees_tempus_client.part` | The active part for single connections: `tempus_client_start`, `tempus_client_dial`, `tempus_client_set`, `tempus_client_answer`, `tempus_client_close`. |
+| `lib/bees_tempus_client.part` | The active part for single connections: `tempus_client_start`, `tempus_client_dial`, `tempus_client_dial_to`, `tempus_client_set`, `tempus_client_answer`, `tempus_client_close`. |
 | `lib/bees_tempus_peer.part` | The gossip part: `tempus_peer_boot` and `tempus_peer_start`. |
 | `driver/peer.role` | The driver application: a thin program over `bees_tempus_peer.part` and `bees_tempus_client.part`. |
 | `driver/gs.role`, `g1.role`, `g2.role`, `g3.role` | The values of one instance each: a sentinel and three tempus nodes (peer type `tempus_edge`). |
@@ -45,6 +45,30 @@ member of a network:
 - Nothing has a default. Every value is an argument: the identity, the token, the listen address, the sentinels, the
   whitelist, the producer key, and for each store its capacity, shuffle length and tick.
 
+### Naming the peer a dial means
+
+A peer is named by its peer id, the SHA-512 of its public key. Its address is only where it was last seen to listen,
+and any admitted peer may hold that address now. `tempus_client_dial(cl, addr, req, cid, flags)` sends its request to
+whoever is admitted at the address. A caller that means one peer uses
+`tempus_client_dial_to(cl, addr, req, cid, flags, expect)`, where `expect` is that peer's id (64 bytes):
+
+- After admission and before the request is sent, the admitted peer's id is compared with `expect`. The id compared
+  is the one admission checked against the SHA-512 of the key of the peer's TLS certificate, never one a frame only
+  claims. When it is another peer, the connection closes with nothing sent, and the application is told
+  `(:bees, 61, "unexpected_peer", descriptor, cid, 0, conn)`. The descriptor is that of the peer that answered, so the
+  application can report it or forget it. In the words every library uses this outcome is
+  `refused at=advert not the expected peer`.
+- An `expect` that is not 64 bytes is the caller's error. Nothing is dialed, and the application is told
+  `(:bees, 61, "expect_not_64", "", cid, 0, cl)`: `unreachable at=tls the expected peer id is not 64 bytes`.
+- With the right peer the dial is `tempus_client_dial`, and `tempus_client_dial` itself is unchanged.
+
+`bees_tempus_client@expect_text(why)` gives the two outcome texts for those two values of `why`, and `""` for any
+other. Nothing changes on the wire: the other peer sees a completed admission and then a close, as from a dial with
+no request. The expected id is given to the one connection's actor and is kept nowhere else.
+
+The node's own call does the same check with no new argument, because the descriptor it is given names the callee
+(below). Gossip's own dials (a store's shuffle, the join's samples) name nobody and are not checked.
+
 ## The driver application
 
 `driver/peer.role` passes values to `tempus_peer_start` and prints what the peer tells its application. The peer's
@@ -65,8 +89,14 @@ none: a call or a cast sent to its peer is closed with no reply, and the peer's 
   the node part has the peer dial that node under its own identity and send the one frame
   (`bees_tempus_client@call_frame` or `cast_frame`). The application is told `(:bees, 88, result frame, "", tag, 0,
   peer)` or `(:bees, 89, "closed", why, tag, removed, peer)`. A callee that cannot be reached is removed from the
-  store by the peer itself; nothing is repeated. `pick_bridge`, which gives an address, is for a program that has
-  only single connections.
+  store by the peer itself; nothing is repeated. The request goes to the peer with the descriptor's id or to no one:
+  when another peer is admitted at the descriptor's address, the peer closes after admission with the request not
+  sent, removes the callee from the store, writes
+  `call: to ID8 at ADDR dN: not the expected peer (answered by ID8)` and then its usual removal line
+  `call: ID8 is removed from the STORE store`, and tells the application
+  `(:bees, 89, "closed", "not the expected peer", tag, 1, peer)`. The peer that answered is left as it is.
+  `pick_bridge`, which gives an address, is for a program that has only single connections; such a program names
+  its peer with `tempus_client_dial_to`.
 - To serve: paste `src/tempus/bees_tempus_serve.part` after the node part, list the units it names, generate the MFA
   table (`tools/bees_trust_gen.py mfa --depth N`) and the spec unit (`tools/bees_tempus_gen.py spec --tempus-node`),
   and start the node with `tempus_node_serve(app, idn, net, sz, drv, lim)` in place of `tempus_peer_start`. `lim` is
@@ -119,6 +149,9 @@ The programs are started and stopped by the runner. None is meant to run alone.
   with the Python, Kotlin and Swift drivers. Both were run on the Mac and their checks are recorded.
 - The single-connection part is checked by `trials/t2_tempus_frames`, `trials/c2_tempus_clients` and
   `trials/c3_tempus_bridge`. Its files moved into `lib/` unchanged, apart from one comment line.
+- The check of the peer a dial means was written on 2026-12-04 and is not yet built or run. Its cases are steps 11
+  to 13 of `trials/c2_tempus_clients/cs.role` (`tempus_client_dial_to`) and steps W1 to W3 of
+  `trials/c20_tempus_calls` (the node's call).
 
 ## What it does not cover
 

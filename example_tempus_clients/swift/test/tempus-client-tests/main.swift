@@ -694,6 +694,30 @@ do {
     equal("each outcome was told once, in order", lines.count, 3)
     // nothing listens there now
     equal("unreachable", dial("127.0.0.1:\(port)", identity: dialer, verifier: verifier(), request: smp, timeout: 2.0).line, "unreachable at=tls")
+
+    // expect: the request goes to the peer the caller names or to no one
+    do {
+        var requests = 0
+        let lis = try Listener(identity: listenerId, verifier: verifier(), timeout: 5.0) { rq in
+            requests += 1
+            return .reply(result)
+        }.start()
+        let right = dial(lis.address, identity: dialer, verifier: verifier(), request: call, timeout: 5.0, expect: listenerId.peerId)
+        equal("expect the listener's id: the reply", right.line, "reply result req_id=37 value=42 ver=1 peer=\(l8) typ=tempus_sentinel")
+        let wrong = dial(lis.address, identity: dialer, verifier: verifier(), request: call, timeout: 5.0, expect: third.peerId)
+        equal("expect another peer's id: refused at advert", [wrong.what, wrong.stage, wrong.reason], ["refused", "advert", "not the expected peer"])
+        equal("expect another peer's id: the line", wrong.line, "refused at=advert peer=\(l8) typ=tempus_sentinel reason=\"not the expected peer\"")
+        equal("expect another peer's id: who answered is reported", wrong.advert?.id, listenerId.peerId)
+        let short = dial(lis.address, identity: dialer, verifier: verifier(), request: call, timeout: 5.0, expect: Bytes(listenerId.peerId.prefix(63)))
+        equal("a 63-byte expect: refused before connecting", [short.what, short.stage, short.reason],
+              ["unreachable", "tls", "the expected peer id is not 64 bytes"])
+        equal("a 63-byte expect: no advert, nothing dialed", short.advert == nil, true)
+        let heard = lis.outcomes(count: 2)
+        lis.stop()
+        equal("expect: the right one served, the wrong one closed on", heard.map { $0.what }, ["served", "closed"])
+        equal("a 63-byte expect: the listener accepted only the two others", lis.outcomes(count: 3, wait: 0.1).count, 2)
+        equal("expect another peer's id: the listener read no request", requests, 1)
+    }
 }
 
 print("tempus-client-tests: \(passed) passed, \(failed) failed")

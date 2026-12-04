@@ -250,7 +250,16 @@ nothing. Its lines are the Silica node's: `call: to ID8 at ADDR dN`, `call: ID8 
 dN`, `call: ID8 is removed from the STORE store`, `call: not made: WHY`. A callee that could not be dialed, failed the
 handshake or admission before the request was sent, or timed out, is removed from the store; a close after the request
 was sent (a refusal, a failed function, every cast) leaves it. Only a tempus node calls (NQ-26), never a sentinel
-(NQ-27). The whole call is bounded by `shuffle_timeout_ms`: set it above the callee's call timeout.
+(NQ-27). The whole call is bounded by `shuffle_timeout_ms`: set it above the callee's call timeout. A callee is
+checked after admission and before the request: when the peer admitted at its address is not the callee (its id is not
+the callee's `id`), the node closes without sending, tells `call_closed` with why `not the expected peer` and removed
+true, removes the callee from the store, leaves the peer that answered as it was, and writes `call: to ID8 at ADDR dN:
+not the expected peer (answered by ID8)`.
+
+`bees_tempus_peer.dial(..., expect=ID)` (the 64-byte peer id the caller means to reach) closes after admission and
+before sending the request when the admitted peer's id differs, with `refused at=advert` and the reason `not the
+expected peer` (the outcome's `advert` still says who answered); an id that is not 64 bytes dials nothing
+(`unreachable` at `tls`, `the expected peer id is not 64 bytes`). `expect=None`, the default, checks nothing.
 
 The node also writes lines: its own (`join: ...`, `tick ...`, `clock: ...`) and its audit lines (`[tempus audit]
 EVENT peer=... WHAT aN`). They have the wording of the Silica node's lines, so that an operator can compare the two.

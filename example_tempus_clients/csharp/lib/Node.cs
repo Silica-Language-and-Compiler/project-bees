@@ -242,6 +242,8 @@ namespace Bees.Tempus
         public Body Reply; public bool Replied; public Descriptor Peer; public string Typ; public string Failed; public byte[] RotatedKid;
         /// <summary>The reply's body as it came; Sent: the peer was admitted and the request sent before the end.</summary>
         public byte[] ReplyBytes; public bool Sent;
+        /// <summary>Failed "unexpected_peer": admitted, but not the callee; closed before the request. Peer: who answered.</summary>
+        public const string Unexpected = "unexpected_peer";
     }
 
     public sealed class TempusNode : IDisposable
@@ -709,12 +711,13 @@ namespace Bees.Tempus
         }
 
         // ---------------------------------------------------------------- dialing
-        void Dial(string addr, byte[] request, int cid, ConnValues v, Action<Dialed> then)
+        // expect: the callee's id for a call; null for gossip's own dials (a shuffle or a join takes any admitted peer)
+        void Dial(string addr, byte[] request, int cid, ConnValues v, Action<Dialed> then, byte[] expect = null)
         {
             new Thread(() =>
             {
                 Dialed o;
-                try { o = new NodeConn(this, v, "d" + cid).Dial(addr, request); }
+                try { o = new NodeConn(this, v, "d" + cid).Dial(addr, request, expect); }
                 catch (Exception e)
                 {
                     Say("internal error: connection d" + cid + ": " + e.GetType().Name + ": " + e.Message);
@@ -876,12 +879,20 @@ namespace Bees.Tempus
             string addr = callee.AddrText();
             var id = callee.Id;
             Say("call: to " + Peer8(id) + " at " + addr + " d" + cid);
-            Dial(addr, req, cid, Values(config.Store(store).ShuffleLength, Tls.NowMs()), d => Called(store, id, cid, d, o));
+            Dial(addr, req, cid, Values(config.Store(store).ShuffleLength, Tls.NowMs()), d => Called(store, id, addr, cid, d, o), id);
         }
 
         // the reply: a result within this node's term_depth_max, from a peer whose token has the type of the store
-        void Called(string store, byte[] id, int cid, Dialed d, TaskCompletionSource<CallOutcome> o)
+        void Called(string store, byte[] id, string addr, int cid, Dialed d, TaskCompletionSource<CallOutcome> o)
         {
+            if (!d.Replied && d.Failed == Dialed.Unexpected)
+            {
+                // another admitted peer answered at the callee's address: nothing was sent to it and nothing of it
+                // changes; the callee is removed, its descriptor no longer leads to its key
+                CallClosed(store, id, cid, "not the expected peer", true, o,
+                           "call: to " + Peer8(id) + " at " + addr + " d" + cid + ": not the expected peer (answered by " + Peer8(d.Peer.Id) + ")");
+                return;
+            }
             if (d.Replied)
             {
                 if (d.Typ != store) { CallClosed(store, id, cid, "the peer that answered is not a " + store, false, o); return; }
@@ -910,9 +921,9 @@ namespace Bees.Tempus
         /// </summary>
         public static bool CallLost(string failed, bool sent, bool rotated) => !rotated && (failed == "timeout" || (!sent && failed != "internal_error"));
 
-        void CallClosed(string store, byte[] id, int cid, string what, bool lost, TaskCompletionSource<CallOutcome> o)
+        void CallClosed(string store, byte[] id, int cid, string what, bool lost, TaskCompletionSource<CallOutcome> o, string line = null)
         {
-            Say("call: " + Peer8(id) + " closed, " + what + " d" + cid);
+            Say(line ?? "call: " + Peer8(id) + " closed, " + what + " d" + cid);
             if (lost)
             {
                 Say("call: " + Peer8(id) + " is removed from the " + store + " store");
