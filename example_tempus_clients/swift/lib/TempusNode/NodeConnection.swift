@@ -32,6 +32,9 @@ enum DialOutcome: Sendable {
     /// request was sent, or this node had answered the peer's advert with key_rotated), the connection actor's m of 61.
     case failed(String, sent: Bool)
     case keyRotated(kid: Bytes)
+    /// Admitted, but the admitted peer's id is not the callee's: closed before the request, nothing sent. The peer that
+    /// answered.
+    case unexpectedPeer(Descriptor)
 }
 
 final class NodeConnection {
@@ -295,14 +298,15 @@ final class NodeConnection {
     }
 
     // ---------------------------------------------------------------- a dialed connection
-    func dial(_ addr: String, request: Bytes) -> DialOutcome {
-        switch dialed(addr, request: request) {
+    /// `expect`: the callee's id for a call (the request goes to that peer or to no one), nil for gossip's own dials.
+    func dial(_ addr: String, request: Bytes, expect: Bytes?) -> DialOutcome {
+        switch dialed(addr, request: request, expect: expect) {
         case .failed(let event, _): return .failed(event, sent: late)
         case let out: return out
         }
     }
 
-    private func dialed(_ addr: String, request: Bytes) -> DialOutcome {
+    private func dialed(_ addr: String, request: Bytes, expect: Bytes?) -> DialOutcome {
         guard let (host, port) = splitAddress(addr), let p = UInt16(port) else { return .failed("connect_failed", sent: false) }
         var sa = sockaddr_in()
         sa.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -341,6 +345,11 @@ final class NodeConnection {
         guard handshake(ssl, fd) else { return .failed("connect_failed", sent: false) }
         if let ended = admit() { return ended }
         guard let d = peer else { return .failed("closed", sent: false) }
+        // the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+        if let want = expect, d.id != want {
+            finish()
+            return .unexpectedPeer(d)
+        }
         let typ = (try? readToken(d.token).fields.typ) ?? ""
         send(request)
         late = true

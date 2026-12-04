@@ -43,5 +43,7 @@ ok    calls: a call not made, with the Silica node's words
 ok    calls: a callee that cannot be dialed is removed from the store, and the call returns closed (NQ-24)
 ok    who called: each ServedCall carries the admitted caller's peer id (SHA-512 of its key, 64 bytes) and its token's type
 ok    who called: a peer whose advert claims another's id is refused at admission and never reaches the application
-45 passed, 0 failed
+ok    expected peer: a call answered at the callee's address by another node is closed before the request, the callee removed, the other node handed nothing
+ok    expected peer: a call to the node at its own address is answered as before
+47 passed, 0 failed
 exit=0

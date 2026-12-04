@@ -199,6 +199,11 @@ pub struct DialOptions {
     pub shuffle_length: usize,
     /// false leaves the entries of a reply unjudged; the caller must then check each with Verifier::check_entry.
     pub verify_entries: bool,
+    /// The peer id (64 bytes) the caller means to reach. When the admitted peer's id differs, the connection closes
+    /// after admission and before the request is sent: "refused" at "advert", "not the expected peer" (the outcome's
+    /// advert still says who answered). An id that is not 64 bytes is refused before anything is dialed: "unreachable"
+    /// at "tls". None checks nothing.
+    pub expect: Option<Vec<u8>>,
 }
 
 /// Connect to the TEMPUS peer at "host:port", be admitted, send ONE request body and read one reply.
@@ -222,6 +227,9 @@ pub fn dial_with_advert(addr: &str, identity: &Identity, advert: &Descriptor, ve
 }
 
 fn dial_as(addr: &str, identity: &Identity, claim: Option<&Descriptor>, verifier: &Verifier, request: &[u8], options: DialOptions) -> Outcome {
+    if options.expect.as_ref().is_some_and(|e| e.len() != 64) {
+        return Outcome::new("unreachable", "tls", "the expected peer id is not 64 bytes");
+    }
     let deadline = Instant::now() + options.timeout;
     let mut state = State::default();
     let unusable = || Outcome::new("unreachable", "tls", "the address, the identity or the request cannot be used");
@@ -265,6 +273,11 @@ fn dial_as(addr: &str, identity: &Identity, claim: Option<&Descriptor>, verifier
     // refusal shows as an alert on the first read, reported as tls_failed at "advert".
     if let Err(out) = admit(&mut conn, identity, None, verifier, options.nonce, &cert_der, &mut state, options.shuffle_length, claim) {
         return out;
+    }
+    if let Some(expect) = &options.expect {
+        if state.advert.as_ref().map(|d| &d.id) != Some(expect) {
+            return end(&mut conn, "refused", "advert", &state, "not the expected peer");
+        }
     }
     match frame(request) {
         Ok(b) => conn.send(&b),

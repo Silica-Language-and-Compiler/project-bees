@@ -228,13 +228,19 @@ struct Node {
 /// A node of seed `first` on a free port, its clock 1500, its timers the test's. A served request is answered by the
 /// application: demo:fail fails, demo:slow is not answered, anything else is run.
 fn node(first: u8, role: PeerType, change: impl Fn(&mut TempusConfig), options: NodeOptions) -> Result<Node, ConfigRefused> {
+    node_advertising(first, role, None, change, options)
+}
+
+/// `node`, advertising `advertise` (None: the address it listens on).
+fn node_advertising(first: u8, role: PeerType, advertise: Option<String>, change: impl Fn(&mut TempusConfig), options: NodeOptions)
+                    -> Result<Node, ConfigRefused> {
     let port = free_port();
     let mut c = config(role, port, free_port());
     change(&mut c);
     let key = fixture_key(first);
     let token = make_test_token(&fixture_key(0), "k1", key.public(), role.name(), 1000, 2000).unwrap();
     let identity = NodeIdentity { seed: fixture_seed(first), certificate_der: test_certificate(&key, "bees tempus test node", 3).unwrap(), token: token.clone(),
-                                  address: format!("127.0.0.1:{}", port) };
+                                  address: advertise.unwrap_or_else(|| format!("127.0.0.1:{}", port)) };
     let lines = Arc::new(Mutex::new(Vec::new()));
     let sink = lines.clone();
     let say: tempus::node::Lines = Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string()));
@@ -277,7 +283,7 @@ fn event(n: &Node, want: impl Fn(&NodeEvent) -> bool) -> NodeEvent {
 }
 
 fn options() -> DialOptions {
-    DialOptions { timeout: Duration::from_secs(5), nonce: None, shuffle_length: 3, verify_entries: true }
+    DialOptions { timeout: Duration::from_secs(5), nonce: None, shuffle_length: 3, verify_entries: true, expect: None }
 }
 
 fn verifier() -> Verifier {
@@ -499,4 +505,97 @@ fn a_tempus_node_calls_another() {
     s.node.stop();
     a.node.stop();
     b.node.stop();
+}
+
+// ---------------------------------------------------------------- the callee is checked before the request is sent
+#[test]
+fn dial_with_an_expected_peer_sends_only_to_that_peer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tempus::listener::{Answer, ListenOptions, Listener};
+    let me = fixture_identity(64, "tempus_edge", 1000, 2000, Some("127.0.0.1:25798"), "k1", None, None).unwrap();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = requests.clone();
+    let reply = result_frame(b"e1", &Term::Int(3)).unwrap();
+    let lo = ListenOptions { host: "127.0.0.1".into(), port: 0, timeout: Duration::from_secs(5), shuffle_length: 3, verify_entries: true,
+                             nonce: None, on_outcome: None };
+    let mut l = Listener::new(me.clone(), verifier(), lo, Box::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Answer::Reply(reply.clone())
+    })).expect("the listener is made");
+    l.start();
+    let at = l.address().to_string();
+    let request = call_frame("call", b"e1", "demo", "add", &[1, 2]).unwrap();
+    let with = |expect: Vec<u8>| DialOptions { expect: Some(expect), ..options() };
+    let right = dial(&at, &caller(96), &verifier(), &request, with(me.peer_id()));
+    assert_eq!(right.what, "reply", "the expected peer answers: {}", right.line());
+    let wrong = dial(&at, &caller(96), &verifier(), &request, with(caller(160).peer_id()));
+    assert_eq!((wrong.what.as_str(), wrong.stage.as_str(), wrong.reason.as_str()), ("refused", "advert", "not the expected peer"), "{}", wrong.line());
+    assert_eq!(wrong.advert.as_ref().map(|d| d.id.clone()), Some(me.peer_id()), "who answered is still told");
+    let short = dial(&at, &caller(96), &verifier(), &request, with(me.peer_id()[..63].to_vec()));
+    assert_eq!((short.what.as_str(), short.stage.as_str(), short.reason.as_str()),
+               ("unreachable", "tls", "the expected peer id is not 64 bytes"));
+    assert!(short.advert.is_none(), "nothing was dialed");
+    let heard = l.outcomes(3, Duration::from_millis(500));
+    l.stop();
+    assert_eq!(heard.len(), 2, "the listener accepted the right dial and the wrong one, not the 63-byte one");
+    assert_eq!(heard[0].what, "served");
+    assert_ne!(heard[1].what, "served", "the wrong dial sent no request: {}", heard[1].line());
+    assert_eq!(requests.load(Ordering::SeqCst), 1, "the listener read one request: the right dial's");
+}
+
+/// A sentinel S, a node D that serves calls, a node B that advertises D's address, and a node A. B and A join through
+/// S, so A holds B's descriptor with D's address. A's call to B is answered by D: closed before the request, removed,
+/// "not the expected peer", and D's application is handed nothing. A's call to D itself is answered as before.
+#[test]
+fn a_call_answered_by_another_node_is_closed_before_the_request() {
+    let s = node(64, PeerType::Sentinel, |c| c.sentinels.clear(), NodeOptions::default()).expect("S is made");
+    wait_for(&s, "listening on");
+    let s_port: i64 = s.at.rsplit(':').next().unwrap().parse().unwrap();
+    let s_cert = test_certificate(&fixture_key(64), "bees tempus test node", 3).unwrap();
+    let joins = |c: &mut TempusConfig| {
+        c.sentinels = vec![Sentinel { host: "127.0.0.1".into(), port: s_port }];
+        c.whitelist = vec![s_cert.clone()];
+    };
+    let d = node(32, PeerType::Edge, |c| {
+        b_config(c);
+        joins(c);
+    }, serving_options()).expect("D is made");
+    wait_for(&d, "join: done");
+    let b = node_advertising(96, PeerType::Edge, Some(d.at.clone()), joins, NodeOptions::default()).expect("B is made");
+    wait_for(&b, "join: done");
+    let b_id = b.node.peer_id().to_vec();
+    let a = node(160, PeerType::Edge, joins, NodeOptions::default()).expect("A is made");
+    wait_for(&a, "join: done");
+    let bd = a.node.peers(PeerType::Edge, 8).into_iter().find(|p| p.id == b_id).expect("A holds B");
+    assert_eq!(bd.addr, d.at.as_bytes().to_vec(), "B's descriptor names D's address");
+    let (b8, d8) = (tempus::crypto::hex(&b_id[..4]), tempus::crypto::hex(&d.node.peer_id()[..4]));
+    a.node.call(PeerType::Edge, &bd, call_frame("call", b"x1", "demo", "add", &[1, 2]).unwrap(), 1);
+    match event(&a, |e| matches!(e, NodeEvent::CallAnswered { .. } | NodeEvent::CallClosed { .. })) {
+        NodeEvent::CallClosed { tag, why, removed } => assert_eq!((tag, why.as_str(), removed), (1, "not the expected peer", true)),
+        other => panic!("the call answered by another node: {:?}", other),
+    }
+    let (head, tail) = (format!("call: to {} at {} d", b8, d.at), format!(": not the expected peer (answered by {})", d8));
+    assert!(a.lines.lock().unwrap().iter().any(|l| l.starts_with(&head) && l.ends_with(&tail)),
+            "the node's line names both ids; its lines:\n{}", a.lines.lock().unwrap().join("\n"));
+    wait_for(&a, &format!("call: {} is removed from the tempus_edge store", b8));
+    assert!(!a.node.peers(PeerType::Edge, 8).iter().any(|p| p.id == b_id), "B is gone from A's store");
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(e) = d.events.try_recv() {
+        assert!(!matches!(e, NodeEvent::Served(_)), "the node that answered was handed the request: {:?}", e);
+    }
+    assert!(!d.lines.lock().unwrap().iter().any(|l| l.contains("bridge_admitted")), "the node that answered admitted no call");
+    // the call to the node that is at its own address is unchanged
+    let dd = Descriptor { id: d.node.peer_id().to_vec(), public_key: d.node.public_key().to_vec(), addr: d.at.as_bytes().to_vec(), token: d.token.clone() };
+    a.node.call(PeerType::Edge, &dd, call_frame("call", b"x2", "demo", "add", &[2, 3]).unwrap(), 2);
+    match event(&a, |e| matches!(e, NodeEvent::CallAnswered { .. } | NodeEvent::CallClosed { .. })) {
+        NodeEvent::CallAnswered { tag, body } => {
+            assert_eq!(tag, 2);
+            assert_eq!(frames::result_value(&frames::read_any(&body, 3).unwrap(), b"x2").unwrap(), &Term::Int(5));
+        }
+        other => panic!("the call to the right node was not answered: {:?}", other),
+    }
+    assert_eq!(served(&d).mfa, "demo:add/2", "the right node's application is handed the call");
+    for n in [&a, &b, &d, &s] {
+        n.node.stop();
+    }
 }

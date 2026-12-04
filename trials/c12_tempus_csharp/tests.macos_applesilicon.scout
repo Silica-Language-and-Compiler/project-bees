@@ -51,7 +51,8 @@ ok    loopback: a sentinel is admitted only with its certificate in the whitelis
 ok    loopback: a reply is refused whole when one entry does not verify, is of another store's type, or the reply is not what was asked for
 ok    loopback: a listener refuses a shuffle whose entry does not verify, and its handler is not asked
 ok    loopback: a listener serves several connections in order
+ok    loopback: dial with expect sends only to the expected peer; another id is refused at advert with no request; a 63-byte id dials nothing
 ok    loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection
 ok    loopback: a request this extension cannot make is refused before anything is sent
-[csharp client tests] 55 passed, 0 failed
+[csharp client tests] 56 passed, 0 failed
 exit=0

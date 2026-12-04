@@ -117,6 +117,8 @@ internal sealed class Dialed {
     /** sent: the peer was admitted and the request sent before the connection failed (the Silica connection's 61, m 1) */
     class Failed(val event: String, val sent: Boolean = false) : Dialed()
     class Rotated(val kid: ByteArray) : Dialed()
+    /** Admitted, but the admitted peer's id is not the callee's: closed before the request, nothing sent. peer: who answered. */
+    class Unexpected(val peer: Descriptor) : Dialed()
 }
 
 private class Ended(val event: String, val kid: ByteArray? = null) : Exception()
@@ -716,6 +718,7 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
         val what = when (out) {
             is Dialed.Failed -> out.event
             is Dialed.Rotated -> "key_rotated"
+            is Dialed.Unexpected -> "unexpected_peer"
             is Dialed.Reply -> "the reply is not a sample_reply"
         }
         say("join: the sentinel did not answer for $typ, $what d$cid")
@@ -792,10 +795,11 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
     }
 
     // ---------------------------------------------------------------- dialing
-    private fun dial(addr: String, request: ByteArray, cid: Int, v: ConnValues, then: (Dialed) -> Unit) {
+    /** expect: the callee's id for a call; null for gossip's own dials (a shuffle or a join takes any admitted peer). */
+    private fun dial(addr: String, request: ByteArray, cid: Int, v: ConnValues, expect: ByteArray? = null, then: (Dialed) -> Unit) {
         Thread.ofVirtual().name("tempus-d$cid").start {
             val out = try {
-                NodeConn(this, v, "d$cid").dial(addr, request)
+                NodeConn(this, v, "d$cid").dial(addr, request, expect)
             } catch (e: Exception) {
                 say("internal error: connection d$cid: ${e.javaClass.simpleName}: ${e.message}")
                 Dialed.Failed("internal_error")
@@ -826,13 +830,13 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
         dialed += 1
         val cid = dialed
         say("call: to ${peer8(callee.id)} at ${callee.addrText()} d$cid")
-        dial(callee.addrText(), request, cid, values(config.store(store).shuffleLength, atoms)) { o -> called(store, callee, cid, atoms, o, out) }
+        dial(callee.addrText(), request, cid, values(config.store(store).shuffleLength, atoms), callee.id) { o -> called(store, callee, cid, atoms, o, out) }
     }
 
     private fun called(store: String, callee: Descriptor, cid: Int, atoms: Set<String>, o: Dialed, out: CompletableFuture<CallOutcome>) {
         val who8 = peer8(callee.id)
-        fun closed(what: String, lost: Boolean) {
-            say("call: $who8 closed, $what d$cid")
+        fun closed(what: String, lost: Boolean, line: String = "call: $who8 closed, $what d$cid") {
+            say(line)
             if (lost) {
                 say("call: $who8 is removed from the $store store")
                 stores.getValue(store).drop(hex(callee.id))
@@ -854,6 +858,10 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
             // timeout at any stage. A close after the request was sent is a refusal, a failed function or a cast's end
             is Dialed.Failed -> closed(o.event, o.event == "timeout" || (!o.sent && o.event != "internal_error"))
             is Dialed.Rotated -> closed("key_rotated", false)
+            // another admitted peer answered at the callee's address: nothing was sent to it and nothing of it changes;
+            // the callee is removed, its descriptor no longer leads to its key
+            is Dialed.Unexpected -> closed("not the expected peer", true,
+                "call: to $who8 at ${callee.addrText()} d$cid: not the expected peer (answered by ${peer8(o.peer.id)})")
         }
     }
 
@@ -1055,7 +1063,8 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
         return b
     }
 
-    fun dial(addr: String, request: ByteArray): Dialed {
+    /** expect: the callee's id for a call (the request goes to that peer or to no one), null for gossip's own dials. */
+    fun dial(addr: String, request: ByteArray, expect: ByteArray? = null): Dialed {
         val deadline = System.nanoTime() + v.timeoutMs * 1_000_000
         val trust = SelfSignedEd25519()
         val socket = context(v.me, trust).socketFactory.createSocket() as SSLSocket
@@ -1071,6 +1080,8 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
             val certificate = handshake(socket, trust, true, deadline)
             conn = Conn(socket, deadline)
             val typ = admit(conn, certificate)
+            // the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+            if (expect != null && !peer!!.id.contentEquals(expect)) return Dialed.Unexpected(peer!!)
             conn.send(frame(request))
             sent = true
             val reply = next(conn, "reply")

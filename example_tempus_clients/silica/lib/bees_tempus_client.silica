@@ -38,6 +38,10 @@
 // node; pick_bridge's address is for a program that has only single connections (tempus_client_dial).
 // A result nested deeper than 6 (the callee's term_depth_max allows up to 128) is read by reply_kind and show as a
 // result; an application that bounds what it reads walks the body with its own limit (bees_tempus_frame@kind_at).
+// For a dial that names its peer (bees_tempus_client.part: tempus_client_dial_to): expect_text(why) gives, for the two
+// outcomes only that dial has, the words every TEMPUS library uses for them: "unexpected_peer" is
+// `refused at=advert not the expected peer`, "expect_not_64" is `unreachable at=tls the expected peer id is not 64
+// bytes`; "" for any other reason of a failed dial.
 // Frames that are well formed and break a bound (an age above 65535, a short id, too many entries, n out of range) are
 // made with the ordinary functions and the offending value.
 module bees_tempus_client;
@@ -71,6 +75,7 @@ export call_frame/5;
 export cast_frame/5;
 export pick_bridge/3;
 export pick_peer/3;
+export expect_text/1;
 
 fn advert(id: string, pub: string, addr: string, tok: string) -> string {
     d: { addr: string, id: string, pub: string, token: string } <- bees_tempus_frame@desc(id, pub, addr, tok);
@@ -226,6 +231,17 @@ fn request_store(body: string, count: int64) -> int64 {
         5 -> { r: { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } <- bees_tempus_frame@dec_entries(body, count); r.store };
         7 -> { q: { ok: boolean, why: string, store: int64, n: int64 } <- bees_tempus_frame@dec_sample(body, count); q.store };
         _: int64 -> 0
+    }
+}
+
+// ---- a dial that names its peer: the two outcomes of tempus_client_dial_to, in the words every library uses ----
+fn expect_text(why: string) -> string {
+    case why == "unexpected_peer" of {
+        true -> "refused at=advert not the expected peer";
+        false -> case why == "expect_not_64" of {
+            true -> "unreachable at=tls the expected peer id is not 64 bytes";
+            false -> ""
+        }
     }
 }
 

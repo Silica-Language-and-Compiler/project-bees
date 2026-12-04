@@ -64,5 +64,15 @@ step 10: a shuffle of the sentinel store with an entry whose token says tempus_e
 [tempus audit] admitted peer=b19edad2958934e1 tempus_edge, token and proof of possession d10
 [tempus audit] closed_by_peer peer=(any) stage (any) d10
 step 10 outcome: failed: closed_by_peer
+step 11: a dial that names the node as the peer it means: sample of the bridge store, answered as in step 9
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d11
+[tempus audit] admitted peer=b19edad2958934e1 tempus_edge, token and proof of possession d11
+step 11 outcome: reply sample_reply tempus_bridge entries: 9e1113ab@0/3000 e4188f0a@2/2000
+step 12: a dial that names another peer: the node is admitted, it is not that peer, and the sample is not sent
+[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d12
+[tempus audit] admitted peer=b19edad2958934e1 tempus_edge, token and proof of possession d12
+step 12 outcome: refused at=advert not the expected peer
+step 13: a dial that names a peer by an id of 63 bytes: nothing is dialed
+step 13 outcome: unreachable at=tls the expected peer id is not 64 bytes
 done
 exit=0

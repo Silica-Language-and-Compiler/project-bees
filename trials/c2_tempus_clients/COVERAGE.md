@@ -4,7 +4,9 @@ Trial `trials/c2_tempus_clients`. The Python client (the test support of the Pyt
 `tools/bees_tempus_trial.py`) drives node N; the Silica client (`example_tempus_clients/silica`, thin application `client.role`,
 scenarios `cs.role` as a sentinel and `ce.role` as an edge) drives node M, the same node on another port. Both send one
 tick to node O, which is not a test program's node (it is not externally driven; row 37). Step numbers are those of `cs.role` (written s1 to s10) and `ce.role` (1 to
-54); the Python scenario uses the same numbers and adds its own steps P1 to P11.
+54); the Python scenario uses the same numbers and adds its own steps P1 to P11. The Silica sentinel scenario has three
+steps more, s11 to s13 (a dial that names the peer it means; the table at the end), which the Python scenario does not
+have.
 
 "Client" in the last column means the client sees the result on the wire: the Python scenario asserts it and the Silica
 client's line is in its golden (`dangerous_cs`, `dangerous_ce`). "Node" means the result is read from the node's own
@@ -89,6 +91,7 @@ Behaviour that changed or was added, and the trial that shows it for each client
 | the extension's own client verifies every entry of a reply | part 3 there | row 17 here, as the listening side |
 | the extension's own client checks the binding first, applies the `tempus` whitelist rule, and refuses an atom that is not UTF-8 without failing | part 3 there, and `example_tempus_clients/python/test_bees_tempus_node.py` | not applicable |
 | the extension's own listener accepts a peer whose certificate it was not given in advance, and is dialed by a Silica node | part 3 there | not applicable |
+| a dial that names the peer it means (`tempus_client_dial_to`; the design "check the callee before sending" of 2026-12-04): the right peer answers as before; another peer admitted at the address is closed after admission with the request not sent (`refused at=advert not the expected peer`); an id that is not 64 bytes is refused before anything is dialed (`unreachable at=tls the expected peer id is not 64 bytes`) | not driven here: the extension's own tests | steps s11, s12 and s13 here. Client: the three outcome lines. Node (`dangerous_m`): for s12 the connection is admitted and then `closed_by_peer`, with no line of a request; for s13 no connection at all. Written 2026-12-04, not yet built or run: `dangerous_cs` and `dangerous_m` must be recorded again (in `dangerous_m` every accepted connection after s10 has a number two higher) |
 
 What a client can reach and no trial shows for the Silica client, and why it was not added on 2026-11-23: the four
 rows marked "no trial" above, row 20 (`inflight_max`) and ruling NQ-14 (one bound per connection). Each needs a new

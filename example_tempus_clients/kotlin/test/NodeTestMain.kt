@@ -660,6 +660,63 @@ private fun whoCalled(root: Path) {
     }
 }
 
+// ---------------------------------------------------------------- group 8: the callee is checked before the request is sent
+private fun expectedPeer(root: Path) {
+    val certs = Certs(root)
+    // S a sentinel; D a tempus node that serves calls; B a tempus node that advertises D's address; A the caller
+    val names = listOf("sentinel", "node", "x1", "other")
+    val (S, D, B, A) = listOf(0, 1, 2, 3)
+    val ports = names.map { ServerSocket(0).use { s -> s.localPort } }
+    val advertised = listOf(ports[S], ports[D], ports[D], ports[A])
+    val ids = names.mapIndexed { k, n -> certs.identity(n, if (k == S) "tempus_sentinel" else "tempus_edge", 1000, 3000, "127.0.0.1:${advertised[k]}") }
+    val producerPub = unhex(constant(Files.readString(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")), "producer_pub_hex"))
+    val lines = names.map { Lines() }
+    val handed = java.util.Collections.synchronizedList(ArrayList<ServedCall>())
+    val add = ExportedFunction("demo", "add", 2, { a -> if (a.all { it is TInt }) null else "bad_variant" }, { a -> TInt((a[0] as TInt).value + (a[1] as TInt).value) })
+    fun config(k: Int): TempusConfig = TempusConfig(if (k == S) "sentinel" else "edge", "127.0.0.1", ports[k],
+        if (k == S) emptyList() else listOf(SentinelAddress("127.0.0.1", ports[S], "s")), StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000),
+        StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.cert("sentinel")), 3000, 4, 10000, "follow", null, "pause",
+        1000, 200, 800, termDepthMax = if (k == D) 6 else null,
+        edgeSpec = if (k == D) PermissionSpec.modules(mapOf("demo" to null)) else PermissionSpec.NONE)
+    val nodes = arrayOfNulls<TempusNode>(names.size)
+    val b8 = hex(ids[B].peerId).take(8)
+    val d8 = hex(ids[D].peerId).take(8)
+    fun body(rid: String) = termRequestFrame("call", rid.toByteArray(), "demo", "add", listOf(TInt(1), TInt(2)))
+    try {
+        check("expected peer: a call answered at the callee's address by another node is closed before the request, the callee removed, the other node handed nothing") {
+            for (k in names.indices) {
+                val env = testEnvironment(TestClock(1500), ManualTimers(), listOf(0L, 1L, 2L, 3L), lines[k])
+                nodes[k] = if (k == D) TempusNode.serve(config(k), ids[k], NodeListener { _, _ -> }, listOf(add), ServeLimits(100, 16, 1000, 60000, 4, 8, 2000),
+                    CallHandler { _, rq -> handed.add(rq); rq.run() }, env)
+                    else TempusNode.start(config(k), ids[k], NodeListener { _, _ -> }, env)
+                val ready = if (k == S) "^join: no sentinel is configured$" else "^join: done$"
+                lines[k].await(Regex(ready)) ?: throw AssertionError("${names[k]} did not write /$ready/: ${lines[k].snapshot()}")
+            }
+            val held = nodes[A]!!.sample("tempus_edge", 3).get().map { it.d }
+            val b = held.firstOrNull { it.id.contentEquals(ids[B].peerId) } ?: throw AssertionError("A does not hold B")
+            eq(String(b.addr), "127.0.0.1:${ports[D]}", "B's descriptor names D's address")
+            val o = nodes[A]!!.call("tempus_edge", b, body("x1")).get(20, java.util.concurrent.TimeUnit.SECONDS)
+            if (o !is CallOutcome.Closed) throw AssertionError("answered, wanted closed")
+            eq(o.why to o.removed, "not the expected peer" to true, "the outcome")
+            lines[A].await(Regex("^call: to $b8 at 127\\.0\\.0\\.1:${ports[D]} d\\d+: not the expected peer \\(answered by $d8\\)$"))
+                ?: throw AssertionError("no line naming both ids: ${lines[A].snapshot().takeLast(4)}")
+            lines[A].await(Regex("^call: $b8 is removed from the tempus_edge store$")) ?: throw AssertionError("no removal line")
+            eq(nodes[A]!!.sample("tempus_edge", 3).get().none { it.d.id.contentEquals(ids[B].peerId) }, true, "B is gone from A's store")
+            Thread.sleep(200)
+            eq(handed.size, 0, "D's application was handed nothing")
+            eq(lines[D].snapshot().none { it.contains("bridge_") }, true, "D's table saw nothing, no score")
+        }
+        check("expected peer: a call to the node at its own address is answered as before") {
+            val o = nodes[A]!!.call("tempus_edge", ids[D].descriptor(), body("x2")).get(20, java.util.concurrent.TimeUnit.SECONDS)
+            if (o !is CallOutcome.Answered) throw AssertionError("not answered: ${(o as CallOutcome.Closed).why}")
+            eq(readResult(o.body).value, TInt(3))
+            eq(handed.size, 1, "D's application was handed the call")
+        }
+    } finally {
+        for (n in nodes) n?.close()
+    }
+}
+
 fun main(argv: Array<String>) {
     val root = Path.of(argv.getOrElse(0) { "." })
     models(Path.of(argv[1]))
@@ -671,6 +728,7 @@ fun main(argv: Array<String>) {
     callConfiguration(root)
     calls(root)
     whoCalled(root)
+    expectedPeer(root)
     println("$passed passed, $failed failed")
     exitProcess(if (failed == 0) 0 else 1)
 }

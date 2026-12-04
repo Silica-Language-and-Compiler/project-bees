@@ -559,6 +559,28 @@ namespace Bees.Tempus.Tests
                     T.Eq(lis.Outcomes(3, 6000).Select(x => ((Body.Sample)x.Body).N), new[] { 1, 2, 3 });
                 }
             });
+            T.Check("loopback: dial with expect sends only to the expected peer; another id is refused at advert with no request; a 63-byte id dials nothing", () =>
+            {
+                int asked = 0;
+                using (var lis = new Listener(edge, V(), settings, "127.0.0.1", 0, _ => { System.Threading.Interlocked.Increment(ref asked); return new Entry[0]; }))
+                {
+                    var right = Client.Dial(lis.Address, dialer, V(), Smp(), settings, expect: edge.PeerId);
+                    T.Eq(right.What, "reply");
+                    var wrong = Client.Dial(lis.Address, dialer, V(), Smp(), settings, expect: third.PeerId);
+                    T.Eq(wrong.What + "|" + wrong.Stage + "|" + wrong.Reason, "refused|advert|not the expected peer");
+                    T.Eq(Hex.Of(wrong.Advert.Id), Hex.Of(edge.PeerId));          // who answered is still told
+                    var shortId = new byte[63];
+                    Array.Copy(edge.PeerId, shortId, 63);
+                    var cut = Client.Dial(lis.Address, dialer, V(), Smp(), settings, expect: shortId);
+                    T.Eq(cut.What + "|" + cut.Stage + "|" + cut.Reason, "unreachable|tls|the expected peer id is not 64 bytes");
+                    T.Eq(cut.Advert == null, true);
+                    var heard = lis.Outcomes(3, 1000);
+                    T.Eq(heard.Count, 2);                                            // the 63-byte one never connected
+                    T.Eq(heard[0].What, "served");
+                    T.Eq(heard[1].What == "served", false);
+                    T.Eq(asked, 1);                                                  // the wrong dial sent no request
+                }
+            });
             T.Check("loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection", () =>
             {
                 int free;

@@ -283,7 +283,7 @@ fn wait_for(m: &Made, what: &str) {
 }
 
 fn client_options() -> DialOptions {
-    DialOptions { timeout: Duration::from_secs(5), nonce: None, shuffle_length: 3, verify_entries: true }
+    DialOptions { timeout: Duration::from_secs(5), nonce: None, shuffle_length: 3, verify_entries: true, expect: None }
 }
 
 #[test]

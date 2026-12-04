@@ -1123,9 +1123,15 @@ class Node:
         addr, pid = callee[Atom("addr")].decode("ascii"), callee[Atom("id")]
         self._say("call: to %s at %s %s" % (peer8(pid), addr, cid))
         self._dial(addr, request, cid, self.c.stores[store]["shuffle_length"],
-                   lambda what, value, peer, sent: self._called(store, tag, pid, cid, what, value, peer, sent))
+                   lambda what, value, peer, sent: self._called(store, tag, pid, addr, cid, what, value, peer, sent), expect=pid)
 
-    def _called(self, store, tag, pid, cid, what, value, peer, sent):
+    def _called(self, store, tag, pid, addr, cid, what, value, peer, sent):
+        if value == "unexpected_peer":
+            # another admitted peer answered at the callee's address: nothing was sent to it and nothing of it
+            # changes; the callee is removed, its descriptor no longer leads to its key
+            self._say("call: to %s at %s %s: not the expected peer (answered by %s)" % (peer8(pid), addr, cid, peer8(peer.d[Atom("id")])))
+            self._call_removed(store, tag, pid, "not the expected peer")
+            return
         if what == "reply":
             if peer.typ != store:
                 self._call_closed(store, tag, pid, cid, "the peer that answered is not a " + store, False)
@@ -1144,12 +1150,18 @@ class Node:
     def _call_closed(self, store, tag, pid, cid, why, lost):
         self._say("call: %s closed, %s %s" % (peer8(pid), why, cid))
         if lost:
-            self._say("call: %s is removed from the %s store" % (peer8(pid), store))
-            s = self.stores[store]
-            before = list(s.view)
-            s.drop(pid)
-            self._changed(store, before)
-        self._tell("call_closed", tag=tag, why=why, removed=lost)
+            self._call_removed(store, tag, pid, why)
+        else:
+            self._tell("call_closed", tag=tag, why=why, removed=False)
+
+    def _call_removed(self, store, tag, pid, why):
+        """the callee is dropped from the store it was taken from, and the application told the call closed"""
+        self._say("call: %s is removed from the %s store" % (peer8(pid), store))
+        s = self.stores[store]
+        before = list(s.view)
+        s.drop(pid)
+        self._changed(store, before)
+        self._tell("call_closed", tag=tag, why=why, removed=True)
 
     def _rq_shuffle(self, fields, peer, cid):
         typ = fields["store"]
@@ -1351,21 +1363,23 @@ class Node:
     # ---- a dialed connection: `done(what, value, peer, sent)` runs on the node's thread with ("reply", body, Admitted)
     # or ("failed", the event, None); sent says whether the request had been sent (a callee that fails after it is not
     # lost: ruling NQ-24)
-    def _dial(self, addr, request, cid, count, done):
+    def _dial(self, addr, request, cid, count, done, expect=None):
+        """expect: the callee's id for a call (the request goes to that peer or to no one); None for gossip's own
+        dials (a shuffle or a join takes any admitted peer)"""
         snap = self._snapshot(count, time.monotonic() + self.c.shuffle_timeout_ms / 1000.0)
-        self._spawn(lambda: self._dialing(addr, request, cid, snap, done))
+        self._spawn(lambda: self._dialing(addr, request, cid, snap, done, expect))
 
-    def _dialing(self, addr, request, cid, snap, done):
+    def _dialing(self, addr, request, cid, snap, done, expect):
         state = {"sent": False}
         try:
-            what, value, peer = self._dialing_in(addr, request, cid, snap, state)
+            what, value, peer = self._dialing_in(addr, request, cid, snap, state, expect)
         except Exception as exc:                 # a fault of this module, never the peer's doing
             self._say("tempus: internal error on %s: %s: %s" % (cid, type(exc).__name__, exc))
             what, value, peer = "failed", "internal_error", None
         sent = state["sent"]
         self._post(lambda: done(what, value, peer, sent))
 
-    def _dialing_in(self, addr, request, cid, snap, state):
+    def _dialing_in(self, addr, request, cid, snap, state, expect):
         host, _, port = addr.rpartition(":")
         try:
             sock = socket.create_connection((host, int(port)), timeout=max(0.001, snap.deadline - time.monotonic()))
@@ -1384,6 +1398,10 @@ class Node:
             peer = admit(wire, link, snap.identity, snap.verifier, nonce,
                          lambda d: self._audit("key_rotated", d, ROTATED_TEXT, cid), snap.atoms)
             self._audit("admitted", peer.d, self._how(peer), cid)
+            # the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+            if expect is not None and peer.d[Atom("id")] != bytes(expect):
+                wire.close()
+                return "failed", "unexpected_peer", peer
             wire.send(frame(request))
             state["sent"] = True
             body = read_frame(wire, "reply", peer.d, True)

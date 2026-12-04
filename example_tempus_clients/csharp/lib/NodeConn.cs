@@ -517,7 +517,8 @@ namespace Bees.Tempus
             return b;
         }
 
-        internal Dialed Dial(string addr, byte[] request)
+        // expect: the callee's id for a call (the request goes to that peer or to no one), null for gossip's own dials
+        internal Dialed Dial(string addr, byte[] request, byte[] expect = null)
         {
             var socket = Client.Connect(Tls.EndPoint(addr), v.Deadline, out _);
             if (socket == null) return new Dialed { Failed = "connect_failed" };
@@ -528,6 +529,8 @@ namespace Bees.Tempus
                 try { Handshake(socket, true); }
                 catch (Ended) { return new Dialed { Failed = "connect_failed" }; }
                 string typ = Admit();
+                // the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+                if (expect != null && !peer.Id.AsSpan().SequenceEqual(expect)) return new Dialed { Failed = Dialed.Unexpected, Peer = peer };
                 conn.Send(Frames.Frame(request));
                 sent = true;
                 var reply = Next("reply");

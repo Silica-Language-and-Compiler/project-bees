@@ -395,8 +395,8 @@ enum Join {
 enum Dial {
     Shuffle(PeerType),
     Join(PeerType, usize),
-    /// A call of the application's to a peer of store `store` (`callee`: its id).
-    Call { store: PeerType, tag: i64, callee: Vec<u8> },
+    /// A call of the application's to a peer of store `store` (`callee`: its id; `addr`: where it was dialed).
+    Call { store: PeerType, tag: i64, callee: Vec<u8>, addr: String },
 }
 
 /// A node that serves calls: the table, the functions, the clock of the rate windows, and the requests whose answer is
@@ -697,7 +697,7 @@ impl Core {
         self.dials.insert(cid, Dial::Join(st, x));
         self.join_pending.insert(st);
         let body = frames::sample(st.name(), self.count(st)).unwrap_or_default();
-        self.dial(cid, addr, body, self.count(st));
+        self.dial(cid, addr, body, self.count(st), None);
     }
 
     fn join_goes_on(&mut self, st: PeerType, x: usize) {
@@ -782,7 +782,7 @@ impl Core {
                         let addr = String::from_utf8_lossy(&partner.d.addr).into_owned();
                         self.say(&format!("{} at {} d{}", with, addr, cid));
                         self.dials.insert(cid, Dial::Shuffle(st));
-                        self.dial(cid, addr, body, self.count(st));
+                        self.dial(cid, addr, body, self.count(st), None);
                     }
                     _ => {
                         self.say(&format!("{}: its address is not one this build dials", with));
@@ -800,10 +800,11 @@ impl Core {
     }
 
     // ---------------------------------------------------------------- dialed connections
-    fn dial(&self, cid: usize, addr: String, request: Vec<u8>, count: i64) {
+    /// `expect`: the callee's id for a call; None for gossip's own dials (a shuffle or a join takes any admitted peer).
+    fn dial(&self, cid: usize, addr: String, request: Vec<u8>, count: i64, expect: Option<Vec<u8>>) {
         let (shared, tx, v) = (self.shared.clone(), self.tx.clone(), self.snapshot(cid, true, count));
         thread::spawn(move || {
-            let (out, sent) = NodeConn::new(shared, tx.clone(), v).dial(&addr, &request);
+            let (out, sent) = NodeConn::new(shared, tx.clone(), v).dial(&addr, &request, expect.as_deref());
             let _ = tx.send(Msg::Dialed(cid, out, sent));
         });
     }
@@ -813,8 +814,13 @@ impl Core {
             Some(w) => w,
             None => return,
         };
+        let mut answered_by = None;
         let (reply, failure) = match out {
             DialOutcome::Reply(frame, peer, typ, body) => (Some((frame, peer, typ, body)), String::new()),
+            DialOutcome::UnexpectedPeer(peer) => {
+                answered_by = Some(peer.id);
+                (None, "unexpected_peer".to_string())
+            }
             DialOutcome::Failed(event) => (None, event),
             DialOutcome::KeyRotated(named) => {
                 self.tell(NodeEvent::KeyRotated { kid: named, dialed: true });
@@ -868,8 +874,15 @@ impl Core {
                 }
                 self.join_goes_on(st, x);
             }
-            Dial::Call { store, tag, callee } => match reply {
+            Dial::Call { store, tag, callee, addr } => match reply {
                 Some((_, _, typ, body)) => self.call_reply(store, tag, &callee, cid, &typ, body),
+                // another admitted peer answered at the callee's address: nothing was sent to it and nothing of it
+                // changes; the callee is removed, its descriptor no longer leads to its key
+                None if answered_by.is_some() => {
+                    let other = answered_by.unwrap_or_default();
+                    self.say(&format!("call: to {} at {} d{}: not the expected peer (answered by {})", id8(&callee), addr, cid, id8(&other)));
+                    self.call_removed(store, tag, &callee, "not the expected peer");
+                }
                 None => {
                     // the callee is lost (ruling NQ-24; tn_call_lost): it could not be dialed, failed the handshake or
                     // admission before the request was sent (not this node's own signer or random source), or timed
@@ -906,8 +919,8 @@ impl Core {
         let cid = self.dialed_count;
         let addr = String::from_utf8_lossy(&callee.addr).into_owned();
         self.say(&format!("call: to {} at {} d{}", id8(&callee.id), addr, cid));
-        self.dials.insert(cid, Dial::Call { store, tag, callee: callee.id.clone() });
-        self.dial(cid, addr, request, self.count(store));
+        self.dials.insert(cid, Dial::Call { store, tag, callee: callee.id.clone(), addr: addr.clone() });
+        self.dial(cid, addr, request, self.count(store), Some(callee.id.clone()));
     }
 
     /// The reply: a result within this node's term_depth_max, from a peer whose token has the type of the store.
@@ -926,11 +939,18 @@ impl Core {
     fn call_closed(&mut self, store: PeerType, tag: i64, callee: &[u8], cid: usize, what: &str, lost: bool) {
         self.say(&format!("call: {} closed, {} d{}", id8(callee), what, cid));
         if lost {
-            self.say(&format!("call: {} is removed from the {} store", id8(callee), store.name()));
-            self.stores[store.index()].drop_peer(callee);
-            self.show_view(store);
+            self.call_removed(store, tag, callee, what);
+        } else {
+            self.tell(NodeEvent::CallClosed { tag, why: what.to_string(), removed: false });
         }
-        self.tell(NodeEvent::CallClosed { tag, why: what.to_string(), removed: lost });
+    }
+
+    /// The callee is removed from the store it was taken from, and the application is told the call closed.
+    fn call_removed(&mut self, store: PeerType, tag: i64, callee: &[u8], what: &str) {
+        self.say(&format!("call: {} is removed from the {} store", id8(callee), store.name()));
+        self.stores[store.index()].drop_peer(callee);
+        self.show_view(store);
+        self.tell(NodeEvent::CallClosed { tag, why: what.to_string(), removed: true });
     }
 
     // ---------------------------------------------------------------- what connections ask of the node

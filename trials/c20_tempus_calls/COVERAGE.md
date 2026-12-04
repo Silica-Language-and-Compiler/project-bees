@@ -57,6 +57,15 @@ from that node's output and is in its golden.
 | L1 | B is stopped; `call demo:relay(...)` at A | 43 | Driver: closed. A: `call: to ID8 at 127.0.0.1:26301 dN`, `call: ID8 closed, connect_failed dN`, `call: ID8 is removed from the tempus_edge store`, the view line of the tempus store without B, `application: closed: the callee gave no result; the node removed it from its tempus store`, `user_code_error ... the function failed`, score |
 | L2 | a sample of A's tempus store | 43 | Driver: B is not in it |
 | L3 | `call demo:relay(...)` at A again | 43 | Driver: closed. A: `application: the tempus store holds no tempus node: closed` (nothing is dialed: nothing is repeated), `user_code_error` |
+| W1 | P shuffles into A's tempus store node B's descriptor with node N's address (a stale descriptor: B's id, key and token, an address another tempus node serves); a sample of it | none: the design "check the callee before sending" of 2026-12-04 | Driver: the sample holds node N's address alone |
+| W2 | `call demo:relay(...)` at A: its node dials the address, node N is admitted, and N is not the callee | the same | Driver: closed. A: `call: to b19edad2 at 127.0.0.1:26303 dN`, `admitted peer=12eb7f44... tempus_edge, token and proof of possession dN`, `call: to b19edad2 at 127.0.0.1:26303 dN: not the expected peer (answered by 12eb7f44)`, `call: b19edad2 is removed from the tempus_edge store`, the view line of the tempus store without the callee, `application: closed: the callee gave no result; the node removed it from its tempus store`, `user_code_error ... the function failed`, score. No `call: ... closed,` line: the first of the two lines stands in its place. N: the caller's connection is admitted and then `closed_by_peer`; no `permission_denied` line, which N writes for every call it is handed (N1): the request was never sent. The driver checks that too |
+| W3 | a sample of A's tempus store | the same | Driver: the callee is not in it |
+
+W1 to W3 were written on 2026-12-04 and are NOT yet built or run: the goldens `walk`, `a` and `n` must be recorded again
+(`s` and `b` do not change). In N's output the line before `closed_by_peer` may or may not be `admitted`: the caller
+closes as soon as it has admitted N, and N may still be verifying the caller's proof then. If a run shows both
+orders, the trial's Makefile has to take that one `admitted` line out of N's output, as it takes out A's `d900` lines.
+A call to the right callee is K1, unchanged.
 
 Depth is counted as the node's walk counts it (`bees_trust_frame@check`): the frame's map is 0, `args` 1, an argument
 2, and each tuple adds one for its element; so an integer inside five one-element tuples is at depth 7.
@@ -67,7 +76,8 @@ Depth is counted as the node's walk counts it (`bees_trust_frame@check`): the fr
   `trials/c3_tempus_bridge` drives for both; this trial shows its score lines on a tempus node (P1 to P4, X1, X2, D1
   to D4, L1, L3).
 - A callee that fails the handshake or admission, or times out (NQ-24's other three cases): the rule is one function
-  (`tn_call_lost` in `src/tempus/bees_tempus_node.part`); only "cannot be dialed" is driven (L1).
+  (`tn_call_lost` in `src/tempus/bees_tempus_node.part`); only "cannot be dialed" is driven (L1). A callee whose
+  address another admitted peer serves is W2.
 - A call from a tempus node to a bridge through `tempus_node_call` (store 2): the same function; not driven.
 - The rows from the Silica client as a caller, and from the other extensions' clients.
 - A typed positive call nested deeper than 6 (a function whose declared argument type is itself that deep): D1 and D2

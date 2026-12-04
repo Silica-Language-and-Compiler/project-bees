@@ -653,6 +653,61 @@ namespace Bees.Tempus.Tests
             });
         }
 
+        // ---------------------------------------------------------------- the callee is checked before the request is sent
+        static void ExpectedPeer(string root)
+        {
+            var certs = new Certs(root);
+            T.Check("expected peer: a call answered at the callee's address by another node is closed before the request, the callee removed, the other node handed nothing; a call to the node at its own address is answered", () =>
+            {
+                // S a sentinel; D a tempus node that serves demo:add/2; B a tempus node that advertises D's address; A the caller
+                int ps = FreePort(), pd = FreePort(), pb = FreePort(), pa = FreePort();
+                var s = certs.Identity("sentinel", "tempus_sentinel", 1000, 3000, "127.0.0.1:" + ps);
+                var d = certs.Identity("node", "tempus_edge", 1000, 3000, "127.0.0.1:" + pd);
+                var b = certs.Identity("x1", "tempus_edge", 1000, 3000, "127.0.0.1:" + pd);
+                var a = certs.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:" + pa);
+                var producerPub = Fixtures.Key(0).Pub;
+                var one = new[] { new SentinelAddress("127.0.0.1", ps, "s1") };
+                var wl = new[] { new KeyValuePair<string, Certificate>("s1", certs.Cert("sentinel")) };
+                var store = new StoreConfig(4, 3, 1000);
+                var small = new StoreConfig(4, 2, 1000);
+                TempusConfig Config(string role, int port, bool serves) => new TempusConfig(role, "127.0.0.1", port, role == "sentinel" ? new SentinelAddress[0] : one,
+                    store, small, small, T.B("k1"), producerPub, wl, 3000, 4, 10000, "follow", null, "pause", 1000, 200, 800,
+                    edgeSpec: serves ? PermissionSpec.Any : null, termDepthMax: serves ? 6 : (int?)null);
+                NodeEnvironment Env(Lines l) => TestEnvironment.Of(new TestClock(1500), new ManualTimers(), new long[] { 0, 1, 2, 3 }, l);
+                var add = new ExportedFunction("demo", "add", 2, xs => xs.All(x => x is TInt) ? null : "bad_variant",
+                    xs => new TInt(((TInt)xs[0]).Value + ((TInt)xs[1]).Value));
+                var handed = new List<NodeEvent.CallRequest>();
+                Lines ls = new Lines(), ld = new Lines(), lb = new Lines(), la = new Lines();
+                using var sn = TempusNode.Start(Config("sentinel", ps, false), s, (_, _) => { }, Env(ls));
+                T.Eq(ls.Await("^join: no sentinel is configured$") != null, true);
+                using var dn = TempusNode.Serve(Config("edge", pd, true), d, new CallTable(new[] { add }), new ServeLimits(100, 16, 1000, 60000, 4, 8, 2000), (_, e) =>
+                {
+                    if (e is NodeEvent.CallRequest rq) { lock (handed) handed.Add(rq); rq.Run(); }
+                }, Env(ld));
+                T.Eq(ld.Await("^join: done$") != null, true);
+                using var bn = TempusNode.Start(Config("edge", pb, false), b, (_, _) => { }, Env(lb));
+                T.Eq(lb.Await("^join: done$") != null, true);
+                using var an = TempusNode.Start(Config("edge", pa, false), a, (_, _) => { }, Env(la));
+                T.Eq(la.Await("^join: done$") != null, true);
+                var held = an.ViewOf("tempus_edge").Result.Select(e => e.D).FirstOrDefault(x => Hex.Of(x.Id) == Hex.Of(b.PeerId));
+                T.Eq(held != null, true);                                            // A holds B
+                T.Eq(held.AddrText(), "127.0.0.1:" + pd);                            // at D's address
+                var args = new Term[] { new TInt(1), new TInt(2) };
+                var o = an.Call("tempus_edge", held, Frames.TermRequestFrame("call", T.B("x1"), "demo", "add", args)).Result;
+                T.Eq(o.Answered + " " + o.Why + " " + o.Removed, "False not the expected peer True");
+                string b8 = Hex.Of(b.PeerId).Substring(0, 8), d8 = Hex.Of(d.PeerId).Substring(0, 8);
+                T.Eq(la.Await("^call: to " + b8 + " at 127\\.0\\.0\\.1:" + pd + " d\\d+: not the expected peer \\(answered by " + d8 + "\\)$") != null, true);
+                T.Eq(la.Await("^call: " + b8 + " is removed from the tempus_edge store$") != null, true);
+                T.Eq(an.ViewOf("tempus_edge").Result.Any(e => Hex.Of(e.D.Id) == Hex.Of(b.PeerId)), false);   // gone from A's store
+                System.Threading.Thread.Sleep(200);
+                lock (handed) T.Eq(handed.Count, 0);                                 // D's application was handed nothing
+                T.Eq(ld.Snapshot().Any(l => l.Contains("bridge_")), false);          // D's table saw nothing: no score
+                var right = an.Call("tempus_edge", d.Descriptor(), Frames.TermRequestFrame("call", T.B("x2"), "demo", "add", args)).Result;
+                T.Eq(right.Answered, true);
+                lock (handed) T.Eq(handed.Count, 1);
+            });
+        }
+
         public static int Run(string root, string cases)
         {
             Models(cases);
@@ -661,6 +716,7 @@ namespace Bees.Tempus.Tests
             Admission(root);
             Calls(root);
             WhoCalled(root);
+            ExpectedPeer(root);
             Console.WriteLine("[csharp node tests] " + T.Passed + " passed, " + T.Failed + " failed");
             return T.Failed == 0 ? 0 : 1;
         }

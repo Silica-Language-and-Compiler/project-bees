@@ -904,6 +904,99 @@ func servedPeerTests() {
     }
 }
 
+// ---------------------------------------------------------------- the callee is checked before the request is sent
+/// The descriptors a node's store holds now (peers(of:count:)).
+func held(_ node: TempusNode, _ store: PeerType) -> [Descriptor] {
+    let sem = DispatchSemaphore(value: 0)
+    final class Box: @unchecked Sendable { var list: [Descriptor] = [] }
+    let box = Box()
+    node.peers(of: store, count: 16) { box.list = $0; sem.signal() }
+    _ = sem.wait(timeout: .now() + 5)
+    return box.list
+}
+
+/// A sentinel S, and tempus nodes A, B and D. B advertises D's address: B joins through S, A joins through S and holds
+/// B's descriptor, whose address is where D listens. A's call to B is answered by D, an admitted peer that is not B: the
+/// connection closes before the request, the outcome is closed, removed, "not the expected peer", B is gone from A's
+/// store, and D's application is handed nothing. A's call to D itself is answered as before.
+func expectedPeerTests() {
+    do {
+        let far: Int64 = 4_000_000_000
+        let producer = try SigningKey(seed: fixtureSeed(0))
+        let probe = try fixtureIdentity(96, typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:1")
+        let ports = try (0..<4).map { _ -> Int in
+            let l = try Listener(identity: probe, verifier: Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { 1500 }, skew: 10),
+                                 timeout: 1.0) { _ in .close }
+            defer { l.start().stop() }
+            return l.port
+        }
+        let firsts: [UInt8] = [128, 32, 64, 160]        // S, A, B, D
+        let advertised = [ports[0], ports[1], ports[3], ports[3]]   // B advertises D's address
+        let ids = try (0..<4).map { k in
+            try fixtureIdentity(firsts[k], typ: k == 0 ? "tempus_sentinel" : "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:\(advertised[k])")
+        }
+        let store = StoreConfig(capacity: 4, shuffleLength: 3, tickMs: 3_600_000)
+        let logA = Lines(), handed = Handed()
+        let echo = ExportedFunction(module: "demo", function: "echo", arity: 1, check: { _ in nil }, run: { $0[0] })
+        let lim = ServeLimits(scoreLimit: 10, tableSize: 16, rate: 100, rateIntervalMs: 1000, inflightPerPeer: 4, inflightTotal: 8, callTimeoutMs: 2000)
+        func make(_ k: Int) throws -> TempusNode {
+            let config = TempusConfig(role: k == 0 ? .sentinel : .edge, listenAddress: "127.0.0.1", port: ports[k],
+                                      sentinels: k == 0 ? [] : [Sentinel(host: "127.0.0.1", port: ports[0])],
+                                      edge: store, bridge: store, sentinel: store, producerKid: Array("k1".utf8), producerKey: producer.pub,
+                                      whitelist: [ids[0].certDER], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
+                                      clockBackLimitS: nil, clockFail: .continue, clockReadMs: 1000, joinRetryInitialMs: 200,
+                                      joinRetryMaxMs: 800, edgeSpec: k == 3 ? .list([ModulePermission(module: "demo", functions: nil)]) : .nothing,
+                                      termDepthMax: k == 3 ? 12 : nil, programAtoms: ["demo", "echo"])
+            let idn = NodeIdentity(seed: fixtureSeed(firsts[k]), certificateDER: ids[k].certDER, token: ids[k].token,
+                                   address: "127.0.0.1:\(advertised[k])")
+            let node: TempusNode
+            if k == 3 {
+                node = try TempusNode(config: config, identity: idn,
+                                      serving: Serving(limits: lim, functions: [echo], requests: { handed.add($0); $0.run() }),
+                                      lines: { _ in }, events: { _ in })
+            } else {
+                node = try TempusNode(config: config, identity: idn, lines: { k == 1 ? logA.add($0) : () }, events: { _ in })
+            }
+            node.start()
+            return node
+        }
+        func until(_ ok: () -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(15)
+            while !ok() && Date() < end { usleep(50_000) }
+            return ok()
+        }
+        let sNode = try make(0), dNode = try make(3), bNode = try make(2)
+        let bId = ids[2].peerId, dId = ids[3].peerId
+        check(until { held(sNode, .edge).contains { $0.id == bId } }, "expected peer: the sentinel holds B")
+        let a = try make(1)
+        check(until { held(a, .edge).contains { $0.id == bId } }, "expected peer: A holds B, at D's address")
+        let got = Outcomes()
+        if let b = held(a, .edge).first(where: { $0.id == bId }) {
+            same(String(decoding: b.addr, as: UTF8.self), "127.0.0.1:\(ports[3])", "expected peer: B's descriptor names D's address")
+            a.call(store: .edge, callee: b, request: try callFrame(reqId: [1], module: "demo", function: "echo", terms: [.int(1)])) { got.add($0) }
+            same("\(got.next().map { "\($0)" } ?? "none")", "\(CallOutcome.closed(why: "not the expected peer", removed: true))",
+                 "expected peer: a call answered by another node is closed, and the callee removed")
+            check(!held(a, .edge).contains { $0.id == bId }, "expected peer: B is gone from A's store")
+            usleep(200_000)
+            check(handed.all.isEmpty, "expected peer: the node that answered is handed no request")
+            let line = "call: to \(hex(Array(bId.prefix(4)))) at 127.0.0.1:\(ports[3]) d"
+            check(logA.all.contains { $0.hasPrefix(line) && $0.hasSuffix(": not the expected peer (answered by \(hex(Array(dId.prefix(4)))))") },
+                  "expected peer: the node's line names both ids\n   lines: \(logA.all.filter { $0.hasPrefix("call:") })")
+        }
+        // the call to the node that is there is unchanged
+        a.call(store: .edge, callee: try ids[3].descriptor(), request: try callFrame(reqId: [2], module: "demo", function: "echo", terms: [.int(2)])) { got.add($0) }
+        if case .result(let body)? = got.next(), case .other("result", let f)? = try? readAny(body) {
+            check(f["value"] == .int(2), "expected peer: a call to the node at its own address is answered")
+        } else {
+            check(false, "expected peer: a call to the node at its own address is answered")
+        }
+        check(handed.all.count == 1, "expected peer: the right node's application is handed the call")
+        for x in [a, bNode, dNode, sNode] { x.stop() }
+    } catch {
+        check(false, "expected peer tests: \(error)")
+    }
+}
+
 let args = CommandLine.arguments
 if args.count == 2 && args[1] == "model" {
     model()
@@ -920,6 +1013,7 @@ if args.count == 2 && args[1] == "model" {
     networkTests()
     callNetworkTests()
     servedPeerTests()
+    expectedPeerTests()
     print("tempus-node-tests: \(passed) passed, \(failed) failed")
     exit(failed == 0 ? 0 : 1)
 } else {

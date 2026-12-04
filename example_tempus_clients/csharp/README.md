@@ -339,7 +339,14 @@ matching the Silica node: the order of the checks, the words and the audit lines
   admission, or timed out is removed from the store and nothing is repeated (ruling NQ-24); one that closed after the
   request was sent stays. Only a tempus node calls, never a sentinel. The lines are the Silica node's: `call: to ID8
   at ADDR dN`, `call: ID8 answered dN`, `call: ID8 closed, WHY dN`, `call: ID8 is removed from the STORE store`,
-  `call: not made: WHY`.
+  `call: not made: WHY`. A callee is checked after admission and before the request: when the peer admitted at its
+  address is not the callee (its id is not `callee.Id`), the node closes without sending, returns closed with `Why`
+  `not the expected peer` and `Removed` true, removes the callee from the store, leaves the peer that answered as it
+  was, and writes `call: to ID8 at ADDR dN: not the expected peer (answered by ID8)`.
+- `Client.Dial(..., expect: id)` (the 64-byte peer id the caller means to reach) closes after admission and before
+  sending the request when the admitted peer's id differs, with `refused at=advert` and the reason `not the expected
+  peer` (the outcome's `Advert` still says who answered); an id that is not 64 bytes dials nothing (`unreachable` at
+  `tls`, `the expected peer id is not 64 bytes`).
 
 ### The configuration
 

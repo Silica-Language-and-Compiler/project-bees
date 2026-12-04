@@ -682,6 +682,44 @@ def raw_call(d, kind="call"):
 
 
 # ---------------------------------------------------------------- replies
+class DialExpect(unittest.TestCase):
+    """bees_tempus_peer.dial's expect: the request goes to the peer the caller names or to no one."""
+
+    def identity(self, name):
+        import bees_tempus_certs as certs
+        token = t.make_token(t.fixture_key(0), "k1", certs.public_bytes(name), "tempus_edge", 1000, 2000)
+        return peer.Identity(os.path.join(CERTS, name + ".pem"), os.path.join(CERTS, name + "-key.pem"), token, "127.0.0.1:24399")
+
+    def test_dial_with_an_expected_peer(self):
+        import hashlib
+        import bees_tempus_certs as certs
+        v = adm.Verifier(t._raw_public(t.fixture_key(0)), "k1", 1500, 10, [])
+        requests = []
+
+        def handler(rq):
+            requests.append(rq)
+            return codec.sample_reply("tempus_edge", [])
+        me, other = self.identity("other"), hashlib.sha512(certs.public_bytes("x1")).digest()
+        listener = self.identity("node")
+        node_id = hashlib.sha512(certs.public_bytes("node")).digest()
+        with peer.Listener(listener, v, handler, host="127.0.0.1", port=0, timeout=5.0, shuffle_length=3) as lis:
+            ask = codec.sample("tempus_edge", 1)
+            right = peer.dial(lis.address, me, v, ask, timeout=5.0, shuffle_length=3, expect=node_id)
+            self.assertEqual(right.what, "reply", right.line())
+            wrong = peer.dial(lis.address, me, v, ask, timeout=5.0, shuffle_length=3, expect=other)
+            self.assertEqual((wrong.what, wrong.stage, wrong.reason), ("refused", "advert", "not the expected peer"))
+            self.assertEqual(wrong.advert[A("id")], node_id)                    # who answered is still told
+            short = peer.dial(lis.address, me, v, ask, timeout=5.0, shuffle_length=3, expect=node_id[:63])
+            self.assertEqual((short.what, short.stage, short.reason), ("unreachable", "tls", "the expected peer id is not 64 bytes"))
+            self.assertIsNone(short.advert)
+            heard = lis.outcomes(2)
+            time.sleep(0.2)
+        self.assertEqual(len(lis.outcomes()), 2)                                 # the 63-byte one never connected
+        self.assertEqual(heard[0].what, "served")
+        self.assertNotEqual(heard[1].what, "served", heard[1].line())
+        self.assertEqual(len(requests), 1)                                       # the wrong dial sent no request
+
+
 class Replies(unittest.TestCase):
     def setUp(self):
         self.v = adm.Verifier(t._raw_public(t.fixture_key(0)), "k1", 1500, 10, [])
@@ -724,7 +762,7 @@ class Replies(unittest.TestCase):
 # ---------------------------------------------------------------- a node, stepped by hand
 class Stepped:
     def __init__(self, role, name, port, typ, sentinels=None, random=None, clock=1500, atoms=(), serving=None,
-                 answer=None, **kw):
+                 answer=None, advertise=None, **kw):
         self.lines, self.events = [], []
         self.answer = answer
         self.clock, self.timers = t.TestClock(clock), t.TestTimers()
@@ -734,7 +772,7 @@ class Stepped:
                                          producer_key=("k1", t._raw_public(t.fixture_key(0))), **kw))
         import bees_tempus_certs as certs
         token = t.make_token(t.fixture_key(0), "k1", certs.public_bytes(name), typ, 1000, 2000)
-        self.node = node.Node(conf, token=token, address="127.0.0.1:%d" % port, on_event=self.told,
+        self.node = node.Node(conf, token=token, address=advertise or "127.0.0.1:%d" % port, on_event=self.told,
                               log=self.lines.append, clock=self.clock, timers=self.timers,
                               random=random or t.TestRandom(), atoms=atoms, serving=serving)
 
@@ -1017,6 +1055,44 @@ class ANode(unittest.TestCase):
         closed = [(e.tag, e.why, e.removed) for e in a.events if e.name == "call_closed"]
         self.assertEqual(closed[:2], [(8, "closed_by_peer", False), (9, "a call goes to a tempus node or a bridge", False)])
         self.assertEqual((closed[2][0], closed[2][2]), (10, True))
+
+    def test_a_call_answered_by_another_node_is_closed_before_the_request(self):
+        # the callee is checked before the request is sent: B advertises D's address; A holds B's descriptor (both
+        # joined through S) and calls it; D answers and is admitted, but it is not B. Closed, removed, nothing sent.
+        ps, pa, pb, pd = self.port(), self.port(), self.port(), self.port()
+        s = self.start("sentinel", "sentinel", ps, "tempus_sentinel")
+        s.wait("join: no sentinel is configured")
+        sent = [("127.0.0.1", ps, "sentinel.pem")]
+        d = self.start("edge", "node", pd, "tempus_edge", sent, edge_spec={"demo": [("add", 2)]}, term_depth_max=6,
+                       serving=self.serving([self.add()]), answer=lambda rq: rq.run())
+        d.wait("join: done")
+        b = self.start("edge", "x1", pb, "tempus_edge", sent, advertise="127.0.0.1:%d" % pd)
+        b.wait("join: done")
+        a = self.start("edge", "other", pa, "tempus_edge", sent, atoms=("demo", "add"))
+        a.wait("join: done")
+        idb, idd = b.node.identity.peer_id, d.node.identity.peer_id
+        held = {e[0]: e[1] for e in a.node.peers("tempus_edge")}
+        self.assertIn(idb, held)
+        self.assertEqual(held[idb][A("addr")], b"127.0.0.1:%d" % pd)            # B's descriptor names D's address
+        a.node.call("tempus_edge", held[idb], codec.call_frame_terms(b"1", "demo", "add", [1, 2]), 1)
+        a.wait("call: %s is removed from the tempus_edge store" % node.peer8(idb))
+        a.settle()
+        line = [ln for ln in a.lines if ln.startswith("call: to %s at 127.0.0.1:%d d" % (node.peer8(idb), pd))
+                and ln.endswith(": not the expected peer (answered by %s)" % node.peer8(idd))]
+        self.assertEqual(len(line), 1, "\n".join(a.lines))
+        self.assertEqual([(e.tag, e.why, e.removed) for e in a.events if e.name == "call_closed"], [(1, "not the expected peer", True)])
+        self.assertNotIn(idb, [e[0] for e in a.node.peers("tempus_edge")])     # gone from the store
+        time.sleep(0.2)
+        d.settle()
+        self.assertEqual([e for e in d.events if e.name == "served"], [])        # D's application was handed nothing
+        self.assertFalse(any("bridge_" in ln for ln in d.lines))                # and its table saw nothing: no score
+        # the call to the node that is at its own address is unchanged
+        a.node.call("tempus_edge", d.node.identity.descriptor(), codec.call_frame_terms(b"2", "demo", "add", [2, 40]), 2)
+        a.wait("call: %s answered d" % node.peer8(idd))
+        a.settle()
+        self.assertEqual([(e.tag, codec.read_any(e.body)[1]["value"]) for e in a.events if e.name == "call_answered"], [(2, 42)])
+        d.settle()
+        self.assertEqual([e.request.mfa for e in d.events if e.name == "served"], ["demo:add/2"])
 
     def test_no_reading_at_start(self):
         s = self.start("sentinel", "sentinel", self.port(), "tempus_sentinel", clock=None)

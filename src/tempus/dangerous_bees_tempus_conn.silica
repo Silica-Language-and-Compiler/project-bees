@@ -18,7 +18,8 @@
 //   this node's challenge (32 bytes from the platform's secure source, TRUST's random edge reused); the peer's challenge,
 //     answered with this node's signature over nonce || its own token (made by the node's signer actor, the only holder
 //     of the private seed); the peer's response, verified by the edge over the nonce sent || the peer's token
-//   ADMITTED. Role 0 sends its one request and reads the one reply; role 2 reads the one request, hands it to the node
+//   ADMITTED. Role 0 first checks that the admitted peer is the one its dial named, when it named one (`want`, below),
+//     and closes with nothing sent when it is another. Role 0 sends its one request and reads the one reply; role 2 reads the one request, hands it to the node
 //     actor and sends the node's reply. Then close.
 // Every entry of a received shuffle, shuffle_reply or sample_reply is verified without contact before the node sees the
 // frame (ruling OQ-4): the token rules with the store's type, the identity hash, the producer's signature. One entry that
@@ -28,7 +29,10 @@
 // What the node actor (cfg.node) is told, as (:bees, op, s1, s2, cid, m, me):
 //   60 the reply of a dialed request (s1: the frame body, entries verified; s2 and m: the admitted peer's descriptor
 //      and 4 * (whitelist index + 1) + its type, as in 63)                      61 the dialed connection failed (s1: the event;
-//      m: 1 when the peer was admitted and the request sent, 0 when it failed before that: ruling NQ-24, a node's call)
+//      m: 1 when the peer was admitted and the request sent, 0 when it failed before that: ruling NQ-24, a node's call).
+//      One event of 61 is not a failure of the connection: "unexpected_peer" (m 0; s2: the admitted peer's descriptor,
+//      who answered). The dial named the peer it meant (`want`, below) and another peer was admitted: closed after
+//      admission, the request not sent
 //   62 the peer answered key_rotated (s1: the current kid it named)             65 admitted and closed (a dial with no request)
 //   63 an admitted peer's request (s1: the frame body; s2: the peer's descriptor as ETF bytes; m: 4 * (whitelist index + 1)
 //      + the peer's type). The node answers this actor (:bees, 20, reply_body, "", 0), or (:bees, 21, "", "", 0) to close
@@ -57,6 +61,18 @@
 // tempus_conn in src/tempus/bees_tempus_link.part turns the caller's shuffle_timeout_ms into this value). While the
 // node itself works on an admitted request (phase 16) the bound is the node's: it always answers. ext: whether a frame
 // of no kind may go on to the node as 68 (true only on an externally driven node; a client passes false).
+//
+// The expected peer (`want`, beside req in the state; the design "check the callee before sending" of 2026-12-04, made
+// for the Swift library and the same in every library). A dial that names the peer it means gives that peer's id (64 bytes) as `want`; "" names nobody, and an
+// accepted connection always has "". When a dialed connection is ADMITTED and `want` is not "" and is not the admitted
+// descriptor's id, the connection closes there: the request is not sent, nothing is sent to that peer (it sees a
+// completed admission and a close, as from a dial with no request), no audit line is written (the `admitted` line
+// already names who answered) and the node is told 61 "unexpected_peer" with that peer's descriptor. The id compared is
+// the one admission established: the advert's id, which was checked against the SHA-512 of the advert's pub, which is
+// the key of the peer's TLS certificate. It is never an id a frame only claims. Peer ids are public: a plain comparison.
+// The check comes after the whole admission and not right after the advert, so admission has no new branch and only a
+// fully proven id is compared. The id lives here, in the one connection's actor, which ends with the connection: the
+// long-lived node and client actors keep no copy for it (SD-35).
 module dangerous_bees_tempus_conn;
 use bees_atoms;
 use bees_trust_frame;
@@ -238,7 +254,7 @@ fn vp(v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int
 fn vask(v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }, phase: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } { { asm: v.asm, phase: phase, live: v.live, down: v.down, pend: v.pend + 1, ckey: v.ckey, cfp: v.cfp, pd: v.pd, nonce: v.nonce, k: v.k, body: v.body } }
 fn vgot(v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } { { asm: v.asm, phase: v.phase, live: v.live, down: v.down, pend: v.pend - 1, ckey: v.ckey, cfp: v.cfp, pd: v.pd, nonce: v.nonce, k: v.k, body: v.body } }
 fn vdown(v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } { { asm: v.asm, phase: v.phase, live: v.live, down: true, pend: v.pend, ckey: v.ckey, cfp: v.cfp, pd: v.pd, nonce: v.nonce, k: v.k, body: v.body } }
-fn with_v(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }) -> { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } { { c: st.c, tx: st.tx, role: st.role, cid: st.cid, req: st.req, cfg: st.cfg, v: v } }
+fn with_v(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }) -> { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } { { c: st.c, tx: st.tx, role: st.role, cid: st.cid, req: st.req, want: st.want, cfg: st.cfg, v: v } }
 
 fn peer_of(v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }) -> { addr: string, id: string, pub: string, token: string } {
     r: { ok: boolean, d: { addr: string, id: string, pub: string, token: string } } <- bees_tempus_frame@desc_of(v.pd);
@@ -250,26 +266,26 @@ fn peer_short(v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, p
         false -> { d: { addr: string, id: string, pub: string, token: string } <- peer_of(v); bees_trust_frame@cut(bees_trust_frame@hex(d.id), 0, 16) }
     }
 }
-fn cid_text(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> string { concat(case st.role == 0 of { true -> "d"; false -> "a" }, bees_trust_frame@int_text(st.cid)) }
+fn cid_text(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> string { concat(case st.role == 0 of { true -> "d"; false -> "a" }, bees_trust_frame@int_text(st.cid)) }
 // one TEMPUS audit line: the event, the peer (the first 16 hex digits of its id, once its advert was read), what, and the
 // connection (a: accepted, d: dialed, and its number)
-fn audit(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, event: string, what: string) -> atom {
+fn audit(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, event: string, what: string) -> atom {
     say(concat(concat(concat("[tempus audit] ", event), concat(" peer=", peer_short(st.v))), concat(concat(" ", what), concat(" ", cid_text(st)))))
 }
-fn tell(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, op: int64, s1: string, s2: string, m: int64) -> boolean {
+fn tell(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, op: int64, s1: string, s2: string, m: int64) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(st.cfg.node, (:bees, op, s1, s2, st.cid, m, me) impl ActorMessage {})
     produces pure ok end
 }
 // what the node is told of an admitted peer beside its descriptor: 4 * (whitelist index + 1) + the token's type
-fn peer_m(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> int64 {
+fn peer_m(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> int64 {
     d: { addr: string, id: string, pub: string, token: string } <- peer_of(st.v);
     t: { ok: boolean, why: string, kid: string, sub: string, typ: int64, nbf: int64, exp: int64, payload: string, sig: string } <- bees_tempus_frame@tok(d.token);
     4 * (wl_index(st.cfg.wl, bees_trust_frame@hex(st.v.cfp)) + 1) + t.typ
 }
 // close: the node is told (op; 0: nothing to tell; an accepted connection always tells 64), the send actor closes the link
 // after what it holds, the assembler ends, the actor is reaped later
-fn finish(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, op: int64, s1: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn finish(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, op: int64, s1: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     sequence
         _: boolean <- case op of { 0 -> true; 60 -> tell(st, me, 60, s1, st.v.pd, peer_m(st)); 61 -> tell(st, me, 61, s1, "", case st.v.phase >= 10 of { true -> 1; false -> 0 }); _: int64 -> tell(st, me, op, s1, "", 0) };
         _: boolean <- case st.role == 2 of { true -> tell(st, me, 64, "", "", 0); false -> true };
@@ -278,14 +294,14 @@ fn finish(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, 
         _: boolean <- arm(me, 500, 9)
     produces pure { asm: st.v.asm, phase: 19, live: false, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k, body: "" } end
 }
-fn refuse(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, event: string, what: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn refuse(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, event: string, what: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     sequence
         _: atom <- audit(st, event, what);
         v1: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } <- finish(st, me, case st.role == 0 of { true -> 61; false -> 0 }, event)
     produces pure report(st, me, event, v1) end
 }
 // a refusal that is not the peer's doing (this node's random source or signer): nothing is reported
-fn refuse_own(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, event: string, what: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn refuse_own(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, event: string, what: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     sequence
         _: atom <- audit(st, event, what)
     produces pure finish(st, me, case st.role == 0 of { true -> 61; false -> 0 }, event) end
@@ -297,7 +313,7 @@ fn refuse_own(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int
 // Before that the token is not to be believed: only the id goes (m 0), in phase 2 after the edge has hashed the
 // certificate's key (the answer comes when the connection is already closing: k -1 marks it, body keeps the event). A
 // timeout counts only while the connection waits for the peer.
-fn report(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, event: string, v1: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn report(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, event: string, v1: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     ph: int64 <- st.v.phase;
     case st.role != 2 or length_bytes(st.v.ckey) != 32 or (event == "timeout" and reading(ph) == false) of {
         true -> v1;
@@ -326,7 +342,7 @@ fn stage(phase: int64) -> string {
     }
 }
 
-fn c_up(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_up(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.phase == 0 of {
         false -> st.v;
         true -> case st.role >= 3 of {
@@ -346,7 +362,7 @@ fn c_up(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, re
         }
     }
 }
-fn c_rx(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, seg: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_rx(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, seg: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.live and st.v.phase < 19 of {
         false -> st.v;
         true -> {
@@ -356,7 +372,7 @@ fn c_rx(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, re
         }
     }
 }
-fn c_more(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_more(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.live and st.v.phase < 19 and st.v.down == false of {
         false -> st.v;
         true -> { sequence _: boolean <- credit(st.c, 1) produces pure st.v end }
@@ -364,13 +380,13 @@ fn c_more(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, 
 }
 fn reading(phase: int64) -> boolean { phase == 1 or phase == 2 or phase == 6 or phase == 8 or phase == 10 or phase == 13 }
 // the link said :link_down and has ended with it: nothing casts to it again
-fn c_down(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_down(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.phase == 17 of {
-        true -> { g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vdown(st.v)); finish(g, me, case st.role == 0 of { true -> 61; false -> 0 }, "key_rotated_sent") };
+        true -> { g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vdown(st.v)); finish(g, me, case st.role == 0 of { true -> 61; false -> 0 }, "key_rotated_sent") };
         false -> c_down_in(st, me)
     }
 }
-fn c_down_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_down_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.phase == 0 of {
         true -> {
             sequence
@@ -383,13 +399,13 @@ fn c_down_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int6
             true -> {
                 sequence
                     _: atom <- audit(st, "closed_by_peer", stage(st.v.phase));
-                    g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vdown(st.v))
+                    g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vdown(st.v))
                 produces pure finish(g, me, case st.role == 0 of { true -> 61; false -> 0 }, "closed_by_peer") end
             }
         }
     }
 }
-fn c_timer(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, tag: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_timer(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, tag: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case tag of {
         9 -> case st.v.phase == 19 of {
             false -> st.v;
@@ -409,36 +425,36 @@ fn c_timer(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64,
     }
 }
 // a framing refusal (an oversize length): no frame was stored or decoded; the assembler has ended
-fn c_reject(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, code: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_reject(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, code: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.phase < 19 of {
         false -> st.v;
         true -> {
             sequence
-                dead: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: st.v.asm, phase: st.v.phase, live: false, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k, body: st.v.body })
+                dead: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: st.v.asm, phase: st.v.phase, live: false, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k, body: st.v.body })
             produces pure refuse(dead, me, "protocol_error", concat("frame refused before decoding: ", bees_atoms@spelling(bees_trust_frame@reason(code)))) end
         }
     }
 }
 
 // ---- asking the edges; each answer comes back as (:bees, kind, ...) and is counted (pend)
-fn ask_edge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, op: int64, input: string) -> boolean {
+fn ask_edge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, op: int64, input: string) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(st.cfg.edge, (op, input, 0, me) impl ActorMessage {})
     produces pure ok end
 }
-fn ask_rnd(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> boolean {
+fn ask_rnd(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(st.cfg.rnd, (1, "", "", 32, me) impl ActorMessage {})
     produces pure ok end
 }
-fn ask_sig(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, text: string) -> boolean {
+fn ask_sig(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, text: string) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(st.cfg.sig, (2, text, 0, me) impl ActorMessage {})
     produces pure ok end
 }
 
 // ---- phase 1: the link's identity bytes
-fn c_ident(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_ident(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     sequence
         _: boolean <- asm_go(st.v.asm)
     produces pure { asm: st.v.asm, phase: 2, live: st.v.live, down: st.v.down, pend: st.v.pend, ckey: bees_trust_frame@cut(body, 0, 32), cfp: bees_trust_frame@cut(body, 32, 96), pd: "", nonce: "", k: 0, body: "" } end
@@ -454,7 +470,7 @@ fn wl_why(typ: int64, wli: int64) -> string {
         false -> case wli < 0 of { true -> "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist"; false -> "" }
     }
 }
-fn c_advert(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_advert(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case bees_tempus_frame@kind(body) != 1 of {
         true -> refuse(st, me, "protocol_error", "the first frame is not an advert");
         false -> {
@@ -466,10 +482,10 @@ fn c_advert(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64
         }
     }
 }
-fn c_advert_ok(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, d: { addr: string, id: string, pub: string, token: string }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_advert_ok(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, d: { addr: string, id: string, pub: string, token: string }) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     pd: string <- bees_tempus_frame@desc_bytes(d);
     v1: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } <- { asm: st.v.asm, phase: st.v.phase, live: st.v.live, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: pd, nonce: "", k: 0, body: "" };
-    s1: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, v1);
+    s1: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, v1);
     case d.pub != st.v.ckey of {
         true -> refuse(s1, me, "binding_refused", "the advert's pub is not the key of the peer's TLS certificate");
         false -> {
@@ -497,7 +513,7 @@ fn c_advert_ok(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: in
     }
 }
 // ---- phase 3: the SHA-512 of the peer's pub; phase 4: the producer's signature over the token's payload
-fn c_hash(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_hash(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     d: { addr: string, id: string, pub: string, token: string } <- peer_of(st.v);
     case edge_bytes(etf) == d.id of {
         false -> {
@@ -515,14 +531,14 @@ fn c_hash(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, 
         }
     }
 }
-fn c_prod(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, verdict: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_prod(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, verdict: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case verdict == 1 of {
         false -> refuse(st, me, "admission_refused", "the signature does not verify");
         true -> { sequence _: boolean <- ask_rnd(st, me) produces pure vask(st.v, 5) end }
     }
 }
 // ---- phase 5: the nonce; this node's challenge goes out and the peer's is read
-fn c_nonce(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_nonce(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     nonce: string <- edge_bytes(etf);
     case length_bytes(nonce) == 32 of {
         false -> refuse_own(st, me, "internal_error", "random bytes refused");
@@ -535,7 +551,7 @@ fn c_nonce(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64,
     }
 }
 // ---- phase 6: the peer's challenge, or its key_rotated
-fn c_challenge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_challenge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     k: int64 <- bees_tempus_frame@kind(body);
     case k == 4 of {
         true -> {
@@ -562,7 +578,7 @@ fn c_challenge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: in
     }
 }
 // ---- phase 7: this node's signature; its response goes out and the peer's is read
-fn c_signed(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_signed(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     sig: string <- edge_bytes(etf);
     case length_bytes(sig) == 64 of {
         false -> refuse_own(st, me, "internal_error", "the signature could not be made");
@@ -575,7 +591,7 @@ fn c_signed(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64
     }
 }
 // ---- phase 8: the peer's response; phase 9: its verification
-fn c_response(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_response(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case bees_tempus_frame@kind(body) != 3 of {
         true -> refuse(st, me, "pop_failed", "a response was expected");
         false -> {
@@ -593,7 +609,7 @@ fn c_response(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int
     }
 }
 fn typ_text(typ: int64) -> string { case typ of { 1 -> "tempus_edge"; 2 -> "tempus_bridge"; 3 -> "tempus_sentinel"; _: int64 -> "?" } }
-fn c_pop(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, verdict: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_pop(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, verdict: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case verdict == 1 of {
         false -> refuse(st, me, "pop_failed", "the proof of possession does not verify");
         true -> {
@@ -605,16 +621,32 @@ fn c_pop(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, r
         }
     }
 }
-fn c_admitted(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+// ---- admitted (role 0): is this the peer the dial named? `want` "" names nobody. The id is the admitted descriptor's,
+// which phase 3 checked against the SHA-512 of the key of the peer's TLS certificate
+fn unexpected(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> boolean {
+    d: { addr: string, id: string, pub: string, token: string } <- peer_of(st.v);
+    length_bytes(st.want) > 0 and d.id != st.want
+}
+// not the peer the dial named: the node is told who answered (61 "unexpected_peer", the admitted descriptor, m 0: the
+// request was not sent) and the connection closes as a dial with no request does. Nothing is sent, nothing is audited
+fn c_unexpected(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+    sequence
+        _: boolean <- tell(st, me, 61, "unexpected_peer", st.v.pd, 0)
+    produces pure finish(st, me, 0, "") end
+}
+fn c_admitted(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.role == 2 of {
         true -> { sequence _: boolean <- asm_go(st.v.asm) produces pure vp(st.v, 13) end };
-        false -> case length_bytes(st.req) == 0 of {
-            true -> finish(st, me, 65, "");
-            false -> {
-                sequence
-                    _: boolean <- tx_frame(st.tx, st.req);
-                    _: boolean <- asm_go(st.v.asm)
-                produces pure vp(st.v, 10) end
+        false -> case unexpected(st) of {
+            true -> c_unexpected(st, me);
+            false -> case length_bytes(st.req) == 0 of {
+                true -> finish(st, me, 65, "");
+                false -> {
+                    sequence
+                        _: boolean <- tx_frame(st.tx, st.req);
+                        _: boolean <- asm_go(st.v.asm)
+                    produces pure vp(st.v, 10) end
+                }
             }
         }
     }
@@ -626,21 +658,21 @@ fn nth(v: List[{ id: string, d: string, age: int64 }, mem(normal)], k: int64) ->
         [h: { id: string, d: string, age: int64 }, t: List[{ id: string, d: string, age: int64 }, mem(normal)]] -> case k <= 0 of { true -> h; false -> nth(t, k - 1) }
     }
 }
-fn ent_d(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> { addr: string, id: string, pub: string, token: string } {
+fn ent_d(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> { addr: string, id: string, pub: string, token: string } {
     e: { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } <- bees_tempus_frame@dec_entries(st.v.body, st.cfg.count);
     en: { id: string, d: string, age: int64 } <- nth(e.entries, st.v.k);
     r: { ok: boolean, d: { addr: string, id: string, pub: string, token: string } } <- bees_tempus_frame@desc_of(en.d);
     r.d
 }
-fn ent_pre(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, d: { addr: string, id: string, pub: string, token: string }) -> { why: string, payload: string, sig: string } {
+fn ent_pre(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, d: { addr: string, id: string, pub: string, token: string }) -> { why: string, payload: string, sig: string } {
     e: { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } <- bees_tempus_frame@dec_entries(st.v.body, st.cfg.count);
     bees_tempus_admit@pre(d, st.cfg.kid, st.cfg.now, st.cfg.skew, e.store)
 }
-fn ent_count(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> int64 {
+fn ent_count(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> int64 {
     e: { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } <- bees_tempus_frame@dec_entries(st.v.body, st.cfg.count);
     bees_tempus_view@size(e.entries)
 }
-fn ent_step(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn ent_step(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.k >= ent_count(st) of {
         true -> ent_done(st, me, base);
         false -> {
@@ -653,7 +685,7 @@ fn ent_step(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64
         }
     }
 }
-fn ent_hash(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn ent_hash(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, etf: string, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     d: { addr: string, id: string, pub: string, token: string } <- ent_d(st);
     case edge_bytes(etf) == d.id of {
         false -> refuse(st, me, "entry_refused", concat(concat("entry ", bees_trust_frame@int_text(st.v.k)), ": id is not the SHA-512 of pub"));
@@ -665,33 +697,33 @@ fn ent_hash(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64
         }
     }
 }
-fn ent_sig(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, verdict: int64, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn ent_sig(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, verdict: int64, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case verdict == 1 of {
         false -> refuse(st, me, "entry_refused", concat(concat("entry ", bees_trust_frame@int_text(st.v.k)), ": the signature does not verify"));
         true -> {
-            nx: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: st.v.asm, phase: st.v.phase, live: st.v.live, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k + 1, body: st.v.body });
+            nx: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: st.v.asm, phase: st.v.phase, live: st.v.live, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k + 1, body: st.v.body });
             ent_step(nx, me, base)
         }
     }
 }
-fn ent_done(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn ent_done(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case base == 11 of {
         true -> finish(st, me, 60, st.v.body);
         false -> to_node(st, me, st.v.body, 63)
     }
 }
-fn ent_begin(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn ent_begin(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, base: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     e: { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } <- bees_tempus_frame@dec_entries(body, st.cfg.count);
     case e.ok of {
         false -> refuse(st, me, "protocol_error", e.why);
         true -> {
-            s0: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: st.v.asm, phase: st.v.phase, live: st.v.live, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: 0, body: body });
+            s0: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: st.v.asm, phase: st.v.phase, live: st.v.live, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: 0, body: body });
             ent_step(s0, me, base)
         }
     }
 }
 // ---- phase 10 (role 0): the reply
-fn c_reply(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_reply(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     k: int64 <- bees_tempus_frame@kind(body);
     case k == 6 or k == 8 of {
         true -> ent_begin(st, me, body, 11);
@@ -702,13 +734,13 @@ fn c_reply(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64,
     }
 }
 // ---- phase 13 (role 2): the request; phase 16: the node's answer
-fn to_node(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, op: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn to_node(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, op: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     m: int64 <- peer_m(st);
     sequence
         _: boolean <- tell(st, me, op, body, st.v.pd, m)
     produces pure { asm: st.v.asm, phase: 16, live: st.v.live, down: st.v.down, pend: st.v.pend + 1, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: 0, body: "" } end
 }
-fn c_request(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_request(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     k: int64 <- bees_tempus_frame@kind(body);
     case k == 5 of {
         true -> ent_begin(st, me, body, 14);
@@ -728,8 +760,8 @@ fn c_request(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int6
         }
     }
 }
-fn c_answer(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
-    g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vgot(st.v));
+fn c_answer(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+    g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vgot(st.v));
     case g.v.phase != 16 of {
         true -> g.v;
         // 22, from the extension actor of an externally driven node only: the frame it was handed is not one it serves,
@@ -746,7 +778,7 @@ fn c_answer(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64
 }
 // a frame from the assembler: the next assembler is started with the bytes after it HELD, and let go when this actor is
 // ready for the next frame
-fn c_frame(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, rest: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_frame(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, rest: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.phase == 17 of {
         true -> {
             sequence
@@ -756,18 +788,18 @@ fn c_frame(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64,
         false -> c_frame_rd(st, me, body, rest)
     }
 }
-fn c_frame_rd(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, rest: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_frame_rd(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string, rest: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case reading(st.v.phase) of {
         false -> { asm: st.v.asm, phase: st.v.phase, live: false, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k, body: st.v.body };
         true -> {
             sequence
                 a: actor_ref <- asm_new(me, 0, rest, false);
-                s2: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: a, phase: st.v.phase, live: true, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k, body: st.v.body })
+                s2: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, { asm: a, phase: st.v.phase, live: true, down: st.v.down, pend: st.v.pend, ckey: st.v.ckey, cfp: st.v.cfp, pd: st.v.pd, nonce: st.v.nonce, k: st.v.k, body: st.v.body })
             produces pure c_frame_in(s2, me, body) end
         }
     }
 }
-fn c_frame_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_frame_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.phase of {
         1 -> c_ident(st, body);
         2 -> c_advert(st, me, body);
@@ -779,8 +811,8 @@ fn c_frame_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int
 }
 // an answer of an edge, the random edge or the signer: counted; dropped when the connection has closed meanwhile; a link
 // that went down while it was on its way ends the connection here
-fn c_edge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, s1: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
-    g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vgot(st.v));
+fn c_edge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, s1: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+    g: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } } <- with_v(st, vgot(st.v));
     case g.v.phase >= 19 of {
         // closed meanwhile: dropped, but for the hash a refusal in phase 2 asked for (report): the node is told now
         true -> case g.v.phase == 19 and k == 34 and g.v.k == 0 - 1 of {
@@ -798,7 +830,7 @@ fn c_edge(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, 
         }
     }
 }
-fn c_edge_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, s1: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_edge_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, s1: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case st.v.phase of {
         3 -> case k == 34 of { true -> c_hash(st, me, s1); false -> st.v };
         4 -> case k == 31 of { true -> c_prod(st, me, n); false -> st.v };
@@ -812,7 +844,7 @@ fn c_edge_in(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int6
         _: int64 -> st.v
     }
 }
-fn c_bees(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn c_bees(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case k of {
         1 -> c_frame(st, me, s1, s2);
         2 -> c_reject(st, me, n);
@@ -830,7 +862,7 @@ fn c_bees(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, 
         _: int64 -> st.v
     }
 }
-fn conn_handle(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64)) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
+fn conn_handle(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }, me: actor_ref, msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64)) -> { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } {
     case msg of {
         (:link_up, _info: string) -> c_up(st, me);
         (:rx, seg: string) -> c_rx(st, seg);
@@ -840,11 +872,11 @@ fn conn_handle(st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: in
         (:bees, k: int64, s1: string, s2: string, n: int64) -> c_bees(st, me, k, s1, s2, n)
     }
 }
-fn tcon(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> (:no_reply, { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) {
+fn tcon(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) -> (:no_reply, { c: dangerous_actor_ref, tx: actor_ref, role: int64, cid: int64, req: string, want: string, cfg: { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }, v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         v: { asm: actor_ref, phase: int64, live: boolean, down: boolean, pend: int64, ckey: string, cfp: string, pd: string, nonce: string, k: int64, body: string } <- conn_handle(st, me, msg);
         // the link has already ended with its carrier (a carrier ends after :link_down), so the actor only ends itself
         _: atom <- case v.phase == 20 of { true -> stop_self(:normal); false -> :ok }
-    produces pure (:no_reply, { c: st.c, tx: st.tx, role: st.role, cid: st.cid, req: st.req, cfg: st.cfg, v: v }) end
+    produces pure (:no_reply, { c: st.c, tx: st.tx, role: st.role, cid: st.cid, req: st.req, want: st.want, cfg: st.cfg, v: v }) end
 }
