@@ -926,6 +926,41 @@ class ANode(unittest.TestCase):
         b.settle()
         self.assertEqual([e.request.mfa for e in b.events if e.name == "served"], ["demo:add/2", "demo:add/2"])
 
+    def test_a_served_call_says_who_called(self):
+        # ServedCall.peer_id is the admitted caller's peer id (SHA-512 of the key it proved in TLS), peer_type its
+        # token's type; a peer whose advert claims another's id is refused at admission and never reaches the application
+        import copy
+        import hashlib
+        p = self.port()
+        b = self.start("edge", "node", p, "tempus_edge", self.nobody(), edge_spec={"demo": "any"}, term_depth_max=6,
+                       serving=self.serving([self.add()]), answer=lambda rq: rq.run())
+        b.wait("listening on")
+        me, x = self.peer(160)
+        other, _ = self.peer(192)
+        self.assertEqual(self.dial(p, me, codec.call_frame_terms(b"1", "demo", "add", [1, 2])).what, "reply")
+        self.assertEqual(self.dial(p, me, codec.call_frame_terms(b"2", "demo", "add", [3, 4])).what, "reply")
+        self.assertEqual(self.dial(p, other, codec.call_frame_terms(b"3", "demo", "add", [5, 6])).what, "reply")
+        self.assertEqual(self.dial(p, me, codec.call_frame_terms(b"4", "demo", "add", [7, 8], kind="cast")).what, "closed")
+        b.wait("[tempus audit] bridge_done peer=%s the cast ran a4" % x)
+        b.settle()
+        served = [e.request for e in b.events if e.name == "served"]
+        self.assertEqual(len(served), 4)
+        self.assertEqual(served[0].peer_id, hashlib.sha512(me.pub).digest())
+        self.assertEqual(len(served[0].peer_id), 64)
+        self.assertEqual(served[1].peer_id, served[0].peer_id)                  # the same peer, the same id
+        self.assertEqual(served[2].peer_id, other.peer_id)
+        self.assertNotEqual(served[2].peer_id, served[0].peer_id)               # another peer, another id
+        self.assertEqual({rq.peer_type for rq in served}, {"tempus_edge"})       # the token's type
+        self.assertEqual((served[3].kind, served[3].peer_id, served[3].peer_type), ("cast", me.peer_id, "tempus_edge"))
+        # the peer of seed 192 claims the id of the peer of seed 160 in its advert
+        forger = copy.copy(other)
+        forger.peer_id = me.peer_id
+        self.assertEqual(self.dial(p, forger, codec.call_frame_terms(b"5", "demo", "add", [1, 1])).what, "closed")
+        b.wait("admission_refused")
+        b.wait("id is not the SHA-512 of pub")
+        b.settle()
+        self.assertEqual(len([e for e in b.events if e.name == "served"]), 4)
+
     def test_a_failed_function_and_the_call_timeout(self):
         import threading
 

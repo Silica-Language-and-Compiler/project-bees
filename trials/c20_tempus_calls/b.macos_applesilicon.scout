@@ -8,24 +8,28 @@ join: no sentinel is configured
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a1
 [tempus audit] admitted peer=9200d2990c3e9eb7 tempus_edge, token and proof of possession a1
 [tempus audit] bridge_admitted peer=9200d2990c3e9eb7 call demo:scale/1 a1
+application: call from 9200d2990c3e9eb7 (64 bytes), tempus_edge
 application: demo:scale/1: BEES runs the function in a worker
 [calls] scale got pt, n 3
 [tempus audit] bridge_done peer=9200d2990c3e9eb7 answered a1
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a2
 [tempus audit] admitted peer=9200d2990c3e9eb7 tempus_edge, token and proof of possession a2
 [tempus audit] bridge_admitted peer=9200d2990c3e9eb7 cast demo:note/1 a2
+application: cast from 9200d2990c3e9eb7 (64 bytes), tempus_edge
 application: demo:note/1: BEES runs the function in a worker
 [calls] note got 7
 [tempus audit] bridge_done peer=9200d2990c3e9eb7 the cast ran a2
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a3
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a3
 [tempus audit] bridge_admitted peer=1fae2ad7f75a0ded call demo:scale/1 a3
+application: call from 1fae2ad7f75a0ded (64 bytes), tempus_edge
 application: demo:scale/1: BEES runs the function in a worker
 [calls] scale got pt, n -4
 [tempus audit] bridge_done peer=1fae2ad7f75a0ded answered a3
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a4
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a4
 [tempus audit] bridge_admitted peer=1fae2ad7f75a0ded cast demo:note/1 a4
+application: cast from 1fae2ad7f75a0ded (64 bytes), tempus_edge
 application: demo:note/1: BEES runs the function in a worker
 [calls] note got 9
 [tempus audit] bridge_done peer=1fae2ad7f75a0ded the cast ran a4

@@ -306,7 +306,8 @@ node whose role is not `edge` (`the TEMPUS identity's type is not edge`); `Serve
 call is the configuration's spec of its type. `handler` is told each admitted call or cast as a `ServedCall` and
 answers it exactly once: `result(value)`, `fail(why)`, or `run()`, which runs the exported function in a worker of
 its own. There is no fourth answer: a tempus node has no TRUST side. The application may make a call of its own and
-answer with its result.
+answer with its result. Each `ServedCall` also carries `peerId`, the admitted caller's peer id (the SHA-512 of the key
+it proved in TLS), and `peerType`, the type its token states, so the application can tell callers apart.
 
 Each call or cast is first walked with `termDepthMax`; one nested deeper is refused (`protocol_error`, `not a request:
 too_deep`) and raises the caller's score. Then, in this order, each refusal closing the connection with no reply and

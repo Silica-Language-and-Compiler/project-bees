@@ -70,9 +70,15 @@ fun interface CallHandler {
  */
 class ServedCall internal constructor(private val table: ServeTable, internal val id: String, internal val reqId: ByteArray,
                                       val kind: String, val function: ExportedFunction, val args: List<Term>, internal val cid: Int,
-                                      internal val reply: (ByteArray?) -> Unit) {
+                                      private val caller: ByteArray, val peerType: String, internal val reply: (ByteArray?) -> Unit) {
     /** m:f/arity, as the audit lines write it */
     val mfa: String get() = function.mfa
+    /**
+     * The admitted caller's peer id: the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes; a copy).
+     * It is the id admission established, never an id a frame or an advert claims. peerType is the caller's type as
+     * its token states it: "tempus_edge", "tempus_bridge" or "tempus_sentinel".
+     */
+    val peerId: ByteArray get() = caller.copyOf()
     private val answered = AtomicBoolean(false)
     internal var told = false
 
@@ -236,7 +242,7 @@ internal class ServeTable(private val node: TempusNode, private val config: Temp
         p.inf += 1
         tot += 1
         audit(p.id, "bridge_admitted", "${r.kind} ${r.mfa}", cid)
-        val rq = ServedCall(this, id, r.reqId, r.kind, fn, args, cid, reply)
+        val rq = ServedCall(this, id, r.reqId, r.kind, fn, args, cid, peer.id.copyOf(), typ, reply)
         after(lim.callTimeoutMs, "call timeout") { post { outcome(rq, 2, ByteArray(0)) } }
         try { handler.onCall(node, rq) } catch (e: Exception) { say("internal error: the application's call handler failed: ${e.javaClass.simpleName}: ${e.message}") }
     }

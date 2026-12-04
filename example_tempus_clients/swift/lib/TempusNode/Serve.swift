@@ -157,14 +157,21 @@ public final class ServedRequest: @unchecked Sendable {
     public let slot: Int
     /// True for a call (its value goes back as a result frame), false for a cast (never answered).
     public let isCall: Bool
+    /// The admitted caller's peer id: the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes). It
+    /// is the id admission established, never an id a frame or an advert claims.
+    public let peerId: Bytes
+    /// The admitted caller's type, as its token states it: "tempus_edge", "tempus_bridge" or "tempus_sentinel".
+    public let peerType: String
     let number: Int
     weak var node: TempusNode?
 
-    init(args: [Term], mfa: String, slot: Int, isCall: Bool, number: Int, node: TempusNode) {
+    init(args: [Term], mfa: String, slot: Int, isCall: Bool, peerId: Bytes, peerType: String, number: Int, node: TempusNode) {
         self.args = args
         self.mfa = mfa
         self.slot = slot
         self.isCall = isCall
+        self.peerId = peerId
+        self.peerType = peerType
         self.number = number
         self.node = node
     }
