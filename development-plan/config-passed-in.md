@@ -564,6 +564,23 @@ old spike documents. Two comments in `bees_dist.silica` and `dangerous_beam_auth
   `bees-config-file.md`, `src/README.md`, roadmap D46 and D47).
 - **To check by building:** `d2_store_config`, `d3_store_node` (the example `store_node`), and `tools/test_bees_pack.py`.
 
+## 5i. Linux run (2026-12-04, aalang.org, linux_x86_64)
+
+The branch at d4dbf2c was synced to `aalang.org` and built there with that machine's Silica (`~/silica`, branch
+call-with-timeout at 666abc0a04, compiler silica-999929-linux-x86_64). Each trial ran with `make integrate`, one at a time,
+against the `linux_x86_64` goldens.
+
+- **Passed (30):** k1_config_checks, d2_store_config, d3_store_node, n1_limits, c1_codec_sum, c1_codec_optref,
+  c1_codec_set, c1_codec_map, c1_codec_buf, c1_codec_nodes, c1_codec_termmsg, c1_codec_wide, m3_dist, m4_demo,
+  m3_multilink, n2_dist, n2t_pair, n2_mesh, n2_multilink, n2_reconnect, n1_addr, n1_frames, c1_codec_live, f1_fuzz_wire,
+  n2_live, n2t_live, n3_trust_frames, n4_trust_tls, n5_trust_mux_tls, c3_tempus_bridge.
+- **The hand-edited Linux goldens held.** k1's, c1_codec_sum's two lines, f1's smoke goldens and the n2 boot lines
+  all matched what Linux printed.
+- **Skipped:** n2_gen. Its `platforms` file excludes Linux.
+- **Not finished:** c4_tempus_boot. The compiler hit its 300 s limit while type-checking on this 2-core machine, so the
+  trial never ran. A retry with `SILICA_COMPILE_TIMEOUT=1200` was stopped by the user before it finished.
+- **Not run:** n2_soak and x1_interchange_beam.
+
 ## 6. Open points
 
 - **Passing a record through `spawn`.** Each node's `cfg` must reach its actors' state. Large records in actor state
