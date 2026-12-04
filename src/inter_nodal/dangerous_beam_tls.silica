@@ -4,7 +4,7 @@
 // (src/trust/dangerous_bees_tls.silica, which has the reasons for every rule kept here: two FFI workers per connection because a
 // worker has ONE tainted cast, the listener kept apart, one receive credit at the carrier, no heap value in a state) WITHOUT
 // TRUST's rules: no ALPN, no pin, no fingerprint handed up, no whitelist. Nothing of TRUST is used (D36): the values come from
-// beam_conf (tools/bees_config_beam.py), the engine is native/tls/silica_bees_tls.c with its profile 16 (BEAM distribution).
+// the record the application passes (bees_beam_conf@derive, asked of the holder), the engine is native/tls/silica_bees_tls.c with its profile 16 (BEAM distribution).
 //
 // Upward the link speaks the carrier contract message for message, so the N2 actors use it as they use a carrier:
 //   btls   the LINK. role 0, (:open, owner, "host:port:open_ms"): a dialed link; the open text goes to the carrier unchanged

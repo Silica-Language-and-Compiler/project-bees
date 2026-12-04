@@ -1384,11 +1384,14 @@ class Split:
         kd_<k>(frame: string[, r: region(L, normal)]) -> (:ok, T) | (:rejected, atom)     of a frame that holds exactly one T
     A plain node is ONE derived encode and ONE derived decode. A composite node cuts each part out with the position scanner
     (bees_etf_scan, through bees_codec_kinds), hands it to the part's kd_ and puts the results together; outbound it writes the
-    header and appends each part's term. frame_max, limits_arg(type, frame_max) and result_type(silica type) are
-    bees_dist_gen's (the derived parts carry the same literal limits as a whole plain message)."""
+    header and appends each part's term. limits_arg(type) and result_type(silica type) are
+    bees_dist_gen's (the derived parts carry the same literal limits as a whole plain message). Every size limit written here is
+    the one literal ceiling CEILING (D47), never bees.config's frame cap: the node's unframe cap checks that at run time."""
 
-    def __init__(self, frame_max, limits_arg, result_type):
-        self.frame_max, self.limits_arg, self.rt = frame_max, limits_arg, result_type
+    CEILING = 4294967295   # D47: BEAM's packet limit (tools/bees_conf.py BEAM_FRAME_MAX)
+
+    def __init__(self, limits_arg, result_type):
+        self.frame_max, self.limits_arg, self.rt = self.CEILING, limits_arg, result_type
         self.idx, self.lines = {}, []
 
     def node(self, ty):
@@ -1420,7 +1423,7 @@ class Split:
                        "    produces pure s end", "}",
                        f"fn kd_{k}(frame: string) -> {rt} {{",
                        "    sequence proc[mem(normal), transport]",
-                       f"        x: {rt} <- decode((:etf), frame{self.limits_arg(ty, self.frame_max)})",
+                       f"        x: {rt} <- decode((:etf), frame{self.limits_arg(ty)})",
                        "    produces pure x end", "}"]
 
     def chain(self, k, ty, parts, build):
@@ -1681,9 +1684,9 @@ def split_uses(msgs):
     return uses
 
 
-def split_msgs(msgs, frame_max, limits_arg, result_type):
+def split_msgs(msgs, limits_arg, result_type):
     """The text of every message of msgs [(name, type)] that is not plain (a dynamic term, or a type converted node by node)."""
-    sp = Split(frame_max, limits_arg, result_type)
+    sp = Split(limits_arg, result_type)
     for name, ty in msgs:
         if ty[0] == "term":
             sp.lines += term_msg(name, result_type)

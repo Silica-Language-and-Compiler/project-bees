@@ -8,7 +8,7 @@
 //   op 3  the digest of a challenge the peer sent (arg): MD5(cookie ++ decimal(arg)). Reply (:bees, 6, body, "", why).
 // body is 20 bytes: the challenge (4, big-endian) and the digest (16); why is :ok, or :error with an empty body when the cookie
 // file could not be loaded (missing, loose permissions, bad content) or the generator failed. The cookie file is read at each
-// request (the worker's state: the path, normally beam_conf@cookie_path), so a node with a bad cookie file refuses every handshake and keeps running.
+// request (the worker's state: the path, the record's auth.cookie_file), so a node with a bad cookie file refuses every handshake and keeps running.
 //
 // Every foreign result is tainted; each scalar is re-created with the language's recreate inside the worker's own
 // external_danger sequence (as dangerous_tcp_carrier does for its descriptors), and only those pure numbers build the reply.

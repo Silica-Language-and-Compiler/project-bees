@@ -62,3 +62,7 @@ N1, addresses: `shim/dangerous_bees_resolve_native.silica` and `shim/dangerous_b
 `native/src/silica_bees_resolve.c`, getaddrinfo, because the language's `(:tcp)` carrier dials IPv4 literals only),
 `shim/bees_resolve_edge.part` (pasted by `tools/bees_edge_gen.py --resolve`: a dialer whose host is a name resolves it first) and
 `shim/bees_resolve_none.part` (the stub every other node program gets), `shim/bees_addr.silica` (the pure ONE filter of a resolver answer: dotted-quad parsing, the drop rules, repeats before the loopback rule, the loopback rule, IPv6 detection, the answer text) and `shim/dangerous_bees_resolve_stub*.silica` (the resolver's build-time TEST STUB, `bees_edge_gen.py --resolve-stub`: fixed answers for a few names, used by trials/n1_addr). This is BEES's ONE host-name resolver (the S14 one was folded into it, 2026-11-17: development-plan/spikes/S14-name-resolution.md). **Stated goal (D42): it is to be replaced by a Silica implementation, with no C of BEES's own, once the language offers IPv6 literal dialing (SR-2) and a resolver-capable transport.** See development-plan/spikes/N1-addresses-and-limits.md.
+
+`config/` holds BEES's checks of the typed records an application passes to `beam_start` and `trust_start`
+(`bees_check_beam`, `bees_check_trust`, `bees_beam_conf`, `bees_trust_values`). The readers that fill a record from the
+`(:store)` carrier are not BEES's. They are an application's example in `examples/config_reader` (config-passed-in step 6).

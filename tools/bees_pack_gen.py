@@ -2,12 +2,12 @@
 """bees_pack_gen: writes the Silica side of the configuration store (D46, D47; spikes/N0d-store-config.md) from the record
 table of tools/bees_pack.py, so the packer and the reader cannot drift apart.
 
-    bees_pack_gen.py write [DIR]     write the units into DIR (default: src/config)
+    bees_pack_gen.py write [DIR]     write the units into DIR (default: examples/config_reader)
     bees_pack_gen.py check [DIR]     exit 1 when a unit in DIR is not what this generator writes
     bees_pack_gen.py root TEMPLATE MODE OUT   an application root from a template: @MODE@, @CFG@ (the configuration type)
                                      and @ERR@ (the reason type) are replaced; OUT is left alone when already current
 
-For each mode (beam, trust) it writes, into src/config/:
+For each mode (beam, trust) it writes, into examples/config_reader/:
 
     bees_cfg_MODE.silica                  PLAIN unit. fresh/0, take/3, finish/1, show/1: decode each record with
                                           decode((:etf), ...) under the literal ceiling of D47, check every field's bounds
@@ -572,7 +572,7 @@ def files():
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
-    d = argv[2] if len(argv) > 2 else os.path.join(ROOT, "src", "config")
+    d = argv[2] if len(argv) > 2 else os.path.join(ROOT, "examples", "config_reader")
     if cmd == "write":
         os.makedirs(d, exist_ok=True)
         for name, text in files().items():

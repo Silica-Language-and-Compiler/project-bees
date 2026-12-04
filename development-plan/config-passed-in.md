@@ -54,6 +54,7 @@ The generators then bake the values into generated units (`beam_conf`, `bees_pee
 
 - The application already passes records (`idn`, `net`, `sz`, `drv`, `lim`; `src/tempus/bees_tempus_node.part:6-33`).
   What remains: the checks that live only in `tools/bees_tempus_conf.py` move into `boot_why` and `lim_why`.
+  **Done in step 1 (see 5a).**
 - The bridge's TRUST side (`tempus_bridge_start`) still reads `bees_trust_conf`. It takes the trust `cfg` record
   instead.
 
@@ -440,10 +441,128 @@ Passing on the Mac: n4_trust_tls 11/11, n5_trust_mux_tls 12/12, n3_trust_frames,
 - **Goldens.** Expected changes: no plaintext banner anywhere; a boot refused by BEES now names the record's field
   (`FIELD: TEXT`) and not a `bees.config` line. A file the reader refuses still prints the old line, from `refused()`.
 - **Step 4** (the bridge) is not started, but the bridge roles already pass the three values, and
-  `src/tempus/bees_tempus_bridge.part` reads nothing of `bees_trust_conf`.
+  `src/tempus/bees_tempus_bridge.part` reads nothing of `bees_trust_conf`. **Done by 3b** (checked with `git grep` in step 6:
+  nothing under `src/tempus` mentions `bees_trust_conf`).
 - **A client role that goes on after a refused boot** (the client roles call `trust_start` whatever `trust_boot`
   answered) gets the refusal lines a second time from `trust_start`, and its first `trpc_call` then fails, because no
   holder is registered.
+
+## 5g. Step 5 status (BEAM decode ceiling)
+
+**Written, not compiled and not run.** The tool tests were run (`test_bees_dist`, `test_bees_gen`, `test_bees_conf`,
+`test_bees_wire_gen`, `test_beam_dist`, `test_bees_beam_tls`: all pass). Two leftovers baked `bees.config` values into
+code BEES generates. Both are gone.
+
+### The decode literals of `bees_msgs` are the ceiling (D47)
+
+- **`tools/bees_dist_gen.py`:** `limits_arg(ty)` always writes `max_bytes: 4294967295` and `max_length: 4294967295`
+  (`BEAM_FRAME_MAX`). `max_depth` is still the type's nesting plus one. `generate_msgs(out_dir, msgs, extra_atoms)`,
+  `recursive_msg(name, ty)` and `limits_arg` lost their `frame_max` argument. `generate` no longer passes
+  `link["frame_max"]` to them.
+- **`tools/bees_wire_gen.py`:** `Split(limits_arg, result_type)` and `split_msgs(msgs, limits_arg, result_type)` lost
+  `frame_max`. `Split.CEILING` (4294967295) is the literal of the buf node's `max_bytes` and of
+  `bees_codec_kinds@frame_check(frame, ...)` in a split message's `dec_<name>`. A buf's `max_length` is still its declared size.
+- **The run-time check** is the one that already exists: the unframe cap (`fm`, the record's `time.frame_max`, in BEAM
+  mode; `bees_peers@frame_max()` in the language-transport mode) bounds every frame, and a term and every list in it are
+  inside one frame. This is 5f's reasoning for TRUST's `args_len_max`.
+- **`bees_peers@frame_max()`** is still generated from `bees.config`. The language-transport mode (`bees_node_edge.part`,
+  `dangerous_bees_net.silica`) is not in this plan and was not touched.
+
+### `beam_peers` reads nothing of `beam_conf`
+
+`beam_peers` is a BEES-side unit, and `beam_conf` is the application's. `tools/bees_config_beam.py` now writes:
+
+- **`start_proxies(idx, tx, mgr, cr, fm)`** (was `/3`) and `start_proxies_p<i>(tx, mgr, cr, fm)`. `cr` is the node's
+  creation and `fm` its frame cap.
+- **Each proxy's state** is `{ tx, id, cr, fm }` (was `{ tx, id }`), and **each pending table's state** has `cr` and `fm`
+  after `id` (`g<k>_init(tx, cr, fm)`). Both are int64, so SD-35 holds: no heap value in a long-lived state.
+- **The reads:** `st.cr` where `beam_conf@creation()` was (the pid and the ref of a gen call, `gen_answer`, REG_SEND's
+  From pid, a handed-out pid), and `st.fm` where `beam_conf@frame_max()` was (`reg_send_body_max`).
+- **No `use beam_conf;`.** The forwarders, the reapers, the answer actors and the call workers needed neither value.
+
+The callers:
+- `src/shim/beam_node_edge.part`, `beam_dial`: `beam_peers@start_proxies(i, t, rd, k.creation, nd.fm)`.
+- `src/inter_nodal/dangerous_beam_net.silica`: `start_peer(tx, peer, mgr, cr, fm)`, called by `on_go` with
+  `k_cre(st.kc)` and `st.fm`.
+
+`git grep 'beam_conf@'` (without `bees_beam_conf@`) now finds only the trials' roles, which are application code, and
+old spike documents. Two comments in `bees_dist.silica` and `dangerous_beam_auth.silica` were reworded.
+
+### Tests
+
+- `tools/test_bees_wire_gen.py`: the expected `bees_msgs` of n1_limits has the ceiling where it had 65536.
+- `tools/test_bees_conf.py`: the n2_multilink hub's `beam_peers` has the new `start_proxies_p0` signature and no
+  `beam_conf`.
+- `tools/test_bees_dist.py` and `tools/test_bees_gen.py` needed no change: their literals were already the default, 4294967295.
+
+### Generated code that changes
+
+- **`beam_peers.silica` changes in every BEAM leaf:** c1_codec_live, f1_fuzz_wire (bl, bd), n1_addr, n2_dist, n2_gen,
+  n2_live, n2_mesh, n2_multilink, n2_reconnect, n2_soak, n2t_live, n2t_pair, x1_interchange_beam.
+- **`bees_msgs.silica` changes in every leaf whose `bees.config` sets `beam.frame_size_max`** and has a message with a
+  string, a list or another variable-sized type: 4096 in n2_dist, n2_live, n2t_live, n1_addr, f1_fuzz_wire (bl, bd),
+  x1_interchange_beam, m3_dist and m4_demo; 65536 in c1_codec_live, c1_codec_nodes, n1_limits, c1_codec_set,
+  c1_codec_map, c1_codec_termmsg and c1_codec_wide; 1024 in c1_codec_sum, c1_codec_optref and c1_codec_buf; 9437184 in
+  n1_frames node a. A leaf that sets no cap already had the ceiling.
+
+### Goldens
+
+- **Nodes over a link (BEAM or language transport): no line should change.** A frame above the cap is still refused from
+  its length by `unframe`, before any decode. A frame inside the cap could never reach the old `max_bytes`. One kind of
+  payload gets another reason (a length field that claims more than the old cap: the last point below), in no golden today.
+- **The in-memory codec trials go through `unframe` (the user, 2026-12-04).** They called `bees_msgs@dec_<name>` and
+  `bees_msgs@validate_named` on a frame directly, and printed the decode's own `too_large` for a frame above the file's
+  cap. With the ceiling that frame would decode. So each of them now makes the node's run-time check first:
+  - **Trials edited (`main.silica`):** n1_limits, c1_codec_sum, c1_codec_optref, c1_codec_set, c1_codec_map and
+    c1_codec_buf. c1_codec_termmsg, c1_codec_wide and c1_codec_term have no case above the cap and were not edited.
+  - **`cap_why(frame)`** gives the frame to `wireframe@unframe` (a fresh `:stream` state, cap `bees_peers@frame_max()`) as a
+    carrier would: the 4-byte length first, then the body. It answers `:ok` when `unframe` hands the frame on, and the
+    rejection atom otherwise. A frame above the cap is refused from its length, before any byte of the body is given.
+  - **`in_<name>(frame[, r])`** and **`cap_named(frame, name)`** are `bees_msgs@dec_<name>` and `validate_named` behind
+    `cap_why`. Every decode call of these six trials was changed to them, not only the cases above the cap.
+  - The units gained `use wireframe;`, `use carrier;` (as n1_limits had) and, in c1_codec_sum and c1_codec_set,
+    `use bees_peers;`. Every atom written is one of the language's fixed atoms (`:stream`, `:ok`, `:truncated`), so no
+    `.atoms` manifest changed.
+  - **`unframe` refuses with `too_large`,** the atom the decode gave. So the lines that printed `rejected too_large` or
+    counted `too_large` for a frame above the cap are expected to stay as they are: n1_limits (1 line; its
+    `refused of 200000 frames` line was always `unframe`'s), c1_codec_sum (3), c1_codec_optref (1), c1_codec_set (2),
+    c1_codec_map (2), c1_codec_buf (2).
+- **Two lines of c1_codec_sum are expected to change, and `unframe` cannot keep them.** A small frame whose length field
+  claims 4294967295 was refused `too_long`, because `max_length` was the cap (1024). `max_length` is now 4294967295, so
+  the claim is no longer above it. The decoder should now find that the bytes are not there:
+  - `a binary whose length says 4294967295: {s,<<...>>}: rejected too_long` becomes, probably,
+    `... rejected truncated`;
+  - `item, a list whose count says 4294967295: rejected too_long` becomes, probably, `... rejected truncated`.
+
+  The new reason is the language's and was not run. The refusal itself must stay. The same counts in c1_codec_set,
+  c1_codec_map and c1_codec_buf are refused by BEES's own limits (1024 entries, the buf's declared size), which did not
+  change.
+- **The same change reaches a node over a link** for one kind of payload: a frame inside the cap whose string, binary or
+  list length field claims more than the old cap. It was `payload refused too_long` and is now whatever the decoder says
+  of the missing bytes. No golden of a link trial has such a line today (`too_long` appears only in c1_codec_live, for a
+  kind's own limit). A fuzz run of f1_fuzz_wire may count it under another reason.
+
+### Left
+
+- **Compile and run.** Nothing was built. The new trial code to watch at the first compile: `in_<name>(frame, r)` of
+  c1_codec_optref and c1_codec_buf takes a region and returns a value in it from a function that is not a `sequence`
+  (the generated `dec_<name>` of a split message has the same shape).
+- `development-plan/bees-config-file.md` 5.4 and section 11 carry a dated note of this change (2026-12-04).
+
+## 5h. Step 6 status (readers moved)
+
+**Written, not compiled and not run.** The `(:store)` readers are no longer BEES's. They are an application's example.
+
+- **Moved with `git mv`** from `src/config` to `examples/config_reader`: `bees_cfg_beam.silica`, `bees_cfg_trust.silica`,
+  `bees_cfg_beam.shapes`, `bees_cfg_trust.shapes`, `dangerous_bees_cfg_beam_store.silica` and
+  `dangerous_bees_cfg_trust_store.silica`. `bees_check*.silica`, `bees_beam_conf.silica` and `bees_trust_values.silica`
+  stay in `src/config`, because they are BEES's.
+- **Symlinks** in `examples/store_node/lib` and `trials/d2_store_config/lib` now point at `../../../examples/config_reader/`.
+- **`tools/bees_pack_gen.py`** writes and checks in `examples/config_reader` by default. `tools/test_bees_pack.py` reads
+  the generated units from there.
+- **Comments and docs** that named `src/config` for these units are fixed (`trials/d2_store_config`, `tools/README.md`,
+  `bees-config-file.md`, `src/README.md`, roadmap D46 and D47).
+- **To check by building:** `d2_store_config`, `d3_store_node` (the example `store_node`), and `tools/test_bees_pack.py`.
 
 ## 6. Open points
 

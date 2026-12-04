@@ -151,7 +151,7 @@ command line); there, the hosts line's `SILICA_COMPILER`, `SILICA_ROOT` and Open
 `bees_pack.py pack --config bees.config --capacity BYTES -o node.sildat [MANIFEST.wire ...]` validates a configuration with
 `bees_conf.py` and writes it as ETF records in the on-medium layout of Silica's hosted `(:store)` carrier (D46); `show FILE`
 prints a packed store without its secrets. `bees_pack_store.py` is the layout (Silica's; guarded by `trials/d1_store_layout`),
-`bees_pack_gen.py write` regenerates the reader units of `src/config/` from the packer's record table (`check` and
+`bees_pack_gen.py write` regenerates the reader units of `examples/config_reader/` from the packer's record table (`check` and
 `test_bees_pack.py` fail when they are stale), and `bees_pack_trial.mk` / `bees_pack_trial.py` run the leaves whose programs open
 a backing (`cases.py` in the leaf: one program on several prepared backings). The example application is `examples/store_node`.
 Design, probe results and the migration plan: `development-plan/spikes/N0d-store-config.md`.

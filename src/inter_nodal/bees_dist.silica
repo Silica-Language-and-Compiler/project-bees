@@ -241,8 +241,8 @@ fn etf_atom(name: string) -> string {
 fn reg_send_body(payload: string, id: int64, node: string, creation: int64, toname: string) -> string {
     reg_send_body_max(payload, id, node, creation, toname, max_body())
 }
-// the same with the frame cap given: a node's proxies pass their configured beam.frame_size_max (bees_peers@frame_max(),
-// beam_conf@frame_max(), from bees.config through tools/bees_conf.py; N1). max_body() (4096) stays for the raw test peers.
+// the same with the frame cap given: a node's proxies pass their configured frame cap (bees_peers@frame_max() in the
+// language-transport mode; in BEAM mode the fm of their state, the record's time.frame_max). max_body() (4096) stays for the raw test peers.
 fn reg_send_body_max(payload: string, id: int64, node: string, creation: int64, toname: string, max: int64) -> string {
     plen: int64 <- length_bytes(payload);
     case plen < 1 or plen + 64 + length_bytes(node) + length_bytes(toname) > max of {
