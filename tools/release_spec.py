@@ -98,8 +98,8 @@ Run these in the folder of the program that uses the library. They put the modul
 `ext/project-bees/`:
 
 ```bash
-silica install project-bees                 # the latest release
-silica install project-bees -v {version}    # this release
+silica install Silica-Language-and-Compiler/project-bees                 # the latest release
+silica install Silica-Language-and-Compiler/project-bees -v {version}    # this release
 ```
 
 ## Use

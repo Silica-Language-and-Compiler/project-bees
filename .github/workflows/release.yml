@@ -1,9 +1,11 @@
 # Release project-bees on every merge into main.
 #
-# The release is one zip, project-bees.zip, holding the library's .silica modules and
-# project-bees.md, the specification of how to use them. `silica install project-bees` fetches
-# that zip. The .md is also attached on its own. tools/release_spec.py builds both, so the
-# zip and the specification list the same modules.
+# The release is one zip, project-bees.zip, holding the library's .silica modules,
+# project-bees.md (the specification of how to use them), and contract/cbom.cdx.json and
+# contract/cryptography.md (its cryptography bill of materials, or CBOM).
+# `silica install Silica-Language-and-Compiler/project-bees` fetches that zip. The .md is also
+# attached on its own. tools/release_spec.py builds both, so the zip and the specification list
+# the same modules.
 #
 # Versions: a push to main releases the newest vX.Y.Z tag with its patch number bumped (v0.1.0
 # when there is none yet). To move the minor or major number, push a tag such as v0.2.0 yourself;
@@ -64,12 +66,20 @@ jobs:
           set -euo pipefail
           tag="${{ steps.version.outputs.tag }}"
           python3 tools/release_spec.py --version "${tag}" --stage dist/project-bees
+          # Only these two files of contract/: its conformance/ folder holds .silica programs,
+          # and a build looks for modules anywhere under ext/.
+          mkdir -p dist/project-bees/contract
+          cp contract/cryptography.md dist/project-bees/contract/
+          sed "s/\"version\": \"unreleased\"/\"version\": \"${tag#v}\"/" \
+            contract/cbom.cdx.json > dist/project-bees/contract/cbom.cdx.json
           (cd dist/project-bees && zip -qr ../project-bees.zip .)
           cp dist/project-bees/project-bees.md dist/project-bees.md
           (cd dist && sha256sum project-bees.zip > project-bees.zip.sha256)
           listing="$(unzip -Z1 dist/project-bees.zip)"
           grep -qx 'project-bees.md' <<< "${listing}" \
             || { echo "project-bees.zip has no specification" >&2; exit 1; }
+          grep -qx 'contract/cbom.cdx.json' <<< "${listing}" \
+            || { echo "project-bees.zip has no CBOM" >&2; exit 1; }
 
       - name: Publish the GitHub release
         env:
@@ -83,8 +93,8 @@ jobs:
             echo "## Install"
             echo
             echo '```bash'
-            echo "silica install project-bees          # the latest release, into ./ext/project-bees/"
-            echo "silica install project-bees -v ${tag}"
+            echo "silica install Silica-Language-and-Compiler/project-bees    # the latest release, into ./ext/project-bees/"
+            echo "silica install Silica-Language-and-Compiler/project-bees -v ${tag}"
             echo '```'
             echo
             echo "The specification is in project-bees.md, and in the zip."
