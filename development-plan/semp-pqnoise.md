@@ -86,9 +86,10 @@ peer with a valid producer token may call. Two ways:
   require anonymity": the initiator's key is hidden from eavesdroppers and from anyone without the responder's private
   key, but if the responder's long-term key is stolen later, recorded first messages show which callers it had (as in
   classical Noise IK). Fully forward-secret identity hiding would need pqXK or pqXX (one more message).
-- The message-1 payload is protected only by the responder's static key: it has no forward secrecy and can be replayed.
-  TEMPUS therefore puts only the producer token there (public anyway) and never the request, which waits for the
-  transport phase, after the initiator is authenticated.
+- The message-1 payload is protected only by the responder's static key: it has no forward secrecy, and it is not
+  authenticated, so anyone can replay a captured one or forge a new one (Table 2: initiator authenticity only at stage
+  3). TEMPUS therefore puts only the producer token there (public anyway), never the request, and admits nothing before
+  stage 3 (section 12.5).
 - The paper instantiates its KEMs with Kyber-768; its proofs are generic over an IND-CCA KEM, so ML-KEM-1024 fits them.
 
 **Why not pqKK with a key from the app's producer.** pqKK needs the responder to know the caller's key before message 1.
@@ -230,9 +231,141 @@ PQC_encrypt 9d53ad6, built with the latest Silica release (`silica-999888-macos-
 ## 10. Open questions for the owner
 
 1. ~~Q1, TEMPUS pattern~~: **pqIK, decided 2026-12-10** (section 3.3).
-2. **Q2, who builds stage 1:** the handshake and session belong in PQC_encrypt (its design says so). Is that work done
-   there by the session working on PQC_encrypt, or by this one?
-3. **Q3, one handshake per call:** TRUST's connect-call-close design pays a full ML-KEM handshake per call. If spike 0(a)
-   shows that is too slow in pure Silica, should TRUST keep a session open per peer (it already multiplexes), or resume
-   with a session ticket (a new design)?
+2. ~~Q2~~: **stage 1 is built in PQC_encrypt, by the session working there (owner, 2026-12-10)**; BEES's requirements are section 11.
+3. ~~Q3~~: **answered by stage 0:** one handshake per call is affordable (section 8a); TRUST keeps connect-call-close.
 4. **Q4, client platform floors:** JDK 24+, .NET 10 with OpenSSL 3.5+, macOS/iOS 26 for the Swift client: acceptable?
+
+---
+
+## 11. What BEES needs from PQC_encrypt (requirements for stage 1)
+
+The handshake and session are written in PQC_encrypt (owner, 2026-12-10). For BEES to use them:
+
+| # | Requirement | Why |
+|---|---|---|
+| R1 | **No fixed link.** The handshake and session take bytes and give bytes (or work over a link actor the caller supplies). Noise messages up to 65535 bytes. Not tied to `:pqc_link` or its 4096-byte frame. | BEES owns its transports (`(:tcp)` carrier, resolver, budgets, listeners) and its frames are larger than 4 KiB. |
+| R2 | **Separate from the controller role.** No enrollment, trust-list or controller-command step is required to run a handshake. | BEES has its own trust model (whitelists, pins, producer tokens). |
+| R3 | **Import a long-term ML-KEM-1024 key from its 64-byte seed** (FIPS 203 `d‖z`), kept by handle, answering with the 1568-byte encapsulation key. Today `:pqc_kem` only makes new keys. | A node's identity must survive restarts; the application stores it and passes it at boot (as TEMPUS already does for its identity key). |
+| R4 | **Import a SEEC key** (32 bytes) by handle, used for every random input of that node's handshakes. | PRP-SEEC (paper appendix E; section 3.5). |
+| R5 | **pqKK and pqIK**, each with a caller-given prologue (`trust/2`, `tempus/2`). After message 1 of pqIK the responder learns the initiator's static key **before** it answers, so it can refuse an unknown or unauthorised key without further KEM work. | TRUST and TEMPUS (section 3). |
+| R6 | **The payload of pqIK message 1** is available to the responder with the initiator's key (TEMPUS puts the producer token there), and the session reports when the initiator is authenticated (stage 3: its first transport message decrypted). | TEMPUS admission; nothing acts before stage 3. |
+| R7 | **A check of an encapsulation key** (FIPS 203 section 7.2, the modulus check) as its own operation. | BEES checks configured peer keys at boot, not at the first dial. |
+| R8 | **Session end forgets every key** of that session (both directions, the handshake state). | One request per connection: thousands of short sessions. |
+
+### 11.1 Who owns what (agreed with PQC_encrypt, 2026-12-10)
+
+| # | PQC_encrypt changes | BEES keeps |
+|---|---|---|
+| R1 | Handshake and session take and give bytes only, accept Noise's full message size (65535), refuse anything longer | Its own transport, framing, and splitting of larger data into Noise messages |
+| R2 | Handshake and session work alone, with no trust list or enrollment behind them | Deciding whom to trust (whitelist, pins, producer tokens) |
+| R3 | A new request on the key-keeping actor: load an ML-KEM-1024 key from its 64-byte seed | Storing the seed safely (the application) and where it came from |
+| R4 | A new request of the same shape for the SEEC key | Storing that key safely (the application) |
+| R5 | Hash the prologue in as Noise specifies | Supplying the same prologue bytes on both sides (`trust/2`, `tempus/2`) |
+| R6 | Carry a payload in every handshake message, and hand the decrypted one to the reader | **Replay protection for the token it puts in pqIK message 1** (12.5) |
+| R7 | The FIPS 203 key check as its own request | Calling it when a key first arrives: at boot for configured keys, and when a gossiped descriptor's key is first seen |
+| R8 | One request that removes both directions' keys, counters and leftover handshake state | Calling it when a connection ends, on every path |
+
+## 12. Stage 2: keys, configuration and tools
+
+### 12.1 Key material
+
+| Item | Form BEES receives | Size | Made by |
+|---|---|---|---|
+| Node identity, private | ML-KEM-1024 seed `d‖z` (FIPS 203 permits storing the seed) | 64 bytes | the application's tooling |
+| Node identity, public | ML-KEM-1024 encapsulation key | 1568 bytes | derived from the seed |
+| SEEC key | random bytes, used only for SEEC | 32 bytes | the application's tooling |
+| Fingerprint (TRUST FP, TEMPUS `peer_id`) | SHA-512 of the 1568-byte encapsulation key, computed by BEES | 64 bytes | BEES |
+| TEMPUS producer key, public | ML-DSA-87 public key, with its `kid` | 2592 bytes | the producer |
+
+- **Files are the application's business (D46).** The application reads its key files and passes the bytes in the configuration record; BEES never opens a key file. The example reader (`examples/config_reader`) and the test tools use standard files: PKCS#8 "seed-only" PEM for the private key and SubjectPublicKeyInfo PEM for the public key, the forms OpenSSL 4.1 writes (`openssl genpkey -algorithm ML-KEM-1024 -provparam ml-kem.output_formats=seed-only`, checked 2026-12-10: 86-byte DER, 64-byte seed; public SPKI 1590 bytes, 1568-byte key). The SEEC key file is 32 raw bytes, base64 in PEM armour.
+- **Secrets leave the record at boot.** BEES passes the seed and the SEEC key to PQC_encrypt once (R3, R4) and keeps only the handles, which are scalars. That also satisfies SD-35 (long-lived actors keep only scalars).
+- **The fingerprint is of the raw key, not of a file form**, so every language computes the same value.
+
+### 12.2 TRUST configuration record
+
+| Today | Becomes |
+|---|---|
+| `tls: { ca_file, cert_file, key_file, client: { ca_file, cert_file, key_file } }` | `keys: { kem_seed: string, seec_key: string }`. The client side uses the same identity: one key per node. |
+| `peers: [{ cert, classical, fp, spec }]` | `peers: [{ name: string, kem_pub: string, spec }]`. `fp` is computed by BEES; `classical` is gone (no classical path in SEMP). `name` is the label for logs. |
+| `pins: [{ addr, cert, fp }]` | `pins: [{ addr: string, kem_pub: string }]` |
+
+Checks (`bees_check_trust`), each refused with its field name: `kem_seed` exactly 64 bytes; `seec_key` exactly 32 bytes; every `kem_pub` exactly 1568 bytes and passing the FIPS 203 check (R7); two peers with the same key refused (one key per node, today's shared-certificate warning becomes a refusal); a pin's address parsed as today (D42). Nothing else in the record changes.
+
+### 12.3 TEMPUS configuration
+
+| Today | Becomes |
+|---|---|
+| Ed25519 identity key bytes and a self-signed certificate | `identity: { kem_seed, seec_key }` |
+| producer `{ kid, pub }` (Ed25519) | producer `{ kid, pub }` with `pub` an ML-DSA-87 public key (2592 bytes) |
+| `tempus` whitelist of certificates (bridges and sentinels) | whitelist of `kem_pub` values |
+
+The token is signed by the producer with ML-DSA-87 and the FIPS 204 **context string `tempus/2 token`**, so a token signature can never be taken for a signature of anything else the producer signs. Its `sub` is the holder's 1568-byte encapsulation key. Layout: `<<Payload/binary, Sig:4627/binary>>`, the signature last and of fixed length, so no length field is needed.
+
+### 12.4 Tools
+
+| Today | Becomes |
+|---|---|
+| `tools/bees_test_certs.sh` (TRUST certificates) | `tools/bees_test_keys.py`: ML-KEM-1024 seed-only PEM and public PEM per test node, plus a SEEC key, made with OpenSSL 4.1's command line; writes the raw forms the trials pass |
+| `tools/bees_tempus_certs.py` (Ed25519 identities, tokens) | the same tool: ML-KEM identities, an ML-DSA-87 test producer (`openssl genpkey -algorithm ML-DSA-87`) and tokens signed with `openssl pkeyutl -sign -rawin` and the context |
+| `tools/bees_beam_tls_certs.py` | unchanged (BEAM mode keeps TLS) |
+
+The tools make keys with OpenSSL, and the nodes use PQC_encrypt: a trial in stage 3 checks that PQC_encrypt derives, from each seed, the same encapsulation key OpenSSL wrote. That is an independent check of key generation for free.
+
+### 12.5 pqIK message 1: what protects its payload, and BEES's part of R6
+
+**From the paper's Table 2** (fACCE stages: stage 1 is message 1, initiator to responder; stage 2 is message 2; stage 3
+the initiator's first transport message), for pqIK:
+
+| Property | Holds from stage | Under which secrets uncompromised |
+|---|---|---|
+| Confidentiality | **1** | the responder's static key with the initiator's ephemeral or static key (`eI, sR` or `sI, sR`) |
+| Confidentiality | 2 | `eI, eR` (the ephemeral keys only: forward secrecy) or `sI, eR` |
+| Authenticity of the responder | 2 | `eI, sR` or `sI, sR` |
+| **Authenticity of the initiator** | **3** | `sI, eR` or `sI, sR` (with SEEC; also 3 without it) |
+
+So the payload of message 1 (stage 1):
+
+- **is confidential from outsiders only while the responder's long-term key stays secret.** It is not forward-secret:
+  forward secrecy (`eI, eR`) starts at stage 2. Anyone who later steals the responder's key can read recorded first
+  messages.
+- **is not authenticated at all.** Initiator authenticity is reached only at stage 3. Anyone who has the responder's
+  public key (every tempus node's key is gossiped) can build a valid-looking message 1 carrying **any** static key and
+  **any** token, including a real peer's public token copied from gossip, and anyone who captured a message 1 can send
+  it again. A token in message 1 proves nothing about who sent it.
+
+**The rule for BEES:** an application that puts a token in pqIK message 1 must guard against replay and forgery itself.
+TEMPUS does so as follows.
+
+1. **Admission is decided only at stage 3.** At message 1 the token is checked only as an early filter (signature by
+   the current producer key, time window, `sub` equal to the static key carried in message 1, `typ`). Passing it admits
+   nothing. The caller is admitted when its first transport message decrypts, which only the holder of the private key
+   behind that static key can bring about. Nothing (request, cast, gossip exchange, view change, suspicion credit) acts
+   on a message 1 alone.
+2. **What a replay or forgery can do is cost work:** one decapsulation and two encapsulations at the responder (about
+   3 ms on macOS, 12 ms on the small Linux host) and a token check (from the cache, section 13, after the first time).
+   Bounded by:
+   - one deadline per connection from the accept (NQ-14): a handshake that never reaches stage 3 is closed then;
+   - the bound on handshakes in progress (`inflight_max`, ceiling 64), with the listener refusing beyond it;
+   - a replay window: for each answered message 1, the SHA-512 of its bytes is kept until its token expires (bounded,
+     oldest first); an exact repeat is closed before any KEM work. This stops only exact replays: a forger makes fresh
+     first messages, which items 1 and the two bounds above handle;
+   - suspicion is **not** charged to the static key named in a message 1 that never reaches stage 3, because that key
+     is not proven: charging it would let a forger damage an honest peer's score. Failed handshakes are counted per
+     source address instead, for rate limiting at the listener.
+3. **Message 1 carries only the token**, which is public and short-lived. The request, and anything else that needs
+   forward secrecy or sender authenticity, waits for the transport phase.
+
+TRUST uses pqKK, whose message 1 carries no payload; the same deadline, in-flight bound and stage-3 rule apply.
+
+## 13. TEMPUS: a cache of verified tokens
+
+Stage 0 measured ML-DSA-87 verification at 3 ms (macOS) and 10.5 ms (small Linux host). Every descriptor received in gossip must verify without contact (OQ-4), so a 64-entry shuffle costs 0.2 to 0.7 s per store. Most entries in a shuffle are peers the node has already seen with the same token, so:
+
+- **What is cached:** the SHA-512 of a token's bytes, the producer `kid` it verified under, and its `exp`. Only tokens that verified are cached; a bad token is never cached (an attacker can make unlimited distinct bad tokens, so a negative cache buys nothing).
+- **Use:** a gossiped descriptor whose token hash is in the cache, under the current `kid` and not past `exp + skew`, skips the ML-DSA verification. Every other admission check still runs every time (`sub` equals the descriptor's key, `id` equals its SHA-512, `typ` equals the store's type, the time window).
+- **Bounds:** at most 3 × the configured store capacity entries (ceiling 768, about 60 KB). Expired entries go first; then the oldest.
+- **Rotation:** a new producer key empties the cache.
+- **Where:** one holder actor per node, because the cache is a heap value and long-lived actors keep only scalars (SD-35); the store actors ask it.
+- **Effect:** in steady state a peer's token changes only when it is refreshed (half its lifetime, a few minutes), so a shuffle verifies only the new or refreshed tokens.
+
+Admission at connection time (the token in pqIK message 1) uses the same cache.

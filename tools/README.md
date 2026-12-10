@@ -144,7 +144,7 @@ command line); there, the hosts line's `SILICA_COMPILER`, `SILICA_ROOT` and Open
 ## Other tools
 
 `trial.mk` / `silica.mk` (the leaf Makefiles' machinery), `run_trial.py` / `run_pair.py` / `run_trio.py` (run executables on a pty), `bees_conf.py`,
-`bees_config*.py` (the `bees.config` and manifest readers and generators), `conformance.py`, the `test_*.py` unit tests, `n2_live.py`, `soak.py`, `bees_interchange.py` / `bees_interchange_node.py` (above).
+`bees_config*.py` (the `bees.config` and manifest readers and generators), `conformance.py`, `check_cbom.py` (checks `contract/cbom.cdx.json` against the TLS engine's lists, its source-line references and `contract/cryptography.md`; run by `make kit`; D57), the `test_*.py` unit tests, `n2_live.py`, `soak.py`, `bees_interchange.py` / `bees_interchange_node.py` (above).
 
 ## Configuration through the store carrier: `bees_pack*.py`
 

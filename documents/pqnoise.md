@@ -105,7 +105,7 @@ Why that is safe:
 
 TEMPUS connects short-lived devices, such as phones, laptops and edge nodes, that come and go. A caller learns the receiver's public key from the network's gossip, so the receiver is known. But the receiver cannot list every device that might call it in advance. What it trusts instead is a short-lived **token** signed by the network's producer with ML-DSA-87. For this case TEMPUS uses **pqIK**.
 
-pqIK is like pqKK with one difference. In the first message the caller also sends its own long-term public key, **hidden inside** the encrypted part, where eavesdroppers cannot see it. The receiver unlocks it, then checks the caller's token: the producer's signature must be valid, the token must not have expired, and it must name exactly that public key.
+pqIK is like pqKK with one difference. In the first message the caller also sends its own long-term public key, **hidden inside** the encrypted part, where eavesdroppers cannot see it. The receiver unlocks it, then checks the caller's token: the producer's signature must be valid, the token must not have expired, and it must name exactly that public key. That check is only a first filter. Anyone can copy a token from the network, and anyone who records a first message can send it again, so the first message alone proves nothing about who sent it. The receiver admits the caller only when the caller's next message arrives, because only the holder of the matching private key can produce it.
 
 What this adds:
 

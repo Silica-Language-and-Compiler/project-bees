@@ -117,7 +117,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 145,
+            "line": 146,
             "additionalContext": "SSL_CTX_set1_groups_list"
           }
         ]
@@ -159,7 +159,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 145
+            "line": 146
           }
         ]
       },
@@ -197,11 +197,11 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 145
+            "line": 146
           },
           {
             "location": "src/trust/dangerous_bees_tls.silica",
-            "line": 210,
+            "line": 212,
             "additionalContext": "group_allowed"
           }
         ]
@@ -242,7 +242,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 142
+            "line": 143
           }
         ]
       },
@@ -279,7 +279,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 142
+            "line": 143
           }
         ]
       },
@@ -313,11 +313,11 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 142
+            "line": 143
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
+            "line": 147
           },
           {
             "location": ".github/workflows/release.yml",
@@ -355,11 +355,11 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 142
+            "line": 143
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 72
+            "line": 73
           }
         ]
       },
@@ -438,7 +438,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
+            "line": 147
           },
           {
             "location": "native/tls/silica_bees_tls.c",
@@ -496,7 +496,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
+            "line": 147
           }
         ]
       },
@@ -534,11 +534,11 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 72
+            "line": 73
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 139
+            "line": 140
           }
         ]
       },
@@ -690,15 +690,15 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 145
-          },
-          {
-            "location": "native/tls/silica_bees_tls.c",
             "line": 146
           },
           {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 147
+          },
+          {
             "location": "src/trust/dangerous_bees_tls.silica",
-            "line": 400,
+            "line": 427,
             "additionalContext": "tls_established audit line"
           }
         ]
@@ -780,7 +780,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 145
+            "line": 146
           },
           {
             "location": "src/tempus/dangerous_bees_tempus_tls.silica",
@@ -864,19 +864,20 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 72
+            "line": 73
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 139
-          },
-          {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 145
+            "line": 140,
+            "additionalContext": "SSL_CTX_set_security_level"
           },
           {
             "location": "native/tls/silica_bees_tls.c",
             "line": 146
+          },
+          {
+            "location": "native/tls/silica_bees_tls.c",
+            "line": 147
           }
         ]
       },
@@ -1234,7 +1235,8 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
+            "line": 147,
+            "additionalContext": "SSL_CTX_set1_sigalgs_list"
           }
         ]
       },
@@ -1265,7 +1267,8 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 383
+            "line": 383,
+            "additionalContext": "bees_tls_peer_key: the peer certificate key"
           }
         ]
       },
@@ -1290,7 +1293,8 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
+            "line": 147,
+            "additionalContext": "SSL_CTX_set1_sigalgs_list"
           }
         ]
       },
