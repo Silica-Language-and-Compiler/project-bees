@@ -51,7 +51,7 @@ All profiles are set in `make_ctx` in `native/tls/silica_bees_tls.c` (lines 140 
 | X25519 | Curve25519 | Classical half of the hybrid; alone for D44 peers, BEAM-mode peers and the boards | `silica_bees_tls.c:146` |
 | AES-256-GCM | 256-bit key | TLS records (`TLS_AES_256_GCM_SHA384`) | `silica_bees_tls.c:143` |
 | ChaCha20-Poly1305 | 256-bit key | TLS records (`TLS_CHACHA20_POLY1305_SHA256`) | `silica_bees_tls.c:143` |
-| SHA-256 | | ChaCha20 suite key schedule; `ecdsa_secp256r1_sha256`; `rsa_pss_*_sha256`; release checksum | `silica_bees_tls.c:143, 147`; `release.yml:69` |
+| SHA-256 | | ChaCha20 suite key schedule; `ecdsa_secp256r1_sha256`; `rsa_pss_*_sha256`; release checksum | `silica_bees_tls.c:143, 147`; `release.yml:77` |
 | SHA-384 | | AES-256-GCM suite key schedule; `rsa_pss_*_sha384` | `silica_bees_tls.c:143, 73` |
 | SHA-512 | | TRUST peer identity; TEMPUS `peer_id`; `rsa_pss_*_sha512` | `silica_bees_tls.c:365`; `silica_bees_tempus.c:70` |
 | Ed25519 | | TLS certificates and signatures; TEMPUS identity keys, producer tokens, proof of possession | `silica_bees_tls.c:147, 383`; `silica_bees_tempus.c:26, 41, 58` |
@@ -86,7 +86,7 @@ BEES ships no production certificates. The deployment provides them. The trials 
 
 | Item | Cryptography | Source |
 |---|---|---|
-| Release archive `project-bees.zip` | SHA-256 checksum file; no signature | `.github/workflows/release.yml:69` |
+| Release archive `project-bees.zip` | SHA-256 checksum file; no signature | `.github/workflows/release.yml:77` |
 
 ## 7. Owners
 

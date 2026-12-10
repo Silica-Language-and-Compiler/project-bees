@@ -321,7 +321,7 @@
           },
           {
             "location": ".github/workflows/release.yml",
-            "line": 69
+            "line": 77
           }
         ]
       },
@@ -1198,7 +1198,7 @@
         "occurrences": [
           {
             "location": ".github/workflows/release.yml",
-            "line": 69
+            "line": 77
           }
         ]
       },
