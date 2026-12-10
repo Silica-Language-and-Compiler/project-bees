@@ -1,6 +1,6 @@
 # Cryptography in BEES
 
-**Status: written 2026-12-03, describing `main` at `cfbade3`.** This page lists every cryptographic algorithm, protocol, key, token and certificate that BEES uses, where it is used, and with what parameters. It is the readable view of the machine-readable cryptographic bill of materials (CBOM), [`cbom.cdx.json`](cbom.cdx.json) (CycloneDX 1.6).
+**Status: written 2026-12-03, describing `main` at `cfbade3`; exposure and data lifetime added 2026-12-07 (D57).** This page lists every cryptographic algorithm, protocol, key, token and certificate that BEES uses, where it is used, and with what parameters. It is the readable view of the machine-readable cryptographic bill of materials (CBOM), [`cbom.cdx.json`](cbom.cdx.json) (CycloneDX 1.6).
 
 - **Facts only.** This page and the CBOM record what BEES does. Whether each item meets a given standard (for example CNSA 2.0), and the plan to change it, are kept in [PQC-Gap-Analysis](https://github.com/Silica-Language-and-Compiler/PQC-Gap-Analysis).
 - **BEES owns all of its cryptography.** Every algorithm here, post-quantum included, is implemented and configured by BEES, through its native edge over the TLS library the programmer installs ([what-is-required-to-use.md](what-is-required-to-use.md)). Silica provides no cryptography to BEES.
@@ -97,3 +97,25 @@ BEES ships no production certificates. The deployment provides them. The trials 
 | Test PKI (`tools/*certs*`) | Not yet named |
 | Release integrity (`release.yml`) | Not yet named |
 | This page and `cbom.cdx.json` | Not yet named |
+
+## 8. Exposure and data lifetime
+
+Exposure says who can observe or reach the item. Data lifetime says how long what it protects may need to stay secret or
+authentic. A long data lifetime over a classical key exchange is open to harvest-now-decrypt-later: traffic recorded today
+can be decrypted once a quantum computer can break the classical group.
+
+| Surface | Exposure | What it protects | Data lifetime | Harvest-now-decrypt-later |
+|---|---|---|---|---|
+| TRUST link, `X25519MLKEM768` | Network, between nodes | RPC arguments and results | Application-defined; may be years | Protected (hybrid) |
+| TRUST link, `X25519` to a D44 peer | Network, between nodes | RPC arguments and results | Application-defined; may be years | **Exposed** for those peers |
+| TEMPUS link | Network, any admitted peer | Descriptors (public), calls between tempus nodes and to bridges | Descriptors: none (public). Calls: application-defined | Protected (hybrid only, NQ-8) |
+| BEAM link, `transport tls`, hybrid | Network, between nodes | Erlang distribution messages | Application-defined | Protected |
+| BEAM link, `transport tls`, `X25519` | Network, between nodes | Erlang distribution messages | Application-defined | **Exposed** (stock OTP 27 and 28) |
+| BEAM link, `transport tcp` | Network, anyone on the path | Erlang distribution messages | Application-defined | **No encryption at all** |
+| EPMD | Network, anyone on the path | Node names and ports | Short | No encryption (names are not secret) |
+| TRUST session token | Inside the TRUST link | Reconnect without a new handshake | 300 s by default | As its link |
+| TEMPUS producer token | Gossiped to every admitted peer | Admission (authenticity, not secrecy) | Minutes (`nbf` to `exp`) | Not applicable: public, and a forgery needs the producer key before `exp` |
+| TEMPUS identity and producer keys (Ed25519) | Public keys are gossiped | Authenticity of peers and tokens | Identity: the install's life. Producer key: until rotation | Not a secrecy risk; a future quantum forgery of a long-lived key is the risk (G-2) |
+| Certificates (Ed25519, ECDSA P-256, RSA) | Sent in each handshake | Authenticity | Certificate validity; unbounded in pins-only mode (D43) | Not a secrecy risk; forgery risk as above |
+| Release archive checksum | Public | Integrity of a download | Each release, indefinitely | Not applicable; no signature yet (D53) |
+

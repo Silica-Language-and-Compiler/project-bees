@@ -723,6 +723,18 @@
         {
           "name": "bees:peer-trust",
           "value": "SHA-512 pin of the certificate DER plus whitelist; cacertfile optional (D43)"
+        },
+        {
+          "name": "bees:exposure",
+          "value": "network, between nodes"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "application-defined; may be years"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "protected by X25519MLKEM768; exposed for D44 peers using X25519"
         }
       ]
     },
@@ -793,6 +805,18 @@
         {
           "name": "bees:options",
           "value": "TLS 1.3 only; no tickets, resumption, 0-RTT, renegotiation or compression; client certificate required"
+        },
+        {
+          "name": "bees:exposure",
+          "value": "network, any admitted peer"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "descriptors public; calls application-defined"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "protected (hybrid only)"
         }
       ]
     },
@@ -872,6 +896,18 @@
         {
           "name": "bees:options",
           "value": "TLS 1.3 only; security level 2; cacertfile required; server name checked and sent as SNI"
+        },
+        {
+          "name": "bees:exposure",
+          "value": "network, between nodes"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "application-defined"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "exposed when X25519 is negotiated (stock OTP 27, 28)"
         }
       ]
     },
@@ -904,6 +940,18 @@
         {
           "name": "bees:note",
           "value": "With transport tcp there is no encryption. EPMD (name-to-port lookup) is always plaintext."
+        },
+        {
+          "name": "bees:exposure",
+          "value": "network, anyone on the path under transport tcp"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "application-defined"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "no encryption under transport tcp"
         }
       ]
     },
@@ -940,6 +988,18 @@
         {
           "name": "bees:note",
           "value": "48 random bytes by default, configurable from 32 to 64; TTL 300 s by default (10 to 3600 s); compared in constant time."
+        },
+        {
+          "name": "bees:exposure",
+          "value": "inside the TRUST link"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "300 s by default"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "as its link"
         }
       ]
     },
@@ -1002,6 +1062,18 @@
         {
           "name": "bees:used-in",
           "value": "Per-install identity made on first run; also the key of the node's self-signed TEMPUS certificate"
+        },
+        {
+          "name": "bees:exposure",
+          "value": "public key gossiped"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "the install's life"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "not a secrecy risk; quantum forgery of a long-lived key"
         }
       ]
     },
@@ -1067,6 +1139,18 @@
         {
           "name": "bees:note",
           "value": "Short-lived (normally a few minutes). The token format has no algorithm field."
+        },
+        {
+          "name": "bees:exposure",
+          "value": "gossiped to every admitted peer"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "minutes (nbf to exp)"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "not applicable: public, authenticity only"
         }
       ]
     },
@@ -1121,6 +1205,18 @@
         {
           "name": "bees:used-in",
           "value": "Integrity of project-bees.zip on GitHub releases (no signature)"
+        },
+        {
+          "name": "bees:exposure",
+          "value": "public"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "each release, indefinitely"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "not applicable"
         }
       ]
     },
