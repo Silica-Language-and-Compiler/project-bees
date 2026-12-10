@@ -44,4 +44,6 @@ How deeply the arguments of a call may be nested is set by the option `term_dept
 
 This part is written and has not yet been run (development-plan/tempus-progress.md).
 
-See also: trust.md (the part for stable nodes) and semp.md (how both fit together).
+Planned (D58): TEMPUS will replace TLS with a post-quantum PQNoise handshake (pqIK), with producer tokens signed by ML-DSA-87. See pqnoise.md.
+
+See also: trust.md (the part for stable nodes), semp.md (how both fit together) and pqnoise.md (the planned post-quantum handshakes).

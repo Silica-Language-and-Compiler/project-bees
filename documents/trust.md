@@ -41,4 +41,6 @@ TRUST replaces that with a strict model:
 
 TRUST does not use EPMD or the standard Erlang start-up handshake. It does not keep a connection open for streaming. It does not send error details back to the caller. Nodes that need those things belong in a different arrangement, and a node that is part of a SEMP network does not use them.
 
-See also: semp.md (how SEMP uses TRUST and TEMPUS together) and tempus.md (the part for nodes that come and go).
+Planned (D58): TRUST will replace TLS with the post-quantum pqKK handshake, and a node will be identified by the SHA-512 fingerprint of its ML-KEM-1024 public key instead of a certificate. See pqnoise.md.
+
+See also: semp.md (how SEMP uses TRUST and TEMPUS together), tempus.md (the part for nodes that come and go) and pqnoise.md (the planned post-quantum handshakes).
