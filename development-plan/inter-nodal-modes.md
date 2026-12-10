@@ -230,8 +230,11 @@ TRUST is the part of SEMP for stable, long-lived nodes. TEMPUS, the part for eph
 
 ### 3.2 TLS profile
 
-TRUST adopts the locked profile from Silica's `tls_quantum_safe_future.md` §4, so that the native edge can later be
-replaced by Silica TLS intrinsics (S-13) without a wire change.
+BEES defines, implements and maintains this profile and every algorithm in it, through its own native edge over the TLS
+library the programmer installs (D55, 2026-12-07: BEES owns all of its cryptography; no step waits on Silica). The profile
+began as the one in Silica's `tls_quantum_safe_future.md` §4, but it is BEES's and changes only by BEES's decisions. From
+D51 (proposed) the lists below are the `semp_default` row of a profile table chosen by `tls_profile`
+([crypto-agility.md](crypto-agility.md)).
 
 - TLS 1.3 only.
 - ALPN must be `trust/1`; anything else closes the connection.
