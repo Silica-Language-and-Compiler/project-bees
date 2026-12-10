@@ -31,4 +31,6 @@ A transient node joins through TEMPUS: it is admitted by a sentinel, it finds ot
 
 BEES is an implementation of SEMP. TRUST is built in BEES and TEMPUS is planned for after the first release. The README says what that means for programs written for BEES.
 
-See also: trust.md and tempus.md.
+Planned (D58): TRUST and TEMPUS will replace TLS with post-quantum PQNoise handshakes, pqKK and pqIK, explained in pqnoise.md.
+
+See also: trust.md, tempus.md and pqnoise.md.

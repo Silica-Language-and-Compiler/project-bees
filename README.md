@@ -47,7 +47,7 @@ BEES ships no TLS library; see [contract/what-is-required-to-use.md](contract/wh
 
 ## BEES is an implementation of SEMP
 
-SEMP is a secure communication overlay for distributed systems. It has two parts: TRUST, for nodes that stay up, and TEMPUS, for nodes that come and go. BEES is an implementation of SEMP, and its default mode, the mode a program gets unless it asks for something else, is SEMP's. The documents directory explains each part in plain words: [documents/semp.md](documents/semp.md), [documents/trust.md](documents/trust.md) and [documents/tempus.md](documents/tempus.md).
+SEMP is a secure communication overlay for distributed systems. It has two parts: TRUST, for nodes that stay up, and TEMPUS, for nodes that come and go. BEES is an implementation of SEMP, and its default mode, the mode a program gets unless it asks for something else, is SEMP's. The documents directory explains each part in plain words: [documents/semp.md](documents/semp.md), [documents/trust.md](documents/trust.md) and [documents/tempus.md](documents/tempus.md). TRUST and TEMPUS are moving from TLS to post-quantum PQNoise handshakes (pqKK and pqIK, decision D58; BEAM mode keeps TLS): [documents/pqnoise.md](documents/pqnoise.md) explains them for readers who are not cryptographers.
 
 Being an implementation of SEMP has consequences for anyone who builds on BEES:
 
