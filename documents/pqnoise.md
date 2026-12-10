@@ -21,6 +21,47 @@ Today most systems agree on that key with mathematics that a large enough **quan
 
 All of these are implemented in Silica, in the PQC_encrypt extension, so they run the same way on servers, laptops and small boards.
 
+## Encapsulation and decapsulation: the locked box
+
+ML-KEM is a **key encapsulation mechanism**, or KEM. The rest of this page talks about "locking a secret in a box" and "opening the box". Those are the two KEM operations, **encapsulation** and **decapsulation**. Here is what they mean.
+
+**The key pair.** Each party that will receive secrets first makes a pair of keys:
+
+- a **public key**, which it can hand to anyone. It works like an open padlock: anyone can snap it shut, but nobody can open it again with it;
+- a **private key**, which never leaves the party. It is the only thing that opens a padlock made from the matching public key.
+
+**Encapsulation (locking).** Someone who wants to share a secret with the key's owner takes the public key and runs encapsulation. Encapsulation does two things at once:
+
+1. It makes a brand-new random secret, called the **shared secret**. The sender chooses nothing; the secret is fresh every time.
+2. It locks that secret into a sealed package called the **ciphertext**.
+
+The sender keeps the shared secret and sends only the ciphertext. Anyone who sees the ciphertext on the way learns nothing about the secret inside.
+
+**Decapsulation (unlocking).** The key's owner runs decapsulation on the ciphertext with its private key and gets back exactly the same shared secret. Now both sides hold the same secret, and nobody else does.
+
+```
+  Receiver                                 Sender
+  makes public key + private key
+  public key  ───────────────────────────►
+                                           encapsulate(public key)
+                                             → shared secret (kept)
+                                             → ciphertext
+            ◄───────────────────────────── ciphertext
+  decapsulate(private key, ciphertext)
+    → the same shared secret
+```
+
+A few things are worth knowing:
+
+- **It is not encryption of your data.** A KEM only creates and delivers a fresh random secret. The secrets from a handshake are fed into a key-derivation step, and the keys that come out of it encrypt the actual messages, with AES-256-GCM.
+- **Only the private key opens it.** That is why a KEM also proves identity: if a party can produce something that depends on the shared secret, it must hold the private key. PQNoise uses this in place of signatures during the handshake.
+- **Long-term and single-use keys.** A node's identity is a long-term key pair that it keeps for its lifetime. In each handshake the caller also makes a single-use key pair and throws its private key away afterwards. Secrets locked to the single-use key can never be recovered later, even if every long-term key is stolen. That is forward secrecy.
+- **A tampered package fails safely.** If an attacker changes a ciphertext, decapsulation still gives a result, but a useless one that does not match the sender's secret. The two sides then derive different keys, and the very next encrypted message fails to check. Nothing about the private key leaks.
+- **Sizes.** An ML-KEM-1024 public key is 1,568 bytes, a ciphertext is 1,568 bytes, and the shared secret is 32 bytes. That is why post-quantum handshake messages are a few kilobytes rather than a few dozen bytes.
+- **Speed.** On a current Mac, BEES measured about 0.8 ms to make a key pair, 1.0 ms to encapsulate and 1.2 ms to decapsulate.
+
+In the pattern notation of the next sections, **`skem`** means "encapsulate to the other side's long-term (static) key" and **`ekem`** means "encapsulate to the other side's single-use (ephemeral) key". **`s`** and **`e`** mean "send my long-term or single-use public key".
+
 ## What PQNoise is
 
 Algorithms on their own are not enough. Two computers also need a **handshake**: an exact sequence of messages that ends with both sides holding the same secret keys, sure of who the other side is, and with nobody in between able to learn or change anything. Designing a handshake is where most security mistakes happen, so SEMP does not invent one.
@@ -53,13 +94,13 @@ Why that is safe:
 
 ## pqIK: when the receiver does not know the caller yet (TEMPUS)
 
-TEMPUS connects short-lived devices, such as phones, laptops and edge nodes, that come and go. A caller learns the receiver's public key from the network's gossip, so the receiver is known. But the receiver cannot list every device that might call it in advance. What it trusts instead is a short-lived **token** signed by the network's producer with ML-DSA-87. For this case the design proposes **pqIK**.
+TEMPUS connects short-lived devices, such as phones, laptops and edge nodes, that come and go. A caller learns the receiver's public key from the network's gossip, so the receiver is known. But the receiver cannot list every device that might call it in advance. What it trusts instead is a short-lived **token** signed by the network's producer with ML-DSA-87. For this case TEMPUS uses **pqIK**.
 
 pqIK is like pqKK with one difference. In the first message the caller also sends its own long-term public key, **hidden inside** the encrypted part, where eavesdroppers cannot see it. The receiver unlocks it, then checks the caller's token: the producer's signature must be valid, the token must not have expired, and it must name exactly that public key.
 
 What this adds:
 
-- **Callers stay private.** Someone watching the network cannot tell which device is calling. With pqKK the caller has to name itself in the clear, because the receiver needs to know which key to use.
+- **Callers stay private.** Someone watching the network cannot tell which device is calling. With pqKK the caller has to name itself in the clear, because the receiver needs to know which key to use. (The privacy has one limit: if a receiver's long-term key is stolen later, an attacker who recorded earlier connections could learn which devices called that receiver. The conversations themselves stay secret.)
 - **No separate proof step.** Today TEMPUS asks each side to sign a random challenge to prove it holds its key. In pqIK the handshake itself proves it, because only the holder of the private key can open the boxes locked for it.
 
 The same guarantees as pqKK still hold: only the right receiver can answer, the caller is trusted only once proven, old traffic stays secret, and tampering is detected.
