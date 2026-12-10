@@ -4,13 +4,20 @@ This page explains, without assuming any knowledge of cryptography, how SEMP's t
 
 Status: this is the planned design (decision D58, December 2026). TRUST and TEMPUS use TLS 1.3 today. BEAM mode, which talks to standard Erlang nodes, keeps TLS and is not affected.
 
-## The problem
+## Why now: the NSA's post-quantum advisory
 
-When two computers talk over a network they need to agree on a secret key that nobody else knows. With that key they can scramble their messages so that eavesdroppers see only noise, and so that any change made along the way is detected.
+In December 2026 the United States National Security Agency published a Cybersecurity Advisory, *Immediate Actions to Push Toward Post-Quantum* (PP-26-4956). It tells organizations to move to **post-quantum cryptography** now, in line with Executive Order 14412, rather than wait for a finished long-term plan. Post-quantum cryptography uses mathematics that quantum computers are not known to break, unlike much of the cryptography in use today. (A quantum computer large enough to break today's methods does not exist yet, but traffic recorded now could be decrypted once one does: the risk known as *harvest now, decrypt later*.)
 
-Today most systems agree on that key with mathematics that a large enough **quantum computer** could break. Such machines do not exist yet, but an attacker can record encrypted traffic now and decrypt it later, once they do. This is called *harvest now, decrypt later*. Anything that must stay secret for years is already at risk.
+The advisory lists six actions, ordered for the quickest and broadest gains:
 
-**Post-quantum** cryptography uses mathematics that quantum computers are not known to break. The United States government's list of approved post-quantum algorithms, CNSA 2.0, names the ones SEMP will use:
+1. **Inventory** where cryptography is used, and which algorithms each system uses.
+2. **Move TLS to TLS 1.3** with approved settings, turning on post-quantum options wherever they exist.
+3. **Stand up post-quantum certificate authorities** and roots of trust.
+4. **Replace or reissue certificates and code signatures** that use old algorithms.
+5. **Update software and firmware** to enable post-quantum cryptography, and then use it exclusively: "Do not leave non-PQC defaults in place."
+6. **Isolate what cannot be upgraded yet**, and watch live traffic for weak cryptography that is still in use.
+
+The algorithms it points to are **CNSA 2.0**, the post-quantum suite approved for US national security systems. SEMP adopts it in full:
 
 | Job | Algorithm | In plain words |
 |---|---|---|
@@ -20,6 +27,8 @@ Today most systems agree on that key with mathematics that a large enough **quan
 | Fingerprints | SHA-512 | A short, unique summary of any data |
 
 All of these are implemented in Silica, in the PQC_encrypt extension, so they run the same way on servers, laptops and small boards.
+
+SEMP goes further than the advisory's interim steps. Rather than tuning TLS, TRUST and TEMPUS will use a handshake built only from CNSA 2.0 algorithms, with no older fallback to leave in place. The rest of this page explains how.
 
 ## Encapsulation and decapsulation: the locked box
 
@@ -129,6 +138,7 @@ A few further details make the design harder to misuse:
 
 ## Further reading
 
+- NSA, *Immediate Actions to Push Toward Post-Quantum*, Cybersecurity Advisory PP-26-4956, December 2026.
 - [semp.md](semp.md), [trust.md](trust.md) and [tempus.md](tempus.md): what TRUST and TEMPUS are.
 - [development-plan/semp-pqnoise.md](../development-plan/semp-pqnoise.md): the technical design and plan.
 - *Post Quantum Noise*, Angel, Dowling, Hülsing, Schwabe and Weber, ACM CCS 2022 (IACR ePrint 2022/539).
