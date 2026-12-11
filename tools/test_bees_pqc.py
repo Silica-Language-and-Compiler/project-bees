@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Tests of tools/bees_pqc.py on a small git repository made for the test: nothing is fetched and no Silica is compiled."""
+"""Tests of tools/bees_pqc.py on a directory made for the test, with a stand-in for the silica command line: nothing is
+downloaded and no Silica is compiled."""
 import os
 import shutil
-import subprocess
+import stat
 import sys
 import tempfile
 import unittest
@@ -11,99 +12,95 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bees_pqc  # noqa: E402
 
-# A stand-in for PQC_encrypt's tools/package.py: one file for each actor asked for, and the list of them.
-PACKAGER = '''import argparse, os
-ap = argparse.ArgumentParser()
-ap.add_argument("--target"); ap.add_argument("--actors"); ap.add_argument("--out")
-a = ap.parse_args()
-os.makedirs(a.out)
-names = a.actors.split(",")
-for n in names:
-    open(os.path.join(a.out, n + ".silica"), "w").write("// " + n + " " + open("lib.txt").read())
-open(os.path.join(a.out, "silica.config.lines"), "w").write("".join(n + ".silica\\n" for n in names))
+# A stand-in for `silica install OWNER/REPO -v VERSION`: writes what the real one leaves in ext/<name>.
+SILICA = '''#!/usr/bin/env bash
+[ "$1" = install ] && [ "$3" = -v ] || exit 2
+[ "$4" = v6.6.6 ] && { echo "error: no such release"; exit 1; }
+d="ext/${2##*/}"
+mkdir -p "$d/dist/hosted" "$d/contract"
+echo "$2@$4" > "$d/.silica-install"
+for f in pqc_encrypt_actors PqcDigests PqcKeys PqcEncrypt; do echo "// $f" > "$d/dist/hosted/$f.silica"; done
+echo '{}' > "$d/contract/cbom.cdx.json"
 '''
-
-
-def run(cwd, *args):
-    subprocess.run(list(args), cwd=cwd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 class BeesPqc(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.repo = os.path.join(self.tmp, "PQC_encrypt")
-        self.root = os.path.join(self.tmp, "bees")
-        os.makedirs(os.path.join(self.repo, "tools"))
-        os.makedirs(os.path.join(self.root, "tools"))
-        open(os.path.join(self.repo, "tools", "package.py"), "w").write(PACKAGER)
-        open(os.path.join(self.repo, "lib.txt"), "w").write("one")
-        run(self.repo, "git", "init", "--quiet")
-        run(self.repo, "git", "add", ".")
-        run(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "one")
-        self.commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, stdout=subprocess.PIPE,
-                                     check=True).stdout.decode().strip()
-        self.pin(self.commit)
-        self.out = os.path.join(self.root, "build", "pkg")
+        self.root = tempfile.mkdtemp()
+        self.silica = os.path.join(self.root, "silica-standin")
+        with open(self.silica, "w") as f:
+            f.write(SILICA)
+        os.chmod(self.silica, os.stat(self.silica).st_mode | stat.S_IXUSR)
+        self.bom("someone/PQC_encrypt@v1.2.3")
 
     def tearDown(self):
-        shutil.rmtree(self.tmp)
+        shutil.rmtree(self.root)
 
-    def pin(self, commit, actors="session,signer", digest="unrecorded"):
-        with open(os.path.join(self.root, bees_pqc.PIN), "w") as f:
-            f.write("# test\nrepository https://example.invalid/PQC_encrypt\ncommit %s\nactors %s\npackage-sha256 %s\n"
-                    % (commit, actors, digest))
+    def bom(self, source, section="[dependencies]"):
+        with open(os.path.join(self.root, bees_pqc.BOM), "w") as f:
+            f.write('# a comment\n%s\n# another\nPQC_encrypt = "%s"   # trailing\n' % (section, source))
 
-    def test_check_passes_and_notes_the_missing_digest(self):
-        problems, notes = bees_pqc.check(self.root, self.repo)
+    def test_the_dependency_is_read_with_its_line(self):
+        self.assertEqual(bees_pqc.dependency(self.root), ("someone/PQC_encrypt@v1.2.3", 4))
+
+    def test_a_dependency_that_is_not_a_release_of_a_repository_is_refused(self):
+        for bad in ("v1.2.3", "someone/PQC_encrypt", "https://example.invalid/x.zip", "someone/PQC_encrypt@main"):
+            self.bom(bad)
+            problems, _ = bees_pqc.check(self.root)
+            self.assertTrue(any("owner/repository@vX.Y.Z" in p for p in problems), bad)
+
+    def test_a_line_outside_dependencies_does_not_count(self):
+        self.bom("someone/PQC_encrypt@v1.2.3", section="[package]")
+        problems, _ = bees_pqc.check(self.root)
+        self.assertTrue(any("does not list PQC_encrypt" in p for p in problems))
+
+    def test_check_says_when_nothing_is_installed(self):
+        problems, _ = bees_pqc.check(self.root)
+        self.assertEqual(problems, ["ext/PQC_encrypt is not installed (make ext)"])
+
+    def test_install_then_check_passes_and_a_second_install_does_nothing(self):
+        problems, notes = bees_pqc.install(self.root, self.silica)
         self.assertEqual(problems, [])
-        self.assertTrue(any("no package digest" in n for n in notes))
-
-    def test_a_commit_the_checkout_lacks_is_a_problem(self):
-        self.pin("0" * 40)
-        problems, _ = bees_pqc.check(self.root, self.repo)
-        self.assertTrue(any("does not hold the pinned commit" in p for p in problems))
-
-    def test_a_malformed_pin_is_a_problem(self):
-        self.pin("abc")
-        problems, _ = bees_pqc.check(self.root, self.repo)
-        self.assertTrue(any("40-digit" in p for p in problems))
-
-    def test_package_refuses_without_a_recorded_digest_then_records_and_passes(self):
-        problems, _ = bees_pqc.package(self.out, self.root, self.repo)
-        self.assertTrue(any("records no package digest" in p for p in problems))
-        self.assertFalse(os.path.exists(self.out))
-        problems, _ = bees_pqc.package(self.out, self.root, self.repo, record=True)
+        self.assertTrue(any("installed someone/PQC_encrypt@v1.2.3" in n for n in notes))
+        self.assertEqual(bees_pqc.check(self.root), ([], []))
+        problems, notes = bees_pqc.install(self.root, os.path.join(self.root, "no-such-program"))
         self.assertEqual(problems, [])
-        self.assertRegex(bees_pqc.read_pin(self.root)["package-sha256"], "^[0-9a-f]{64}$")
-        self.assertEqual(sorted(os.listdir(self.out)),
-                         [bees_pqc.MANIFEST, "session.silica", "signer.silica", "silica.config.lines"])
-        problems, _ = bees_pqc.package(self.out, self.root, self.repo)
-        self.assertEqual(problems, [])
-        manifest = open(os.path.join(self.out, bees_pqc.MANIFEST)).read()
-        self.assertIn("commit " + self.commit, manifest)
-        self.assertIn("session.silica", manifest)
+        self.assertTrue(any("already holds" in n for n in notes))
 
-    def test_uncommitted_work_in_the_checkout_does_not_reach_the_package(self):
-        bees_pqc.package(self.out, self.root, self.repo, record=True)
-        open(os.path.join(self.repo, "lib.txt"), "w").write("uncommitted")
-        problems, _ = bees_pqc.package(self.out, self.root, self.repo)
-        self.assertEqual(problems, [])
-        self.assertIn("one", open(os.path.join(self.out, "session.silica")).read())
-        self.assertEqual(open(os.path.join(self.repo, "lib.txt")).read(), "uncommitted")
+    def test_another_release_in_silica_bom_is_caught_and_installed(self):
+        bees_pqc.install(self.root, self.silica)
+        self.bom("someone/PQC_encrypt@v2.0.0")
+        problems, _ = bees_pqc.check(self.root)
+        self.assertTrue(any("holds someone/PQC_encrypt@v1.2.3" in p and "lists someone/PQC_encrypt@v2.0.0" in p
+                            for p in problems), problems)
+        self.assertEqual(bees_pqc.install(self.root, self.silica)[0], [])
+        self.assertEqual(bees_pqc.check(self.root)[0], [])
 
-    def test_other_actors_or_another_commit_without_record_is_a_problem(self):
-        bees_pqc.package(self.out, self.root, self.repo, record=True)
-        digest = bees_pqc.read_pin(self.root)["package-sha256"]
-        self.pin(self.commit, actors="session", digest=digest)
-        problems, _ = bees_pqc.package(self.out, self.root, self.repo)
-        self.assertTrue(any("digest is" in p for p in problems))
-        open(os.path.join(self.repo, "lib.txt"), "w").write("two")
-        run(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-am", "two")
-        second = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, stdout=subprocess.PIPE,
-                                check=True).stdout.decode().strip()
-        self.pin(second, digest=digest)
-        problems, _ = bees_pqc.package(self.out, self.root, self.repo)
-        self.assertTrue(any("digest is" in p for p in problems))
+    def test_a_missing_package_file_or_cbom_is_a_problem(self):
+        bees_pqc.install(self.root, self.silica)
+        os.remove(os.path.join(self.root, bees_pqc.PACKAGE, "PqcKeys.silica"))
+        os.remove(os.path.join(self.root, bees_pqc.EXT, "contract", "cbom.cdx.json"))
+        problems, _ = bees_pqc.check(self.root)
+        self.assertTrue(any("PqcKeys.silica is missing" in p for p in problems))
+        self.assertTrue(any("has no contract/cbom.cdx.json" in p for p in problems))
+
+    def test_a_failed_install_is_reported_with_what_the_command_line_said(self):
+        self.bom("someone/PQC_encrypt@v6.6.6")
+        problems, _ = bees_pqc.install(self.root, self.silica)
+        self.assertTrue(any("failed" in p and "no such release" in p for p in problems), problems)
+
+    def test_without_the_command_line_install_says_so(self):
+        old_path, old_home = os.environ.get("PATH"), os.environ.get("SILICA_HOME")
+        os.environ["PATH"], os.environ["SILICA_HOME"] = "/usr/bin:/bin", os.path.join(self.root, "nowhere")
+        try:
+            problems, _ = bees_pqc.install(self.root)
+        finally:
+            os.environ["PATH"] = old_path
+            if old_home is None:
+                os.environ.pop("SILICA_HOME", None)
+            else:
+                os.environ["SILICA_HOME"] = old_home
+        self.assertTrue(any("silica command line is not installed" in p for p in problems))
 
 
 if __name__ == "__main__":

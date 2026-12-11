@@ -3,7 +3,7 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:6f0d6c0e-6a52-4f0b-9c55-1b7a8f2a4d31",
-  "version": 1,
+  "version": 2,
   "metadata": {
     "timestamp": "2026-12-11T00:00:00Z",
     "component": {
@@ -149,9 +149,9 @@
       "type": "library",
       "bom-ref": "lib/pqc-encrypt",
       "name": "PQC_encrypt",
-      "version": "e3865e1878e99eaa46ba25e9b118154a6845bcc1",
+      "version": "0.1.0",
       "scope": "excluded",
-      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles a hosted package of the pinned commit, written by PQC_encrypt's own packaging tool (tools/bees_pqc.py).",
+      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles the hosted package of this release, which the silica command line installs into ext/PQC_encrypt (checked against the release's SHA-256). Its own cryptographic bill of materials is contract/cbom.cdx.json in the release.",
       "licenses": [
         {
           "license": {
@@ -163,32 +163,24 @@
         {
           "type": "vcs",
           "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt"
-        }
-      ],
-      "pedigree": {
-        "commits": [
-          {
-            "uid": "e3865e1878e99eaa46ba25e9b118154a6845bcc1",
-            "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt/commit/e3865e1878e99eaa46ba25e9b118154a6845bcc1"
-          }
-        ]
-      },
-      "properties": [
-        {
-          "name": "bees:actors",
-          "value": "session,signer,hasher"
         },
         {
-          "name": "bees:package-sha256",
-          "value": "739c8b96641bffc6236421172f4fd84e2c6437ccfb9ac703935ca08bd4adbdbe"
+          "type": "distribution",
+          "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt/releases/download/v0.1.0/PQC_encrypt.zip"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:release",
+          "value": "Silica-Language-and-Compiler/PQC_encrypt@v0.1.0"
         },
         {
           "name": "bees:status",
-          "value": "pinned and packaged; no source under src/ uses it yet"
+          "value": "listed and installed; no source under src/ uses it yet"
         },
         {
           "name": "bees:source",
-          "value": "tools/pqc_encrypt.pin:11"
+          "value": "silica.bom:18"
         }
       ]
     },

@@ -75,33 +75,18 @@ class CheckCbom(unittest.TestCase):
 
 
 class PqcEvidence(CheckCbom):
-    """Evidence that lies in the pinned PQC_encrypt commit (a small git repository made here stands in for it)."""
+    """Evidence that lies in the installed PQC_encrypt release (a small directory made here stands in for ext/)."""
 
     def setUp(self):
         super().setUp()
-        import subprocess
-        self.repo = os.path.join(self.tmp, "pqc_repo")
-        os.makedirs(os.path.join(self.repo, "lib", "kem"))
-        with open(os.path.join(self.repo, "lib", "kem", "pqc_mlkem1024.silica"), "w") as f:
+        ext = os.path.join(self.tmp, check_cbom.PQC_EXT)
+        os.makedirs(os.path.join(ext, "lib", "kem"))
+        with open(os.path.join(ext, "lib", "kem", "pqc_mlkem1024.silica"), "w") as f:
             f.write("// header\nfn mlkem1024_keygen() -> int64 { 0 }\n// end\n")
-        for args in (["init", "--quiet"], ["add", "."],
-                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "one"]):
-            subprocess.run(["git", "-C", self.repo] + args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.commit = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], check=True,
-                                     stdout=subprocess.PIPE).stdout.decode().strip()
-        os.makedirs(os.path.join(self.tmp, "tools"), exist_ok=True)
-        with open(os.path.join(self.tmp, check_cbom.PQC_PIN), "w") as f:
-            f.write("repository https://example.invalid/x\ncommit %s\nactors session\npackage-sha256 unrecorded\n"
-                    % self.commit)
-        self.old_env = os.environ.get("PQC_ENCRYPT_ROOT")
-        os.environ["PQC_ENCRYPT_ROOT"] = self.repo
-
-    def tearDown(self):
-        if self.old_env is None:
-            os.environ.pop("PQC_ENCRYPT_ROOT", None)
-        else:
-            os.environ["PQC_ENCRYPT_ROOT"] = self.old_env
-        super().tearDown()
+        with open(os.path.join(ext, ".silica-install"), "w") as f:
+            f.write("someone/PQC_encrypt@v1.2.3\nlib/kem/pqc_mlkem1024.silica\n")
+        with open(os.path.join(self.tmp, "silica.bom"), "w") as f:
+            f.write('[dependencies]\nPQC_encrypt = "someone/PQC_encrypt@v1.2.3"\n')
 
     def add_component(self, location, line):
         path = os.path.join(self.tmp, "contract/cbom.cdx.json")
@@ -125,16 +110,16 @@ class PqcEvidence(CheckCbom):
 
     def test_a_file_the_pinned_commit_lacks_is_reported(self):
         self.add_component("pqc_encrypt:lib/kem/gone.silica", 1)
-        self.assertTrue(any("is not in PQC_encrypt" in p for p in check_cbom.check(self.tmp)))
+        self.assertTrue(any("is not in the installed PQC_encrypt" in p for p in check_cbom.check(self.tmp)))
 
-    def test_without_the_commit_the_lines_are_noted_or_with_require_pqc_a_problem(self):
+    def test_with_another_release_installed_the_lines_are_noted_or_with_require_pqc_a_problem(self):
         self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 2)
-        os.environ["PQC_ENCRYPT_ROOT"] = os.path.join(self.tmp, "nowhere")
+        with open(os.path.join(self.tmp, "silica.bom"), "w") as f:
+            f.write('[dependencies]\nPQC_encrypt = "someone/PQC_encrypt@v2.0.0"\n')
         notes = []
         self.assertEqual(check_cbom.check(self.tmp, notes), [])
         self.assertTrue(any("1 evidence line(s) in PQC_encrypt were not checked" in n for n in notes))
         self.assertTrue(any("were not checked" in p for p in check_cbom.check(self.tmp, [], require_pqc=True)))
-
 
 if __name__ == "__main__":
     unittest.main()

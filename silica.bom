@@ -1,0 +1,18 @@
+# silica.bom: the Silica extensions BEES uses. Commit this file; ext/ stays out of git.
+#
+# `make ext` installs what is listed here into ./ext/ with the silica command line (`silica install`), which checks
+# the release against its published SHA-256 and refuses a package without a cryptographic bill of materials. The
+# command line's own `silica build`, `run` and `test` read this file too. A line is one of:
+#
+#   name = "v1.2.3"               that release of Silica-Language-and-Compiler/extension-<name>
+#   name = "owner/repo@v1.2.3"    that release of another GitHub repository
+#   name = "https://.../x.zip"    a zip file, by URL or by path
+#
+# The same entries are in the bill of materials, contract/bom.cdx.json, which tools/bees_bom.py writes from this file
+# (`make kit` fails when the two differ). To move to another release: change the version here, `make ext`,
+# `python3 tools/bees_bom.py generate`, and commit both files.
+
+[dependencies]
+# The CNSA 2.0 algorithms and the PQNoise handshakes and sessions (development-plan/semp-pqnoise.md). BEES compiles
+# its hosted package, ext/PQC_encrypt/dist/hosted.
+PQC_encrypt = "Silica-Language-and-Compiler/PQC_encrypt@v0.1.0"

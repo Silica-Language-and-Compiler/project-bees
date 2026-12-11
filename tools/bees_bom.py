@@ -5,8 +5,8 @@ The file is generated. Every entry is read from the file in this repository that
 bees:source property, so the bill cannot say one thing while the build does another:
 
   the Silica compilers           tools/silica.generation, one line for each platform
-  PQC_encrypt                    tools/pqc_encrypt.pin (commit, actors, package digest); whether any source under src/
-                                 uses it yet is read from src/
+  PQC_encrypt                    silica.bom (the release the silica command line installs into ext/); whether any
+                                 source under src/ uses it yet is read from src/
   the cryptographic libraries    the library components of the CBOM (contract/cbom.cdx.json), so the two bills agree;
                                  OpenSSL's version is also compared with the minimum the TLS engine refuses below
   the example TEMPUS clients     the release each one's own build file or README names (Kotlin: the JDK; C#: .NET;
@@ -31,7 +31,7 @@ ROOT = os.path.dirname(HERE)
 BOM = "contract/bom.cdx.json"
 CBOM = "contract/cbom.cdx.json"
 GENERATIONS = "tools/silica.generation"
-PIN = "tools/pqc_encrypt.pin"
+SILICA_BOM = "silica.bom"
 ENGINE = "native/tls/silica_bees_tls.c"
 SERIAL = "urn:uuid:6f0d6c0e-6a52-4f0b-9c55-1b7a8f2a4d31"   # one bill, many versions: the serial number never changes
 CLIENTS = "example_tempus_clients"
@@ -97,29 +97,34 @@ def pqc_users(root):
 
 
 def pqc_encrypt(root):
-    pin = {}
-    line_of = {}
-    for n, line in enumerate(read(root, PIN).split("\n"), 1):
-        parts = line.split(None, 1)
-        if len(parts) == 2 and not line.startswith("#"):
-            pin[parts[0]] = parts[1].strip()
-            line_of[parts[0]] = n
-    for k in ("repository", "commit", "actors", "package-sha256"):
-        if k not in pin:
-            raise BomError("%s: no %s line" % (PIN, k))
+    source, n = None, 0
+    section = ""
+    for i, line in enumerate(read(root, SILICA_BOM).split("\n"), 1):
+        text = line.split("#", 1)[0].strip()
+        if text.startswith("["):
+            section = text
+        m = re.fullmatch(r'PQC_encrypt\s*=\s*"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@(v\d+\.\d+\.\d+)"', text)
+        if m and section == "[dependencies]":
+            source, n = m, i
+    if source is None:
+        raise BomError("%s: [dependencies] does not list PQC_encrypt as owner/repository@vX.Y.Z" % SILICA_BOM)
+    repo, version = source.group(1), source.group(2)
+    url = "https://github.com/" + repo
     users = pqc_users(root)
     status = ("used by %d source file(s) under src/: %s" % (len(users), ", ".join(users)) if users
-              else "pinned and packaged; no source under src/ uses it yet")
+              else "listed and installed; no source under src/ uses it yet")
     return {
-        "type": "library", "bom-ref": "lib/pqc-encrypt", "name": "PQC_encrypt", "version": pin["commit"],
+        "type": "library", "bom-ref": "lib/pqc-encrypt", "name": "PQC_encrypt", "version": version.lstrip("v"),
         "scope": "required" if users else "excluded",
-        "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles a hosted "
-                       "package of the pinned commit, written by PQC_encrypt's own packaging tool (tools/bees_pqc.py).",
+        "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles the "
+                       "hosted package of this release, which the silica command line installs into ext/PQC_encrypt "
+                       "(checked against the release's SHA-256). Its own cryptographic bill of materials is "
+                       "contract/cbom.cdx.json in the release.",
         "licenses": [{"license": {"id": "Apache-2.0"}}],
-        "externalReferences": [{"type": "vcs", "url": pin["repository"]}],
-        "pedigree": {"commits": [{"uid": pin["commit"], "url": "%s/commit/%s" % (pin["repository"], pin["commit"])}]},
-        "properties": props(actors=pin["actors"], package_sha256=pin["package-sha256"], status=status,
-                            source="%s:%d" % (PIN, line_of["commit"])),
+        "externalReferences": [
+            {"type": "vcs", "url": url},
+            {"type": "distribution", "url": "%s/releases/download/%s/PQC_encrypt.zip" % (url, version)}],
+        "properties": props(release="%s@%s" % (repo, version), status=status, source="%s:%d" % (SILICA_BOM, n)),
     }
 
 

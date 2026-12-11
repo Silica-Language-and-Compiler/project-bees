@@ -11,11 +11,11 @@ No Silica is compiled. The check fails (exit 1) when:
 4. a library, algorithm or protocol component's name does not appear in contract/cryptography.md, the readable view that must stay in step.
 
 Evidence in PQC_encrypt. An occurrence whose location starts with `pqc_encrypt:` (for example
-`pqc_encrypt:lib/noise/pqc_pqnoise.silica`) names a file of the PQC_encrypt commit pinned in tools/pqc_encrypt.pin, and is
-checked the same way against that commit: the file must be in it, the line must exist and must still mention the
-component. The commit is read from PQC_ENCRYPT_ROOT, or from BEES's own copy that `python3 tools/bees_pqc.py check`
-fetches (build/pqc_encrypt/repo). Nothing is fetched here: when neither holds the commit, those occurrences are not
-checked and a NOTE says how many (with --require-pqc that is a problem).
+`pqc_encrypt:lib/noise/pqc_pqnoise.silica`) names a file of the PQC_encrypt release that silica.bom lists, as the silica
+command line installed it in ext/PQC_encrypt, and is checked the same way there: the file must exist, the line must
+exist and must still mention the component. Nothing is installed here: when ext/PQC_encrypt is missing or holds another
+release than silica.bom lists, those occurrences are not checked and a NOTE says how many (with --require-pqc that is a
+problem). `make ext` installs it.
 
 Usage: python3 tools/check_cbom.py [--root DIR] [--require-pqc]
 """
@@ -23,7 +23,6 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 
 ENGINE = "native/tls/silica_bees_tls.c"
@@ -38,31 +37,26 @@ SIGALG_RE = re.compile(r"\b(?:ed25519|ed448|ecdsa_[a-z0-9_]+|rsa_pss_[a-z0-9_]+|
 
 
 PQC_PREFIX = "pqc_encrypt:"
-PQC_PIN = "tools/pqc_encrypt.pin"
+PQC_EXT = "ext/PQC_encrypt"
 
 
-def pqc_commit(root):
-    """(repository directory, commit) where the pinned PQC_encrypt commit can be read without fetching, or None."""
+def pqc_installed(root):
+    """The directory of the installed PQC_encrypt when it is the release silica.bom lists, or None."""
     try:
-        m = re.search(r"(?m)^commit\s+([0-9a-f]{40})\s*$", load(root, PQC_PIN))
+        m = re.search(r'(?m)^PQC_encrypt\s*=\s*"([^"]+)"', load(root, "silica.bom"))
+        have = load(root, PQC_EXT + "/.silica-install").split("\n")[0].strip()
     except OSError:
         return None
-    if not m:
+    return os.path.join(root, PQC_EXT) if m and have == m.group(1) else None
+
+
+def pqc_lines(directory, rel):
+    """The lines of one file of the installed release, or None when it has no such file."""
+    try:
+        with open(os.path.join(directory, rel), encoding="utf-8", errors="replace") as f:
+            return f.read().split("\n")
+    except OSError:
         return None
-    for repo in (os.environ.get("PQC_ENCRYPT_ROOT"), os.path.join(root, "build", "pqc_encrypt", "repo")):
-        if repo and os.path.isdir(repo):
-            r = subprocess.run(["git", "-C", repo, "cat-file", "-t", m.group(1)], stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL)
-            if r.returncode == 0 and r.stdout.strip() == b"commit":
-                return repo, m.group(1)
-    return None
-
-
-def pqc_lines(source, rel):
-    """The lines of one file of the pinned commit, or None when the commit has no such file."""
-    r = subprocess.run(["git", "-C", source[0], "show", "%s:%s" % (source[1], rel)], stdout=subprocess.PIPE,
-                       stderr=subprocess.DEVNULL)
-    return r.stdout.decode("utf-8", "replace").split("\n") if r.returncode == 0 else None
 
 
 def load(root, rel):
@@ -191,7 +185,7 @@ def check(root, notes=None, require_pqc=False):
     # 2. evidence
     cache = {}
     by_ref = {c.get("bom-ref"): c for c in comps}
-    pqc = pqc_commit(root)
+    pqc = pqc_installed(root)
     pqc_unchecked = 0
     for c in comps:
         toks = tokens_for(c, by_ref)
@@ -204,7 +198,7 @@ def check(root, notes=None, require_pqc=False):
                 if loc not in cache:
                     cache[loc] = pqc_lines(pqc, loc[len(PQC_PREFIX):])
                 if cache[loc] is None:
-                    problems.append("%s: evidence file %s is not in PQC_encrypt %s" % (c["bom-ref"], loc, pqc[1][:12]))
+                    problems.append("%s: evidence file %s is not in the installed PQC_encrypt" % (c["bom-ref"], loc))
                     continue
             else:
                 path = os.path.join(root, loc)
@@ -230,8 +224,8 @@ def check(root, notes=None, require_pqc=False):
                 problems.append("%s: %s:%d no longer mentions it%s" % (c["bom-ref"], loc, n, hint))
 
     if pqc_unchecked:
-        msg = ("%d evidence line(s) in PQC_encrypt were not checked: the pinned commit is not on this machine "
-               "(python3 tools/bees_pqc.py check fetches it)" % pqc_unchecked)
+        msg = ("%d evidence line(s) in PQC_encrypt were not checked: ext/PQC_encrypt does not hold the release "
+               "silica.bom lists (make ext)" % pqc_unchecked)
         (problems if require_pqc else notes).append(msg)
 
     # 3. engine lists against the TLS protocols

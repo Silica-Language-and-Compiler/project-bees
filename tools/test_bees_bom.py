@@ -13,7 +13,7 @@ sys.path.insert(0, HERE)
 import bees_bom  # noqa: E402
 
 C = bees_bom.CLIENTS
-INPUTS = [bees_bom.BOM, bees_bom.CBOM, bees_bom.GENERATIONS, bees_bom.PIN, bees_bom.ENGINE, C + "/kotlin/Makefile",
+INPUTS = [bees_bom.BOM, bees_bom.CBOM, bees_bom.GENERATIONS, bees_bom.SILICA_BOM, bees_bom.ENGINE, C + "/kotlin/Makefile",
           C + "/csharp/Directory.Build.props", C + "/swift/Package.swift", C + "/rust/Cargo.toml", C + "/rust/Cargo.lock",
           C + "/python/README.md"]
 
@@ -70,12 +70,15 @@ class BeesBom(unittest.TestCase):
         self.assertEqual(self.component("tool/silica-compiler/macos-applesilicon")["version"], "999001")
         self.assertEqual(bees_bom.check(self.tmp), [])
 
-    def test_a_moved_pqc_encrypt_pin_is_caught(self):
-        pin = open(os.path.join(self.tmp, bees_bom.PIN)).read()
-        commit = [l.split()[1] for l in pin.split("\n") if l.startswith("commit ")][0]
-        self.edit(bees_bom.PIN, commit, "1" * 40)
-        self.assertTrue(any("lib/pqc-encrypt is out of step with tools/pqc_encrypt.pin" in p
-                            for p in bees_bom.check(self.tmp)))
+    def test_another_pqc_encrypt_release_in_silica_bom_is_caught(self):
+        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.0", "PQC_encrypt@v9.8.7")
+        self.assertTrue(any("lib/pqc-encrypt is out of step with silica.bom" in p for p in bees_bom.check(self.tmp)))
+        bees_bom.generate(self.tmp)
+        self.assertEqual(self.component("lib/pqc-encrypt")["version"], "9.8.7")
+
+    def test_a_silica_bom_without_pqc_encrypt_is_a_problem(self):
+        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt = ", "# PQC_encrypt = ")
+        self.assertTrue(any("does not list PQC_encrypt" in p for p in bees_bom.check(self.tmp)))
 
     def test_pqc_encrypt_is_excluded_until_a_source_uses_it(self):
         self.assertEqual(self.component("lib/pqc-encrypt")["scope"], "excluded")

@@ -32,15 +32,14 @@ kit:
 	@python3 "$(BEES_ROOT)/tools/test_bees_bom.py" 2>&1 | tail -3
 	@python3 "$(BEES_ROOT)/tools/test_bees_pqc.py" 2>&1 | tail -3
 
-# PQC_encrypt (tools/pqc_encrypt.pin, tools/bees_pqc.py): the commit BEES packages, fetched into build/pqc_encrypt/repo when
-# it is missing. check-pqc: the pin is well formed and the commit can be had. pqc-package: the hosted package of the pinned
-# commit in build/pqc_encrypt/hosted, its digest compared with the pin. pqc-selftest: PQC_encrypt's own handshake and
-# signature tests of that commit, built against BEES's package with the compiler in use (slow; not part of `integrate`).
-.PHONY: check-pqc pqc-package pqc-selftest
+# PQC_encrypt (silica.bom, tools/bees_pqc.py). ext: install the release silica.bom lists into ext/ with the silica command
+# line. check-pqc: ext/PQC_encrypt holds that release, with its hosted package and its CBOM. pqc-selftest: PQC_encrypt's own
+# handshake and signature tests of that release, built with the compiler in use (slow; not part of `integrate`).
+.PHONY: ext check-pqc pqc-selftest
+ext:
+	@python3 "$(BEES_ROOT)/tools/bees_pqc.py" install
 check-pqc:
 	@python3 "$(BEES_ROOT)/tools/bees_pqc.py" check
-pqc-package:
-	@python3 "$(BEES_ROOT)/tools/bees_pqc.py" package
 pqc-selftest:
 	@SILICA_COMPILER="$(SILICA_COMPILER)" python3 "$(BEES_ROOT)/tools/bees_pqc.py" selftest
 
@@ -63,7 +62,7 @@ help:
 	@echo "make integrate-parallel   the same, in parallel (tools/run_all_trials.sh -j N; remote machines: tools/README.md)"
 	@echo "make interchange    the two-machine trials (this machine and the remote of .bees_build_hosts; tools/README.md)"
 	@echo "make kit            check the conformance kit's goldens, the lowering-choices checker, the CBOM and the BOM"
-	@echo "make check-pqc | pqc-package | pqc-selftest   the pinned PQC_encrypt: check the pin, write its package, run its tests"
+	@echo "make ext | check-pqc | pqc-selftest   PQC_encrypt as silica.bom lists it: install it into ext/, check it, run its tests"
 	@echo "make record-golden  re-record every golden (after a deliberate change only)"
 	@echo "make build | clean"
 	@echo "compiler: $(SILICA_COMPILER)"
