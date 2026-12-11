@@ -1,0 +1,13 @@
+# The PQC_encrypt commit BEES packages, the actors it takes from it, and the digest of the package those give.
+# Read and checked by tools/bees_pqc.py (`make check-pqc`, `make pqc-package`) and listed in contract/bom.cdx.json.
+#
+# PQC_encrypt is a Silica extension: BEES compiles a package of it (written by PQC_encrypt's own tools/package.py), never
+# its sources directly. The package is always made from the commit named here, taken out of the checkout with
+# `git archive`, so uncommitted work in that checkout never reaches a BEES build.
+#
+# To move the pin: change `commit` (and `actors` when BEES needs others), run `python3 tools/bees_pqc.py package --record`
+# to write the new digest, then `python3 tools/bees_bom.py generate`, and commit the three files together.
+repository https://github.com/Silica-Language-and-Compiler/PQC_encrypt
+commit e3865e1878e99eaa46ba25e9b118154a6845bcc1
+actors session,signer,hasher
+package-sha256 739c8b96641bffc6236421172f4fd84e2c6437ccfb9ac703935ca08bd4adbdbe

@@ -1,0 +1,423 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:6f0d6c0e-6a52-4f0b-9c55-1b7a8f2a4d31",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-11T00:00:00Z",
+    "component": {
+      "type": "application",
+      "bom-ref": "project-bees",
+      "name": "project-bees",
+      "version": "unreleased",
+      "description": "Bill of materials (BOM) of Project BEES: what it is built with and depends on. The cryptography itself is in the cryptographic bill of materials, contract/cbom.cdx.json.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "bees:generated-by",
+        "value": "tools/bees_bom.py generate; do not edit by hand"
+      },
+      {
+        "name": "bees:rule",
+        "value": "Generated from the files named in each bees:source. `make kit` fails when it is out of step."
+      },
+      {
+        "name": "bees:not-listed",
+        "value": "Tools only trials use (Erlang/OTP, esptool, the Python that runs tools/) and the platform's C compiler and linker: nothing in the repository pins them."
+      },
+      {
+        "name": "bees:cbom",
+        "value": "contract/cbom.cdx.json"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "tool/silica-compiler/macos-applesilicon",
+      "name": "Silica compiler",
+      "version": "999888",
+      "scope": "required",
+      "description": "The Silica compiler generation BEES was last verified with on macos-applesilicon. It also writes the runtime that is linked into every program.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/Silica-Language-and-Compiler/silica"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:platform",
+          "value": "macos-applesilicon"
+        },
+        {
+          "name": "bees:generation",
+          "value": "silica-999888-macos-applesilicon"
+        },
+        {
+          "name": "bees:source",
+          "value": "tools/silica.generation:1"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "tool/silica-compiler/linux-x86_64",
+      "name": "Silica compiler",
+      "version": "999934",
+      "scope": "required",
+      "description": "The Silica compiler generation BEES was last verified with on linux-x86_64. It also writes the runtime that is linked into every program.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/Silica-Language-and-Compiler/silica"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:platform",
+          "value": "linux-x86_64"
+        },
+        {
+          "name": "bees:generation",
+          "value": "silica-999934-linux-x86_64"
+        },
+        {
+          "name": "bees:source",
+          "value": "tools/silica.generation:2"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "tool/silica-compiler/linux-aarch64",
+      "name": "Silica compiler",
+      "version": "999926",
+      "scope": "required",
+      "description": "The Silica compiler generation BEES was last verified with on linux-aarch64. It also writes the runtime that is linked into every program.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/Silica-Language-and-Compiler/silica"
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:platform",
+          "value": "linux-aarch64"
+        },
+        {
+          "name": "bees:generation",
+          "value": "silica-999926-linux-aarch64"
+        },
+        {
+          "name": "bees:source",
+          "value": "tools/silica.generation:3"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib/pqc-encrypt",
+      "name": "PQC_encrypt",
+      "version": "e3865e1878e99eaa46ba25e9b118154a6845bcc1",
+      "scope": "excluded",
+      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles a hosted package of the pinned commit, written by PQC_encrypt's own packaging tool (tools/bees_pqc.py).",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt"
+        }
+      ],
+      "pedigree": {
+        "commits": [
+          {
+            "uid": "e3865e1878e99eaa46ba25e9b118154a6845bcc1",
+            "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt/commit/e3865e1878e99eaa46ba25e9b118154a6845bcc1"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:actors",
+          "value": "session,signer,hasher"
+        },
+        {
+          "name": "bees:package-sha256",
+          "value": "739c8b96641bffc6236421172f4fd84e2c6437ccfb9ac703935ca08bd4adbdbe"
+        },
+        {
+          "name": "bees:status",
+          "value": "pinned and packaged; no source under src/ uses it yet"
+        },
+        {
+          "name": "bees:source",
+          "value": "tools/pqc_encrypt.pin:11"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib/openssl",
+      "name": "OpenSSL",
+      "version": "4.1.0",
+      "description": "TLS engine and crypto library on macOS and Linux (D40). Installed by the programmer; BEES ships no TLS library.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "minimum 4.1.0, refused when older at compile time, build time and run time"
+        },
+        {
+          "name": "bees:platforms",
+          "value": "macos_applesilicon, linux_aarch64, linux_x86_64"
+        },
+        {
+          "name": "bees:source",
+          "value": "contract/cbom.cdx.json; native/tls/silica_bees_tls.c:44"
+        }
+      ],
+      "scope": "required"
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib/mbedtls",
+      "name": "Mbed TLS",
+      "version": "4.2.0",
+      "description": "Planned TLS engine on the NUCLEO-L476RG and ESP32-S3 (D40). Not built yet. No ML-KEM, hybrid groups or Ed25519 in any release up to 4.2.0, so the boards use classical X25519 (D41).",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:status",
+          "value": "planned, not built"
+        },
+        {
+          "name": "bees:platforms",
+          "value": "nucleo, esp32s3"
+        },
+        {
+          "name": "bees:source",
+          "value": "contract/cbom.cdx.json"
+        }
+      ],
+      "scope": "excluded"
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib/commoncrypto",
+      "name": "CommonCrypto (libSystem)",
+      "description": "macOS system library: CSPRNG (CCRandomGenerateBytes) and MD5 for BEAM mode's cookie digest.",
+      "properties": [
+        {
+          "name": "bees:platforms",
+          "value": "macos_applesilicon"
+        },
+        {
+          "name": "bees:source",
+          "value": "contract/cbom.cdx.json"
+        }
+      ],
+      "scope": "required"
+    },
+    {
+      "type": "application",
+      "bom-ref": "tool/jdk",
+      "name": "Java Development Kit",
+      "version": "27",
+      "scope": "optional",
+      "description": "Runs and builds the Kotlin example TEMPUS client; its own TLS offers the key exchange group.",
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "release 27 or later, refused when older"
+        },
+        {
+          "name": "bees:used-by",
+          "value": "example_tempus_clients/kotlin"
+        },
+        {
+          "name": "bees:source",
+          "value": "example_tempus_clients/kotlin/Makefile:38"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "tool/dotnet",
+      "name": ".NET",
+      "version": "11.0",
+      "scope": "optional",
+      "description": "Builds and runs the C# example TEMPUS client, which calls the installed OpenSSL.",
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "target framework net11.0"
+        },
+        {
+          "name": "bees:used-by",
+          "value": "example_tempus_clients/csharp"
+        },
+        {
+          "name": "bees:source",
+          "value": "example_tempus_clients/csharp/Directory.Build.props:4"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "tool/swift",
+      "name": "Swift",
+      "version": "6.0",
+      "scope": "optional",
+      "description": "Builds the Swift example TEMPUS client, which calls the installed OpenSSL.",
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "swift-tools-version 6.0 or later"
+        },
+        {
+          "name": "bees:used-by",
+          "value": "example_tempus_clients/swift"
+        },
+        {
+          "name": "bees:source",
+          "value": "example_tempus_clients/swift/Package.swift:1"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "tool/rust",
+      "name": "Rust (cargo, rustc)",
+      "version": "edition 2021",
+      "scope": "optional",
+      "description": "Builds the Rust example TEMPUS client, which calls the installed OpenSSL.",
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "edition 2021; Cargo.lock holds 6 crate(s), 0 from outside the workspace"
+        },
+        {
+          "name": "bees:used-by",
+          "value": "example_tempus_clients/rust"
+        },
+        {
+          "name": "bees:source",
+          "value": "example_tempus_clients/rust/Cargo.toml:11"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "tool/python",
+      "name": "Python",
+      "version": "3.14.5",
+      "scope": "optional",
+      "description": "Runs the Python example TEMPUS client.",
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "the version the client was run with; no other was run"
+        },
+        {
+          "name": "bees:used-by",
+          "value": "example_tempus_clients/python"
+        },
+        {
+          "name": "bees:source",
+          "value": "example_tempus_clients/python/README.md:75"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib/python-cryptography",
+      "name": "cryptography (Python package)",
+      "version": "46.0.3",
+      "scope": "optional",
+      "description": "Ed25519 for the Python example TEMPUS client.",
+      "properties": [
+        {
+          "name": "bees:version-rule",
+          "value": "the version the client was run with; no other was run"
+        },
+        {
+          "name": "bees:used-by",
+          "value": "example_tempus_clients/python"
+        },
+        {
+          "name": "bees:source",
+          "value": "example_tempus_clients/python/README.md:376"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "project-bees",
+      "dependsOn": [
+        "tool/silica-compiler/macos-applesilicon",
+        "tool/silica-compiler/linux-x86_64",
+        "tool/silica-compiler/linux-aarch64",
+        "lib/pqc-encrypt",
+        "lib/openssl",
+        "lib/mbedtls",
+        "lib/commoncrypto",
+        "tool/jdk",
+        "tool/dotnet",
+        "tool/swift",
+        "tool/rust",
+        "tool/python",
+        "lib/python-cryptography"
+      ]
+    }
+  ]
+}

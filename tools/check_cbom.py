@@ -10,12 +10,20 @@ No Silica is compiled. The check fails (exit 1) when:
    protocols do not list, or the CBOM lists one the engine does not offer;
 4. a library, algorithm or protocol component's name does not appear in contract/cryptography.md, the readable view that must stay in step.
 
-Usage: python3 tools/check_cbom.py [--root DIR]
+Evidence in PQC_encrypt. An occurrence whose location starts with `pqc_encrypt:` (for example
+`pqc_encrypt:lib/noise/pqc_pqnoise.silica`) names a file of the PQC_encrypt commit pinned in tools/pqc_encrypt.pin, and is
+checked the same way against that commit: the file must be in it, the line must exist and must still mention the
+component. The commit is read from PQC_ENCRYPT_ROOT, or from BEES's own copy that `python3 tools/bees_pqc.py check`
+fetches (build/pqc_encrypt/repo). Nothing is fetched here: when neither holds the commit, those occurrences are not
+checked and a NOTE says how many (with --require-pqc that is a problem).
+
+Usage: python3 tools/check_cbom.py [--root DIR] [--require-pqc]
 """
 import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 
 ENGINE = "native/tls/silica_bees_tls.c"
@@ -27,6 +35,34 @@ SUITE_RE = re.compile(r"\bTLS_[A-Z0-9_]+\b")
 GROUP_NAMES = ("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "MLKEM512", "MLKEM768", "MLKEM1024",
                "X25519", "X448", "secp256r1", "secp384r1", "secp521r1", "P-256", "P-384", "P-521")
 SIGALG_RE = re.compile(r"\b(?:ed25519|ed448|ecdsa_[a-z0-9_]+|rsa_pss_[a-z0-9_]+|rsa_pkcs1_[a-z0-9_]+|mldsa(?:44|65|87))\b")
+
+
+PQC_PREFIX = "pqc_encrypt:"
+PQC_PIN = "tools/pqc_encrypt.pin"
+
+
+def pqc_commit(root):
+    """(repository directory, commit) where the pinned PQC_encrypt commit can be read without fetching, or None."""
+    try:
+        m = re.search(r"(?m)^commit\s+([0-9a-f]{40})\s*$", load(root, PQC_PIN))
+    except OSError:
+        return None
+    if not m:
+        return None
+    for repo in (os.environ.get("PQC_ENCRYPT_ROOT"), os.path.join(root, "build", "pqc_encrypt", "repo")):
+        if repo and os.path.isdir(repo):
+            r = subprocess.run(["git", "-C", repo, "cat-file", "-t", m.group(1)], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL)
+            if r.returncode == 0 and r.stdout.strip() == b"commit":
+                return repo, m.group(1)
+    return None
+
+
+def pqc_lines(source, rel):
+    """The lines of one file of the pinned commit, or None when the commit has no such file."""
+    r = subprocess.run(["git", "-C", source[0], "show", "%s:%s" % (source[1], rel)], stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
+    return r.stdout.decode("utf-8", "replace").split("\n") if r.returncode == 0 else None
 
 
 def load(root, rel):
@@ -115,8 +151,9 @@ def tokens_for(component, by_ref=None, depth=0):
     return {norm(t) for t in toks if len(norm(t)) >= 3}
 
 
-def check(root):
+def check(root, notes=None, require_pqc=False):
     problems = []
+    notes = notes if notes is not None else []
     try:
         cbom = json.loads(load(root, CBOM))
     except (OSError, ValueError) as e:
@@ -154,19 +191,31 @@ def check(root):
     # 2. evidence
     cache = {}
     by_ref = {c.get("bom-ref"): c for c in comps}
+    pqc = pqc_commit(root)
+    pqc_unchecked = 0
     for c in comps:
         toks = tokens_for(c, by_ref)
         for occ in c.get("evidence", {}).get("occurrences", []):
             loc = occ.get("location", "")
-            path = os.path.join(root, loc)
-            if not os.path.isfile(path):
-                problems.append("%s: evidence file %s does not exist" % (c["bom-ref"], loc))
-                continue
+            if loc.startswith(PQC_PREFIX):
+                if pqc is None:
+                    pqc_unchecked += 1
+                    continue
+                if loc not in cache:
+                    cache[loc] = pqc_lines(pqc, loc[len(PQC_PREFIX):])
+                if cache[loc] is None:
+                    problems.append("%s: evidence file %s is not in PQC_encrypt %s" % (c["bom-ref"], loc, pqc[1][:12]))
+                    continue
+            else:
+                path = os.path.join(root, loc)
+                if not os.path.isfile(path):
+                    problems.append("%s: evidence file %s does not exist" % (c["bom-ref"], loc))
+                    continue
+                if "line" in occ and loc not in cache:
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        cache[loc] = f.read().split("\n")
             if "line" not in occ:
                 continue
-            if loc not in cache:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    cache[loc] = f.read().split("\n")
             lines = cache[loc]
             n = occ["line"]
             if n < 1 or n > len(lines):
@@ -179,6 +228,11 @@ def check(root):
                 best = min(near, key=lambda i: abs(i - n)) if near else None
                 hint = " (nearest line that does: %d)" % best if best else ""
                 problems.append("%s: %s:%d no longer mentions it%s" % (c["bom-ref"], loc, n, hint))
+
+    if pqc_unchecked:
+        msg = ("%d evidence line(s) in PQC_encrypt were not checked: the pinned commit is not on this machine "
+               "(python3 tools/bees_pqc.py check fetches it)" % pqc_unchecked)
+        (problems if require_pqc else notes).append(msg)
 
     # 3. engine lists against the TLS protocols
     try:
@@ -223,8 +277,12 @@ def check(root):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--require-pqc", action="store_true")
     args = ap.parse_args()
-    problems = check(args.root)
+    notes = []
+    problems = check(args.root, notes, args.require_pqc)
+    for n in notes:
+        print("cbom: NOTE: " + n)
     for p in problems:
         print("cbom: " + p)
     print("check_cbom: %s" % ("ok" if not problems else "%d problem(s)" % len(problems)))

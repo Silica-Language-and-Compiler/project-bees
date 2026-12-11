@@ -751,3 +751,6 @@ trials/c20_tempus_calls/nodes/*/lib/bees_tempus_spec.silica
 trials/c20_tempus_calls/nodes/*/lib/bees_tempus_node.silica
 trials/c20_tempus_calls/nodes/*/lib/tempus_ids.silica
 trials/c20_tempus_calls/nodes/*/lib/*.derived
+
+# The pinned PQC_encrypt: BEES's own copy of the commit, the package made from it and the selftest's work (tools/bees_pqc.py)
+/build/pqc_encrypt/

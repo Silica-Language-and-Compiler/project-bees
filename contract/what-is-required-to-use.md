@@ -67,6 +67,8 @@ Open consequences:
 ## 5. Other requirements
 
 - The Silica compiler generation BEES is verified against is pinned in `tools/silica.generation`, one line per platform: macOS on Apple Silicon, Linux on x86-64 and Linux on AArch64. `make check-compiler` compares the compiler in use with the line of its own platform.
+- The PQC_encrypt commit BEES packages is pinned in `tools/pqc_encrypt.pin`, with the actors BEES takes and the digest of the package they give. `make check-pqc` fetches that commit into `build/pqc_encrypt/repo` when it is missing, and `make pqc-package` writes the package. No BEES source uses it yet (development-plan/semp-pqnoise.md, section 14).
+- Everything on this page that has a version is also in the bill of materials, `contract/bom.cdx.json` (CycloneDX), which `tools/bees_bom.py generate` writes from the files that decide each version and `make kit` checks. The cryptography is in the CBOM, `contract/cbom.cdx.json`.
 - BEES builds on macOS and Apple Silicon first; Linux follows Silica's phase 3. The native C is common code plus one directory per platform (`native/macos/` built; `native/linux/`, `native/esp32s3/`, `native/nucleo/` placeholders); see `native/README.md`.
 - Goldens carry the platform in their name (`NAME.macos_applesilicon.scout`); a run compares only with its own platform's golden and fails loudly when there is none (`tools/README.md`).
 
