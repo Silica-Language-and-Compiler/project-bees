@@ -1,3 +1,3 @@
 pattern i
-case_clause
-exit=1
+list_at i
+exit=0

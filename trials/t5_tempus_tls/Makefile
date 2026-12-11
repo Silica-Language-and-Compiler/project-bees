@@ -24,6 +24,7 @@ build:
 	@echo "[t5_tempus_tls] built: tempus_tls_selftest"
 
 run: build
+	@chmod 600 "$(HERE)"/certs/*-key.pem "$(BEES_ROOT)"/trials/n4_trust_tls/certs/*-key.pem
 	@cd "$(HERE)" && "$(BIN)" certs ../n4_trust_tls/certs > selftest.sout 2>&1; printf 'exit=%s\n' "$$?" >> selftest.sout
 
 integrate: run

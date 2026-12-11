@@ -10,7 +10,7 @@ fn idle(msg: int64, state: int64) -> (:no_reply, int64) {
 
 fn migrate_n(a: actor_ref, i: int64, n: int64) -> atom {
     sequence proc[concurrency]
-        core: int64 <- 1 + i % 2;
+        core: uint64 <- to_uint64(1 + i % 2);
         _: atom <- migrate_actor(a, core);
         r: atom <- case i + 1 == n of { true -> :ok; false -> migrate_n(a, i + 1, n) }
     produces pure r end

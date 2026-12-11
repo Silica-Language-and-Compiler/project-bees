@@ -29,7 +29,7 @@ fn report(count: int64, broken: boolean) -> atom {
 
 fn send_n(a: actor_ref, i: int64, n: int64) -> atom {
     sequence proc[concurrency]
-        core: int64 <- (i / 100) % 10;
+        core: uint64 <- to_uint64((i / 100) % 10);
         _: atom <- case i % 100 == 0 of {
             true -> migrate_actor(a, core);
             false -> :ok

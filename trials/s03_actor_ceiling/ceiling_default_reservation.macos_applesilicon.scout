@@ -1,2 +1,2 @@
-[silica] abort: stack reservation failed at 0xADDR in silica_rt_actor_spawn+0xADDR
-exit=71
+100000
+exit=0
