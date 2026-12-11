@@ -3,7 +3,7 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:6f0d6c0e-6a52-4f0b-9c55-1b7a8f2a4d31",
-  "version": 2,
+  "version": 3,
   "metadata": {
     "timestamp": "2026-12-11T00:00:00Z",
     "component": {
@@ -150,7 +150,7 @@
       "bom-ref": "lib/pqc-encrypt",
       "name": "PQC_encrypt",
       "version": "0.1.0",
-      "scope": "excluded",
+      "scope": "required",
       "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles the hosted package of this release, which the silica command line installs into ext/PQC_encrypt (checked against the release's SHA-256). Its own cryptographic bill of materials is contract/cbom.cdx.json in the release.",
       "licenses": [
         {
@@ -176,7 +176,7 @@
         },
         {
           "name": "bees:status",
-          "value": "listed and installed; no source under src/ uses it yet"
+          "value": "used by 1 source file(s) under src/: src/trust/bees_pq_link.silica"
         },
         {
           "name": "bees:source",

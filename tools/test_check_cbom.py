@@ -82,22 +82,30 @@ class PqcEvidence(CheckCbom):
         ext = os.path.join(self.tmp, check_cbom.PQC_EXT)
         os.makedirs(os.path.join(ext, "lib", "kem"))
         with open(os.path.join(ext, "lib", "kem", "pqc_mlkem1024.silica"), "w") as f:
-            f.write("// header\nfn mlkem1024_keygen() -> int64 { 0 }\n// end\n")
+            f.write("// header\nfn testkem4096_keygen() -> int64 { 0 }\n// end\n")
         with open(os.path.join(ext, ".silica-install"), "w") as f:
             f.write("someone/PQC_encrypt@v1.2.3\nlib/kem/pqc_mlkem1024.silica\n")
         with open(os.path.join(self.tmp, "silica.bom"), "w") as f:
             f.write('[dependencies]\nPQC_encrypt = "someone/PQC_encrypt@v1.2.3"\n')
+        # the real CBOM's own evidence in PQC_encrypt is taken out of the copy: these tests add theirs
+        path = os.path.join(self.tmp, "contract/cbom.cdx.json")
+        cbom = json.load(open(path))
+        for c in cbom["components"]:
+            occ = c.get("evidence", {}).get("occurrences")
+            if occ:
+                c["evidence"]["occurrences"] = [o for o in occ if not o["location"].startswith(check_cbom.PQC_PREFIX)]
+        json.dump(cbom, open(path, "w"))
 
     def add_component(self, location, line):
         path = os.path.join(self.tmp, "contract/cbom.cdx.json")
         cbom = json.load(open(path))
         cbom["components"].append({
-            "type": "cryptographic-asset", "bom-ref": "algo/ml-kem-1024", "name": "ML-KEM-1024",
+            "type": "cryptographic-asset", "bom-ref": "algo/test-kem-4096", "name": "TEST-KEM-4096",
             "cryptoProperties": {"assetType": "algorithm"},
-            "evidence": {"occurrences": [{"location": location, "line": line, "additionalContext": "mlkem1024_keygen"}]}})
+            "evidence": {"occurrences": [{"location": location, "line": line, "additionalContext": "testkem4096_keygen"}]}})
         json.dump(cbom, open(path, "w"))
         page = os.path.join(self.tmp, "contract/cryptography.md")
-        open(page, "a").write("\nML-KEM-1024\n")
+        open(page, "a").write("\nTEST-KEM-4096\n")
 
     def test_a_line_of_the_pinned_commit_that_mentions_it_passes(self):
         self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 2)

@@ -1,9 +1,9 @@
 # Cryptography in BEES
 
-**Status: written 2026-12-03, describing `main` at `cfbade3`; exposure and data lifetime added 2026-12-07 (D57); source line references brought up to date 2026-12-10, checked by `tools/check_cbom.py`.** This page lists every cryptographic algorithm, protocol, key, token and certificate that BEES uses, where it is used, and with what parameters. It is the readable view of the machine-readable cryptographic bill of materials (CBOM), [`cbom.cdx.json`](cbom.cdx.json) (CycloneDX 1.6).
+**Status: written 2026-12-03, describing `main` at `cfbade3`; exposure and data lifetime added 2026-12-07 (D57); source line references brought up to date 2026-12-10, checked by `tools/check_cbom.py`; the TRUST session link over PQNoise added 2026-12-10 (built and run by one trial, used by no node yet: section 2.3).** This page lists every cryptographic algorithm, protocol, key, token and certificate that BEES uses, where it is used, and with what parameters. It is the readable view of the machine-readable cryptographic bill of materials (CBOM), [`cbom.cdx.json`](cbom.cdx.json) (CycloneDX 1.6).
 
 - **Facts only.** This page and the CBOM record what BEES does. Whether each item meets a given standard (for example CNSA 2.0), and the plan to change it, are kept in [PQC-Gap-Analysis](https://github.com/Silica-Language-and-Compiler/PQC-Gap-Analysis).
-- **BEES owns all of its cryptography.** Every algorithm here, post-quantum included, is implemented and configured by BEES, through its native edge over the TLS library the programmer installs ([what-is-required-to-use.md](what-is-required-to-use.md)). Silica provides no cryptography to BEES.
+- **Where the cryptography comes from.** What runs in a node today is implemented and configured by BEES, through its native edge over the TLS library the programmer installs ([what-is-required-to-use.md](what-is-required-to-use.md)). The TRUST session link that will replace TRUST's TLS (section 2.3) takes its algorithms from PQC_encrypt, a Silica extension listed in `silica.bom`; PQC_encrypt's own CBOM (`contract/cbom.cdx.json` in its release) describes them, and this page says how BEES uses them. The Silica language itself provides no cryptography to BEES.
 - **Keep it in step.** A change to any item below updates this page and `cbom.cdx.json` in the same commit. `python3 tools/check_cbom.py` (run by `make kit`) checks the CBOM against the TLS engine's lists, its source references and this page.
 
 ## 1. Libraries
@@ -13,6 +13,7 @@
 | OpenSSL | 4.1.0 minimum, refused when older at compile time, build time and run time | macOS (Apple Silicon), Linux (AArch64, x86_64) | TLS 1.3 engine; Ed25519 and SHA-512 for TEMPUS; MD5 on Linux | Built. Installed by the programmer (D40). |
 | Mbed TLS | 4.2.0 | NUCLEO-L476RG, ESP32-S3 | TLS 1.3 engine; MD5 | Planned, not built. No ML-KEM, hybrid groups or Ed25519, so the boards use classical X25519 (D41). |
 | CommonCrypto (libSystem) | System | macOS | CSPRNG; MD5 | Built |
+| PQC_encrypt | 0.1.0 (the release `silica.bom` lists) | macOS (Apple Silicon) so far | ML-KEM-1024, AES-256-GCM, SHA-512 and the PQNoise handshake and session, for the TRUST session link | The link is built alone and run by one trial (`trials/p1_pq_link`). No TRUST node uses it yet. Installed by `make ext`. |
 
 ## 2. Protocols
 
@@ -42,18 +43,36 @@ All profiles are set in `make_ctx` in `native/tls/silica_bees_tls.c` (lines 140 
 | `transport tcp` | No encryption | `bees-config-file.md` |
 | EPMD | No encryption, with either transport | `bees-config-file.md` |
 
+### 2.3 PQNoise pqKK: the TRUST session link (built alone; no node uses it yet)
+
+`src/trust/bees_pq_link.silica` (written from `bees_pq_link.silica.in`) is the link that will take the place of TRUST's TLS profile (development-plan/semp-pqnoise.md, section 14.5). Today it is run only by `trials/p1_pq_link`, which joins its two ends inside one program; it does not yet own a `(:tcp)` carrier, and no TRUST node dials or accepts through it. TRUST nodes still use the TLS profile of section 2.1.
+
+| | PQNoise pqKK, TRUST session link |
+|---|---|
+| Protocol | `Noise_pqKK_MLKEM1024_AESGCM_SHA512` (Post Quantum Noise, ACM CCS 2022, over the Noise Protocol Framework), prologue `trust/2`. Implemented by PQC_encrypt's `:pqc_session`; the link reaches it by message and calls no C |
+| Key exchange | ML-KEM-1024 only: each side's long-term key and one ephemeral key for each handshake. No classical key exchange |
+| Record protection | AES-256-GCM, one key and one 64-bit counter for each direction; a message opens only in the order it was sealed |
+| Hash | SHA-512 (the handshake hash and key derivation); also the fingerprint of a public key |
+| Peer trust | pqKK: each side is given the other's ML-KEM-1024 public key in advance. The initiator's fingerprint (SHA-512 of its 1568-byte public key) goes in the clear before message 1, and the responder looks it up before any KEM work. The trial's link accepts one initiator; the whitelist comes with TRUST's use of the link |
+| When the peer is known | The initiator: when the handshake finishes. The responder: only when the first transport message opens, which is the TRUST request frame |
+| Handshake payloads | Empty in both messages (message 1's would not be authenticated and could be replayed) |
+| Wire | Frames of a 2-byte length and up to 65,535 bytes: frame 1 the fingerprint and message 1, frame 2 message 2, then one sealed message in each frame. A TRUST frame is cut into plaintexts of at most 65,519 bytes |
+| Refusals | An unlisted fingerprint, a handshake or transport message the engine refuses, and no free helper name (`pq_unknown_peer`, `pq_refused`, `pq_slots_full` in the audit) each close the connection; the session's keys are forgotten on every path |
+| Random bytes | From the platform's source inside PQC_encrypt, each handshake's passed through SEEC (encrypted under a long-term AES-256 key kept for nothing else) |
+
 ## 3. Algorithms
 
 | Algorithm | Parameters | Where it is used | Source |
 |---|---|---|---|
 | X25519MLKEM768 | Hybrid of X25519 and ML-KEM-768; IANA TLS group 0x11EC | TLS key exchange, all three profiles | `silica_bees_tls.c:146` |
 | ML-KEM-768 | FIPS 203, parameter set 768 | Post-quantum half of X25519MLKEM768 | `silica_bees_tls.c:146` |
+| ML-KEM-1024 | FIPS 203, parameter set 1024 | The TRUST session link (section 2.3): long-term and ephemeral keys of pqKK. Trials only so far | `src/trust/bees_pq_link.silica.in:5`; PQC_encrypt `lib/kem/pqc_mlkem1024.silica` |
 | X25519 | Curve25519 | Classical half of the hybrid; alone for D44 peers, BEAM-mode peers and the boards | `silica_bees_tls.c:146` |
-| AES-256-GCM | 256-bit key | TLS records (`TLS_AES_256_GCM_SHA384`) | `silica_bees_tls.c:143` |
+| AES-256-GCM | 256-bit key | TLS records (`TLS_AES_256_GCM_SHA384`); the TRUST session link's transport messages (section 2.3, trials only so far) | `silica_bees_tls.c:143`; PQC_encrypt `lib/cipher/pqc_aes256_gcm.silica` |
 | ChaCha20-Poly1305 | 256-bit key | TLS records (`TLS_CHACHA20_POLY1305_SHA256`) | `silica_bees_tls.c:143` |
 | SHA-256 | | ChaCha20 suite key schedule; `ecdsa_secp256r1_sha256`; `rsa_pss_*_sha256`; release checksum | `silica_bees_tls.c:143, 147`; `release.yml:77` |
 | SHA-384 | | AES-256-GCM suite key schedule; `rsa_pss_*_sha384` | `silica_bees_tls.c:143, 73` |
-| SHA-512 | | TRUST peer identity; TEMPUS `peer_id`; `rsa_pss_*_sha512` | `silica_bees_tls.c:365`; `silica_bees_tempus.c:70` |
+| SHA-512 | | TRUST peer identity; TEMPUS `peer_id`; `rsa_pss_*_sha512`; the PQNoise handshake hash and the fingerprint of an ML-KEM-1024 public key (section 2.3, trials only so far) | `silica_bees_tls.c:365`; `silica_bees_tempus.c:70`; PQC_encrypt `lib/hash/pqc_sha512.silica` |
 | Ed25519 | | TLS certificates and signatures; TEMPUS identity keys, producer tokens, proof of possession | `silica_bees_tls.c:147, 383`; `silica_bees_tempus.c:26, 41, 58` |
 | ECDSA P-256 with SHA-256 | secp256r1 | TLS certificates and signatures | `silica_bees_tls.c:147` |
 | RSASSA-PSS | Keys of at least 2048 bits; SHA-256/384/512 | BEAM-mode TLS only (PKCS#1 v1.5 not accepted) | `silica_bees_tls.c:73, 140` |
@@ -66,6 +85,7 @@ All profiles are set in `make_ctx` in `native/tls/silica_bees_tls.c` (lines 140 
 |---|---|---|---|---|
 | TRUST session token | Platform CSPRNG | 48 bytes by default (32 to 64) | One per peer fingerprint; memory only; TTL 300 s by default (10 to 3600 s); compared in constant time; revoked on quarantine | `silica_bees_trust.c`; `inter-nodal-modes.md` §3.5 |
 | TRUST peer identity | SHA-512 of the certificate DER (D11) | 64 bytes | Whitelist key and client-side pin | `silica_bees_tls.c:365` |
+| TRUST session-link identity (section 2.3) | ML-KEM-1024 key pair, with an AES-256 key for SEEC | 1568-byte public key; 32-byte SEEC key | Made in PQC_encrypt at the start of each run and held only there, by handle. PQC_encrypt has no key store yet, so a node that is started again has a new identity. Trials only so far | `trials/p1_pq_link/main.silica.in`; PQC_encrypt `lib/actors/pqc_session.silica` |
 | TEMPUS identity key pair | Ed25519 | 32-byte keys | Made on first run, stored by the application | `silica_bees_tempus.c`; `tempus-design.md` |
 | TEMPUS `peer_id` | SHA-512 of the 32-byte public key (OQ-8) | 64 bytes | Node identifier | `tempus-design.md` |
 | TEMPUS producer token | Ed25519 signature over an ETF map of five fields (OQ-7) | 64-byte signature | Normally a few minutes; pinned by `kid`; rotation by configuration (`key_rotated`, OQ-10); the format has no algorithm field | `tempus-design.md` |
@@ -93,6 +113,7 @@ BEES ships no production certificates. The deployment provides them. The trials 
 | Surface | Owner |
 |---|---|
 | TLS profiles (`native/tls`, the TLS links) | Not yet named |
+| The TRUST session link (`src/trust/bees_pq_link.silica.in`) and the PQC_encrypt release in `silica.bom` | Not yet named |
 | TEMPUS token and identity formats | Not yet named |
 | Test PKI (`tools/*certs*`) | Not yet named |
 | Release integrity (`release.yml`) | Not yet named |
@@ -108,6 +129,7 @@ can be decrypted once a quantum computer can break the classical group.
 |---|---|---|---|---|
 | TRUST link, `X25519MLKEM768` | Network, between nodes | RPC arguments and results | Application-defined; may be years | Protected (hybrid) |
 | TRUST link, `X25519` to a D44 peer | Network, between nodes | RPC arguments and results | Application-defined; may be years | **Exposed** for those peers |
+| TRUST session link over PQNoise (section 2.3; no node uses it yet) | Network, between nodes | RPC arguments and results | Application-defined; may be years | Protected (ML-KEM-1024 only) |
 | TEMPUS link | Network, any admitted peer | Descriptors (public), calls between tempus nodes and to bridges | Descriptors: none (public). Calls: application-defined | Protected (hybrid only, NQ-8) |
 | BEAM link, `transport tls`, hybrid | Network, between nodes | Erlang distribution messages | Application-defined | Protected |
 | BEAM link, `transport tls`, `X25519` | Network, between nodes | Erlang distribution messages | Application-defined | **Exposed** (stock OTP 27 and 28) |

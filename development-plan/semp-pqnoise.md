@@ -445,14 +445,19 @@ it. It calls no C: the engine is `:pqc_session`, reached by message.
 |---|---|---|
 | the link | one for each connection | The reference TRUST's actors hold, and the owner of the carrier. Its messages are the carrier vocabulary and the helper's reports. |
 | the helper | one for each connection | PQC_encrypt casts every answer to a registered name, and its message is PQC_encrypt's record, so the link cannot take answers itself (its message type is the carrier vocabulary). The helper's message type is that record; it holds a name for as long as the connection lasts and passes each answer to its link. |
-| the slot keeper | one for each node | Hands out the helpers' names. Names are atoms fixed at build time (spec 20.3.1), so a node has a fixed pool of them. Its state is one integer, a bit for each name in use. |
+| the slot keeper | one for each node | Starts each connection's helper under the first name of the pool that no live actor holds. Names are atoms fixed at build time (spec 20.3.1), so a node has a fixed pool of them. It keeps nothing: the registry says which names are held, and a name is free the moment its helper has ended, on whatever path. Because the keeper alone takes names, two connections never race for one. |
 | the listener | one for each listening address | As `ttlsl`: owns the listening carrier and starts a link for each accepted connection. |
 
 - **The pool is the limit on PQNoise connections a node holds at one time.** A connection that finds no free name is
   closed before any KEM work, with one audit line (`pq_slots_full`). The pool's size is a build-time number of the node
   (its atoms are generated); 16 to begin with. P5 of 14.3 would remove the pool.
 - A name is free again when its helper ends, which the runtime does as part of the actor's end (spec 20.3.1), so a
-  connection that fails on any path gives its name back; the link tells the keeper.
+  connection that fails on any path gives its name back, and nobody has to tell the keeper.
+- **The helper outlives its link.** PQC_encrypt's actor fails (`actor_not_found`) when it answers a name that nobody
+  holds, and a failed `:pqc_session` is started again without any of its sessions. So a link that ends does not stop
+  its helper: it tells it, with the handle it held. The helper asks for that handle to be forgotten, asks the same for a
+  handshake whose answer was still on its way, and ends only when every forget it asked for has been answered. Found by
+  the first run of the trial.
 
 **Bytes on the wire.** Every link frame is a 2-byte length (big endian) and that many bytes.
 
@@ -480,6 +485,24 @@ it. It calls no C: the engine is `:pqc_session`, reached by message.
   bytes), in the place where the TLS link gives the certificate's fingerprint, so the whitelist gate reads the identity
   where it reads it today. The gate acts only when the request frame has arrived, and the request frame is a transport
   message that opened, so nothing is done for an initiator that is not authenticated.
+
+**Step 1 as built (2026-12-10).** `src/trust/bees_pq_link.silica` (written from `bees_pq_link.silica.in` by
+`tools/bees_pq_gen.py`, because Silica has no type aliases and the link's message and state types are long) and
+`trials/p1_pq_link`, which runs both ends in one program over PQC_encrypt's hosted package, joined by relays. Seven
+scenarios: a request and a result; an unlisted fingerprint; a listed fingerprint sent by the holder of another key; a
+transport message altered on the way; no helper name free, for the initiator and for the responder; a frame of 150,000
+bytes cut into three sealed messages. The output is the same on every run (40 of 40), and PQC_encrypt's actor serves
+all seven: no refusal disturbs it. What the trial found, besides the helper's end:
+
+- A responder that is still waiting for its helper when frame 1 arrives must read the frame once the helper is there
+  (the first form kept it and never looked again).
+- A responder that gets no helper name must still close the connection it was given, or the initiator waits for ever.
+- A link acts on nothing before `(:open, owner, _)`: it has no owner to tell.
+
+Not in step 1: the `(:tcp)` carrier and the listener; the owner's receive credit (`(:credit, n)` is accepted and not
+acted on); the handshake's time bound (`:timeout`); the whitelist (the trial's link accepts one initiator); TRUST's use
+of the link. The link's audit lines are printed by the link itself for now; in a node the owner prints them, as with the
+TLS link.
 
 **Order of work.**
 

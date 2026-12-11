@@ -1,0 +1,441 @@
+// BEES TRUST mode over PQNoise: the session link (development-plan/semp-pqnoise.md, section 14.5). It takes the place of the
+// TLS link (dangerous_bees_tls@ttls): upward it speaks the carrier contract of transport design 6.2, so TRUST's connection
+// actors talk to it as they talk to a carrier; downward it owns one carrier and moves only handshake messages and sealed
+// transport messages through it. It calls no C. Its engine is PQC_encrypt's :pqc_session (ext/PQC_encrypt, listed in
+// silica.bom), reached by message: Noise_pqKK_MLKEM1024_AESGCM_SHA512 with the prologue "trust/2".
+//
+// STATE OF THE WORK (2026-12-10): step 1 of 14.5, the link alone. trials/p1_pq_link runs both ends in one program, joined
+// by relays in place of carriers. Not yet here: the (:tcp) carrier and the listener, the owner's receive credit
+// ((:credit, n) is accepted and not acted on: what is opened goes upward as it comes), the handshake's time bound
+// (:timeout), and the whitelist (this link accepts one initiator, given in its state). No TRUST node uses this link yet.
+//
+// THREE ACTORS.
+//   plink    the LINK, one for each connection: the reference TRUST's actors hold, and the owner of the carrier.
+//   helper   one for each connection. PQC_encrypt casts every answer to a registered name, as its own message record, and
+//            a name is an atom fixed when the program is built (spec 20.3.1). The link's message type is the carrier
+//            vocabulary, so it cannot take the answers; the helper's message type is the record, and it holds a name from
+//            the node's pool for as long as the connection lasts and passes each answer to its link as
+//            (:pq, op, answer, data, handle). PQC_encrypt's actor FAILS when it answers a name nobody holds, so the helper
+//            outlives its link: it ends only when every answer it is owed has come (see helper).
+//   keeper   one for each node: starts a connection's helper under the first name of the pool that no live actor holds.
+//            The pool is therefore the limit on PQNoise connections a node holds at one time.
+//
+// THE WIRE. A link frame is a 2-byte length (big endian) and that many bytes. Frame 1, from the initiator: its fingerprint
+// in the clear (the SHA-512 of its public key, 64 bytes; pqKK carries no identity and the responder needs the initiator's
+// key to read message 1), then message 1. Frame 2: message 2. Then one sealed transport message in each frame.
+//
+// WHEN THE PEER IS KNOWN. The initiator: when the handshake finishes; only then is its owner told (:link_up, _). The
+// responder: only when the first transport message opens. It tells its owner (:link_up, _) after message 2 is written, and
+// its first bytes upward are the initiator's fingerprint, where the TLS link gives the certificate's, so the whitelist
+// gate reads the identity where it reads it today; the gate acts when the request frame has come, and the request frame
+// is a transport message that opened.
+//
+// GENERATED from bees_pq_link.silica.in by tools/bees_pq_gen.py (Silica has no type aliases, so the generator writes out the
+// message and state types); `make kit` checks that the two are in step. Edit the .in file.
+//
+// Roles: 0 the initiator (st.peer is the responder's key, st.fp this node's own fingerprint);
+//        2 the responder (st.peer is the one initiator it accepts, st.fp that initiator's fingerprint).
+// Phases: 0 new, 1 asked for a slot (the keeper starts the helper), 2 carrier opening, 3 start asked, 4 waiting for frame 2,
+//         5 finish asked, 6 waiting for frame 1, 7 accept asked, 8 answer asked, 9 up, 10 ended.
+module bees_pq_link;
+
+export plink/2;
+export helper/2;
+export keeper/2;
+
+fn at(s: string, i: int64) -> int64 {
+    sequence proc[transport]
+        b: int64 <- byte_at(s, i)
+    produces pure b end
+}
+fn slice(s: string, start: int64, stop: int64) -> string {
+    sequence proc[mem(normal), transport]
+        out: string <- byte_slice(s, start, stop)
+    produces pure out end
+}
+fn cat2(a: string, b: string) -> string {
+    sequence proc[mem(normal), transport]
+        parts: List[string, mem(normal)] <- [a, b];
+        s: string <- join_bytes(parts)
+    produces pure s end
+}
+fn be16(n: int64) -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [(n / 256) % 256, n % 256];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn rd16(s: string, p: int64) -> int64 { at(s, p) * 256 + at(s, p + 1) }
+// ---- link frames: a 2-byte length, then that many bytes ----
+fn framed(s: string) -> string { cat2(be16(length_bytes(s)), s) }
+fn have_frame(pend: string) -> boolean {
+    case length_bytes(pend) < 2 of {
+        true -> false;
+        false -> length_bytes(pend) >= 2 + rd16(pend, 0)
+    }
+}
+fn first_frame(pend: string) -> string { slice(pend, 2, 2 + rd16(pend, 0)) }
+fn after_frame(pend: string) -> string { slice(pend, 2 + rd16(pend, 0), length_bytes(pend)) }
+
+// ---- the pool of helper names (atoms are fixed when the program is built: spec 20.3.1) ----
+fn slot_name(n: int64) -> atom {
+    case n of {
+        0 -> :bees_pq_0;
+        1 -> :bees_pq_1;
+        2 -> :bees_pq_2;
+        _: int64 -> :bees_pq_3
+    }
+}
+// Whether a name of the pool is held by a live actor, asked of the registry (spec 20.3.1: a name never refers to an ended
+// actor, so a name is free as soon as its helper has ended, on whatever path).
+fn held(n: int64, who: actor_ref) -> boolean {
+    sequence proc[concurrency]
+        reg: actor_ref <- get_pid_registry();
+        r: (atom, actor_ref) <- call(reg, { op: :lookup, name: slot_name(n), pid: who } impl ActorMessage {})
+    produces pure found(r) end
+}
+fn found(r: (atom, actor_ref)) -> boolean {
+    case r of {
+        (a: atom, _p: actor_ref) -> a == :found
+    }
+}
+fn first_free(n: int64, size: int64, who: actor_ref) -> int64 {
+    case n >= size of {
+        true -> 0 - 1;
+        false -> case held(n, who) of { true -> first_free(n + 1, size, who); false -> n }
+    }
+}
+// The slot keeper: (:take, link) starts the link's helper under the first name of the pool that no live actor holds and
+// answers the link (:slot, n); n < 0 when every name is held. It is the only actor that takes a name of the pool, so two
+// connections never race for one. It keeps nothing: the registry says which names are free.
+fn keeper(msg: §KM, st: §KS) -> (:no_reply, §KS) {
+    case msg of {
+        (:take, who: actor_ref) -> {
+            sequence proc[concurrency]
+                n: int64 <- first_free(0, st.size, who);
+                _: boolean <- case n >= 0 of {
+                    true -> started(n, who);
+                    false -> true
+                };
+                _: boolean <- cast(who, (:slot, n) impl ActorMessage {})
+            produces pure (:no_reply, st) end
+        };
+        :none -> (:no_reply, st)
+    }
+}
+fn started(n: int64, who: actor_ref) -> boolean {
+    sequence proc[concurrency]
+        _: actor_ref <- spawn_registered({ lk: who, slot: n, ending: false, wait: 0 }, helper, slot_name(n), stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+    produces pure true end
+}
+
+fn forget(slot: int64, h: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(:pqc_session, { op: :pqc_forget_key, id: 0, reply_to: slot_name(slot), answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: h } impl ActorMessage {})
+    produces pure ok end
+}
+fn good(answer: atom) -> boolean { answer == :pqc_done or answer == :pqc_done_initiator_unauthenticated }
+// what the helper does with one message: 0 pass it to the link, 1 the link has ended (forget its handle), 2 an answer to a
+// forget of its own, 3 a handshake that was made while the link was ending (forget it), 4 nothing
+fn h_kind(msg: §R, st: §HS) -> int64 {
+    case msg.op == :bees_pq_end of {
+        true -> 1;
+        false -> case st.ending of {
+            false -> 0;
+            true -> case msg.op == :pqc_forget_key of {
+                true -> 2;
+                false -> case good(msg.answer) and (msg.op == :pqc_handshake_start_kk or msg.op == :pqc_handshake_accept_kk) of {
+                    true -> 3;
+                    false -> 4
+                }
+            }
+        }
+    }
+}
+// The helper: PQC_encrypt's answers arrive here, under the connection's name, and go to the link. PQC_encrypt's actor
+// fails when it answers a name nobody holds, so the helper outlives the link: when the link ends (:bees_pq_end, with the
+// handle the link held) the helper asks for that handle to be forgotten, and for any handshake whose answer was still on
+// its way, and ends only when every forget it asked for has been answered. Its name is then free again.
+fn helper(msg: §R, st: §HS) -> (:no_reply, §HS) {
+    sequence proc[concurrency]
+        k: int64 <- h_kind(msg, st);
+        _: boolean <- case k of {
+            0 -> cast(st.lk, (:pq, msg.op, msg.answer, msg.data, msg.key_id) impl ActorMessage {});
+            1 -> forget(st.slot, msg.key_id);
+            3 -> forget(st.slot, msg.key_id);
+            _: int64 -> true
+        };
+        wait: int64 <- case k of {
+            1 -> st.wait + 1;
+            3 -> st.wait + 1;
+            2 -> st.wait - 1;
+            _: int64 -> st.wait
+        };
+        _: atom <- case k == 2 and wait == 0 of { true -> stop_self(:normal); false -> :ok }
+    produces pure (:no_reply, { lk: st.lk, slot: st.slot, ending: st.ending or k == 1, wait: wait }) end
+}
+
+fn ask(st: §S, op: atom, key_id: int64, data: string, key: string, info: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(:pqc_session, { op: op, id: 0, reply_to: slot_name(st.slot), answer: :pqc_request, data: data, key: key, info: info, nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
+    produces pure ok end
+}
+fn prologue() -> string { "trust/2" }
+// one line, printed in one call: two links may write at the same moment
+fn audit(event: string, what: string) -> atom {
+    sequence proc[device_io]
+        o: atom <- println(concat(concat(concat("[trust audit] ", event), " "), what))
+    produces pure o end
+}
+
+// Ends the connection on every path: the helper is told, with the handle to forget (it ends when that is done, and its
+// name is free again), the carrier is closed, and the owner is told once.
+fn ended(st: §S, why: atom) -> §S {
+    sequence proc[concurrency]
+        _: boolean <- case st.slot >= 0 of {
+            true -> cast_registered(slot_name(st.slot), { op: :bees_pq_end, id: 0, reply_to: :bees_pq_end, answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: st.hs } impl ActorMessage {});
+            false -> true
+        };
+        // the initiator's carrier is open from phase 2 on; the responder's was open before the link was made (an accepted
+        // connection), so it is closed whenever the link ends, also when no helper name was free
+        _: boolean <- case st.phase <= 9 and (st.phase >= 2 or st.role == 2 and st.phase >= 1) of {
+            true -> cast(st.car, :close impl ActorMessage {});
+            false -> true
+        };
+        _: boolean <- case st.phase < 10 of {
+            true -> cast(st.owner, (:link_down, why) impl ActorMessage {});
+            false -> true
+        }
+    produces pure §ST(phase: 10, hs: 0 - 1, slot: 0 - 1) end
+}
+fn refused(st: §S, event: string, what: string, why: atom) -> §S {
+    sequence
+        _: atom <- audit(event, what)
+    produces pure ended(st, why) end
+}
+
+// ---- the steps ----
+fn on_open(st: §S, me: actor_ref, o: actor_ref) -> §S {
+    sequence proc[concurrency]
+        _: boolean <- cast(st.keeper, (:take, me) impl ActorMessage {})
+    produces pure §ST(owner: o, phase: 1) end
+}
+fn on_slot(st: §S, me: actor_ref, n: int64) -> §S {
+    case n < 0 of {
+        true -> refused(st, "pq_slots_full", "every helper name of this node is in use; the connection is closed before any KEM work", :pq_slots_full);
+        false -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(st.car, (:open, me, "relay") impl ActorMessage {})
+            produces pure case st.role == 0 of {
+                true -> §ST(slot: n, phase: 2);
+                false -> case have_frame(st.pend) of {
+                    // frame 1 came while the helper was being started: it is read now
+                    true -> frame1(§ST(slot: n, phase: 6, pend: after_frame(st.pend)), first_frame(st.pend));
+                    false -> §ST(slot: n, phase: 6)
+                }
+            } end
+        }
+    }
+}
+fn on_car_up(st: §S) -> §S {
+    case st.phase == 2 of {
+        true -> {
+            sequence
+                _: boolean <- ask(st, :pqc_handshake_start_kk, st.id, "", st.peer, prologue())
+            produces pure §ST(phase: 3) end
+        };
+        false -> st
+    }
+}
+// bytes from the carrier: a handshake frame is acted on when it is whole; a transport message is opened one at a time
+fn on_rx(st: §S, r: string) -> §S {
+    sequence
+        pend: string <- cat2(st.pend, r);
+        whole: boolean <- have_frame(pend);
+        out: §S <- case st.phase of {
+            4 -> case whole of {
+                true -> frame2(§ST(pend: after_frame(pend)), first_frame(pend));
+                false -> §ST(pend: pend)
+            };
+            6 -> case whole of {
+                true -> frame1(§ST(pend: after_frame(pend)), first_frame(pend));
+                false -> §ST(pend: pend)
+            };
+            9 -> case whole and st.opening == false of {
+                true -> open_next(§ST(pend: pend));
+                false -> §ST(pend: pend)
+            };
+            _: int64 -> §ST(pend: pend)
+        }
+    produces pure out end
+}
+fn frame2(st: §S, f: string) -> §S {
+    sequence
+        _: boolean <- ask(st, :pqc_handshake_finish, st.hs, f, "", "")
+    produces pure §ST(phase: 5) end
+}
+// frame 1: the initiator's fingerprint in the clear (64 bytes), then message 1. A fingerprint that is not the listed one is
+// closed before any KEM work.
+fn frame1(st: §S, f: string) -> §S {
+    case length_bytes(f) > 64 and slice(f, 0, 64) == st.fp of {
+        true -> {
+            sequence
+                _: boolean <- ask(st, :pqc_handshake_accept_kk, st.id, slice(f, 64, length_bytes(f)), st.peer, prologue())
+            produces pure §ST(phase: 7) end
+        };
+        false -> refused(st, "pq_unknown_peer", "the fingerprint of frame 1 is not in the whitelist; closed before any KEM work", :pq_unknown_peer)
+    }
+}
+fn open_next(st: §S) -> §S {
+    sequence
+        _: boolean <- ask(st, :pqc_session_open, st.hs, first_frame(st.pend), "", "")
+    produces pure §ST(pend: after_frame(st.pend), opening: true) end
+}
+fn put_out(st: §S, me: actor_ref, bs: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast(st.car, (:tx, framed(bs), me) impl ActorMessage {})
+    produces pure ok end
+}
+fn tell_up(st: §S, info: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast(st.owner, (:link_up, info) impl ActorMessage {})
+    produces pure ok end
+}
+fn give_up(st: §S, bs: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast(st.owner, (:rx, bs) impl ActorMessage {})
+    produces pure ok end
+}
+
+// an answer of :pqc_session, passed on by the helper
+fn on_pq(st: §S, me: actor_ref, op: atom, answer: atom, data: string, h: int64) -> §S {
+    case op == :bees_pq_end of {
+        true -> st;
+        false -> case good(answer) of {
+            false -> refused(st, "pq_refused", "the session engine refused a handshake message or a transport message; the connection is closed", :pq_refused);
+            true -> case st.phase of {
+                3 -> {
+                    sequence
+                        _: boolean <- put_out(st, me, cat2(st.fp, data))
+                    produces pure §ST(phase: 4, hs: h, swallow: st.swallow + 1) end
+                };
+                5 -> {
+                    sequence
+                        _: boolean <- tell_up(st, "pq:initiator")
+                    produces pure §ST(phase: 9) end
+                };
+                7 -> {
+                    sequence
+                        _: boolean <- ask(§ST(hs: h), :pqc_handshake_answer, h, "", "", "")
+                    produces pure §ST(phase: 8, hs: h) end
+                };
+                8 -> {
+                    sequence
+                        _: boolean <- put_out(st, me, data);
+                        _: boolean <- tell_up(st, "pq:responder");
+                        _: boolean <- give_up(st, st.fp);
+                        more: boolean <- have_frame(st.pend)
+                    produces pure case more of {
+                        true -> open_next(§ST(phase: 9, swallow: st.swallow + 1));
+                        false -> §ST(phase: 9, swallow: st.swallow + 1)
+                    } end
+                };
+                9 -> case op == :pqc_session_seal of {
+                    true -> {
+                        sequence
+                            _: boolean <- put_out(st, me, data)
+                        produces pure st end
+                    };
+                    false -> case answer == :pqc_done of {
+                        false -> refused(st, "pq_refused", "a transport message opened before the initiator was authenticated", :pq_refused);
+                        true -> {
+                            sequence
+                                _: boolean <- give_up(st, data);
+                                more: boolean <- have_frame(st.pend)
+                            produces pure case more of {
+                                true -> open_next(st);
+                                false -> §ST(opening: false)
+                            } end
+                        }
+                    }
+                };
+                _: int64 -> st
+            }
+        }
+    }
+}
+// A frame from the owner is cut into plaintexts of at most 65519 bytes (a Noise message is at most 65535, and the tag is
+// 16), each sealed on its own, in order. The carrier answers every write with a credit and the owner expects one for its
+// frame, so the credits of all pieces but one are kept here.
+fn piece_max() -> int64 { 65519 }
+fn pieces(n: int64) -> int64 { case n <= piece_max() of { true -> 1; false -> 1 + pieces(n - piece_max()) } }
+fn seal_from(st: §S, s: string, pos: int64) -> boolean {
+    case length_bytes(s) - pos <= piece_max() of {
+        true -> ask(st, :pqc_session_seal, st.hs, slice(s, pos, length_bytes(s)), "", "");
+        false -> {
+            sequence
+                _: boolean <- ask(st, :pqc_session_seal, st.hs, slice(s, pos, pos + piece_max()), "", "")
+            produces pure seal_from(st, s, pos + piece_max()) end
+        }
+    }
+}
+fn on_tx(st: §S, s: string) -> §S {
+    case st.phase == 9 of {
+        true -> {
+            sequence
+                _: boolean <- seal_from(st, s, 0)
+            produces pure §ST(swallow: st.swallow + pieces(length_bytes(s)) - 1) end
+        };
+        false -> st
+    }
+}
+// the carrier's credit for a write: the handshake's own writes are not the owner's
+fn on_tx_credit(st: §S, k: int64) -> §S {
+    case st.swallow > 0 of {
+        true -> §ST(swallow: st.swallow - 1);
+        false -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(st.owner, (:tx_credit, k) impl ActorMessage {})
+            produces pure st end
+        }
+    }
+}
+
+fn step(msg: §M, st: §S, me: actor_ref) -> §S {
+    case msg of {
+        (:open, o: actor_ref, _a: string) -> on_open(st, me, o);
+        (:tx, s: string, _f: actor_ref) -> on_tx(st, s);
+        (:credit, _n: int64) -> st;
+        :close -> ended(st, :closed);
+        (:link_up, _i: string) -> on_car_up(st);
+        (:rx, r: string) -> on_rx(st, r);
+        (:tx_credit, k: int64) -> on_tx_credit(st, k);
+        (:tx_failed, w: atom) -> ended(st, w);
+        (:link_down, w2: atom) -> ended(§ST(phase: case st.phase < 10 of { true -> 1; false -> 10 }), w2);
+        (:slot, n: int64) -> on_slot(st, me, n);
+        (:pq, op: atom, answer: atom, data: string, h: int64) -> on_pq(st, me, op, answer, data, h)
+    }
+}
+fn is_open(msg: §M) -> boolean {
+    case msg of {
+        (:open, _o: actor_ref, _a: string) -> true;
+        (:tx, _s: string, _f: actor_ref) -> false;
+        (:credit, _n: int64) -> false;
+        :close -> false;
+        (:link_up, _i: string) -> false;
+        (:rx, _r: string) -> false;
+        (:tx_credit, _k: int64) -> false;
+        (:tx_failed, _w: atom) -> false;
+        (:link_down, _w2: atom) -> false;
+        (:slot, _n2: int64) -> false;
+        (:pq, _op: atom, _answer: atom, _data: string, _h: int64) -> false
+    }
+}
+// Before (:open, owner, _) the link has no owner to tell, so nothing else is acted on; after it has ended, nothing is.
+fn plink(msg: §M, st: §S) -> (:no_reply, §S) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        out: §S <- case st.phase >= 10 or (st.phase == 0 and is_open(msg) == false) of { true -> st; false -> step(msg, st, me) };
+        _: atom <- case out.phase >= 10 and st.phase < 10 of { true -> stop_self(:normal); false -> :ok }
+    produces pure (:no_reply, out) end
+}

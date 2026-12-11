@@ -8,7 +8,8 @@ bees:source property, so the bill cannot say one thing while the build does anot
   PQC_encrypt                    silica.bom (the release the silica command line installs into ext/); whether any
                                  source under src/ uses it yet is read from src/
   the cryptographic libraries    the library components of the CBOM (contract/cbom.cdx.json), so the two bills agree;
-                                 OpenSSL's version is also compared with the minimum the TLS engine refuses below
+                                 OpenSSL's version is also compared with the minimum the TLS engine refuses below,
+                                 and the CBOM's PQC_encrypt with the release silica.bom lists
   the example TEMPUS clients     the release each one's own build file or README names (Kotlin: the JDK; C#: .NET;
                                  Swift: the tools version; Rust: the edition and the crates of Cargo.lock; Python: the
                                  version and the cryptography package)
@@ -128,13 +129,20 @@ def pqc_encrypt(root):
     }
 
 
-def crypto_libraries(root):
+def crypto_libraries(root, pqc_version):
     """The CBOM's library components, as they stand there, and the check of OpenSSL's version against the engine."""
     try:
         cbom = json.loads(read(root, CBOM))
     except ValueError as e:
         raise BomError("%s: not JSON: %s" % (CBOM, e))
     libs = [dict(c) for c in cbom.get("components", []) if c.get("type") == "library"]
+    # PQC_encrypt is in both bills. This one takes it from silica.bom (pqc_encrypt above); the CBOM's entry must name
+    # the same release.
+    for c in libs:
+        if c.get("bom-ref") == "lib/pqc-encrypt" and c.get("version") != pqc_version:
+            raise BomError("%s says PQC_encrypt %s, but %s lists %s: bring them in step"
+                           % (CBOM, c.get("version"), SILICA_BOM, pqc_version))
+    libs = [c for c in libs if c.get("bom-ref") != "lib/pqc-encrypt"]
     m, n = find(root, ENGINE, r"OPENSSL_VERSION_NUMBER\s*<\s*0x([0-9A-Fa-f]{8})L", "the OpenSSL minimum")
     v = int(m.group(1), 16)
     minimum = "%d.%d.%d" % (v >> 28, (v >> 20) & 0xFF, (v >> 4) & 0xFF)
@@ -193,7 +201,8 @@ def client_tools(root):
 
 def build(root=ROOT):
     """The bill as a dict, without its version and timestamp."""
-    comps = compilers(root) + [pqc_encrypt(root)] + crypto_libraries(root) + client_tools(root)
+    pqc = pqc_encrypt(root)
+    comps = compilers(root) + [pqc] + crypto_libraries(root, pqc["version"]) + client_tools(root)
     refs = [c["bom-ref"] for c in comps]
     if len(set(refs)) != len(refs):
         raise BomError("a bom-ref is repeated: %s" % sorted(r for r in refs if refs.count(r) > 1))

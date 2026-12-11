@@ -3,9 +3,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:12fac30e-d793-42cc-84fc-447466cdb4a4",
-  "version": 1,
+  "version": 2,
   "metadata": {
-    "timestamp": "2026-12-03T00:00:00Z",
+    "timestamp": "2026-12-10T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "project-bees",
@@ -93,6 +93,34 @@
       ]
     },
     {
+      "type": "library",
+      "bom-ref": "lib/pqc-encrypt",
+      "name": "PQC_encrypt",
+      "version": "0.1.0",
+      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, written in Silica. Listed in silica.bom and installed into ext/PQC_encrypt by the silica command line. Its own CBOM, contract/cbom.cdx.json in the release, describes the algorithms; this file records how BEES uses them.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bees:status",
+          "value": "built as the link alone and run only by trials/p1_pq_link; no TRUST node uses it yet (development-plan/semp-pqnoise.md, 14.5)"
+        },
+        {
+          "name": "bees:platforms",
+          "value": "macos_applesilicon"
+        },
+        {
+          "name": "bees:own-cbom",
+          "value": "ext/PQC_encrypt/contract/cbom.cdx.json"
+        }
+      ]
+    },
+    {
       "type": "cryptographic-asset",
       "bom-ref": "algo/x25519mlkem768",
       "name": "X25519MLKEM768",
@@ -172,6 +200,53 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "algo/ml-kem-1024",
+      "name": "ML-KEM-1024",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "parameterSetIdentifier": "1024",
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "2.16.840.1.101.3.4.4.3"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "pqc_encrypt:lib/kem/pqc_mlkem1024.silica",
+            "line": 18
+          },
+          {
+            "location": "src/trust/bees_pq_link.silica.in",
+            "line": 5,
+            "additionalContext": "Noise_pqKK_MLKEM1024_AESGCM_SHA512"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "The TRUST session link: the long-term key of each node and the ephemeral key of each handshake (pqKK)"
+        },
+        {
+          "name": "bees:status",
+          "value": "built as the link alone and run only by trials/p1_pq_link; no TRUST node uses it yet (development-plan/semp-pqnoise.md, 14.5)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "algo/x25519",
       "name": "X25519",
       "cryptoProperties": {
@@ -243,13 +318,17 @@
           {
             "location": "native/tls/silica_bees_tls.c",
             "line": 143
+          },
+          {
+            "location": "pqc_encrypt:lib/cipher/pqc_aes256_gcm.silica",
+            "line": 18
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "TLS record protection (TLS_AES_256_GCM_SHA384), all profiles"
+          "value": "TLS record protection (TLS_AES_256_GCM_SHA384), all profiles; the TRUST session link's transport messages and handshake payloads (PQC_encrypt; trials only so far)"
         }
       ]
     },
@@ -400,13 +479,22 @@
             "location": "native/tempus/silica_bees_tempus.c",
             "line": 70,
             "additionalContext": "bees_tempus_sha512"
+          },
+          {
+            "location": "pqc_encrypt:lib/hash/pqc_sha512.silica",
+            "line": 18
+          },
+          {
+            "location": "trials/p1_pq_link/main.silica.in",
+            "line": 279,
+            "additionalContext": "pqc_sha512"
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "TRUST peer identity (SHA-512 of the certificate DER, D11); TEMPUS peer_id (SHA-512 of the public key); rsa_pss_*_sha512 (BEAM mode)"
+          "value": "TRUST peer identity (SHA-512 of the certificate DER, D11); TEMPUS peer_id (SHA-512 of the public key); rsa_pss_*_sha512 (BEAM mode); the hash of the PQNoise handshake and the fingerprint of an ML-KEM-1024 public key in the TRUST session link (PQC_encrypt; trials only so far)"
         }
       ]
     },
@@ -958,6 +1046,68 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "proto/pqnoise-pqkk-trust",
+      "name": "PQNoise pqKK, TRUST session link (prologue trust/2)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other",
+          "version": "Noise_pqKK_MLKEM1024_AESGCM_SHA512",
+          "cryptoRefArray": [
+            "algo/ml-kem-1024",
+            "algo/aes-256-gcm",
+            "algo/sha-512"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/trust/bees_pq_link.silica.in",
+            "line": 244,
+            "additionalContext": "prologue: the initiator begins pqKK"
+          },
+          {
+            "location": "src/trust/bees_pq_link.silica.in",
+            "line": 183,
+            "additionalContext": "prologue trust/2"
+          },
+          {
+            "location": "pqc_encrypt:lib/noise/pqc_pqnoise.silica",
+            "line": 20,
+            "additionalContext": "pqKK"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TRUST over PQNoise: one handshake of two messages, then sealed transport messages of at most 65535 bytes, each direction under its own AES-256-GCM key and counter"
+        },
+        {
+          "name": "bees:status",
+          "value": "built as the link alone and run only by trials/p1_pq_link; no TRUST node uses it yet (development-plan/semp-pqnoise.md, 14.5)"
+        },
+        {
+          "name": "bees:options",
+          "value": "Both handshake payloads empty. The initiator's fingerprint (SHA-512 of its ML-KEM-1024 public key) goes in the clear before message 1. The responder treats the initiator as authenticated only when the first transport message opens."
+        },
+        {
+          "name": "bees:peer-trust",
+          "value": "Each side knows the other's ML-KEM-1024 public key in advance (pqKK). The responder looks the fingerprint up before any KEM work; the trial's link accepts one initiator."
+        },
+        {
+          "name": "bees:exposure",
+          "value": "network, between nodes (the trial joins the two ends inside one program)"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "protected: ML-KEM-1024 only, no classical key exchange"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "material/trust-token",
       "name": "TRUST session token",
       "cryptoProperties": {
@@ -1028,6 +1178,53 @@
         {
           "name": "bees:used-in",
           "value": "Whitelist key and client-side pin"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "material/trust-pq-identity",
+      "name": "TRUST session-link identity (ML-KEM-1024 key pair and SEEC key)",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "private-key",
+          "algorithmRef": "algo/ml-kem-1024"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "trials/p1_pq_link/main.silica.in",
+            "line": 264,
+            "additionalContext": "pqc_session_new_identity"
+          },
+          {
+            "location": "pqc_encrypt:lib/actors/pqc_session.silica",
+            "line": 27
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "A node's long-term key for pqKK, with the AES-256 key that SEEC mixes into the random bytes of every handshake"
+        },
+        {
+          "name": "bees:status",
+          "value": "made in PQC_encrypt's :pqc_session at the start of each run and held only there, by handle; PQC_encrypt has no key store yet, so a node that is started again has a new identity. built as the link alone and run only by trials/p1_pq_link; no TRUST node uses it yet (development-plan/semp-pqnoise.md, 14.5)"
+        },
+        {
+          "name": "bees:exposure",
+          "value": "the public key is given to peers in advance; its SHA-512 is sent in the clear in frame 1"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "one run, until PQC_encrypt has a key store"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "not a secrecy risk for the public key; the private key never leaves PQC_encrypt"
         }
       ]
     },
@@ -1316,7 +1513,8 @@
       "dependsOn": [
         "lib/openssl",
         "lib/mbedtls",
-        "lib/commoncrypto"
+        "lib/commoncrypto",
+        "lib/pqc-encrypt"
       ]
     },
     {
@@ -1357,6 +1555,15 @@
       "provides": [
         "algo/platform-csprng",
         "algo/md5"
+      ]
+    },
+    {
+      "ref": "lib/pqc-encrypt",
+      "provides": [
+        "algo/ml-kem-1024",
+        "algo/aes-256-gcm",
+        "algo/sha-512",
+        "proto/pqnoise-pqkk-trust"
       ]
     }
   ]

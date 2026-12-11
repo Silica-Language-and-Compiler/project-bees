@@ -18,6 +18,9 @@ INPUTS = [bees_bom.BOM, bees_bom.CBOM, bees_bom.GENERATIONS, bees_bom.SILICA_BOM
           C + "/python/README.md"]
 
 
+LINK = "src/trust/bees_pq_link.silica"   # the source that uses PQC_encrypt
+
+
 class BeesBom(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -25,6 +28,7 @@ class BeesBom(unittest.TestCase):
             os.makedirs(os.path.dirname(os.path.join(self.tmp, p)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, p), os.path.join(self.tmp, p))
         os.makedirs(os.path.join(self.tmp, "src", "trust"))
+        shutil.copy(os.path.join(ROOT, LINK), os.path.join(self.tmp, LINK))
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -72,24 +76,34 @@ class BeesBom(unittest.TestCase):
 
     def test_another_pqc_encrypt_release_in_silica_bom_is_caught(self):
         self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.0", "PQC_encrypt@v9.8.7")
+        self.edit(bees_bom.CBOM, '"name": "PQC_encrypt",\n      "version": "0.1.0"', '"name": "PQC_encrypt",\n      "version": "9.8.7"')
         self.assertTrue(any("lib/pqc-encrypt is out of step with silica.bom" in p for p in bees_bom.check(self.tmp)))
         bees_bom.generate(self.tmp)
         self.assertEqual(self.component("lib/pqc-encrypt")["version"], "9.8.7")
+
+    def test_a_cbom_that_names_another_pqc_encrypt_release_is_a_problem(self):
+        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.0", "PQC_encrypt@v0.2.0")
+        problems = bees_bom.check(self.tmp)
+        self.assertTrue(any("says PQC_encrypt 0.1.0" in p and "lists 0.2.0" in p for p in problems), problems)
+
+    def test_pqc_encrypt_is_listed_once(self):
+        refs = [c["bom-ref"] for c in self.bom()["components"]]
+        self.assertEqual(refs.count("lib/pqc-encrypt"), 1)
 
     def test_a_silica_bom_without_pqc_encrypt_is_a_problem(self):
         self.edit(bees_bom.SILICA_BOM, "PQC_encrypt = ", "# PQC_encrypt = ")
         self.assertTrue(any("does not list PQC_encrypt" in p for p in bees_bom.check(self.tmp)))
 
-    def test_pqc_encrypt_is_excluded_until_a_source_uses_it(self):
-        self.assertEqual(self.component("lib/pqc-encrypt")["scope"], "excluded")
-        with open(os.path.join(self.tmp, "src", "trust", "bees_trust_session.silica"), "w") as f:
-            f.write("fn start() -> atom { PqcEncrypt@start() }\n")
+    def test_pqc_encrypt_is_required_while_a_source_uses_it_and_excluded_when_none_does(self):
+        c = self.component("lib/pqc-encrypt")
+        self.assertEqual(c["scope"], "required")
+        self.assertIn(LINK, next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
+        os.remove(os.path.join(self.tmp, LINK))
         self.assertTrue(any("lib/pqc-encrypt" in p for p in bees_bom.check(self.tmp)))
         bees_bom.generate(self.tmp)
         c = self.component("lib/pqc-encrypt")
-        self.assertEqual(c["scope"], "required")
-        self.assertIn("src/trust/bees_trust_session.silica",
-                      next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
+        self.assertEqual(c["scope"], "excluded")
+        self.assertIn("no source under src/ uses it yet", next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
 
     def test_an_openssl_minimum_the_engine_and_the_cbom_disagree_on_is_a_problem(self):
         self.edit(bees_bom.ENGINE, "0x40100000L", "0x40200000L")

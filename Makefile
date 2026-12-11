@@ -31,6 +31,8 @@ kit:
 	@python3 "$(BEES_ROOT)/tools/bees_bom.py" check
 	@python3 "$(BEES_ROOT)/tools/test_bees_bom.py" 2>&1 | tail -3
 	@python3 "$(BEES_ROOT)/tools/test_bees_pqc.py" 2>&1 | tail -3
+	@python3 "$(BEES_ROOT)/tools/bees_pq_gen.py" --check
+	@python3 "$(BEES_ROOT)/tools/test_bees_pq_gen.py" 2>&1 | tail -3
 
 # PQC_encrypt (silica.bom, tools/bees_pqc.py). ext: install the release silica.bom lists into ext/ with the silica command
 # line. check-pqc: ext/PQC_encrypt holds that release, with its hosted package and its CBOM. pqc-selftest: PQC_encrypt's own

@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Tests of tools/bees_pq_gen.py: the shorthands are written out, a mistake in one is refused, and the committed sources
+are what their .silica.in files give."""
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bees_pq_gen  # noqa: E402
+
+
+class BeesPqGen(unittest.TestCase):
+    def test_types_are_written_out(self):
+        out = bees_pq_gen.expand("fn f(msg: §M, st: §S) -> §R { x }")
+        self.assertNotIn("§", out)
+        self.assertIn("(:pq, atom, atom, string, int64)", out)
+        self.assertIn("swallow: int64 }", out)
+        self.assertIn("key_id: int64 }", out)
+
+    def test_a_longer_shorthand_is_not_read_as_a_shorter_one(self):
+        self.assertIn("(:peer, actor_ref)", bees_pq_gen.expand("§RM"))
+        self.assertNotIn("key_id", bees_pq_gen.expand("§RM §RS"))
+
+    def test_the_state_is_rebuilt_with_the_named_fields_replaced(self):
+        out = bees_pq_gen.expand("§ST(phase: 3, hs: f(a, b))")
+        self.assertIn("phase: 3,", out)
+        self.assertIn("hs: f(a, b),", out)
+        self.assertIn("owner: st.owner,", out)
+        self.assertEqual(out.count(":"), len(bees_pq_gen.FIELDS))
+
+    def test_a_nested_state_inside_a_state_is_written_out(self):
+        out = bees_pq_gen.expand("g(§ST(pend: after(§ST(slot: 1).pend)))")
+        self.assertNotIn("§", out)
+        self.assertNotIn("T(", out)
+        self.assertIn("pend: after({ owner: st.owner,", out)
+        self.assertIn("slot: 1,", out)
+
+    def test_an_unknown_field_or_shorthand_is_refused(self):
+        with self.assertRaises(ValueError):
+            bees_pq_gen.expand("§ST(colour: 1)")
+        with self.assertRaises(ValueError):
+            bees_pq_gen.expand("§ZZ")
+        with self.assertRaises(ValueError):
+            bees_pq_gen.expand("§ST(phase: 1")
+
+    def test_the_committed_sources_are_in_step(self):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "bees_pq_gen.py"), "--check"], stdout=subprocess.PIPE)
+        self.assertEqual(r.returncode, 0, r.stdout.decode())
+
+
+if __name__ == "__main__":
+    unittest.main()
