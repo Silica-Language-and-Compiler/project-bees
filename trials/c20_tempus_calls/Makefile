@@ -37,13 +37,16 @@ natives:
 build: tools natives
 	@python3 "$(BEES_ROOT)/tools/bees_tempus_certs.py" check > /dev/null || { echo "FAIL: [$(N)] the TEMPUS certificates are not what tools/bees_tempus_certs.py writes"; exit 1; }
 	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" build SILICA_COMPILER="$(SILICA_COMPILER)" || exit 1; done
+# Node A's view lines come from its store actor and its audit lines from other actors, so where a view line lands among
+# them varies; the view lines are moved, in their order, to just before the exit line.
 run: build
 	@cd "$(HERE)" && for o in $(OUTS); do : > "$$o.sout"; done; \
 	python3 walk.py . ; rc=$$?; \
 	for n in $(NODES); do [ ! -f nodes/$$n/dangerous_$$n.sout ] || cp nodes/$$n/dangerous_$$n.sout $$n.sout; done; \
 	python3 "$(BEES_ROOT)/tools/bees_tempus_reports.py" s.sout b.sout a.sout n.sout; \
 	$(SED_I) -E -e 's/0x[0-9a-f]{6,}/0xADDR/g' s.sout b.sout a.sout n.sout; \
-	$(SED_I) -E -e '/ d900$$/d' a.sout; exit $$rc
+	$(SED_I) -E -e '/ d900$$/d' a.sout; \
+	awk '/^view /{v[n++]=$$0;next} /^exit=/{for(i=0;i<n;i++)print v[i];n=0} {print} END{for(i=0;i<n;i++)print v[i]}' a.sout > a.sout.tmp && mv a.sout.tmp a.sout; exit $$rc
 integrate: run
 	@cd "$(HERE)" && ok=0; ko=0; for o in $(OUTS); do g="$$o$(GOLD_SUFFIX).scout"; \
 		if [ ! -f "$$g" ]; then echo "MISSING golden for $(BEES_PLATFORM_ID) (record one on this platform with make record-golden): [$(N)] $$g"; ko=$$((ko+1)); \

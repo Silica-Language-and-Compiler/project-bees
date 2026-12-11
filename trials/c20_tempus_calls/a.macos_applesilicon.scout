@@ -7,7 +7,6 @@ store tempus_sentinel: capacity 4, shuffle length 2
 join: no sentinel is configured
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a1
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a1
-view tempus_edge: b19edad2@0
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a2
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a2
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a3
@@ -50,7 +49,6 @@ call: b19edad2 is removed from the tempus_edge store
 application: closed: the callee gave no result; the node removed it from its tempus store
 [tempus audit] user_code_error peer=1fae2ad7f75a0ded the function failed a7
 [tempus audit] bridge_score peer=1fae2ad7f75a0ded raised to 1 a7
-view tempus_edge: (empty)
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a9
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a9
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a10
@@ -64,7 +62,6 @@ application: the tempus store holds no tempus node: closed
 [tempus audit] bridge_score peer=1fae2ad7f75a0ded raised to 2 a10
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a12
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a12
-view tempus_edge: b19edad2@0
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a13
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a13
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a14
@@ -82,7 +79,10 @@ call: b19edad2 is removed from the tempus_edge store
 application: closed: the callee gave no result; the node removed it from its tempus store
 [tempus audit] user_code_error peer=1fae2ad7f75a0ded the function failed a14
 [tempus audit] bridge_score peer=1fae2ad7f75a0ded raised to 3 a14
-view tempus_edge: (empty)
 [tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a16
 [tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a16
+view tempus_edge: b19edad2@0
+view tempus_edge: (empty)
+view tempus_edge: b19edad2@0
+view tempus_edge: (empty)
 exit=0

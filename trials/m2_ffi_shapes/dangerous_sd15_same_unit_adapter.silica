@@ -1,7 +1,10 @@
 use bees_reporter;
-// SD-15 re-test (M2, silica-999936): an adapter in the same unit as the worker.
-// Recorded: E3010, the worker external_danger is "unused" (silica trials note the same).
-module dangerous_fail_sd15_same_unit_adapter;
+// SD-15 re-test: an adapter in the same unit as the worker, with the foreign call in TAIL position.
+// Up to silica-999899 this unit did not compile (E3010, the worker's external_danger was "unused") and was
+// dangerous_fail_sd15_same_unit_adapter. On silica-999888-macos-applesilicon it compiles, and the golden records today's wrong
+// output: the tail-position foreign call faults in clock_ns (exit 70; SD-15 (c), still open). Expected: true / done, which is
+// what this unit prints when the adapter binds the raw call first (`t: int64 <- clock_monotonic_ns_raw(); t + 0`).
+module dangerous_sd15_same_unit_adapter;
 
 wrapper_meta "dangerous_exposure_source/bees/silica_bees_native_wrapper.meta";
 

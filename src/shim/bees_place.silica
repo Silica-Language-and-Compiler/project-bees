@@ -49,11 +49,13 @@ fn pl_counted(pl: int64, epoch: int64) -> int64 { first(core_of(pl), pl_quantum(
 fn child(pl: int64) -> int64 { first(core_of(pl), pl_quantum(pl)) }
 
 // Puts a newly spawned process on the core its pl names, before its first message. spawn's own core argument cannot
-// do it: it takes a uint64 where pl gives an int64, and OS-hosted a spawn on core 0 is put where the runtime likes
-// (silica-defects SD-60).
+// do it: OS-hosted a spawn on core 0 is put where the runtime likes (silica-defects SD-60). A core id is a uint64
+// (spec 15.1.2; migrate_actor took an int64 up to silica-999899), so the int64 core kept in a pl, in a plan entry and
+// in an rq's state is converted with to_uint64 where it is handed to migrate_actor. Those cores are never negative:
+// core_of and plan_to answer 0..65535 for the values first/2 and check_balance/1 build.
 fn place(process: actor_ref, pl: int64) -> atom {
     sequence proc[concurrency]
-        m: atom <- migrate_actor(process, core_of(pl))
+        m: atom <- migrate_actor(process, to_uint64(core_of(pl)))
     produces pure m end
 }
 
@@ -192,7 +194,7 @@ fn send_away(me: actor_ref, wanted: boolean, to_core: int64) -> boolean {
     case wanted of {
         true -> {
             sequence proc[concurrency]
-                m: atom <- migrate_actor(me, to_core)
+                m: atom <- migrate_actor(me, to_uint64(to_core))
             produces pure m == :ok end
         };
         false -> false
@@ -325,7 +327,7 @@ fn spawn_rqs(core: int64, check_every: int64, coordinator: actor_ref, next: acto
             sequence proc[concurrency]
                 r: actor_ref <- spawn({ core: core, check_every: check_every, coord: coordinator, next: next, epoch: 1, fresh: 0, again: 0, longest: 0, work: 0, asked: false, to_core: 0, to_rq: coordinator, quota: 0, moved: 0 },
                     rq, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-                _: atom <- migrate_actor(r, core)
+                _: atom <- migrate_actor(r, to_uint64(core))
             produces pure spawn_rqs(core - 1, check_every, coordinator, r) end
         }
     }

@@ -1,0 +1,13 @@
+// SD-50 (fixed on silica-999888-macos-applesilicon: compiles, exit code 1): a sum whose FIRST variant is an atom literal and
+// which has a tagged tuple variant. Up to silica-999899 the derived decoder did not type-check (E2005 in the derived text) and
+// this unit was fail_sd50_...; (:pong, int64) | :ping, the same variants in the other order, compiled and ran, so
+// tools/bees_wire_gen.py asks for a tagged tuple first.
+use wire_etf;
+fn main() -> int64 {
+    sequence proc[mem(normal), transport]
+        v: :ping | (:pong, int64) <- (:pong, 1);
+        frame: string <- encode((:etf), v);
+        r: (:ok, :ping | (:pong, int64)) | (:rejected, atom) <- decode((:etf), frame);
+        n: int64 <- case r of { (:ok, _w: :ping | (:pong, int64)) -> 1; (:rejected, _y: atom) -> 0 }
+    produces pure n end
+}

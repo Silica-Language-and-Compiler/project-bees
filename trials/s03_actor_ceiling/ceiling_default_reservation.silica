@@ -6,6 +6,9 @@ use bees_reporter;
 // address space runs out on any machine whose memory plus swap is above about 1.3 GB, and the entry prints the same on all
 // of them (8,000 was enough or not by the machine: the 2026-11-21 runs). Lowering the reserve removes the ceiling: see
 // ceiling_100k_1mb.
+// silica-999888-macos-applesilicon: the ceiling is gone. A hosted actor takes no stack memory at spawn and chains chunks as
+// it runs (spec 15.1.2.2, "Chunks"), so nothing is reserved per actor: all 100,000 are spawned (`100000`, exit 0; 0.5 s, 1.7 GB
+// peak), and the Mac golden records that. The Linux goldens still record the abort of their older compilers.
 fn idle(msg: int64, state: int64) -> (:no_reply, int64) {
     (:no_reply, state + msg)
 }
