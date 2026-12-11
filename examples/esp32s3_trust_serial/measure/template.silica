@@ -1,0 +1,65 @@
+// EXPERIMENT: how much heap one BEES frame call holds on the ESP32-S3. measure/run.sh KIND COUNT builds this with the two
+// numbers put in, runs it from RAM and prints the runtime's exit line (heap in use, the blocks held).
+use Supervisor;
+use wire_etf;
+use wireframe;
+use bees_atoms;
+use bees_trust_frame;
+use bees_reporter;
+
+fn args12() -> string {
+    sequence proc[mem(normal)]
+        xs: List[int64, mem(normal)] <- [1, 2]
+    produces pure bees_trust_frame@enc_args_ints(xs) end
+}
+// call demo:add([1, 2]) with req_id "r1", as literal bytes (the frames trial's "call hex" line)
+fn req() -> string {
+    sequence proc[mem(normal), transport]
+        xs: List[int64, mem(normal)] <- [131, 116, 0, 0, 0, 8, 119, 1, 97, 97, 2, 119, 4, 97, 114, 103, 115, 108, 0, 0, 0, 2, 97, 1, 97, 2, 106, 119, 1, 102, 119, 3, 97, 100, 100, 119, 1, 109, 119, 4, 100, 101, 109, 111, 119, 4, 111, 112, 116, 115, 116, 0, 0, 0, 0, 119, 6, 114, 101, 113, 95, 105, 100, 109, 0, 0, 0, 2, 114, 49, 119, 1, 116, 119, 4, 99, 97, 108, 108, 119, 3, 118, 101, 114, 97, 1];
+        s: string <- bytes_of(xs)
+    produces pure s end
+}
+fn op(k: int64, s: string) -> int64 {
+    case k of {
+        7 -> bees_trust_frame@check(s, 32, 4096);
+        8 -> length_bytes(bees_trust_frame@span(s, "t"));
+        10 -> bees_trust_frame@parse_req(s, 32, 4096).code;
+        18 -> length_bytes(bees_trust_frame@enc_hello());
+        19 -> length_bytes(bees_trust_frame@enc_result("r1", bees_trust_frame@enc_value_int(3)));
+        20 -> length_bytes(bees_trust_frame@enc_request(bees_atoms@a_call(), "r1", bees_atoms@a_demo(), bees_atoms@a_add(), 2, args12()));
+        21 -> length_bytes(bees_trust_frame@span(s, "t")) + length_bytes(bees_trust_frame@span(s, "ver")) + length_bytes(bees_trust_frame@span(s, "req_id")) + length_bytes(bees_trust_frame@span(s, "m")) + length_bytes(bees_trust_frame@span(s, "f")) + length_bytes(bees_trust_frame@span(s, "a")) + length_bytes(bees_trust_frame@span(s, "args")) + length_bytes(bees_trust_frame@span(s, "opts"));
+        22 -> case bees_trust_frame@dec_atom(bees_trust_frame@span(s, "t")) of { (:ok, _a: atom) -> 1; (:rejected, _w: atom) -> 0 };
+        23 -> case bees_trust_frame@dec_str(bees_trust_frame@span(s, "req_id")) of { (:ok, v: string) -> length_bytes(v); (:rejected, _w: atom) -> 0 };
+        24 -> case bees_trust_frame@dec_int(bees_trust_frame@span(s, "ver")) of { (:ok, v: int64) -> v; (:rejected, _w: atom) -> 0 };
+        25 -> bees_trust_frame@parse_first(s, 32, 4096).kind;
+        _: int64 -> 0
+    }
+}
+fn loop(k: int64, s: string, i: int64, acc: int64) -> int64 {
+    case i == 0 of {
+        true -> acc;
+        false -> loop(k, s, i - 1, acc + op(k, s))
+    }
+}
+fn worker(msg: { k: int64, n: int64 }, state: int64) -> (:no_reply, int64) {
+    sequence proc[concurrency, device_io]
+        s: string <- req();
+        total: int64 <- loop(msg.k, s, msg.n, 0);
+        _: atom <- print("total ");
+        _: atom <- print_int64(total);
+        _: atom <- println("");
+        _: boolean <- cast_exit(0)
+    produces
+        pure (:no_reply, state)
+    end
+}
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        _: atom <- bees_reporter@start();
+        w: actor_ref <- spawn(0, worker, stack_policy(0, :release_on_return), state_policy(:keep_state_area));
+        _: boolean <- cast(w, { k: KIND, n: COUNT } impl ActorMessage {});
+        code: int64 <- wait_for_exit()
+    produces
+        pure code
+    end
+}

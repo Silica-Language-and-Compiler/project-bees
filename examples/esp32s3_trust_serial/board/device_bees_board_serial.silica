@@ -1,0 +1,219 @@
+// EXPERIMENT: BEES on the ESP32-S3 board, talking to a Mac peer over the board's native USB serial link.
+//
+// The board answers trust/1 requests (BEES TRUST mode's frames, src/trust/bees_trust_frame.silica: a 4-byte length and one
+// ETF map per frame) that arrive over the (:serial) carrier on the USB-Serial-JTAG controller. It is NOT a TRUST node: there
+// is no TLS, no peer identity, no token and no whitelist table, only the frame codec, the forbidden guard and the framing,
+// which are the parts of BEES that are pure Silica.
+//
+// The exchange (the Mac end is ../mac_peer/dangerous_bees_serial_peer.silica):
+//   board -> Mac   hello                                   on :link_up
+//   Mac -> board   call demo:add([1, 2]), req_id "r1"
+//   board -> Mac   result "r1" 3
+//   Mac -> board   call demo:add([40, 2]), req_id "r2"
+//   board -> Mac   result "r2" 42
+//   Mac -> board   call erlang:apply([1, 2]), req_id "r3"  forbidden: the board prints the refusal and sends nothing
+//   the board closes the link after the refusal and ends with status 0 when it served two calls and refused one.
+//
+// main only starts the reporter and the supervisor and waits: every frame is handled in the owner actor, whose stacks grow
+// from the heap, so main's fixed stacks stay small (the image tool sizes them from main's own call chain).
+use Supervisor;
+use wire_etf;
+// spawn_dangerous_carrier adds this `use` implicitly; it is written out because the board image tooling links a program
+// with the modules its source names in `use` lines.
+use device_esp32s3_usb_serial_jtag;
+use wireframe;
+use bees_atoms;
+use bees_trust_frame;
+use bees_reporter;
+
+carried_on usb: (:serial) (:usb_serial_jtag);
+
+impl AppSupervisor for Supervisor;
+
+fn sum(xs: List[int64, mem(normal)], acc: int64) -> int64 {
+    case xs of {
+        []: List[int64, mem(normal)] -> acc;
+        [h: int64, t: List[int64, mem(normal)]] -> sum(t, acc + h)
+    }
+}
+
+// demo:add over the request's args span (an ETF list without the version byte): the sum, or -1 when the args are not a
+// list of integers.
+fn add_args(args: string) -> int64 {
+    sequence proc[mem(normal), transport]
+        decoded: (:ok, List[int64, mem(normal)]) | (:rejected, atom) <- decode((:etf), bees_trust_frame@cat2(bees_trust_frame@b1(131), args), { max_bytes: 4096, max_depth: 2, max_length: 16 });
+        total: int64 <- case decoded of {
+            (:ok, xs: List[int64, mem(normal)]) -> sum(xs, 0);
+            (:rejected, _why: atom) -> 0 - 1
+        }
+    produces
+        pure total
+    end
+}
+
+fn say_call(req_id: string, m: atom, f: atom, tail: string) -> atom {
+    sequence proc[device_io]
+        _: atom <- print("call ");
+        _: atom <- print(req_id);
+        _: atom <- print(" ");
+        _: atom <- print(bees_atoms@spelling(m));
+        _: atom <- print(":");
+        _: atom <- print(bees_atoms@spelling(f));
+        o: atom <- println(tail)
+    produces
+        pure o
+    end
+}
+
+// BEES's forbidden guard (src/trust/bees_trust_guard.silica) does not fit: with it the image is too large to load into the
+// board's RAM. This stands in for it and refuses the erlang module only.
+fn forbidden(m: atom) -> boolean { m == bees_atoms@a_erlang() }
+
+// One request that passed the structural check. Returns 1 when it was served, 100 when it was refused.
+fn serve(car: device_actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }) -> int64 {
+    case forbidden(r.m) of {
+        true -> {
+            _: atom <- say_call(r.req_id, r.m, r.f, " refused: forbidden");
+            100
+        };
+        false -> {
+            sequence proc[concurrency]
+                total: int64 <- add_args(r.args);
+                _: atom <- say_call(r.req_id, r.m, r.f, concat(" -> ", bees_trust_frame@int_text(total)));
+                seg: string <- bees_trust_frame@frame4(bees_trust_frame@enc_result(r.req_id, bees_trust_frame@enc_value_int(total)));
+                _: boolean <- cast_device(car, (:tx, seg, self()) impl ActorMessage {})
+            produces
+                pure 1
+            end
+        }
+    }
+}
+
+// One complete frame from the peer. Returns what it adds to the tally (1 served, 100 refused, 10000 a bad frame).
+fn take_frame(car: device_actor_ref, frame0: string) -> int64 {
+    sequence proc[device_io]
+        r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string } <- bees_trust_frame@parse_req(frame0, 32, 4096);
+        n: int64 <- case r.code == 0 of {
+            true -> serve(car, r);
+            false -> {
+                _: atom <- print("bad frame: ");
+                _: atom <- println(r.what);
+                10000
+            }
+        }
+    produces
+        pure n
+    end
+}
+
+fn owner(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom),
+         state: { car: device_actor_ref, rx: { mode: atom, expected: int64, pending: string }, tally: int64 })
+    -> (:no_reply, { car: device_actor_ref, rx: { mode: atom, expected: int64, pending: string }, tally: int64 }) {
+    case msg of {
+        (:link_up, info: string) -> {
+            sequence proc[concurrency, device_io]
+                _: atom <- print("link up ");
+                _: atom <- println(info);
+                _: boolean <- cast_device(state.car, (:credit, 4) impl ActorMessage {});
+                seg: string <- bees_trust_frame@frame4(bees_trust_frame@enc_hello());
+                _: boolean <- cast_device(state.car, (:tx, seg, self()) impl ActorMessage {});
+                _: atom <- println("hello sent")
+            produces
+                pure (:no_reply, state)
+            end
+        };
+        (:tx_credit, _n: int64) -> (:no_reply, state);
+        (:rx, segment: string) -> {
+            sequence proc[concurrency]
+                un: (:more, { mode: atom, expected: int64, pending: string }) | (:frame, string, { mode: atom, expected: int64, pending: string }) | (:rejected, atom) <- wireframe@unframe(state.rx, segment, 4096);
+                added: int64 <- case un of {
+                    (:more, _r0: { mode: atom, expected: int64, pending: string }) -> 0;
+                    (:frame, frame0: string, _r3: { mode: atom, expected: int64, pending: string }) -> take_frame(state.car, frame0);
+                    (:rejected, _why1: atom) -> 10000
+                };
+                rx2: { mode: atom, expected: int64, pending: string } <- case un of {
+                    (:more, r1: { mode: atom, expected: int64, pending: string }) -> r1;
+                    (:frame, _frame: string, r2: { mode: atom, expected: int64, pending: string }) -> r2;
+                    (:rejected, why2: atom) -> {
+                        sequence proc[device_io, concurrency]
+                            _: atom <- print("framing rejected ");
+                            _: atom <- print_atom(why2);
+                            _: atom <- println("");
+                            _: boolean <- cast_device(state.car, :close impl ActorMessage {})
+                        produces pure state.rx end
+                    }
+                };
+                // The Mac closing its end is not seen here as a closed link, so the board closes when the exchange is done.
+                _: boolean <- case state.tally + added >= 102 of {
+                    true -> cast_device(state.car, :close impl ActorMessage {});
+                    false -> cast_device(state.car, (:credit, 1) impl ActorMessage {})
+                }
+            produces
+                pure (:no_reply, { car: state.car, rx: rx2, tally: state.tally + added })
+            end
+        };
+        (:tx_failed, why3: atom) -> {
+            sequence proc[device_io]
+                _: atom <- print("tx failed ");
+                _: atom <- print_atom(why3);
+                _: atom <- println("")
+            produces
+                pure (:no_reply, state)
+            end
+        };
+        (:link_down, why4: atom) -> {
+            sequence proc[device_io, concurrency]
+                _: atom <- print("link down ");
+                _: atom <- print_atom(why4);
+                _: atom <- println("");
+                _: atom <- print("served ");
+                _: atom <- print_int64(state.tally % 100);
+                _: atom <- print(" refused ");
+                _: atom <- print_int64((state.tally / 100) % 100);
+                _: atom <- println("");
+                _: boolean <- case why4 == :closed and state.tally == 102 of {
+                    true -> cast_exit(0);
+                    false -> cast_exit(1)
+                }
+            produces
+                pure (:no_reply, state)
+            end
+        }
+    }
+}
+
+// The app's work, run by the supervisor's one worker: spawn the carrier worker and the owner, open the link.
+fn app_worker(msg: atom, state: int64) -> (:no_reply, int64) {
+    sequence proc[concurrency]
+        car: device_actor_ref <- spawn_dangerous_carrier(usb, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        me: actor_ref <- spawn({ car: car, rx: wireframe@fresh(:stream), tally: 0 }, owner, stack_policy(0, :release_on_return), state_policy(:keep_state_area));
+        _: boolean <- cast_device(car, (:open, me, "") impl ActorMessage {})
+    produces
+        pure (:no_reply, state)
+    end
+}
+
+fn init(initial_state: int64) -> (
+    { strategy: :one_for_one | :one_for_all | :rest_for_one, allowed_restart_count: int64, restarts_time_frame: int64 },
+    List[{ id: atom, agent_type: :worker | :supervisor, initial_state: int64, behavior: fn(msg: atom, state: int64) -> (:no_reply, int64), restart: :permanent | :temporary | :transient, shutdown: int64, flavor: :plain | :dangerous, state_policy: state_policy }, mem(normal)]
+) {
+    sequence proc[mem(normal)]
+        flags: { strategy: :one_for_one | :one_for_all | :rest_for_one, allowed_restart_count: int64, restarts_time_frame: int64 } <- { strategy: :one_for_one, allowed_restart_count: 0, restarts_time_frame: 1 };
+        children: List[{ id: atom, agent_type: :worker | :supervisor, initial_state: int64, behavior: fn(msg: atom, state: int64) -> (:no_reply, int64), restart: :permanent | :temporary | :transient, shutdown: int64, flavor: :plain | :dangerous, state_policy: state_policy }, mem(normal)] <- [
+            { id: :app_worker, agent_type: :worker, initial_state: initial_state, behavior: app_worker, restart: :transient, shutdown: 0, flavor: :plain, state_policy: state_policy(:keep_state_area) }
+        ]
+    produces
+        pure (flags, children)
+    end
+}
+
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        _: atom <- bees_reporter@start();
+        _: supervisor_ref <- spawn_registered_supervisor(AppSupervisor, 0, :app_supervisor, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- cast_registered(:app_worker, (:start) impl ActorMessage {});
+        code: int64 <- wait_for_exit()
+    produces
+        pure code
+    end
+}

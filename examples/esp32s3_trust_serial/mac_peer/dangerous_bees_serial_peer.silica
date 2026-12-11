@@ -1,0 +1,183 @@
+// EXPERIMENT: the Mac end of ../board/device_bees_board_serial.silica. It opens the board's native USB serial port with the hosted
+// (:serial) carrier, waits for the board's trust/1 hello, then makes three calls with BEES's TRUST frame code
+// (src/trust/bees_trust_frame.silica): demo:add([1, 2]), demo:add([40, 2]) and erlang:apply([1, 2]), which the board's
+// forbidden guard refuses without an answer. It prints each result and closes a second after the last request.
+// run.sh replaces the placeholder port in a copy of this file before compiling it.
+module dangerous_bees_serial_peer;
+
+use wire_etf;
+use wireframe;
+use dangerous_sockets;
+use dangerous_serial_carrier;
+use trial_wait_int64;
+use bees_atoms;
+use bees_trust_frame;
+
+carried_on board: (:serial) (:serial_port, "/dev/cu.usbmodem-PLACEHOLDER", 115200);
+
+fn args2(a: int64, b: int64) -> string {
+    sequence proc[mem(normal)]
+        xs: List[int64, mem(normal)] <- [a, b]
+    produces pure bees_trust_frame@enc_args_ints(xs) end
+}
+
+fn send_call(car: dangerous_actor_ref, req_id: string, m: atom, f: atom, a: int64, b: int64) -> atom {
+    sequence proc[concurrency, device_io]
+        seg: string <- bees_trust_frame@frame4(bees_trust_frame@enc_request(bees_atoms@a_call(), req_id, m, f, 2, args2(a, b)));
+        _: boolean <- cast(car, (:tx, seg, self()) impl ActorMessage {});
+        _: atom <- print("sent call ");
+        _: atom <- print(req_id);
+        _: atom <- print(" ");
+        _: atom <- print(bees_atoms@spelling(m));
+        _: atom <- print(":");
+        o: atom <- println(bees_atoms@spelling(f))
+    produces
+        pure o
+    end
+}
+
+fn int_of(r: (:ok, int64) | (:rejected, atom)) -> int64 {
+    case r of { (:ok, n: int64) -> n; (:rejected, _w: atom) -> 0 - 1 }
+}
+
+// The board's hello: answer with the first call. Returns the next step, or 99 when the frame is not a hello.
+fn take_hello(car: dangerous_actor_ref, frame0: string) -> int64 {
+    sequence proc[device_io]
+        p: { code: int64, what: string, kind: int64, token: string } <- bees_trust_frame@parse_first(frame0, 32, 4096);
+        next: int64 <- case p.code == 0 and p.kind == 1 of {
+            true -> {
+                _: atom <- println("board hello");
+                _: atom <- send_call(car, "r1", bees_atoms@a_demo(), bees_atoms@a_add(), 1, 2);
+                1
+            };
+            false -> {
+                _: atom <- print("not a hello: ");
+                _: atom <- println(p.what);
+                99
+            }
+        }
+    produces
+        pure next
+    end
+}
+
+// A result: print it and make the next call. step 1 expects r1, step 2 expects r2. Returns the next step, 99 on an error.
+fn take_result(car: dangerous_actor_ref, frame0: string, step: int64) -> int64 {
+    sequence proc[concurrency, device_io]
+        q: { code: int64, what: string, kind: int64, a: string, b: string } <- bees_trust_frame@parse_reply(frame0, 32, 4096);
+        next: int64 <- case q.code == 0 and q.kind == 2 of {
+            true -> {
+                _: atom <- print("result ");
+                _: atom <- print(q.a);
+                _: atom <- print(" = ");
+                _: atom <- print_int64(int_of(bees_trust_frame@dec_int(q.b)));
+                _: atom <- println("");
+                _: atom <- case step == 1 of {
+                    true -> send_call(car, "r2", bees_atoms@a_demo(), bees_atoms@a_add(), 40, 2);
+                    false -> {
+                        _: atom <- send_call(car, "r3", bees_atoms@a_erlang(), bees_atoms@a_apply(), 1, 2);
+                        _: timer_ref <- send_after(1000, self(), :finish impl ActorMessage {});
+                        :ok
+                    }
+                };
+                step + 1
+            };
+            false -> {
+                _: atom <- print("not a result: ");
+                _: atom <- println(q.what);
+                99
+            }
+        }
+    produces
+        pure next
+    end
+}
+
+fn owner(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :finish,
+         state: { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, step: int64 })
+    -> (:no_reply, { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, step: int64 }) {
+    case msg of {
+        (:link_up, _info: string) -> {
+            sequence proc[concurrency, device_io]
+                _: atom <- println("serial open");
+                _: boolean <- cast(state.car, (:credit, 4) impl ActorMessage {})
+            produces
+                pure (:no_reply, state)
+            end
+        };
+        (:tx_credit, _n: int64) -> (:no_reply, state);
+        :finish -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(state.car, :close impl ActorMessage {})
+            produces
+                pure (:no_reply, state)
+            end
+        };
+        (:rx, segment: string) -> {
+            sequence proc[concurrency]
+                un: (:more, { mode: atom, expected: int64, pending: string }) | (:frame, string, { mode: atom, expected: int64, pending: string }) | (:rejected, atom) <- wireframe@unframe(state.rx, segment, 4096);
+                step2: int64 <- case un of {
+                    (:more, _r0: { mode: atom, expected: int64, pending: string }) -> state.step;
+                    (:frame, frame0: string, _r3: { mode: atom, expected: int64, pending: string }) -> case state.step == 0 of {
+                        true -> take_hello(state.car, frame0);
+                        false -> take_result(state.car, frame0, state.step)
+                    };
+                    (:rejected, _why1: atom) -> 99
+                };
+                rx2: { mode: atom, expected: int64, pending: string } <- case un of {
+                    (:more, r1: { mode: atom, expected: int64, pending: string }) -> r1;
+                    (:frame, _frame: string, r2: { mode: atom, expected: int64, pending: string }) -> r2;
+                    (:rejected, why2: atom) -> {
+                        sequence proc[device_io, concurrency]
+                            _: atom <- print("framing rejected ");
+                            _: atom <- print_atom(why2);
+                            _: atom <- println("");
+                            _: boolean <- cast_exit(3)
+                        produces pure state.rx end
+                    }
+                };
+                _: boolean <- cast(state.car, (:credit, 1) impl ActorMessage {})
+            produces
+                pure (:no_reply, { car: state.car, rx: rx2, step: step2 })
+            end
+        };
+        (:tx_failed, why4: atom) -> {
+            sequence proc[device_io]
+                _: atom <- print("tx failed ");
+                _: atom <- print_atom(why4);
+                _: atom <- println("")
+            produces pure (:no_reply, state) end
+        };
+        (:link_down, why5: atom) -> {
+            sequence proc[device_io, concurrency]
+                _: atom <- print("link down ");
+                _: atom <- print_atom(why5);
+                _: atom <- println("");
+                _: boolean <- case why5 == :closed and state.step == 3 of {
+                    true -> cast_exit(0);
+                    false -> cast_exit(1)
+                }
+            produces
+                pure (:no_reply, state)
+            end
+        }
+    }
+}
+
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        _: supervisor_ref <- trial_wait_int64@start();
+        _: boolean <- trial_wait_int64@run(fn() -> int64 {
+            sequence proc[concurrency]
+                car: dangerous_actor_ref <- spawn_dangerous_carrier(board, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                me: actor_ref <- spawn({ car: car, rx: wireframe@fresh(:stream), step: 0 }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                _: boolean <- cast(car, (:open, me, "") impl ActorMessage {})
+            produces
+                pure 0
+            end
+        });
+        code: int64 <- wait_for_exit()
+    produces
+        pure code
+    end
+}
