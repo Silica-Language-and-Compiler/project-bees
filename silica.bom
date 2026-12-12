@@ -15,4 +15,4 @@
 [dependencies]
 # The CNSA 2.0 algorithms and the PQNoise handshakes and sessions (development-plan/semp-pqnoise.md). BEES compiles
 # its hosted package, ext/PQC_encrypt/dist/hosted.
-PQC_encrypt = "Silica-Language-and-Compiler/PQC_encrypt@v0.1.0"
+PQC_encrypt = "Silica-Language-and-Compiler/PQC_encrypt@v0.1.1"

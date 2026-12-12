@@ -1,0 +1,19 @@
+# trials/n7_trust_mux_pq: the atoms of the demo service and of the clients' requests (as trials/n5_trust_mux_tls's
+# nodes), and the registered names this application gives the per-fingerprint actors, the per-server token cache
+# and the per-server session manager
+demo
+add
+echo
+slow
+crash
+note
+secret
+stats
+stop
+badarith
+apply
+error
+bees_trust_peer_0
+bees_trust_peer_1
+bees_trust_srv_0
+bees_trust_mgr_0

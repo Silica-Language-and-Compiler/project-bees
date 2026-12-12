@@ -19,7 +19,10 @@ SILICA = '''#!/usr/bin/env bash
 d="ext/${2##*/}"
 mkdir -p "$d/dist/hosted" "$d/contract"
 echo "$2@$4" > "$d/.silica-install"
-for f in pqc_encrypt_actors PqcDigests PqcKeys PqcEncrypt; do echo "// $f" > "$d/dist/hosted/$f.silica"; done
+for f in pqc_encrypt_actors PqcDigests PqcKeys PqcEncrypt; do echo "// $f" > "$d/dist/hosted/$f.silica"; echo "$f.silica" >> "$d/dist/hosted/silica.config.lines"; done
+echo Carrier.silica > "$d/dist/hosted/stdlib.lines"
+mkdir -p "$d/tools"
+printf 'import os, sys\nos.path.exists(sys.argv[1]) and os.unlink(sys.argv[1])\n' > "$d/tools/forget_test_store.py"
 echo '{}' > "$d/contract/cbom.cdx.json"
 '''
 
@@ -101,6 +104,71 @@ class BeesPqc(unittest.TestCase):
             else:
                 os.environ["SILICA_HOME"] = old_home
         self.assertTrue(any("silica command line is not installed" in p for p in problems))
+
+
+class Prepare(unittest.TestCase):
+    """prepare on a leaf made for the test, with a stand-in standard library whose one foreign wrapper is built with cc."""
+
+    def setUp(self):
+        BeesPqc.setUp(self)
+        self.assertEqual(bees_pqc.install(self.root, self.silica)[0], [])
+        self.stdlib = os.path.join(self.root, "stdlib")
+        os.makedirs(os.path.join(self.stdlib, "net"))
+        for m in ("Supervisor", "Carrier", "dangerous_tcp_carrier"):
+            with open(os.path.join(self.stdlib, m + ".silica"), "w") as f:
+                f.write("// " + m)
+        with open(os.path.join(self.stdlib, "net", "w_wrapper.meta"), "w") as f:
+            f.write('link_library: "w"\n')
+        with open(os.path.join(self.stdlib, "net", "w.c"), "w") as f:
+            f.write("int w(void) { return 1; }\n")
+        self.leaf = os.path.join(self.root, "trials", "leaf")
+        os.makedirs(self.leaf)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    bom = BeesPqc.bom
+
+    def test_the_leaf_gets_links_to_the_package_and_the_standard_library_and_the_archive(self):
+        problems, _ = bees_pqc.prepare(self.leaf, self.root, self.stdlib, extra=["dangerous_tcp_carrier.silica"])
+        self.assertEqual(problems, [])
+        lib = os.path.join(self.leaf, "lib")
+        for name in ("pqc_encrypt_actors.silica", "PqcEncrypt.silica", "Supervisor.silica", "Carrier.silica",
+                     "dangerous_tcp_carrier.silica"):
+            self.assertTrue(os.path.isfile(os.path.join(lib, name)), name)
+            self.assertTrue(os.path.islink(os.path.join(lib, name)), name)
+        des = os.path.join(self.leaf, "dangerous_exposure_source")
+        self.assertTrue(os.path.islink(os.path.join(des, "sockets", "w_wrapper.meta")))
+        self.assertTrue(os.path.isfile(os.path.join(des, "lib", "libw.a")))
+
+    def test_a_link_the_package_no_longer_has_is_removed_and_a_file_of_the_leafs_own_is_kept(self):
+        self.assertEqual(bees_pqc.prepare(self.leaf, self.root, self.stdlib, extra=["dangerous_tcp_carrier.silica"])[0], [])
+        own = os.path.join(self.leaf, "lib", "mine.silica")
+        with open(own, "w") as f:
+            f.write("// mine")
+        self.assertEqual(bees_pqc.prepare(self.leaf, self.root, self.stdlib)[0], [])
+        self.assertFalse(os.path.lexists(os.path.join(self.leaf, "lib", "dangerous_tcp_carrier.silica")))
+        self.assertTrue(os.path.isfile(own))
+
+    def test_a_file_of_the_leafs_own_with_a_package_modules_name_is_refused(self):
+        os.makedirs(os.path.join(self.leaf, "lib"))
+        with open(os.path.join(self.leaf, "lib", "PqcKeys.silica"), "w") as f:
+            f.write("// not the package's")
+        problems, _ = bees_pqc.prepare(self.leaf, self.root, self.stdlib)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("PqcKeys.silica", problems[0])
+
+    def test_a_missing_standard_library_module_is_named(self):
+        problems, _ = bees_pqc.prepare(self.leaf, self.root, self.stdlib, extra=["nowhere.silica"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("nowhere.silica", problems[0])
+
+    def test_forget_removes_a_store_with_the_releases_tool(self):
+        store = os.path.join(self.leaf, "pqc_keys.sildat")
+        with open(store, "w") as f:
+            f.write("x")
+        self.assertEqual(bees_pqc.forget([store], self.root)[0], [])
+        self.assertFalse(os.path.exists(store))
 
 
 if __name__ == "__main__":

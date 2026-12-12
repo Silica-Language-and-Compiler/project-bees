@@ -15,8 +15,9 @@ class BeesPqGen(unittest.TestCase):
     def test_types_are_written_out(self):
         out = bees_pq_gen.expand("fn f(msg: §M, st: §S) -> §R { x }")
         self.assertNotIn("§", out)
-        self.assertIn("(:pq, atom, atom, string, int64)", out)
-        self.assertIn("swallow: int64 }", out)
+        self.assertIn("(:pq, atom, atom, string, int64, int64)", out)
+        self.assertIn("hs_ms: uint64, tk: int64, wl: actor_ref,", out)
+        self.assertIn("au: boolean, hheld: boolean, held: string }", out)
         self.assertIn("key_id: int64 }", out)
 
     def test_a_longer_shorthand_is_not_read_as_a_shorter_one(self):
@@ -37,6 +38,25 @@ class BeesPqGen(unittest.TestCase):
         self.assertIn("pend: after({ owner: st.owner,", out)
         self.assertIn("slot: 1,", out)
 
+    def test_the_carrier_reference_type_is_the_one_given(self):
+        self.assertIn("car: dangerous_actor_ref,", bees_pq_gen.expand("§S", car="dangerous_actor_ref"))
+        self.assertIn("car: actor_ref,", bees_pq_gen.expand("§S", car="actor_ref"))
+        self.assertEqual(bees_pq_gen.expand("x: §CAR", car="actor_ref"), "x: actor_ref")
+
+    def test_a_new_state_has_what_is_given_and_a_links_beginning_for_the_rest(self):
+        out = bees_pq_gen.expand("§NEW(owner: o, car: c, keeper: k, role: 2, id: i, peer: p, fp: f, hs_ms: t)")
+        self.assertIn("owner: o,", out)
+        self.assertIn("phase: 0,", out)
+        self.assertIn("slot: 0 - 1,", out)
+        self.assertIn('pend: "",', out)
+        self.assertNotIn("st.", out)
+        with self.assertRaises(ValueError):  # a field every new link must be given
+            bees_pq_gen.expand("§NEW(owner: o, car: c, keeper: k, role: 2, id: i, peer: p, fp: f)")
+
+    def test_a_files_own_shorthand_is_written_out_and_its_line_left_out(self):
+        out = bees_pq_gen.expand("//§ XM = (:go, int64) | :stop\n//§ X = int64\nfn f(m: §XM, n: §X) -> §X { n }\n")
+        self.assertEqual(out, "fn f(m: (:go, int64) | :stop, n: int64) -> int64 { n }\n")
+
     def test_an_unknown_field_or_shorthand_is_refused(self):
         with self.assertRaises(ValueError):
             bees_pq_gen.expand("§ST(colour: 1)")
@@ -44,6 +64,18 @@ class BeesPqGen(unittest.TestCase):
             bees_pq_gen.expand("§ZZ")
         with self.assertRaises(ValueError):
             bees_pq_gen.expand("§ST(phase: 1")
+
+    def test_a_link_form_changes_the_links_reference_and_the_carrier_modules_name_only(self):
+        src = ("use carrier;\nfn f(c: dangerous_actor_ref, st: { c: dangerous_actor_ref, edge: dangerous_actor_ref }) -> int64 "
+               "{ carrier@mtu((:tcp)) + dangerous_tcp_carrier@x() }\n")
+        out = bees_pq_gen.link_form("\n" + src, "x.silica", True)
+        self.assertIn("fn f(c: actor_ref, st: { c: actor_ref, edge: dangerous_actor_ref })", out)
+        self.assertIn("\nuse Carrier;\n", out)
+        self.assertIn("Carrier@mtu((:tcp)) + dangerous_tcp_carrier@x()", out)
+        self.assertTrue(out.startswith("// THIS FILE IS GENERATED from x.silica"))
+        kept = bees_pq_gen.link_form("\n" + src, "x.silica", False)
+        self.assertIn("fn f(c: dangerous_actor_ref,", kept)
+        self.assertIn("\nuse Carrier;\n", kept)
 
     def test_the_committed_sources_are_in_step(self):
         r = subprocess.run([sys.executable, os.path.join(HERE, "bees_pq_gen.py"), "--check"], stdout=subprocess.PIPE)

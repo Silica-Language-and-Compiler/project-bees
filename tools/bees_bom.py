@@ -86,13 +86,14 @@ def compilers(root):
 
 
 def pqc_users(root):
-    """The .silica files under src/ that name PQC_encrypt's root module or one of its actors."""
+    """The .silica and .part files under src/ that name PQC_encrypt's root module or one of its actors (a .part is
+    pasted into a program's root unit; the .in files that such a file is written from are not counted twice)."""
     users = []
     for d, _, files in os.walk(os.path.join(root, "src")):
         for f in sorted(files):
-            if f.endswith(".silica"):
+            if f.endswith((".silica", ".part")):
                 with open(os.path.join(d, f), encoding="utf-8", errors="replace") as h:
-                    if re.search(r"\bPqcEncrypt@|:pqc_(session|signer|hasher|kem|cipher|key_deriver)\b", h.read()):
+                    if re.search(r"\bPqcEncrypt@|\bdangerous_PqcEncrypt\b|:pqc_(session|signer|hasher|kem|cipher|key_deriver)\b", h.read()):
                         users.append(os.path.relpath(os.path.join(d, f), root))
     return sorted(users)
 

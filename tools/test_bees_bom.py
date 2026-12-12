@@ -18,7 +18,8 @@ INPUTS = [bees_bom.BOM, bees_bom.CBOM, bees_bom.GENERATIONS, bees_bom.SILICA_BOM
           C + "/python/README.md"]
 
 
-LINK = "src/trust/bees_pq_link.silica"   # the source that uses PQC_encrypt
+LINK = "src/trust/bees_pq_link.silica"   # the sources that use PQC_encrypt: the link, and the part of a node's root unit
+PART = "src/shim/bees_trust_link_pq.part"
 
 
 class BeesBom(unittest.TestCase):
@@ -29,6 +30,8 @@ class BeesBom(unittest.TestCase):
             shutil.copy(os.path.join(ROOT, p), os.path.join(self.tmp, p))
         os.makedirs(os.path.join(self.tmp, "src", "trust"))
         shutil.copy(os.path.join(ROOT, LINK), os.path.join(self.tmp, LINK))
+        os.makedirs(os.path.join(self.tmp, "src", "shim"))
+        shutil.copy(os.path.join(ROOT, PART), os.path.join(self.tmp, PART))
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -75,16 +78,16 @@ class BeesBom(unittest.TestCase):
         self.assertEqual(bees_bom.check(self.tmp), [])
 
     def test_another_pqc_encrypt_release_in_silica_bom_is_caught(self):
-        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.0", "PQC_encrypt@v9.8.7")
-        self.edit(bees_bom.CBOM, '"name": "PQC_encrypt",\n      "version": "0.1.0"', '"name": "PQC_encrypt",\n      "version": "9.8.7"')
+        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.1", "PQC_encrypt@v9.8.7")
+        self.edit(bees_bom.CBOM, '"name": "PQC_encrypt",\n      "version": "0.1.1"', '"name": "PQC_encrypt",\n      "version": "9.8.7"')
         self.assertTrue(any("lib/pqc-encrypt is out of step with silica.bom" in p for p in bees_bom.check(self.tmp)))
         bees_bom.generate(self.tmp)
         self.assertEqual(self.component("lib/pqc-encrypt")["version"], "9.8.7")
 
     def test_a_cbom_that_names_another_pqc_encrypt_release_is_a_problem(self):
-        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.0", "PQC_encrypt@v0.2.0")
+        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.1", "PQC_encrypt@v0.2.0")
         problems = bees_bom.check(self.tmp)
-        self.assertTrue(any("says PQC_encrypt 0.1.0" in p and "lists 0.2.0" in p for p in problems), problems)
+        self.assertTrue(any("says PQC_encrypt 0.1.1" in p and "lists 0.2.0" in p for p in problems), problems)
 
     def test_pqc_encrypt_is_listed_once(self):
         refs = [c["bom-ref"] for c in self.bom()["components"]]
@@ -98,7 +101,9 @@ class BeesBom(unittest.TestCase):
         c = self.component("lib/pqc-encrypt")
         self.assertEqual(c["scope"], "required")
         self.assertIn(LINK, next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
+        self.assertIn(PART, next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
         os.remove(os.path.join(self.tmp, LINK))
+        os.remove(os.path.join(self.tmp, PART))
         self.assertTrue(any("lib/pqc-encrypt" in p for p in bees_bom.check(self.tmp)))
         bees_bom.generate(self.tmp)
         c = self.component("lib/pqc-encrypt")

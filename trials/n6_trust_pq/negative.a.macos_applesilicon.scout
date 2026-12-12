@@ -1,0 +1,65 @@
+[trust] transport: PQNoise pqKK (ML-KEM-1024, AES-256-GCM, SHA-512) through PQC_encrypt; peer identity: the SHA-512 of its public key
+[trust] mode trust, transport PQNoise pqKK (prologue trust/2, ML-KEM-1024, AES-256-GCM, SHA-512; peers by the SHA-512 of their public key, the whitelist and the pins only), listen 127.0.0.1:26600, whitelist 2 entries, pinned servers 0, frame_size_max 4096, args_len_max 4096, term_depth_max 32, call_timeout_ms 400, first_frame_timeout_ms 500, suspicion_limit 8, token_bytes 48, token_ttl_sec 300, one request per connection (B1)
+[trust] listening on 127.0.0.1:26600
+[trust audit] pq_handshake_timeout fp=- the handshake was not finished in time; the connection is closed 0
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 1
+[trust audit] token_reject fp=<fp of bn> token invalid, expired or revoked 1
+[trust audit] suspicion fp=<fp of bn> raised by token_reject 1
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 2
+[trust audit] protocol_error fp=<fp of bn> request before the token step, frame dropped: t=call 2
+[trust audit] suspicion fp=<fp of bn> raised by protocol_error 2
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 3
+[trust audit] protocol_error fp=<fp of bn> t or ver missing or wrong 3
+[trust audit] suspicion fp=<fp of bn> raised by protocol_error 3
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 4
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 4
+[trust audit] protocol_error fp=<fp of bn> truncated 4
+[trust audit] suspicion fp=<fp of bn> raised by protocol_error 4
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 5
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 5
+[trust audit] protocol_error fp=<fp of bn> frame refused before decoding: too_large 5 5
+[trust audit] suspicion fp=<fp of bn> raised by protocol_error 5
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 6
+[trust audit] timeout fp=<fp of bn> stage first_frame 6
+[trust audit] suspicion fp=<fp of bn> raised by timeout 6
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 7
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 7
+[trust audit] forbidden_mfa fp=<fp of bn> erlang:apply/3 7
+[trust audit] suspicion fp=<fp of bn> raised by forbidden_mfa 7
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 8
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 8
+[trust audit] admitted fp=<fp of bn> call demo:add/2 8
+[trust audit] suspicion fp=<fp of bn> lowered by a permitted request 6
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 9
+[trust audit] token_accepted fp=<fp of bn> fast path, no token_issue 9
+[trust audit] admitted fp=<fp of bn> cast demo:note/1 9
+[demo] note got 7
+[trust audit] suspicion fp=<fp of bn> lowered by a permitted request 5
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 10
+[trust audit] token_accepted fp=<fp of bn> fast path, no token_issue 10
+[trust audit] forbidden_mfa fp=<fp of bn> bees_trust_admin:reset/1 10
+[trust audit] suspicion fp=<fp of bn> raised by forbidden_mfa 6
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 11
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 11
+[trust audit] permission_denied fp=<fp of bn> demo:secret/0 11
+[trust audit] suspicion fp=<fp of bn> raised by permission_denied 7
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 12
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 12
+[trust audit] admitted fp=<fp of bn> call demo:crash/1 12
+[trust audit] user_code_error fp=<fp of bn> badarith 12
+[trust audit] suspicion fp=<fp of bn> raised by user_code_error 8
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 13
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 13
+[trust audit] admitted fp=<fp of bn> call demo:slow/1 13
+[trust audit] timeout fp=<fp of bn> stage call 13
+[trust audit] suspicion fp=<fp of bn> raised by timeout 9
+[trust audit] quarantined fp=<fp of bn> above suspicion_limit; token revoked, connections refused until an operator reset 9
+[trust audit] late_result_dropped fp=<fp of bn> the call had timed out 13
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 14
+[trust audit] quarantined fp=<fp of bn> connection refused 14
+[operator] reset of whitelist entry 0 (node b), local only
+[trust audit] reset fp=<fp of bn> operator reset (local only): suspicion 0, quarantine lifted 0
+[trust audit] pq_established fp=- Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, as responder: the initiator's first message opened 15
+[trust audit] token_issued fp=<fp of bn> new token for this fingerprint (the token itself is never logged) 15
+[trust audit] admitted fp=<fp of bn> call demo:add/2 15
+exit=0

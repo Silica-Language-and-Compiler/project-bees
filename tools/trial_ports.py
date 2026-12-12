@@ -83,10 +83,13 @@ TABLE = {
     "c17_tempus_bridge_rust": (25900, "the Rust TEMPUS client against real bridges (C17): +0 TRUST node T, +1 bridge B1 (tempus/1), +2 bridge B2 (tempus/1), +3 the Rust client's sentinel listener that B2 joins through, +4 the address the Rust client advertises as an edge, +5 the Rust client's listener with a bridge token, +6 and +7 the TRUST ports in the bridges' bees.config (not bound: a bridge's TRUST side only dials), +8 an address nobody listens on"),
     "c18_tempus_silica_client": (26000, "the Silica TEMPUS client's added coverage (C18): offsets to be recorded here by the trial's author"),
     "c19_tempus_bridge_terms": (26400, "tuples and floats across a bridge (C19): +0 the TRUST node T's listener, +1 the tempus/1 listener of bridge B, +3 the address the Python client advertises as an edge (nothing listens there), +6 the TRUST port in the bridge's bees.config (no whitelist: nothing listens)"),
+    "p2_pq_tcp": (26500, "the TRUST session link over PQNoise and the (:tcp) carrier (P2): +0 the listening node, +1 the runner (tools/run_pq_nodes.py), which tells each node what to do; the dialing node binds nothing"),
+    "n6_trust_pq": (26600, "TRUST over PQNoise session links (N6): +0 node a, the server; the clients bind nothing"),
+    "n7_trust_mux_pq": (26700, "TRUST sessions over PQNoise session links (N7): +0 node a, the multiplexing server; the clients bind nothing"),
     "c20_tempus_calls": (26300, "calls between tempus nodes (C20; T9): +0 node S (a sentinel), +1 node B (a tempus node that serves calls), +2 node A (a tempus node that serves calls and calls B), +3 node N (a tempus node with no call table), +4 the address the Python driver advertises as a tempus node, +5 the address it advertises as a bridge and as a sentinel (nothing listens on +4 or +5)"),
     "n2_gen": (26200, "+0 BEES node g's listener; +90 the trial's private EPMD (base above the tempus-extension-nodes branch's blocks)"),
 }
-NEXT_BASE = 26500
+NEXT_BASE = 26800
 
 # leaves that never bind a port but whose files may carry a port number as DATA (a frame's field): not checked for literals
 DATA_ONLY = {"n2_frames": "the EPMD ALIVE2 frame carries port 47500 as a value; nothing listens",

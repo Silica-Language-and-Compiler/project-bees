@@ -1,12 +1,14 @@
 --- scenario 1: a request and a result
 initiator: link up pq:initiator
-initiator: credit for its frame: 1
+initiator: send credits: 8
+initiator: send credits: 1
 initiator: received result 3
 initiator: link down closed
 responder: link up pq:responder
+responder: send credits: 8
 responder: the peer's fingerprint came first, 64 bytes: yes
 responder: received call demo:add [1, 2]
-responder: credit for its frame: 1
+responder: send credits: 1
 responder: link down closed
 --- scenario 2: a fingerprint the responder does not list
 [trust audit] pq_unknown_peer the fingerprint of frame 1 is not in the whitelist; closed before any KEM work
@@ -19,10 +21,9 @@ responder: link down pq_refused
 --- scenario 4: a transport message altered on the way
 [trust audit] pq_refused the session engine refused a handshake message or a transport message; the connection is closed
 initiator: link up pq:initiator
-initiator: credit for its frame: 1
+initiator: send credits: 8
+initiator: send credits: 1
 initiator: link down closed
-responder: link up pq:responder
-responder: the peer's fingerprint came first, 64 bytes: yes
 responder: link down pq_refused
 --- scenario 5: no helper name is free for the initiator
 [trust audit] pq_slots_full every helper name of this node is in use; the connection is closed before any KEM work
@@ -32,15 +33,17 @@ initiator: link down pq_slots_full
 responder: link down pq_slots_full
 --- scenario 7: a frame of 150,000 bytes
 initiator: link up pq:initiator
-initiator: credit for its frame: 1
+initiator: send credits: 8
+initiator: send credits: 1
 initiator: received result 3
 initiator: link down closed
 responder: link up pq:responder
+responder: send credits: 8
 responder: the peer's fingerprint came first, 64 bytes: yes
 responder: received 65519 bytes, the first 10, the last 52
 responder: received 65519 bytes, the first 59, the last 13
 responder: received 18962 bytes, the first 20, the last 91
-responder: credit for its frame: 1
+responder: send credits: 1
 responder: link down closed
 --- done
 exit=0

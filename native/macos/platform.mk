@@ -23,3 +23,6 @@ PLATFORM_LOCAL_IPV4 := ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr 
 PLATFORM_SRC_CFLAGS :=
 PLATFORM_NATIVE_NEEDS_CRYPTO :=
 PLATFORM_RPATH_FLAG :=
+# what a program links besides the archive when it uses PQC_encrypt's key store (its platform key wrapper keeps the store's
+# key-encryption keys in the Keychain; ext/PQC_encrypt/docs/key-store.md)
+PLATFORM_PQC_KEY_LDFLAGS := -framework Security -framework CoreFoundation

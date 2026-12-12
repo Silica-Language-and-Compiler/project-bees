@@ -1,0 +1,44 @@
+# The atoms src/trust/bees_pq_link.silica writes as literals (D30: a unit's own manifest). None is on TRUST's wire.
+# the pool of helper names: a connection's helper is registered under one for as long as the connection lasts
+bees_pq_0
+bees_pq_1
+bees_pq_2
+bees_pq_3
+bees_pq_4
+bees_pq_5
+bees_pq_6
+bees_pq_7
+bees_pq_8
+bees_pq_9
+bees_pq_10
+bees_pq_11
+bees_pq_12
+bees_pq_13
+bees_pq_14
+bees_pq_15
+# the link's own messages: the keeper's (:take, link) and (:slot, n), the helper's (:pq, ...), the end it is told, and the
+# question to the node's key holder, (:peer, fingerprint)
+take
+slot
+pq
+bees_pq_end
+peer
+# the reasons a link ends with, beside the carrier contract's
+pq_refused
+pq_slots_full
+pq_unknown_peer
+server_not_pinned
+# PQC_encrypt's request record, as the link writes it: the session actor's registered name, the operations asked and the
+# answers read (ext/PQC_encrypt, lib/actors)
+pqc_session
+pqc_request
+pqc_done
+pqc_done_initiator_unauthenticated
+pqc_key_store_not_ready
+pqc_forget_key
+pqc_handshake_start_kk
+pqc_handshake_accept_kk
+pqc_handshake_answer
+pqc_handshake_finish
+pqc_session_seal
+pqc_session_open

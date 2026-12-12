@@ -61,7 +61,7 @@ fn trust_session_open(srv: int64, gen: int64, msg: (:who, int64, atom, atom, int
         kt: int64 <- bees_trust_values@word_t(t);
         tm: int64 <- bees_trust_values@word_l(t);
         lim: { mgr: atom, kt: int64, mc: int64 } <- { mgr: sv.mgr, kt: kt, mc: t.session.max_calls };
-        c: dangerous_actor_ref <- trust_link_new(carrier_new(), srv, h, tm);
+        c: BEES_LINK_REF <- trust_link_new(carrier_new(), srv, h, tm);
         tx: actor_ref <- spawn({ c: c, n: 0 }, dangerous_bees_trust_mux@mtx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         p: actor_ref <- bees_trust_slots@pend_start(tx, srv, gen, msg, lim);
         k: actor_ref <- spawn({ asm: tx, c: c, tx: tx, pend: p, srv: srv, kind: trust_mgr_k(msg) % 10, phase: 1, live: false, acked: false, grace: false, cname: cn, ka: ka, kt: kt }, dangerous_bees_trust_mux@mcli, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));

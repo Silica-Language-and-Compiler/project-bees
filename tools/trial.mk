@@ -13,6 +13,7 @@
 #                       the golden (NAME.$(BEES_PLATFORM_ID).golden_fail)
 #   NAME.$(BEES_PLATFORM_ID).scout   golden stdout+stderr+exit code of entry NAME on this platform (recorded, then diffed; e.g.
 #                       NAME.macos_applesilicon.scout; a run compares only with its own platform's golden, tools/README.md)
+#   TRIAL_RUN, GOLDEN_NAMES, TRIAL_BEFORE_RUN, TRIAL_AFTER_RUN   (optional, set by the leaf's Makefile before the include) see below
 #   sout.sed            (optional) sed -E script applied to every entry's NAME.sout after its run (paired entries too), for what varies
 #                       between runs (e.g. where the runtime's own lines land)
 #
@@ -47,6 +48,10 @@ FAIL_UNITS  := $(filter fail_% dangerous_fail_%,$(ALL_UNITS))
 ENTRY_UNITS := $(filter-out fail_% dangerous_fail_%,$(ALL_UNITS))
 ENTRIES     := $(ENTRY_UNITS:.silica=)
 LIB_UNITS   := $(sort $(notdir $(wildcard $(LEAF)/lib/*.silica)))
+# A leaf may run its entries its own way: TRIAL_RUN is then the whole of `run` (a shell command, started in the leaf), and
+# GOLDEN_NAMES the outputs it writes (NAME.sout, compared with NAME.PLATFORM.scout). TRIAL_BEFORE_RUN and TRIAL_AFTER_RUN are
+# shell commands, each ending in `;`, around every entry's run of the ordinary `run`.
+GOLDEN_NAMES ?= $(ENTRIES)
 
 .DEFAULT_GOAL := build
 .PHONY: build run integrate record-golden clean help silica.config units bees_atoms
@@ -102,6 +107,7 @@ build: silica.config
 	case "$$archives" in *libsilica_bees_tls.a*) archives="$$archives $(OPENSSL_LDFLAGS)";; esac; \
 	case "$$archives" in *libsilica_bees_native.a*) archives="$$archives $(NATIVE_CRYPTO_LDFLAGS)";; esac; \
 	case "$$archives" in *libsilica_bees_tempus.a*) archives="$$archives $(OPENSSL_LIBDIR_FLAGS) -lcrypto";; esac; \
+	case "$$archives" in *libsilica_pqc_platform_key.a*) archives="$$archives $(PLATFORM_PQC_KEY_LDFLAGS)";; esac; \
 	for e in $(ENTRIES); do \
 		[ -f "$$e.o" ] || { echo "FAIL: [$(LEAF_NAME)] $$e.o missing"; exit 1; }; \
 		$(CLANG) "$$e.o" $$libs $$rt $$archives $(LDFLAGS) -o "$$e" || exit 1; \
@@ -109,8 +115,12 @@ build: silica.config
 	echo "[$(LEAF_NAME)] built: $(ENTRIES)"
 
 run: build
-	@cd "$(LEAF)" && for e in $(filter-out $(PAIRED),$(ENTRIES)); do $(call RUN_TRIAL,./$$e,$$e.sout); \
+ifneq ($(TRIAL_RUN),)
+	@cd "$(LEAF)" && $(TRIAL_RUN)
+else
+	@cd "$(LEAF)" && for e in $(filter-out $(PAIRED),$(ENTRIES)); do $(TRIAL_BEFORE_RUN) $(call RUN_TRIAL,./$$e,$$e.sout); $(TRIAL_AFTER_RUN) \
 		if [ -f sout.sed ]; then $(SED_I) -E -f sout.sed "$$e.sout"; fi; done
+endif
 	@cd "$(LEAF)" && for p in $(PAIR_FILES); do \
 		set -- $$(cat "$$p"); \
 		"$(BEES_ROOT)/tools/run_pair.py" "./$$1" "$$1.sout" "$$(cat "$$1.wait_for_exit")" "./$$2" "$$2.sout" "$$(cat "$$2.wait_for_exit")"; \
@@ -134,7 +144,7 @@ endef
 
 integrate: run
 	@cd "$(LEAF)" && ok=0; ko=0; \
-	for e in $(ENTRIES); do \
+	for e in $(GOLDEN_NAMES); do \
 		if [ ! -f "$$e$(GOLD_SUFFIX).scout" ]; then echo "MISSING golden for $(BEES_PLATFORM_ID) (record one on this platform with make record-golden): [$(LEAF_NAME)] $$e$(GOLD_SUFFIX).scout"; ko=$$((ko+1)); \
 		elif diff -Bw -q "$$e.sout" "$$e$(GOLD_SUFFIX).scout" > /dev/null; then ok=$$((ok+1)); \
 		else echo "DIFF: [$(LEAF_NAME)] $$e"; diff -Bw "$$e$(GOLD_SUFFIX).scout" "$$e.sout" || true; ko=$$((ko+1)); fi; \
@@ -152,7 +162,7 @@ integrate: run
 	echo "[$(LEAF_NAME)] $$ok passed, $$ko failed"; [ "$$ko" -eq 0 ]
 
 record-golden: run
-	@cd "$(LEAF)" && for e in $(ENTRIES); do cp "$$e.sout" "$$e$(GOLD_SUFFIX).scout"; done; \
+	@cd "$(LEAF)" && for e in $(GOLDEN_NAMES); do cp "$$e.sout" "$$e$(GOLD_SUFFIX).scout"; done; \
 	$(COMPILE_FAIL_FN); \
 	for f in $(FAIL_UNITS); do compile_fail "$$f"; cp "$${f%.silica}.cur_fail" "$${f%.silica}$(GOLD_SUFFIX).golden_fail"; done; \
 	echo "[$(LEAF_NAME)] goldens recorded"

@@ -10,13 +10,21 @@ ext/PQC_encrypt/dist/hosted. ext/ is not in git.
                                  release with its hosted package and its CBOM (run `make ext` when it does not)
   bees_pqc.py install            install the listed release into ext/ with `silica install` (make ext). Needs the
                                  silica command line: on PATH, or in ~/.silica/bin (SILICA_HOME)
+  bees_pqc.py prepare LEAF       make a trial leaf ready to compile and link the hosted package (see prepare below):
+                                 links in LEAF/lib to the package's modules and to the modules of Silica's standard
+                                 library it needs, and LEAF/dangerous_exposure_source with the sidecars and archives of
+                                 the foreign functions behind the key store and the (:tcp) carrier
+  bees_pqc.py forget STORE...    remove key stores a trial run left: each file, and on macOS its keys in the Keychain
+                                 (the release's own tools/forget_test_store.py)
   bees_pqc.py selftest [TEST...] build and run PQC_encrypt's own actor tests of the installed release with the compiler
                                  BEES uses: by default session_actor_kat (the PQNoise handshakes and sessions) and
                                  signer_actor_kat (ML-DSA-87). Slow: the package is compiled once for each test. The
                                  work is done in a copy, build/pqc_encrypt/selftest, so ext/ stays as installed.
 
 The compiler of `selftest`: SILICA_COMPILER, else the one the silica command line installed, else
-../silica/binaries/silica-compiler. Exit status 0 when all is as listed, 1 otherwise.
+../silica/binaries/silica-compiler. Silica's standard library sources, for `selftest` and `prepare`: SILICA_STDLIB, else
+the ones the silica command line installed (~/.silica/stdlib), else ../silica/compiler/stdlib. They must be the ones of
+the compiler in use. Exit status 0 when all is as listed, 1 otherwise.
 """
 import argparse
 import os
@@ -31,7 +39,11 @@ BOM = "silica.bom"
 NAME = "PQC_encrypt"
 EXT = "ext/" + NAME
 PACKAGE = EXT + "/dist/hosted"
-PACKAGE_FILES = ("pqc_encrypt_actors.silica", "PqcDigests.silica", "PqcKeys.silica", "PqcEncrypt.silica")
+# what every hosted package has; the rest is in the package's own silica.config.lines, which differs by platform
+PACKAGE_FILES = ("pqc_encrypt_actors.silica", "PqcDigests.silica", "silica.config.lines")
+# the platform's pack in the release (platforms/<name>), by sys.platform
+PLATFORM_PACKS = {"darwin": "macos-applesilicon", "linux": "linux-aarch64"}
+LINKS_LIST = ".pqc_links"
 SELFTESTS = ("session_actor_kat", "signer_actor_kat")
 
 
@@ -82,11 +94,118 @@ def check(root=ROOT):
     if have != source:
         return ["%s holds %s, %s lists %s (make ext)" % (EXT, have, BOM, source)], []
     problems = []
-    for f in PACKAGE_FILES:
+    listed = lines_of(os.path.join(root, PACKAGE, "silica.config.lines"))
+    for f in list(PACKAGE_FILES) + [m for m in listed if m not in PACKAGE_FILES]:
         if not os.path.isfile(os.path.join(root, PACKAGE, f)):
             problems.append("%s/%s is missing (make ext)" % (PACKAGE, f))
     if not os.path.isfile(os.path.join(root, EXT, "contract", "cbom.cdx.json")):
         problems.append("%s has no contract/cbom.cdx.json" % EXT)
+    return problems, []
+
+
+def lines_of(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [ln.strip() for ln in f if ln.strip()]
+    except OSError:
+        return []
+
+
+def find_stdlib(root):
+    """SILICA_STDLIB, else the silica command line's standard library sources, else the sibling checkout's; or None."""
+    home = os.environ.get("SILICA_HOME") or os.path.join(os.path.expanduser("~"), ".silica")
+    for d in (os.environ.get("SILICA_STDLIB"), os.path.join(home, "stdlib"),
+              os.path.join(os.path.dirname(root), "silica", "compiler", "stdlib")):
+        if d and os.path.isfile(os.path.join(d, "Supervisor.silica")):
+            return d
+    return None
+
+
+def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=()):
+    """Make the trial leaf ready to compile and link the hosted package. Returns (problems, notes).
+
+    LEAF/lib gets a link to every module of the package (its silica.config.lines), to Supervisor.silica and to the
+    modules of Silica's standard library the package needs (its stdlib.lines) and the leaf asks for (extra, e.g.
+    dangerous_tcp_carrier.silica). LEAF/dangerous_exposure_source gets the sidecars of the foreign functions (Silica's
+    own under sockets/, the platform pack's under their own folder) and, under lib/, their archives, built here from
+    the C sources beside the sidecars. Links an earlier call made and this one does not are removed (LEAF/lib/.pqc_links
+    lists them), so a leaf follows the package when the release changes.
+    """
+    problems, notes = check(root)
+    if problems:
+        return problems, notes
+    stdlib = stdlib or find_stdlib(root)
+    if not stdlib:
+        return ["no Silica standard library sources found: install the silica command line, or set SILICA_STDLIB"], notes
+    pkg = os.path.join(root, PACKAGE)
+    want = {}  # link name in lib/ -> target
+    for f in lines_of(os.path.join(pkg, "silica.config.lines")):
+        want[f] = os.path.join(pkg, f)
+    for f in ["Supervisor.silica"] + lines_of(os.path.join(pkg, "stdlib.lines")) + list(extra):
+        want[f] = os.path.join(stdlib, f)
+    missing = [t for t in want.values() if not os.path.isfile(t)]
+    if missing:
+        return ["missing: " + ", ".join(sorted(missing))], notes
+    lib = os.path.join(leaf, "lib")
+    os.makedirs(lib, exist_ok=True)
+    for old in lines_of(os.path.join(lib, LINKS_LIST)):
+        if old not in want and os.path.islink(os.path.join(lib, old)):
+            os.unlink(os.path.join(lib, old))
+    for name, target in sorted(want.items()):
+        link = os.path.join(lib, name)
+        if os.path.islink(link):
+            os.unlink(link)
+        elif os.path.exists(link):
+            return ["%s is a file of the leaf's own; the package has a module of that name" % link], notes
+        os.symlink(target, link)
+    with open(os.path.join(lib, LINKS_LIST), "w", encoding="utf-8") as f:
+        f.write("".join(n + "\n" for n in sorted(want)))
+    # the foreign functions: sidecars by folder, then an archive for each link_library a sidecar names
+    des = os.path.join(leaf, "dangerous_exposure_source")
+    folders = {"sockets": os.path.join(stdlib, "net")}
+    pack = os.path.join(root, EXT, "platforms", PLATFORM_PACKS.get(sys.platform, ""), "dangerous_exposure_source")
+    if os.path.isdir(pack):
+        for d in sorted(os.listdir(pack)):
+            folders[d] = os.path.join(pack, d)
+    cc = cc or os.environ.get("CC") or "cc"
+    os.makedirs(os.path.join(des, "lib"), exist_ok=True)
+    for folder, src in sorted(folders.items()):
+        os.makedirs(os.path.join(des, folder), exist_ok=True)
+        for meta in sorted(f for f in os.listdir(src) if f.endswith(".meta")):
+            link = os.path.join(des, folder, meta)
+            if os.path.islink(link) or os.path.exists(link):
+                os.unlink(link)
+            os.symlink(os.path.join(src, meta), link)
+            with open(os.path.join(src, meta), encoding="utf-8") as f:
+                names = re.findall(r'^\s*link_library:\s*"([^"]+)"', f.read(), re.M)
+            for name in names:
+                c = os.path.join(src, name + ".c")
+                if not os.path.isfile(c):
+                    continue
+                obj = os.path.join(des, "lib", name + ".o")
+                archive = os.path.join(des, "lib", "lib%s.a" % name)
+                cflags = os.environ.get("CFLAGS", "").split()  # the platform's, e.g. the macOS version to build for
+                for cmd in ([cc, "-O2"] + cflags + ["-c", c, "-o", obj], ["ar", "rcs", archive, obj]):
+                    if os.path.exists(archive) and cmd[0] == "ar":
+                        os.unlink(archive)
+                    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    if r.returncode != 0:
+                        return ["%s failed: %s" % (" ".join(cmd[:3]), r.stdout.decode("utf-8", "replace").strip()[-300:])], notes
+                os.unlink(obj)
+    notes.append("%s: %d modules linked, standard library %s" % (os.path.relpath(leaf, root), len(want), stdlib))
+    return problems, notes
+
+
+def forget(stores, root=ROOT, tool=None):
+    """Remove key stores a run left (the release's own tool: the file, and on macOS its keys in the Keychain)."""
+    tool = tool or os.path.join(root, EXT, "tools", "forget_test_store.py")
+    if not os.path.isfile(tool):
+        return ["%s is missing (make ext)" % os.path.relpath(tool, root)], []
+    problems = []
+    for s in stores:
+        r = subprocess.run([sys.executable, tool, s], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0 or os.path.exists(s):
+            problems.append("%s was not removed: %s" % (s, r.stdout.decode("utf-8", "replace").strip()[-200:]))
     return problems, []
 
 
@@ -139,6 +258,9 @@ def selftest(tests, root=ROOT, compiler=None):
     shutil.copytree(os.path.join(root, EXT), work)
     notes.append("compiler %s" % os.path.basename(os.path.realpath(compiler)))
     env = dict(os.environ, SILICA_COMPILER=compiler)
+    stdlib = find_stdlib(root)
+    if stdlib:
+        env["SILICA_STDLIB"] = stdlib
     for t in tests:
         tdir = os.path.join(work, "tests", t)
         if not os.path.isfile(os.path.join(tdir, "expected.py")):
@@ -151,12 +273,17 @@ def selftest(tests, root=ROOT, compiler=None):
             problems.append("%s: did not build (status %d; %s)" % (t, b.returncode, os.path.join(tdir, "build.log")))
             continue
         want = subprocess.run([sys.executable, "expected.py"], cwd=tdir, stdout=subprocess.PIPE).stdout
+        # a test begins from no key store and leaves none (the release's Makefile does the same)
+        store = os.path.join(tdir, "pqc_keys.sildat")
+        forget([store], root, os.path.join(work, "tools", "forget_test_store.py"))
         try:
             run = subprocess.run([os.path.join(tdir, t)], cwd=tdir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, timeout=600)
         except subprocess.TimeoutExpired:
             problems.append("%s: did not end within 600 s" % t)
             continue
+        finally:
+            forget([store], root, os.path.join(work, "tools", "forget_test_store.py"))
         with open(os.path.join(tdir, "got.txt"), "wb") as f:
             f.write(run.stdout)
         if run.returncode != 0:
@@ -176,11 +303,20 @@ def main():
     sub.add_parser("install")
     p = sub.add_parser("selftest")
     p.add_argument("tests", nargs="*", default=list(SELFTESTS))
+    p = sub.add_parser("prepare")
+    p.add_argument("leaf")
+    p.add_argument("--stdlib-module", action="append", default=[], help="one more module of Silica's standard library")
+    p = sub.add_parser("forget")
+    p.add_argument("stores", nargs="+")
     args = ap.parse_args()
     if args.cmd == "check":
         problems, notes = check()
     elif args.cmd == "install":
         problems, notes = install()
+    elif args.cmd == "prepare":
+        problems, notes = prepare(os.path.abspath(args.leaf), extra=args.stdlib_module)
+    elif args.cmd == "forget":
+        problems, notes = forget(args.stores)
     else:
         problems, notes = selftest(args.tests)
     for n in notes:
