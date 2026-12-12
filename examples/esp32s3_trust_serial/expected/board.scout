@@ -1,0 +1,8 @@
+link up usb_serial_jtag
+hello sent
+call r1 demo:add -> 3
+call r2 demo:add -> 42
+call r3 erlang:apply refused: forbidden
+link down :closed
+served 2 refused 1
+0

@@ -1,0 +1,36 @@
+# EXPERIMENT: the atoms the board app and its Mac peer hold: the ones BEES's TRUST frame code names, and the ones the two
+# programs name. A smaller table than src/trust/bees_trust.atoms, because on the board the table's code takes RAM.
+# frame keys and frame kinds
+t
+ver
+req_id
+m
+f
+a
+args
+opts
+value
+token
+hello
+token_present
+token_issue
+call
+cast
+result
+error
+# the language's rejection atoms the frame code names
+bad_version
+truncated
+trailing_bytes
+bad_tag
+too_large
+too_deep
+too_long
+unknown_atom
+duplicate_field
+unsupported
+# the calls of this experiment
+demo
+add
+erlang
+apply
