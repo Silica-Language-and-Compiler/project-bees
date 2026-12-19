@@ -1,0 +1,8 @@
+listening on 127.0.0.1 port:26500
+a connection was accepted
+link up pq:responder
+the peer's fingerprint came first, 64 bytes: yes
+received 600000 bytes in 10 deliveries, the first byte 10, the last 91
+send credits from the link, in all: 9
+link down closed
+exit=0

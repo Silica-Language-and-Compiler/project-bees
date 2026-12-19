@@ -1,0 +1,54 @@
+// ---- trials/n7_trust_mux_pq: what every program of the trial does with its arguments (as trials/n6_trust_pq's keys.role;
+// this trial's nodes run sessions, so the record's session values are given too). A program is one node's; a node is a
+// working directory, which holds its key store. main reads the arguments with program_args and hands the list on:
+//
+//   new                                 a provisioning run: trust_new_identity makes the node's identity, prints its
+//                                       handle, public key and fingerprint, and ends the program
+//   HANDLE FP [PEER_FP PEER_KEY]...     a node run: the handle of the node's identity and its fingerprint, then for each
+//                                       peer, in the order the role says, the peer's fingerprint and public key (hex)
+fn n7_arg(xs: List[string, mem(normal)], i: int64) -> string {
+    case xs of {
+        []: List[string, mem(normal)] -> "";
+        [h: string, rest: List[string, mem(normal)]] -> case i == 0 of { true -> h; false -> n7_arg(rest, i - 1) }
+    }
+}
+fn n7_num(s: string, i: int64, acc: int64) -> int64 {
+    case i < length_bytes(s) of {
+        false -> acc;
+        true -> case trust_pq_byte(s, i) >= 48 and trust_pq_byte(s, i) <= 57 of {
+            true -> n7_num(s, i + 1, acc * 10 + trust_pq_byte(s, i) - 48);
+            false -> 0 - 1
+        }
+    }
+}
+fn n7_none() -> List[string, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[string, mem(normal)] <- empty[string, mem(normal)]()
+    produces pure xs end
+}
+fn n7_one(a: string) -> List[string, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[string, mem(normal)] <- [a]
+    produces pure xs end
+}
+fn n7_two(a: string, b: string) -> List[string, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[string, mem(normal)] <- [a, b]
+    produces pure xs end
+}
+// a public key as the runner gives it: 3136 hex digits; anything else becomes "", which trust_pq_boot refuses
+fn n7_key(hex: string) -> string {
+    case length_bytes(hex) == 3136 and trust_pq_all_hex(hex, 0) of {
+        true -> trust_pq_unhex(hex);
+        false -> ""
+    }
+}
+fn n7_keys(id: int64, fp: string, peers: List[string, mem(normal)], pins: List[string, mem(normal)]) -> { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] } {
+    { fp: fp, id: id, peers: peers, pins: pins }
+}
+fn n7_new(args: List[string, mem(normal)]) -> boolean { n7_arg(args, 0) == "new" }
+// the record of a node of this trial (trials/n5_trust_mux_tls's values): what differs between its nodes is given. `tls` is
+// not read by a node whose links are PQNoise sessions (bees_check_trust@check_pq).
+fn n7_cfg(name: string, port: int64, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], call_ms: int64, first_ms: int64, inflight: int64) -> { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
+    { limits: { frame_size_max: 4096, suspicion_limit: 3 }, net: { listen_address: "127.0.0.1", port: port }, node: { creation: 1, name: name }, peers: peers, pins: pins, session: { idle_ms: 2000, max_age_ms: 60000, max_inflight: inflight, more: { drain_ms: 1000, max_calls: 8, slots_max: 0 } }, time: { call_timeout_ms: call_ms, connect_stagger_ms: 250, connect_timeout_ms: 3000, more: { client_handshake_timeout: 2000, dns_ns_timeout_ms: 2000, dns_total_timeout_ms: 5000, first_frame_timeout_ms: first_ms } }, tls: { ca_file: "", cert_file: "", client: { ca_file: "", cert_file: "", key_file: "" }, key_file: "" }, token: { token_bytes: 48, token_ttl_sec: 300, whitelist_autoload: false, whitelist_default_spec: "none" } }
+}

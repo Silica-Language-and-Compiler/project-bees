@@ -1,0 +1,12 @@
+node a's provisioning run:
+[trust] an identity was made and is kept in PQC_encrypt's key store; handle: 1
+[trust] public key: (3136 hexadecimal digits)
+[trust] fingerprint: (128 hexadecimal digits)
+exit=0
+node a: handle 1, a public key of 1568 bytes, the fingerprint is the SHA-512 of the key: yes, exit=0
+node an: handle 1, a public key of 1568 bytes, the fingerprint is the SHA-512 of the key: yes, exit=0
+node b: handle 1, a public key of 1568 bytes, the fingerprint is the SHA-512 of the key: yes, exit=0
+node bn: handle 1, a public key of 1568 bytes, the fingerprint is the SHA-512 of the key: yes, exit=0
+node n: handle 1, a public key of 1568 bytes, the fingerprint is the SHA-512 of the key: yes, exit=0
+node u: handle 1, a public key of 1568 bytes, the fingerprint is the SHA-512 of the key: yes, exit=0
+node x: handle 1, a public key of 1568 bytes, the fingerprint is the SHA-512 of the key: yes, exit=0

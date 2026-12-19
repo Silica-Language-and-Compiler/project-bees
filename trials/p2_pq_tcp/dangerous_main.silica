@@ -1,0 +1,442 @@
+// Trial of the TRUST session link over the (:tcp) carrier (src/trust/bees_pq_link.silica and
+// src/trust/dangerous_bees_pq_net.silica; development-plan/semp-pqnoise.md, 14.5, step 2). ONE program, run as two nodes:
+// each node is a working directory, which holds the node's key store (PQC_encrypt's pqc_keys.sildat). What the program
+// does in a run is what the trial's runner tells it: before anything else the program dials the runner on loopback
+// (127.0.0.1:26501) and reads lines up to a line "end".
+//
+//   only "end"         the node gets an identity: one is made in PQC_encrypt, which keeps it in its key store, wrapped
+//                      under a key the platform holds. The program prints the identity's handle and its public key
+//                      (hexadecimal) and ends. No secret is ever in this program's hands.
+//   five lines         the node has an identity, made by an EARLIER RUN of the program:
+//                        1  "listen:PORT": it listens there, serves one connection, and ends; or
+//                           "127.0.0.1:PORT:CONNECT_MS": it dials that address, sends one request, reads the result,
+//                           closes, and ends
+//                        2  "small" or "big": the request is 20 bytes, or 600,000 bytes, which the link cuts into ten
+//                           sealed messages: more than the carrier's 8 send credits
+//                        3  the handle of the node's identity
+//                        4  the node's public key
+//                        5  the other node's public key
+//
+// So every connection uses identities that came back from the key store, never ones made in the same run. (A program
+// has no other way to be told something at run time today: Silica's file built-ins do not link in a hosted program, and
+// the (:stdin) carrier lost what it was given; development-plan/silica-defects.md, 2026-12-11. This channel is the
+// trial's own and carries only public values.)
+//
+// The node actor stands where TRUST's listener and connection actors will: it owns the listener (or asks the dialer),
+// opens each link it is given, and speaks the carrier contract with it, receive credits included. It keeps what it saw as
+// text and hands it to the driver when its connection is down; the driver prints it and ends the program. Keys and
+// sealed bytes differ on every run and are not printed.
+// GENERATED from dangerous_main.silica.in by tools/bees_pq_gen.py. Edit the .in file.
+use Supervisor;
+use dangerous_PqcEncrypt;
+use PqcReady;
+use bees_pq_link;
+use dangerous_bees_pq_net;
+use dangerous_tcp_carrier;
+
+fn byte_of(s: string, i: int64) -> int64 {
+    sequence proc[transport]
+        b: int64 <- byte_at(s, i)
+    produces pure b end
+}
+fn bytes_down(n: int64, acc: List[int64, mem(normal)]) -> List[int64, mem(normal)] {
+    case n == 0 of {
+        true -> acc;
+        false -> {
+            sequence proc[mem(normal)]
+                longer: List[int64, mem(normal)] <- prepend[int64, mem(normal)]((n * 7 + 3) % 256, acc)
+            produces pure bytes_down(n - 1, longer) end
+        }
+    }
+}
+fn copies(n: int64, block: string, acc: List[string, mem(normal)]) -> List[string, mem(normal)] {
+    case n == 0 of {
+        true -> acc;
+        false -> {
+            sequence proc[mem(normal)]
+                longer: List[string, mem(normal)] <- prepend[string, mem(normal)](block, acc)
+            produces pure copies(n - 1, block, longer) end
+        }
+    }
+}
+// thousands * 1000 bytes: a block of 1000 bytes, byte i of it (from 1) being (7 i + 3) mod 256, repeated
+fn pattern(thousands: int64) -> string {
+    sequence proc[mem(normal), transport]
+        none: List[int64, mem(normal)] <- empty[int64, mem(normal)]();
+        block: string <- bytes_of(bytes_down(1000, none));
+        nothing: List[string, mem(normal)] <- empty[string, mem(normal)]();
+        s: string <- join_bytes(copies(thousands, block, nothing))
+    produces pure s end
+}
+fn digit(d: int64) -> string { substring("0123456789abcdef", d, d + 1) }
+fn dec(n: int64) -> string {
+    case n < 10 of {
+        true -> digit(n);
+        false -> concat(dec(n / 10), digit(n % 10))
+    }
+}
+// ---- the text forms of the files: hexadecimal for a public key, decimal for a handle ----
+fn hex_from(s: string, i: int64, acc: List[string, mem(normal)]) -> List[string, mem(normal)] {
+    case i < 0 of {
+        true -> acc;
+        false -> {
+            sequence proc[mem(normal)]
+                b: int64 <- byte_of(s, i);
+                longer: List[string, mem(normal)] <- prepend[string, mem(normal)](concat(digit(b / 16), digit(b % 16)), acc)
+            produces pure hex_from(s, i - 1, longer) end
+        }
+    }
+}
+fn hex(s: string) -> string {
+    sequence proc[mem(normal), transport]
+        nothing: List[string, mem(normal)] <- empty[string, mem(normal)]();
+        out: string <- join_bytes(hex_from(s, length_bytes(s) - 1, nothing))
+    produces pure out end
+}
+fn hexval(c: int64) -> int64 { case c >= 97 of { true -> c - 87; false -> c - 48 } }
+fn is_hex(c: int64) -> boolean { (c >= 48 and c <= 57) or (c >= 97 and c <= 102) }
+fn hex_len(s: string, i: int64) -> int64 {
+    case i < length_bytes(s) of {
+        false -> i;
+        true -> case is_hex(byte_of(s, i)) of { true -> hex_len(s, i + 1); false -> i }
+    }
+}
+fn unhex_from(s: string, i: int64, acc: List[int64, mem(normal)]) -> List[int64, mem(normal)] {
+    case i < 0 of {
+        true -> acc;
+        false -> {
+            sequence proc[mem(normal)]
+                longer: List[int64, mem(normal)] <- prepend[int64, mem(normal)](hexval(byte_of(s, 2 * i)) * 16 + hexval(byte_of(s, 2 * i + 1)), acc)
+            produces pure unhex_from(s, i - 1, longer) end
+        }
+    }
+}
+fn unhex(s: string) -> string {
+    sequence proc[mem(normal), transport]
+        none: List[int64, mem(normal)] <- empty[int64, mem(normal)]();
+        out: string <- bytes_of(unhex_from(s, hex_len(s, 0) / 2 - 1, none))
+    produces pure out end
+}
+fn undec(s: string, i: int64, acc: int64) -> int64 {
+    case i < length_bytes(s) of {
+        false -> acc;
+        true -> case byte_of(s, i) >= 48 and byte_of(s, i) <= 57 of {
+            true -> undec(s, i + 1, acc * 10 + byte_of(s, i) - 48);
+            false -> acc
+        }
+    }
+}
+// bytes start to stop of s (what came off a socket is bytes, not checked text: byte_slice, not substring)
+fn cut(s: string, start: int64, stop: int64) -> string {
+    sequence proc[mem(normal), transport]
+        out: string <- byte_slice(s, start, stop)
+    produces pure out end
+}
+fn line_end(s: string, i: int64) -> int64 {
+    case i < length_bytes(s) of {
+        false -> i;
+        true -> case byte_of(s, i) == 10 of { true -> i; false -> line_end(s, i + 1) }
+    }
+}
+// line n (from 0) of the input, without its end
+fn line_from(s: string, start: int64, n: int64) -> string {
+    case n == 0 of {
+        true -> cut(s, start, line_end(s, start));
+        false -> case line_end(s, start) >= length_bytes(s) of {
+            true -> "";
+            false -> line_from(s, line_end(s, start) + 1, n - 1)
+        }
+    }
+}
+fn line_of(s: string, n: int64) -> string { line_from(s, 0, n) }
+
+fn why_text(w: atom) -> string {
+    case w == :closed of {
+        true -> "closed";
+        false -> case w == :timeout of {
+            true -> "timeout";
+            false -> case w == :pq_unknown_peer of {
+                true -> "pq_unknown_peer";
+                false -> case w == :pq_refused of { true -> "pq_refused"; false -> "another reason" }
+            }
+        }
+    }
+}
+fn line(st: { lk: actor_ref, role: int64, addr: string, got: int64, total: int64, first: int64, big: boolean, credits: int64, log: string }, what: string, more: string) -> string {
+    concat(concat(concat(st.log, what), more), "\n")
+}
+fn tell_driver(log: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_down, id: 100, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: log, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+    produces pure ok end
+}
+fn request_size(big: boolean) -> int64 { case big of { true -> 600000; false -> 20 } }
+fn starts(s: string, p: string) -> boolean {
+    case length_bytes(s) >= length_bytes(p) of {
+        true -> cut(s, 0, length_bytes(p)) == p;
+        false -> false
+    }
+}
+
+// The node: role 2 listens and serves one connection, role 0 dials one. st.got counts deliveries from the link, st.total
+// their bytes; a responder's first delivery is the initiator's fingerprint.
+fn node(msg: (:accepted, actor_ref, string) | (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { lk: actor_ref, role: int64, addr: string, got: int64, total: int64, first: int64, big: boolean, credits: int64, log: string }) -> (:no_reply, { lk: actor_ref, role: int64, addr: string, got: int64, total: int64, first: int64, big: boolean, credits: int64, log: string }) {
+    case msg of {
+        (:accepted, l: actor_ref, _p: string) -> {
+            sequence proc[concurrency]
+                me: actor_ref <- self();
+                _: boolean <- cast(l, (:open, me, st.addr) impl ActorMessage {})
+            produces pure (:no_reply, { lk: l, role: st.role, addr: st.addr, got: st.got, total: st.total, first: st.first, big: st.big, credits: st.credits, log: case st.role == 2 of { true -> line(st, "a connection was accepted", ""); false -> st.log } }) end
+        };
+        (:link_up, i: string) -> case starts(i, "port:") of {
+            true -> {
+                sequence proc[device_io]
+                    _: atom <- println(concat("listening on 127.0.0.1 ", i))
+                produces pure (:no_reply, st) end
+            };
+            false -> {
+                sequence proc[concurrency]
+                    me: actor_ref <- self();
+                    _: boolean <- cast(st.lk, (:credit, 1) impl ActorMessage {});
+                    _: boolean <- case st.role == 0 of {
+                        true -> cast(st.lk, (:tx, case st.big of { true -> pattern(600); false -> "call demo:add [1, 2]" }, me) impl ActorMessage {});
+                        false -> true
+                    }
+                produces pure (:no_reply, { lk: st.lk, role: st.role, addr: st.addr, got: st.got, total: st.total, first: st.first, big: st.big, credits: st.credits, log: line(st, "link up ", i) }) end
+            }
+        };
+        (:rx, r: string) -> {
+            sequence proc[concurrency]
+                me: actor_ref <- self();
+                fp: boolean <- st.role == 2 and st.got == 0;
+                total: int64 <- case fp of { true -> 0; false -> st.total + length_bytes(r) };
+                first: int64 <- case st.role == 2 and st.got == 1 of { true -> byte_of(r, 0); false -> st.first };
+                whole: boolean <- st.role == 2 and fp == false and total == request_size(st.big);
+                _: boolean <- case whole of {
+                    true -> cast(st.lk, (:tx, "result 3", me) impl ActorMessage {});
+                    false -> true
+                };
+                _: boolean <- case st.role == 0 of {
+                    true -> cast(st.lk, :close impl ActorMessage {});
+                    false -> cast(st.lk, (:credit, 1) impl ActorMessage {})
+                }
+            produces pure (:no_reply, { lk: st.lk, role: st.role, addr: st.addr, got: st.got + 1, total: total, first: first, big: st.big, credits: st.credits, log: case fp of {
+                true -> line(st, "the peer's fingerprint came first, 64 bytes: ", case length_bytes(r) == 64 of { true -> "yes"; false -> "NO" });
+                false -> case st.role == 0 of {
+                    true -> line(st, "received ", r);
+                    false -> case whole of {
+                        false -> st.log;
+                        true -> case st.big of {
+                            false -> line(st, "received ", r);
+                            true -> line(st, concat(concat(concat(concat(concat(concat("received ", dec(total)), " bytes in "), dec(st.got)), " deliveries, the first byte "), dec(first)), ", the last "), dec(byte_of(r, length_bytes(r) - 1)))
+                        }
+                    }
+                }
+            } }) end
+        };
+        (:tx_credit, k: int64) -> (:no_reply, { lk: st.lk, role: st.role, addr: st.addr, got: st.got, total: st.total, first: st.first, big: st.big, credits: st.credits + k, log: st.log });
+        (:tx_failed, _w: atom) -> (:no_reply, st);
+        (:link_down, w: atom) -> {
+            sequence
+                _: boolean <- tell_driver(line({ lk: st.lk, role: st.role, addr: st.addr, got: st.got, total: st.total, first: st.first, big: st.big, credits: st.credits, log: line(st, "send credits from the link, in all: ", dec(st.credits)) }, "link down ", why_text(w)))
+            produces pure (:no_reply, st) end
+        }
+    }
+}
+
+fn ask(to: atom, id: int64, op: atom, data: string, key_id: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
+    produces pure ok end
+}
+fn said(text: string, status: int64) -> boolean {
+    sequence proc[concurrency, device_io]
+        _: atom <- println(text);
+        ok: boolean <- cast_exit(status)
+    produces pure ok end
+}
+fn said_answer(text: string, answer: atom, status: int64) -> boolean {
+    sequence proc[concurrency, device_io]
+        _: atom <- print(text);
+        _: atom <- print_atom(answer);
+        _: atom <- println("");
+        ok: boolean <- cast_exit(status)
+    produces pure ok end
+}
+fn kept(pub: string, handle: int64) -> boolean {
+    sequence proc[device_io]
+        _: atom <- println("an identity was made and is kept in the key store");
+        _: atom <- println(concat("handle: ", dec(handle)));
+        _: atom <- println(concat("public key: ", hex(pub)))
+    produces pure said("done", 0) end
+}
+// The node starts: its slot keeper, then the listener with its carrier, or the dialer. A listener is given the
+// initiator's fingerprint (the one it accepts), a dialer its own (which it sends).
+fn started(st: { where: string, big: boolean, handle: int64, me: string, peer: string, fp_me: string, fp_peer: string }) -> boolean {
+    sequence proc[concurrency]
+        listens: boolean <- starts(st.where, "listen:");
+        big: boolean <- st.big;
+        ms: uint64 <- 2000;
+        k: actor_ref <- spawn({ size: 4, live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        n: actor_ref <- spawn({ lk: k, role: case listens of { true -> 2; false -> 0 }, addr: case listens of { true -> ""; false -> st.where }, got: 0, total: 0, first: 0, big: big, credits: 0, log: "" }, node, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: boolean <- case listens of {
+            true -> {
+                sequence proc[concurrency]
+                    c: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), fd: 0 - 1, rx_credit: 0, up: false, listening: false, link_spec: "" }, dangerous_tcp_carrier@carrier, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                    l: actor_ref <- spawn({ owner: n, car: c, keeper: k, id: st.handle, peer: st.peer, fp: st.fp_peer, hs_ms: ms }, dangerous_bees_pq_net@pql, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                    sent: boolean <- cast(l, (:open, n, st.where) impl ActorMessage {})
+                produces pure sent end
+            };
+            false -> {
+                sequence proc[concurrency]
+                    d: actor_ref <- spawn({ keeper: k, id: st.handle, peer: st.peer, fp: st.fp_me, hs_ms: ms }, dangerous_bees_pq_net@pqd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                    sent: boolean <- cast(d, (:dial, n) impl ActorMessage {})
+                produces pure sent end
+            }
+        }
+    produces pure ok end
+}
+fn loaded(input: string) -> { where: string, big: boolean, handle: int64, me: string, peer: string, fp_me: string, fp_peer: string } {
+    { where: line_of(input, 0), big: line_of(input, 1) == "big", handle: undec(line_of(input, 2), 0, 0), me: unhex(line_of(input, 3)), peer: unhex(line_of(input, 4)), fp_me: "", fp_peer: "" }
+}
+
+// The driver. Its message is PQC_encrypt's record, because the answers are cast back to it; the node's text comes in the
+// same record, with id 100.
+//   0  the start, with the lines the runner gave: when there are none an identity is asked for (1); otherwise they are
+//      read and this node's fingerprint is asked for (2)
+//   1  the identity's answer, which the key store gives once the identity is durable
+//   2  this node's fingerprint; the peer's is asked for (3)
+//   3  the peer's fingerprint; then a request that only tells whether the identity is back from the key store (4), the
+//      one PQC_encrypt's own key store test uses: a pqKK start under the identity's handle with an empty peer key, which
+//      is refused for the key's length when the handle names an identity, and as an unknown key when it names nothing
+//   4  its answer: not ready yet (asked again), there (the node starts), or not there (the program ends with status 4)
+fn driver(msg: { op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: { where: string, big: boolean, handle: int64, me: string, peer: string, fp_me: string, fp_peer: string }) -> (:no_reply, { where: string, big: boolean, handle: int64, me: string, peer: string, fp_me: string, fp_peer: string }) {
+    case msg.id of {
+        0 -> {
+            sequence
+                has: boolean <- length_bytes(msg.data) > 0;
+                next: { where: string, big: boolean, handle: int64, me: string, peer: string, fp_me: string, fp_peer: string } <- case has of { true -> loaded(msg.data); false -> st };
+                _: boolean <- case has of {
+                    true -> ask(:pqc_hasher, 2, :pqc_sha512, next.me, 0);
+                    false -> ask(:pqc_session, 1, :pqc_session_new_identity, "", 0)
+                }
+            produces pure (:no_reply, next) end
+        };
+        1 -> {
+            sequence
+                _: boolean <- case msg.answer == :pqc_key_store_not_ready of {
+                    true -> ask(:pqc_session, 1, :pqc_session_new_identity, "", 0);
+                    false -> case msg.answer == :pqc_done of {
+                        true -> kept(msg.data, msg.key_id);
+                        false -> said_answer("no identity could be made: ", msg.answer, 3)
+                    }
+                }
+            produces pure (:no_reply, st) end
+        };
+        2 -> {
+            sequence
+                _: boolean <- ask(:pqc_hasher, 3, :pqc_sha512, st.peer, 0)
+            produces pure (:no_reply, { where: st.where, big: st.big, handle: st.handle, me: st.me, peer: st.peer, fp_me: msg.data, fp_peer: "" }) end
+        };
+        3 -> {
+            sequence
+                _: boolean <- ask(:pqc_session, 4, :pqc_handshake_start_kk, "", st.handle)
+            produces pure (:no_reply, { where: st.where, big: st.big, handle: st.handle, me: st.me, peer: st.peer, fp_me: st.fp_me, fp_peer: msg.data }) end
+        };
+        4 -> {
+            sequence
+                _: boolean <- case msg.answer == :pqc_key_store_not_ready of {
+                    true -> ask(:pqc_session, 4, :pqc_handshake_start_kk, "", st.handle);
+                    false -> case msg.answer == :pqc_bad_key_length of {
+                        true -> started(st);
+                        false -> said_answer(concat(concat("the key store holds no identity under the handle ", dec(st.handle)), ": "), msg.answer, 4)
+                    }
+                }
+            produces pure (:no_reply, st) end
+        };
+        _: int64 -> {
+            sequence proc[concurrency, device_io]
+                _: atom <- print(msg.data);
+                _: boolean <- cast_exit(0)
+            produces pure (:no_reply, st) end
+        }
+    }
+}
+
+// Reads the runner's lines, up to the line "end", through a (:tcp) carrier of its own, and starts the driver with them.
+fn ends_with_end(t: string) -> boolean {
+    case length_bytes(t) >= 4 of {
+        true -> cut(t, length_bytes(t) - 4, length_bytes(t)) == "end\n";
+        false -> false
+    }
+}
+fn conf(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { car: dangerous_actor_ref, text: string, done: boolean }) -> (:no_reply, { car: dangerous_actor_ref, text: string, done: boolean }) {
+    case msg of {
+        (:link_up, _i: string) -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(st.car, (:credit, 1) impl ActorMessage {})
+            produces pure (:no_reply, st) end
+        };
+        (:rx, r: string) -> {
+            sequence proc[concurrency]
+                text: string <- joined(st.text, r);
+                whole: boolean <- ends_with_end(text) and st.done == false;
+                _: boolean <- case whole of {
+                    true -> cast(st.car, :close impl ActorMessage {});
+                    false -> cast(st.car, (:credit, 1) impl ActorMessage {})
+                };
+                _: boolean <- case whole of {
+                    true -> cast_registered(:bees_pq_drv, { op: :bees_pq_start, id: 0, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: cut(text, 0, length_bytes(text) - 4), key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {});
+                    false -> true
+                }
+            produces pure (:no_reply, { car: st.car, text: text, done: st.done or whole }) end
+        };
+        (:tx_credit, _k: int64) -> (:no_reply, st);
+        (:tx_failed, _w: atom) -> (:no_reply, st);
+        (:link_down, _w2: atom) -> {
+            sequence
+                _: boolean <- case st.done of {
+                    true -> true;
+                    false -> said("the runner gave no lines (it listens at 127.0.0.1:26501)", 5)
+                }
+            produces pure (:no_reply, st) end
+        }
+    }
+}
+fn joined(a: string, b: string) -> string {
+    sequence proc[mem(normal), transport]
+        parts: List[string, mem(normal)] <- [a, b];
+        s: string <- join_bytes(parts)
+    produces pure s end
+}
+
+fn region_dump_limit() -> int64 {
+    0
+}
+// The runtime reports every actor that ends without a supervisor, an ordinary end too (a helper, a carrier and a link end
+// with every connection). Only a failure is printed and ends the program.
+fn report_failure(report: string, state: int64) -> (:no_reply, int64) {
+    sequence proc[concurrency, device_io]
+        ordinary: boolean <- contains(report, "reason:          :normal");
+        _: atom <- case ordinary of { true -> :ok; false -> println_stderr(report) };
+        _: boolean <- case ordinary of { true -> true; false -> cast_exit(70) }
+    produces
+        pure (:no_reply, state)
+    end
+}
+
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        reporter: actor_ref <- spawn(0, report_failure, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: atom <- register_failure_reporter(reporter);
+        pqc: supervisor_ref <- spawn_registered_supervisor(dangerous_PqcEncrypt, 0, :pqc_encrypt, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: atom <- PqcReady@root_ready(pqc);
+        _: actor_ref <- spawn_registered({ where: "", big: false, handle: 0, me: "", peer: "", fp_me: "", fp_peer: "" }, driver, :bees_pq_drv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        input: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), fd: 0 - 1, rx_credit: 0, up: false, listening: false, link_spec: "" }, dangerous_tcp_carrier@carrier, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        reader: actor_ref <- spawn({ car: input, text: "", done: false }, conf, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- cast(input, (:open, reader, "127.0.0.1:26501:5000") impl ActorMessage {});
+        exit_code: int64 <- wait_for_exit()
+    produces
+        pure exit_code
+    end
+}

@@ -1,0 +1,435 @@
+// ---- BEES TRUST link over PQNoise (development-plan/semp-pqnoise.md 14.5 and 14.7): pasted by tools/bees_trust_gen.py
+// (edge --link pq) into the root unit of a TRUST node in place of the TLS link part. A connection's link is the session
+// link (bees_pq_link@plink), a plain actor that owns the language's (:tcp) carrier and speaks the carrier contract upward,
+// so the node edge (bees_trust_node.part) and TRUST's connection actors use it as they use the TLS worker. Its reference
+// is an actor_ref, so such a program links the form of dangerous_bees_trust written for it (src/trust/pq/). The engine is
+// PQC_encrypt's :pqc_session (ext/PQC_encrypt, listed in silica.bom): Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue
+// "trust/2". No certificate, no OpenSSL in the link.
+//
+// THE KEYS ARE PASSED BESIDE THE RECORD, until TLS leaves TRUST and the record itself changes (14.5, step 4):
+//   keys   { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }
+//     id      the handle of this node's identity in PQC_encrypt's key store. The identity was made by an earlier run
+//             (trust_new_identity below); its secret never leaves PQC_encrypt and BEES never holds it
+//     fp      this node's fingerprint: the SHA-512 of its public key, 128 lowercase hex digits (trust_new_identity
+//             prints it). It goes first in every connection this node opens
+//     peers   the ML-KEM-1024 public key (1568 bytes) of each whitelist entry, in the order of cfg.peers; an entry's
+//             cfg fp is the SHA-512 of its key
+//     pins    the public key of each pinned server, in the order of cfg.pins
+// A fingerprint only finds a key, and a fingerprint that names the wrong key cannot let a peer in: the handshake proves
+// the holder of the KEY the fingerprint found, and fails for anyone else. Every fingerprint is still checked against the
+// SHA-512 of its key before the node starts (trust_pq_start; see "the check of the keys" below), so a wrong pair is found
+// then and not at the first connection. The node's own key is asked of PQC_encrypt by the handle (:pqc_session_identity).
+//
+//   trust_pq_boot(cfg, names, mux, keys) -> int64    as trust_boot, with the keys' checks: FIRST in main; 1 and the
+//                                                    line `[trust] boot refused: FIELD: TEXT` when a value is refused
+//   trust_pq_start(cfg, names, mux, keys) -> atom    as trust_start; before it, starts PQC_encrypt's actors unless the
+//                                                    program has (:pqc_session is registered), the node's keeper (at
+//                                                    most 16 PQNoise connections at one time) and the holder of the
+//                                                    keys (registered as bees_trust_pq_keys), and checks every
+//                                                    fingerprint against its key. :error, the line `[trust] boot
+//                                                    refused: keys...` and no node when a pair does not agree or the
+//                                                    handle names no identity: the program must not go on as a node
+//   trust_new_identity() -> atom                     a provisioning run: asks PQC_encrypt for a new identity, which its
+//                                                    key store keeps; prints the handle, the public key and the
+//                                                    fingerprint, and ends the program (status 0; 3 when none could
+//                                                    be made). main waits with wait_for_exit()
+// A node whose key store holds nothing under keys.id starts and listens, and every handshake is refused (pq_refused in
+// the audit): PQC_encrypt has no request that says whether a handle names an identity (P8 of 14.3).
+//
+// GENERATED from bees_trust_link_pq.part.in by tools/bees_pq_gen.py. Edit the .in file.
+fn trust_record_check(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> (:ok, { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) { bees_check_trust@check_pq(cfg) }
+fn trust_transport_text() -> string { "[trust] transport: PQNoise pqKK (ML-KEM-1024, AES-256-GCM, SHA-512) through PQC_encrypt; peer identity: the SHA-512 of its public key" }
+// The summary line. bees_trust_values writes it with the TLS transport's words, between "transport " and ", listen ";
+// here those words are this transport's. (The words move into bees_trust_values when TLS leaves TRUST.)
+fn trust_pq_at(s: string, pat: string, i: int64) -> int64 {
+    case i + length_bytes(pat) > length_bytes(s) of {
+        true -> 0 - 1;
+        false -> case substring(s, i, i + length_bytes(pat)) == pat of { true -> i; false -> trust_pq_at(s, pat, i + 1) }
+    }
+}
+fn trust_summary_text(s: string) -> string {
+    i: int64 <- trust_pq_at(s, ", listen ", 0);
+    case i < 0 of {
+        true -> s;
+        false -> concat("[trust] mode trust, transport PQNoise pqKK (prologue trust/2, ML-KEM-1024, AES-256-GCM, SHA-512; peers by the SHA-512 of their public key, the whitelist and the pins only)", substring(s, i, length_bytes(s)))
+    }
+}
+// ---- text forms
+fn trust_pq_byte(s: string, i: int64) -> int64 {
+    sequence proc[transport]
+        b: int64 <- byte_at(s, i)
+    produces pure b end
+}
+fn trust_pq_hexval(c: int64) -> int64 { case c >= 97 of { true -> c - 87; false -> c - 48 } }
+fn trust_pq_all_hex(s: string, i: int64) -> boolean {
+    case i >= length_bytes(s) of {
+        true -> true;
+        false -> case (trust_pq_byte(s, i) >= 48 and trust_pq_byte(s, i) <= 57) or (trust_pq_byte(s, i) >= 97 and trust_pq_byte(s, i) <= 102) of {
+            true -> trust_pq_all_hex(s, i + 1);
+            false -> false
+        }
+    }
+}
+fn trust_pq_unhex_from(s: string, i: int64, acc: List[int64, mem(normal)]) -> List[int64, mem(normal)] {
+    case i < 0 of {
+        true -> acc;
+        false -> {
+            sequence proc[mem(normal)]
+                longer: List[int64, mem(normal)] <- prepend[int64, mem(normal)](trust_pq_hexval(trust_pq_byte(s, 2 * i)) * 16 + trust_pq_hexval(trust_pq_byte(s, 2 * i + 1)), acc)
+            produces pure trust_pq_unhex_from(s, i - 1, longer) end
+        }
+    }
+}
+// the bytes a text of hex digits spells (the text was checked: bees_check_trust for the record's, trust_keys_why for keys.fp)
+fn trust_pq_unhex(s: string) -> string {
+    sequence proc[mem(normal), transport]
+        none: List[int64, mem(normal)] <- empty[int64, mem(normal)]();
+        out: string <- bytes_of(trust_pq_unhex_from(s, length_bytes(s) / 2 - 1, none))
+    produces pure out end
+}
+// ---- the keys' checks
+fn trust_pq_count(xs: List[string, mem(normal)], n: int64) -> int64 {
+    case xs of {
+        []: List[string, mem(normal)] -> n;
+        [_h: string, rest: List[string, mem(normal)]] -> trust_pq_count(rest, n + 1)
+    }
+}
+fn trust_pq_count_pe(xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], n: int64) -> int64 {
+    case xs of {
+        []: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> n;
+        [_h: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, rest: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> trust_pq_count_pe(rest, n + 1)
+    }
+}
+fn trust_pq_count_pi(xs: List[{ addr: string, cert: string, fp: string }, mem(normal)], n: int64) -> int64 {
+    case xs of {
+        []: List[{ addr: string, cert: string, fp: string }, mem(normal)] -> n;
+        [_h: { addr: string, cert: string, fp: string }, rest: List[{ addr: string, cert: string, fp: string }, mem(normal)]] -> trust_pq_count_pi(rest, n + 1)
+    }
+}
+fn trust_pq_sized(xs: List[string, mem(normal)]) -> boolean {
+    case xs of {
+        []: List[string, mem(normal)] -> true;
+        [h: string, rest: List[string, mem(normal)]] -> length_bytes(h) == 1568 and trust_pq_sized(rest)
+    }
+}
+fn trust_keys_why(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, k: { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }) -> string {
+    case length_bytes(k.fp) == 128 and trust_pq_all_hex(k.fp, 0) of {
+        false -> "keys.fp: this node's fingerprint is the SHA-512 of its public key as 128 lowercase hex digits";
+        true -> case k.id < 1 of {
+            true -> "keys.id: the handle of this node's identity in PQC_encrypt's key store is 1 or more";
+            false -> case trust_pq_count(k.peers, 0) == trust_pq_count_pe(cfg.peers, 0) of {
+                false -> "keys.peers: one public key for each entry of the whitelist, in the whitelist's order";
+                true -> case trust_pq_count(k.pins, 0) == trust_pq_count_pi(cfg.pins, 0) of {
+                    false -> "keys.pins: one public key for each pinned server, in the pins' order";
+                    true -> case trust_pq_sized(k.peers) of {
+                        false -> "keys.peers: a public key is an ML-KEM-1024 encapsulation key of 1568 bytes";
+                        true -> case trust_pq_sized(k.pins) of {
+                            false -> "keys.pins: a public key is an ML-KEM-1024 encapsulation key of 1568 bytes";
+                            true -> ""
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+fn trust_pq_why(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean, k: { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }) -> string {
+    w: string <- trust_why(cfg, names, mux);
+    case length_bytes(w) > 0 of { true -> w; false -> trust_keys_why(cfg, k) }
+}
+fn trust_pq_boot(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean, k: { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }) -> int64 {
+    why: string <- trust_pq_why(cfg, names, mux, k);
+    case length_bytes(why) > 0 of {
+        true -> trust_refuse(why);
+        false -> trust_boot(cfg, names, mux)
+    }
+}
+// ---- the holder of the keys: asked by call, (:peer, fingerprint) by a responder's link when frame 1 has come (pub is
+// the key listed under that fingerprint, "" for none) and (:pin, i) for the link that dials pinned server i (pub is the
+// server's key, "" when i names none; fp this node's own). Every answer carries the node's handle, its slot keeper and
+// the holder's own reference.
+fn trust_pq_pub(xs: List[{ fp: string, pub: string }, mem(normal)], fp: string) -> string {
+    case xs of {
+        []: List[{ fp: string, pub: string }, mem(normal)] -> "";
+        [h: { fp: string, pub: string }, rest: List[{ fp: string, pub: string }, mem(normal)]] -> case h.fp == fp of { true -> h.pub; false -> trust_pq_pub(rest, fp) }
+    }
+}
+fn trust_pq_nth(xs: List[string, mem(normal)], i: int64) -> string {
+    case xs of {
+        []: List[string, mem(normal)] -> "";
+        [h: string, rest: List[string, mem(normal)]] -> case i == 0 of { true -> h; false -> trust_pq_nth(rest, i - 1) }
+    }
+}
+// (:ck, n, why) is the check of the keys (below): n 1 says every pair agreed, n 2 that one did not, and why; n 0 only
+// asks. The answer's ck is 0 while the check is under way, 1 or 2 after, and with 2 its pub is the reason.
+fn trust_pq_hold(msg: (:peer, string) | (:pin, int64) | (:ck, int64, string), st: { fp: string, id: int64, keeper: actor_ref, peers: List[{ fp: string, pub: string }, mem(normal)], pins: List[string, mem(normal)], ck: int64, why: string }) -> (:reply, { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 }, { fp: string, id: int64, keeper: actor_ref, peers: List[{ fp: string, pub: string }, mem(normal)], pins: List[string, mem(normal)], ck: int64, why: string }) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        ck: int64 <- case msg of {
+            (:ck, n: int64, _w: string) -> case n > 0 of { true -> n; false -> st.ck };
+            (:peer, _f: string) -> st.ck;
+            (:pin, _i: int64) -> st.ck
+        };
+        why: string <- case msg of {
+            (:ck, n2: int64, w2: string) -> case n2 > 0 of { true -> w2; false -> st.why };
+            (:peer, _f3: string) -> st.why;
+            (:pin, _i3: int64) -> st.why
+        };
+        pub: string <- case msg of {
+            (:peer, f: string) -> trust_pq_pub(st.peers, f);
+            (:pin, i: int64) -> trust_pq_nth(st.pins, i);
+            (:ck, _n4: int64, _w4: string) -> why
+        };
+        fp: string <- case msg of {
+            (:peer, f2: string) -> f2;
+            (:pin, _i2: int64) -> st.fp;
+            (:ck, _n5: int64, _w5: string) -> st.fp
+        };
+        a: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } <- { fp: fp, id: st.id, keeper: st.keeper, pub: pub, wl: me, ck: ck }
+    produces pure (:reply, a, { fp: st.fp, id: st.id, keeper: st.keeper, peers: st.peers, pins: st.pins, ck: ck, why: why }) end
+}
+fn trust_pq_zip(ps: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], ks: List[string, mem(normal)], acc: List[{ fp: string, pub: string }, mem(normal)]) -> List[{ fp: string, pub: string }, mem(normal)] {
+    case ps of {
+        []: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> acc;
+        [p: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, rest: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> case ks of {
+            []: List[string, mem(normal)] -> acc;
+            [k: string, more: List[string, mem(normal)]] -> {
+                sequence proc[mem(normal)]
+                    f: string <- trust_pq_unhex(p.fp);
+                    e: { fp: string, pub: string } <- { fp: f, pub: k };
+                    longer: List[{ fp: string, pub: string }, mem(normal)] <- prepend[{ fp: string, pub: string }, mem(normal)](e, acc)
+                produces pure trust_pq_zip(rest, more, longer) end
+            }
+        }
+    }
+}
+// ---- PQC_encrypt's actors: started here unless the program started them itself
+fn trust_pq_found(r: (atom, actor_ref)) -> boolean {
+    case r of {
+        (a: atom, _p: actor_ref) -> a == :found
+    }
+}
+fn trust_pq_engine_up() -> boolean {
+    sequence proc[concurrency]
+        reg: actor_ref <- get_pid_registry();
+        r: (atom, actor_ref) <- call(reg, { op: :lookup, name: :pqc_session, pid: reg } impl ActorMessage {})
+    produces pure trust_pq_found(r) end
+}
+fn trust_pq_engine() -> atom {
+    case trust_pq_engine_up() of {
+        true -> :ok;
+        false -> {
+            sequence proc[concurrency]
+                root: supervisor_ref <- spawn_registered_supervisor(dangerous_PqcEncrypt, 0, :pqc_encrypt, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                ok: atom <- PqcReady@root_ready(root)
+            produces pure ok end
+        }
+    }
+}
+// ---- the check of the keys against their fingerprints, before the node starts. A plain function cannot hash (SHA-512
+// is PQC_encrypt's hasher, an actor), so an actor does it: it asks for the public key of the node's identity by its
+// handle (:pqc_session_identity, asked again while the key store is still reading its file), then for the SHA-512 of that
+// key and of every key of the whitelist and the pins, one at a time, and tells the holder of the keys the outcome.
+// trust_pq_start asks the holder until the outcome is there, and refuses the start when a hash is not the fingerprint
+// given with its key or the handle names no identity. A wrong pair is not a way in (the handshake proves the key); the
+// check finds it at the start and not at the first connection.
+fn trust_pq_zip_pi(ps: List[{ addr: string, cert: string, fp: string }, mem(normal)], ks: List[string, mem(normal)], acc: List[{ fp: string, pub: string }, mem(normal)]) -> List[{ fp: string, pub: string }, mem(normal)] {
+    case ps of {
+        []: List[{ addr: string, cert: string, fp: string }, mem(normal)] -> acc;
+        [p: { addr: string, cert: string, fp: string }, rest: List[{ addr: string, cert: string, fp: string }, mem(normal)]] -> case ks of {
+            []: List[string, mem(normal)] -> acc;
+            [k: string, more: List[string, mem(normal)]] -> {
+                sequence proc[mem(normal)]
+                    f: string <- trust_pq_unhex(p.fp);
+                    e: { fp: string, pub: string } <- { fp: f, pub: k };
+                    longer: List[{ fp: string, pub: string }, mem(normal)] <- prepend[{ fp: string, pub: string }, mem(normal)](e, acc)
+                produces pure trust_pq_zip_pi(rest, more, longer) end
+            }
+        }
+    }
+}
+fn trust_pq_ck_ask(me: actor_ref, to: atom, op: atom, data: string, key_id: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(to, { op: op, id: 0, reply_to: :none, reply: me, answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
+    produces pure ok end
+}
+fn trust_pq_ck_tell(n: int64, why: string) -> { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] } {
+    sequence proc[concurrency]
+        _: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } <- call_registered(:bees_trust_pq_keys, (:ck, n, why) impl ActorMessage {})
+    produces pure { id: 0 - 1, exp: "", todo: trust_pq_no_pairs() } end  // told: the actor ends (id -1)
+}
+fn trust_pq_no_pairs() -> List[{ fp: string, pub: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ fp: string, pub: string }, mem(normal)] <- empty[{ fp: string, pub: string }, mem(normal)]()
+    produces pure xs end
+}
+fn trust_pq_ck_next(me: actor_ref, st: { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] }) -> { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] } {
+    case st.todo of {
+        []: List[{ fp: string, pub: string }, mem(normal)] -> trust_pq_ck_tell(1, "");
+        [h: { fp: string, pub: string }, rest: List[{ fp: string, pub: string }, mem(normal)]] -> {
+            sequence
+                _: boolean <- trust_pq_ck_ask(me, :pqc_hasher, :pqc_sha512, h.pub, 0)
+            produces pure { id: st.id, exp: h.fp, todo: rest } end
+        }
+    }
+}
+fn trust_pq_ck_step(me: actor_ref, msg: { op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] }) -> { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] } {
+    case msg.op == :pqc_session_identity of {
+        true -> case msg.answer == :pqc_key_store_not_ready of {
+            true -> { sequence _: boolean <- trust_pq_ck_ask(me, :pqc_session, :pqc_session_identity, "", st.id) produces pure st end };
+            false -> case msg.answer == :pqc_done of {
+                true -> { sequence _: boolean <- trust_pq_ck_ask(me, :pqc_hasher, :pqc_sha512, msg.data, 0) produces pure st end };
+                false -> trust_pq_ck_tell(2, "keys.id: PQC_encrypt's key store holds no identity under this handle")
+            }
+        };
+        false -> case msg.answer == :pqc_done and msg.data == st.exp of {
+            true -> trust_pq_ck_next(me, st);
+            false -> trust_pq_ck_tell(2, concat("keys: this fingerprint is not the SHA-512 of the public key given with it: ", bees_trust_frame@hex(st.exp)))
+        }
+    }
+}
+fn trust_pq_ck(msg: { op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] }) -> (:no_reply, { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] }) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        out: { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] } <- trust_pq_ck_step(me, msg, st);
+        _: atom <- case out.id < 0 of { true -> stop_self(:normal); false -> :ok }
+    produces pure (:no_reply, out) end
+}
+fn trust_keys_start(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, k: { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }) -> atom {
+    sequence proc[concurrency, mem(normal)]
+        _: atom <- trust_pq_engine();
+        kp: actor_ref <- spawn({ size: 16, live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        none: List[{ fp: string, pub: string }, mem(normal)] <- empty[{ fp: string, pub: string }, mem(normal)]();
+        ps: List[{ fp: string, pub: string }, mem(normal)] <- trust_pq_zip(cfg.peers, k.peers, none);
+        fp: string <- trust_pq_unhex(k.fp);
+        id: int64 <- k.id;
+        pins: List[string, mem(normal)] <- k.pins;
+        st: { fp: string, id: int64, keeper: actor_ref, peers: List[{ fp: string, pub: string }, mem(normal)], pins: List[string, mem(normal)], ck: int64, why: string } <- { fp: fp, id: id, keeper: kp, peers: ps, pins: pins, ck: 0, why: "" };
+        _: actor_ref <- spawn_registered(st, trust_pq_hold, :bees_trust_pq_keys, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        all: List[{ fp: string, pub: string }, mem(normal)] <- trust_pq_zip_pi(cfg.pins, k.pins, ps);
+        cs: { id: int64, exp: string, todo: List[{ fp: string, pub: string }, mem(normal)] } <- { id: id, exp: fp, todo: all };
+        ck: actor_ref <- spawn(cs, trust_pq_ck, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- trust_pq_ck_ask(ck, :pqc_session, :pqc_session_identity, "", id)
+    produces pure :ok end
+}
+// waits for the check of the keys: "" when every pair agreed, else the reason
+fn trust_pq_checked() -> string {
+    sequence proc[concurrency]
+        a: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } <- call_registered(:bees_trust_pq_keys, (:ck, 0, "") impl ActorMessage {})
+    produces pure case a.ck of {
+        0 -> trust_pq_checked();
+        1 -> "";
+        _: int64 -> a.pub
+    } end
+}
+fn trust_pq_start(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean, k: { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }) -> atom {
+    why: string <- trust_pq_why(cfg, names, mux, k);
+    case length_bytes(why) > 0 of {
+        true -> { sequence _: int64 <- trust_refuse(why) produces pure :error end };
+        false -> {
+            sequence
+                _: atom <- trust_keys_start(cfg, k);
+                bad: string <- trust_pq_checked();
+                r: atom <- case length_bytes(bad) > 0 of {
+                    true -> { sequence _: int64 <- trust_refuse(bad) produces pure :error end };
+                    false -> trust_start(cfg, names, mux)
+                }
+            produces pure r end
+        }
+    }
+}
+// ---- the links
+fn trust_pq_ask(i: int64) -> { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } {
+    sequence proc[concurrency]
+        a: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } <- call_registered(:bees_trust_pq_keys, (:pin, i) impl ActorMessage {})
+    produces pure a end
+}
+// a link that will dial pinned server srv (-1 for none: the link then ends with server_not_pinned when its carrier is up,
+// and nothing is sent). tm: bees_trust_values@word_l (connect_timeout_ms, which the link adds to the address it opens its
+// carrier with, and client_handshake_timeout, the handshake's time bound). The link's audit lines go to its owner.
+fn trust_link_new(c: dangerous_actor_ref, srv: int64, _h: actor_ref, tm: int64) -> actor_ref {
+    sequence proc[concurrency]
+        a: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } <- trust_pq_ask(srv);
+        kp: actor_ref <- a.keeper;
+        id: int64 <- a.id;
+        pub: string <- a.pub;
+        fp: string <- a.fp;
+        ms: uint64 <- bees_trust_values@l_handshake_ms(tm);
+        ct: int64 <- bees_trust_values@l_connect_ms(tm);
+        l: actor_ref <- spawn({ owner: kp, car: c, keeper: kp, slot: 0 - 1, hp: actor_ref_of_word(0), role: 0, phase: 0, id: id, hs: 0 - 1, peer: pub, fp: fp, pend: "", opening: false, addr: "", cs: 0, cc: 0, outq: "", done: 0, oc: 0, cg: false, fpdue: false, wslot: false, whelp: false, hs_ms: ms, tk: 0, wl: actor_ref_of_word(0), ask: false, aud: true, ct: ct, m1: "", sp: 0, wu: 0, closing: false, au: false, hheld: false, held: "" }, bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+    produces pure l end
+}
+// a link to the pinned server at addr ("host:port"), for a program that speaks the wire itself (the trials' hostile clients):
+// the node must have been started (trust_pq_start)
+fn trust_link(c: dangerous_actor_ref, addr: string) -> actor_ref {
+    sequence
+        h: actor_ref <- trust_holder();
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- trust_held(h);
+        srv: int64 <- bees_trust_values@server_index(t, addr);
+        tm: int64 <- bees_trust_values@word_l(t);
+        l: actor_ref <- trust_link_new(c, srv, h, tm)
+    produces pure l end
+}
+// the listening link: the listener of a TRUST node (dangerous_bees_pq_net@pqn) owns the listening carrier c and starts one
+// link for each accepted connection; each link asks the holder for the key listed under the fingerprint it is sent
+fn trust_listen_link(c: dangerous_actor_ref, l: actor_ref, spec: string, _h: actor_ref, tm: int64) -> boolean {
+    sequence proc[concurrency]
+        a: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } <- trust_pq_ask(0 - 1);
+        kp: actor_ref <- a.keeper;
+        id: int64 <- a.id;
+        wl: actor_ref <- a.wl;
+        ms: uint64 <- bees_trust_values@l_handshake_ms(tm);
+        ll: actor_ref <- spawn({ owner: actor_ref_of_word(0), car: c, keeper: kp, id: id, wl: wl, hs_ms: ms }, dangerous_bees_pq_net@pqn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: boolean <- cast(ll, (:open, l, spec) impl ActorMessage {})
+    produces pure ok end
+}
+// the session link adds the dial budget itself when it opens its carrier, so the address is "host:port"
+fn trust_dial_address(addr: string) -> string { addr }
+// ---- a provisioning run: one new identity. The answers of PQC_encrypt come to the actor registered as bees_trust_pq_new:
+// id 1 the identity (asked again while the key store is still reading its file), id 2 the SHA-512 of its public key.
+fn trust_pq_to(to: atom, op: atom, id: int64, data: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_trust_pq_new, reply: actor_ref_of_word(0), answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+    produces pure ok end
+}
+fn trust_pq_none_made(answer: atom) -> boolean {
+    sequence proc[concurrency, device_io]
+        _: atom <- print("[trust] no identity could be made: ");
+        _: atom <- print_atom(answer);
+        _: atom <- println("");
+        ok: boolean <- cast_exit(3)
+    produces pure ok end
+}
+fn trust_pq_was_made(pub: string, handle: int64) -> boolean {
+    sequence proc[device_io]
+        _: atom <- println(concat("[trust] an identity was made and is kept in PQC_encrypt's key store; handle: ", bees_trust_frame@int_text(handle)));
+        _: atom <- println(concat("[trust] public key: ", bees_trust_frame@hex(pub)))
+    produces pure trust_pq_to(:pqc_hasher, :pqc_sha512, 2, pub) end
+}
+fn trust_pq_fp_said(fp: string) -> boolean {
+    sequence proc[concurrency, device_io]
+        _: atom <- println(concat("[trust] fingerprint: ", bees_trust_frame@hex(fp)));
+        ok: boolean <- cast_exit(0)
+    produces pure ok end
+}
+fn trust_pq_made(msg: { op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: int64) -> (:no_reply, int64) {
+    sequence
+        _: boolean <- case msg.id == 1 of {
+            true -> case msg.answer == :pqc_key_store_not_ready of {
+                true -> trust_pq_to(:pqc_session, :pqc_session_new_identity, 1, "");
+                false -> case msg.answer == :pqc_done of {
+                    true -> trust_pq_was_made(msg.data, msg.key_id);
+                    false -> trust_pq_none_made(msg.answer)
+                }
+            };
+            false -> trust_pq_fp_said(msg.data)
+        }
+    produces pure (:no_reply, st) end
+}
+fn trust_new_identity() -> atom {
+    sequence proc[concurrency]
+        _: atom <- trust_pq_engine();
+        _: actor_ref <- spawn_registered(0, trust_pq_made, :bees_trust_pq_new, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- trust_pq_to(:pqc_session, :pqc_session_new_identity, 1, "")
+    produces pure :ok end
+}

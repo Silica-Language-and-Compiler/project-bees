@@ -209,10 +209,58 @@ class Config(unittest.TestCase):
                 "bees_trust_link_tls.part and x.role. Do not edit.\n"
                 + "".join(f"use {u};\n" for u in G.HEADER_USES + G.TLS_USES + ["bees_trust_conf"]) + "module dangerous_x;\n\n"
                 + slurp(G.TCP_PART) + "\n" + G.SESSIONS_NONE + "\n" + slurp(G.LINK_TLS) + "\n" + slurp(G.NODE_PART) + "\nfn main() -> int64 { 0 }\n")
-        self.assertEqual(text, want)
+        # the type of a link's reference is written by the generator: the TLS worker's
+        self.assertIn("BEES_LINK_REF", slurp(G.NODE_PART))
+        self.assertEqual(text, want.replace("BEES_LINK_REF", "dangerous_actor_ref"))
         # BEES's parts read no generated configuration unit
         for part in (G.TCP_PART, G.LINK_TLS, G.NODE_PART, G.MUX_PART):
             self.assertNotIn("bees_trust_conf", slurp(part))
+
+    def test_root_unit_of_a_node_whose_links_are_pqnoise_sessions(self):
+        C.SESSION_DEFAULT_ON = False
+        _, _, _ = self.conf("")
+        role = os.path.join(self.d, "x.role")
+        with open(role, "w") as f:
+            f.write("fn held(c: BEES_LINK_REF) -> int64 { 0 }\nfn main() -> int64 { 0 }\n")
+        out = os.path.join(self.d, "dangerous_x.silica")
+        G.gen_edge("dangerous_x", out, [role], [], "pq")
+        text = slurp(out)
+        self.assertIn("bees_trust_link_pq.part and x.role. Do not edit.\n", text)
+        for u in G.PQ_USES + ["Carrier"]:
+            self.assertIn(f"use {u};\n", text)
+        for u in G.TLS_USES + ["carrier"]:
+            self.assertNotIn(f"use {u};\n", text)
+        self.assertNotIn("BEES_LINK_REF", text)
+        self.assertIn("fn held(c: actor_ref) -> int64 { 0 }", text)
+        self.assertIn("fn trust_raw_writer(c: actor_ref) -> actor_ref {", text)
+        self.assertIn("fn trust_pq_start(", text)
+        self.assertNotIn("dangerous_bees_tls", text)
+        # the root unit's own atoms, for the build's atom check (D30)
+        self.assertEqual([a for a in slurp(os.path.join(self.d, "dangerous_x.atoms")).split("\n") if a and not a.startswith("#")],
+                         G.PQ_ATOMS)
+
+    def test_the_session_code_of_a_node_whose_links_are_pqnoise_sessions(self):
+        lib = os.path.join(self.d, "lib")
+        M.generate(lib, 2, "pq")
+        unit = slurp(os.path.join(lib, "dangerous_bees_trust_mux.silica"))
+        self.assertIn("\nuse Carrier;\n", unit)
+        self.assertNotIn("\nuse carrier;\n", unit)
+        self.assertIn("edge: dangerous_actor_ref", unit)
+        self.assertNotIn(" c: dangerous_actor_ref", unit)
+        self.assertNotIn("(:accepted, dangerous_actor_ref", unit)
+        role = os.path.join(self.d, "x.role")
+        with open(role, "w") as f:
+            f.write("fn main() -> int64 { 0 }\n")
+        out = os.path.join(self.d, "dangerous_x.silica")
+        G.gen_edge("dangerous_x", out, [role], [], "pq")
+        text = slurp(out)
+        self.assertIn("bees_trust_link_pq.part, bees_trust_mux.part and x.role. Do not edit.\n", text)
+        self.assertNotIn("BEES_LINK_REF", text)
+        self.assertIn("c: actor_ref <- trust_link_new(carrier_new(), srv, h, tm);", text)
+        # and with the TLS link the session part's link reference is the TLS worker's, as before
+        M.generate(lib, 2)
+        G.gen_edge("dangerous_x", out, [role], [])
+        self.assertIn("c: dangerous_actor_ref <- trust_link_new(carrier_new(), srv, h, tm);", slurp(out))
 
     def test_root_unit_of_a_session_node(self):
         text = self.root_unit(", {session, #{max_inflight => 2}}")

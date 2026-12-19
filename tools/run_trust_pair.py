@@ -14,6 +14,11 @@ holds no growing queue.
 
     run_trust_pair.py SERVER_EXE SERVER_OUT READY CLIENT_EXE CLIENT_OUT DONE [--kill TEXT] [--cap S] [--quiet S] [--time]
                       [--rss TEXT:SECONDS:FILE] [--settle]
+                      [--server-arg A]... [--client-arg A]... [--server-cwd DIR] [--client-cwd DIR]
+
+--server-arg and --client-arg give a program its arguments, one each, in order (a value that begins with a dash is
+written --server-arg=VALUE). --server-cwd and --client-cwd start a program in another directory (a node of
+trials/n6_trust_pq is a directory: its key store is there).
 
 With --settle (N5) the server is told "exit" only QUIET seconds after the later of its last output and the client's end
 (without it: after its last output, which may be before the client ended).
@@ -29,11 +34,11 @@ import time
 
 
 class Proc:
-    def __init__(self, exe, out, timed):
+    def __init__(self, exe, out, timed, args=(), cwd=None):
         self.out = out
         self.master, slave = pty.openpty()
-        cmd = ["/usr/bin/time", "-l", "-o", out + ".rusage", exe] if timed else [exe]
-        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=slave, stderr=slave, close_fds=True)
+        cmd = (["/usr/bin/time", "-l", "-o", out + ".rusage", exe] if timed else [exe]) + list(args)
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=slave, stderr=slave, close_fds=True, cwd=cwd)
         os.close(slave)
         self.buf = b""
         self.last = time.monotonic()
@@ -91,9 +96,15 @@ def main():
     ap.add_argument("--time", action="store_true")
     ap.add_argument("--rss", default=None)
     ap.add_argument("--settle", action="store_true")
+    ap.add_argument("--server-arg", action="append", default=[])
+    ap.add_argument("--client-arg", action="append", default=[])
+    ap.add_argument("--server-cwd", default=None)
+    ap.add_argument("--client-cwd", default=None)
     o = ap.parse_args()
+    if o.server_cwd or o.client_cwd:    # a program started in another directory: every path is made whole first
+        o.server, o.server_out, o.client, o.client_out = (os.path.abspath(x) for x in (o.server, o.server_out, o.client, o.client_out))
     t0 = time.monotonic()
-    s = Proc(o.server, o.server_out, o.time)
+    s = Proc(o.server, o.server_out, o.time, o.server_arg, o.server_cwd)
     c = None
     killed = False
     capped = False
@@ -120,7 +131,7 @@ def main():
         if rss_at is not None and len(rss_lines) == 1 and now - rss_at >= float(rss_wait):
             rss_lines.append(f"later {rss_now()}")
         if c is None and o.ready in s.text():
-            c = Proc(o.client, o.client_out, o.time)
+            c = Proc(o.client, o.client_out, o.time, o.client_arg, o.client_cwd)
         if c is None and s.closed:
             break                                  # the server ended by itself (a refused boot): no client
         if c is not None and o.kill and not killed and o.kill in c.text():

@@ -74,5 +74,68 @@ class CheckCbom(unittest.TestCase):
         self.assertTrue(any("ChaCha20-Poly1305" in p and "not mentioned" in p for p in check_cbom.check(self.tmp)))
 
 
+class PqcEvidence(CheckCbom):
+    """Evidence that lies in the installed PQC_encrypt release (a small directory made here stands in for ext/)."""
+
+    def setUp(self):
+        super().setUp()
+        ext = os.path.join(self.tmp, check_cbom.PQC_EXT)
+        os.makedirs(os.path.join(ext, "lib", "kem"))
+        with open(os.path.join(ext, "lib", "kem", "pqc_mlkem1024.silica"), "w") as f:
+            f.write("// header\nfn testkem4096_keygen() -> int64 { 0 }\n// end\n")
+        with open(os.path.join(ext, ".silica-install"), "w") as f:
+            f.write("someone/PQC_encrypt@v1.2.3\nlib/kem/pqc_mlkem1024.silica\n")
+        with open(os.path.join(self.tmp, "silica.bom"), "w") as f:
+            f.write('[dependencies]\nPQC_encrypt = "someone/PQC_encrypt@v1.2.3"\n')
+        # the real CBOM's own evidence in PQC_encrypt is taken out of the copy: these tests add theirs
+        path = os.path.join(self.tmp, "contract/cbom.cdx.json")
+        cbom = json.load(open(path))
+        for c in cbom["components"]:
+            occ = c.get("evidence", {}).get("occurrences")
+            if occ:
+                c["evidence"]["occurrences"] = [o for o in occ if not o["location"].startswith(check_cbom.PQC_PREFIX)]
+        json.dump(cbom, open(path, "w"))
+
+    def add_component(self, location, line):
+        path = os.path.join(self.tmp, "contract/cbom.cdx.json")
+        cbom = json.load(open(path))
+        cbom["components"].append({
+            "type": "cryptographic-asset", "bom-ref": "algo/test-kem-4096", "name": "TEST-KEM-4096",
+            "cryptoProperties": {"assetType": "algorithm"},
+            "evidence": {"occurrences": [{"location": location, "line": line, "additionalContext": "testkem4096_keygen"}]}})
+        json.dump(cbom, open(path, "w"))
+        page = os.path.join(self.tmp, "contract/cryptography.md")
+        open(page, "a").write("\nTEST-KEM-4096\n")
+
+    def test_a_line_of_the_installed_release_that_mentions_it_passes(self):
+        self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 2)
+        self.assertEqual(check_cbom.check(self.tmp), [])
+
+    def test_a_line_that_has_moved_in_the_installed_release_is_a_note_because_bees_floats(self):
+        self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 3)
+        notes = []
+        self.assertEqual(check_cbom.check(self.tmp, notes), [])
+        self.assertTrue(any("has moved in the installed release (nearest line that mentions it: 2)" in n for n in notes), notes)
+
+    def test_a_file_of_the_installed_release_that_no_longer_mentions_it_is_reported(self):
+        self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 3)
+        with open(os.path.join(self.tmp, "ext/PQC_encrypt/lib/kem/pqc_mlkem1024.silica"), "w") as f:
+            f.write("// nothing of the kind\n" * 5)
+        problems = check_cbom.check(self.tmp)
+        self.assertTrue(any("no longer mentions it" in p for p in problems), problems)
+
+    def test_a_file_the_installed_release_lacks_is_reported(self):
+        self.add_component("pqc_encrypt:lib/kem/gone.silica", 1)
+        self.assertTrue(any("is not in the installed PQC_encrypt" in p for p in check_cbom.check(self.tmp)))
+
+    def test_with_another_release_installed_the_lines_are_noted_or_with_require_pqc_a_problem(self):
+        self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 2)
+        with open(os.path.join(self.tmp, "silica.bom"), "w") as f:
+            f.write('[dependencies]\nPQC_encrypt = "someone/PQC_encrypt@v2.0.0"\n')
+        notes = []
+        self.assertEqual(check_cbom.check(self.tmp, notes), [])
+        self.assertTrue(any("1 evidence line(s) in PQC_encrypt were not checked" in n for n in notes))
+        self.assertTrue(any("were not checked" in p for p in check_cbom.check(self.tmp, [], require_pqc=True)))
+
 if __name__ == "__main__":
     unittest.main()

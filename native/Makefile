@@ -11,6 +11,10 @@ BEES_ROOT := $(abspath $(THIS_DIR)..)
 include $(BEES_ROOT)/tools/platform.mk
 PLATFORM_DIR := $(THIS_DIR)$(BEES_PLATFORM)
 SILICA_ROOT ?= $(abspath $(THIS_DIR)../../silica)
+# Silica's standard library sources (the C behind its socket and store wrappers): the silica command line's, of the
+# latest release (tools/silica.mk), else a checkout's
+SILICA_HOME ?= $(HOME)/.silica
+SILICA_STDLIB ?= $(if $(wildcard $(SILICA_HOME)/stdlib/net/silica_sockets.c),$(SILICA_HOME)/stdlib,$(SILICA_ROOT)/compiler/stdlib)
 CC ?= clang
 CFLAGS := -std=c11 -Wall -Wextra -O2 $(PLATFORM_CFLAGS) -I$(THIS_DIR) \
 	-I$(THIS_DIR)dangerous_exposure_source/bees
@@ -19,7 +23,7 @@ LIB := $(THIS_DIR)dangerous_exposure_source/lib
 SRCS := $(wildcard $(THIS_DIR)src/*.c)
 OBJS := $(patsubst $(THIS_DIR)src/%.c,$(BUILD)/%.o,$(SRCS)) $(patsubst %.c,$(BUILD)/plat_%.o,$(PLATFORM_NATIVE_SRCS))
 ARCHIVE := $(LIB)/libsilica_bees_native.a
-SOCKETS_SRC := $(SILICA_ROOT)/compiler/stdlib/net/silica_sockets.c
+SOCKETS_SRC := $(SILICA_STDLIB)/net/silica_sockets.c
 SOCKETS_OBJ := $(BUILD)/silica_sockets.o
 SOCKETS_ARCHIVE := $(LIB)/libsilica_sockets.a
 SOCKETS_LINK := $(THIS_DIR)dangerous_exposure_source/sockets
@@ -51,7 +55,7 @@ $(SOCKETS_ARCHIVE): $(SOCKETS_OBJ)
 	@echo "[native] $(SOCKETS_ARCHIVE) (the language's socket wrappers, from $(SOCKETS_SRC))"
 
 $(SOCKETS_LINK):
-	ln -sfn "$(SILICA_ROOT)/compiler/stdlib/net" "$@"
+	ln -sfn "$(SILICA_STDLIB)/net" "$@"
 
 clean:
 	rm -rf $(BUILD) $(ARCHIVE) $(SOCKETS_ARCHIVE)
@@ -153,7 +157,7 @@ clean-tempus:
 # same link dangerous_exposure_source/sockets. Built on request (`make -C native store`) by the leaves that read their
 # configuration through the store carrier; not part of `all`. Several leaves may ask at once under the parallel runner, so the
 # archive is built in a private directory and moved into place in one step.
-STORE_SRC := $(SILICA_ROOT)/compiler/stdlib/net/silica_store.c
+STORE_SRC := $(SILICA_STDLIB)/net/silica_store.c
 STORE_ARCHIVE := $(LIB)/libsilica_store.a
 .PHONY: store clean-store
 store: $(STORE_ARCHIVE) $(SOCKETS_LINK)

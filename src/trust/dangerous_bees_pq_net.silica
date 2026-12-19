@@ -1,0 +1,131 @@
+// BEES TRUST mode over PQNoise: where a session link meets the language's (:tcp) carrier (development-plan/semp-pqnoise.md,
+// section 14.5, step 2). The link itself (bees_pq_link@plink) is a plain actor and calls no C; it only holds its carrier's
+// reference. Starting a carrier names the carrier's module, which is a dangerous_ module, so the two actors that start
+// carriers are here (Silica's rule E4021), as the TLS link's listener is in dangerous_bees_tls:
+//
+//   pql   the LISTENER, one for each listening address. (:open, owner, "listen:...") opens its listening carrier; the
+//         carrier's (:link_up, "port:N") and (:link_down, _) go to the owner. For every connection the carrier accepts,
+//         the listener starts that connection's carrier from the descriptor and a link (role 2, the responder) over it,
+//         and tells the owner (:accepted, link, peer). The owner opens the link, (:open, its connection actor, ""), or
+//         closes it. As dangerous_bees_tls@ttlsl does, except that the link's reference is an actor_ref.
+//   pqd   the DIALER, one for each node. (:dial, owner) starts a carrier and a link (role 0, the initiator) over it and
+//         tells the owner (:accepted, link, "pq:dialled"). The owner opens the link with the address,
+//         (:open, its connection actor, "host:port:connect_timeout_ms"), which the link hands to its carrier as it is.
+//
+// Both hold what every link of theirs is given: the node's slot keeper, its identity's handle, the handshake's time bound
+// in milliseconds, the peer's public key and a fingerprint (the listener: the one initiator it accepts and that
+// initiator's fingerprint; the dialer: the responder's key and this node's own fingerprint). They serve one peer: the
+// trials of the link alone use them.
+//
+//   pqn   the LISTENER OF A TRUST NODE (src/shim/bees_trust_link_pq.part starts it). As pql, except that its links ask
+//         the node's key holder (st.wl) for the key listed under the fingerprint an initiator sends, so it accepts every
+//         peer of the whitelist, and that their audit lines go to their owner (TRUST's connection actor prints them).
+//         Its state holds no text (SD-35: it lives as long as the node).
+//
+// A carrier started here is not supervised, as with the TLS link: it ends with its connection.
+//
+// GENERATED from dangerous_bees_pq_net.silica.in by tools/bees_pq_gen.py. Edit the .in file.
+module dangerous_bees_pq_net;
+
+use bees_pq_link;
+use dangerous_tcp_carrier;
+
+export pql/2;
+export pqd/2;
+export pqn/2;
+
+// a link over the carrier c; nobody owns it until it is opened
+fn link_over(c: dangerous_actor_ref, role: int64, keeper: actor_ref, id: int64, peer: string, fp: string, hs_ms: uint64) -> actor_ref {
+    sequence proc[concurrency]
+        l: actor_ref <- spawn({ owner: keeper, car: c, keeper: keeper, slot: 0 - 1, hp: actor_ref_of_word(0), role: role, phase: 0, id: id, hs: 0 - 1, peer: peer, fp: fp, pend: "", opening: false, addr: "", cs: 0, cc: 0, outq: "", done: 0, oc: 0, cg: false, fpdue: false, wslot: false, whelp: false, hs_ms: hs_ms, tk: 0, wl: actor_ref_of_word(0), ask: false, aud: false, ct: 0, m1: "", sp: 0, wu: 0, closing: false, au: false, hheld: false, held: "" }, bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+    produces pure l end
+}
+// the carrier of a connection: of an accepted descriptor, or one that will dial (fd -1, the carrier's initial state)
+fn carrier_of(fd: int64) -> dangerous_actor_ref {
+    sequence proc[concurrency]
+        c: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), fd: fd, rx_credit: 0, up: false, listening: false, link_spec: "" }, dangerous_tcp_carrier@carrier, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
+    produces pure c end
+}
+
+fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, keeper: actor_ref, id: int64, peer: string, fp: string, hs_ms: uint64 }, me: actor_ref) -> actor_ref {
+    case msg of {
+        (:open, o: actor_ref, a: string) -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(st.car, (:open, me, a) impl ActorMessage {})
+            produces pure o end
+        };
+        :close -> { sequence proc[concurrency] _: boolean <- cast(st.car, :close impl ActorMessage {}) produces pure st.owner end };
+        (:link_up, i: string) -> { sequence proc[concurrency] _: boolean <- cast(st.owner, (:link_up, i) impl ActorMessage {}) produces pure st.owner end };
+        (:accepted, fd: int64, p: string) -> {
+            sequence proc[concurrency]
+                l: actor_ref <- link_over(carrier_of(fd), 2, st.keeper, st.id, st.peer, st.fp, st.hs_ms);
+                _: boolean <- cast(st.owner, (:accepted, l, p) impl ActorMessage {})
+            produces pure st.owner end
+        };
+        (:rx, _r: string) -> st.owner;
+        (:tx_credit, _k: int64) -> st.owner;
+        (:tx_failed, _w: atom) -> st.owner;
+        (:link_down, w2: atom) -> { sequence proc[concurrency] _: boolean <- cast(st.owner, (:link_down, w2) impl ActorMessage {}) produces pure st.owner end }
+    }
+}
+// The listener. Every field is bound before the record, so that the state's release can be proved (as in ttlsl).
+fn pql(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, keeper: actor_ref, id: int64, peer: string, fp: string, hs_ms: uint64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, keeper: actor_ref, id: int64, peer: string, fp: string, hs_ms: uint64 }) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        owner: actor_ref <- l_act(msg, st, me);
+        car: dangerous_actor_ref <- st.car;
+        keeper: actor_ref <- st.keeper;
+        id: int64 <- st.id;
+        peer: string <- st.peer;
+        fp: string <- st.fp;
+        hs_ms: uint64 <- st.hs_ms
+    produces pure (:no_reply, { owner: owner, car: car, keeper: keeper, id: id, peer: peer, fp: fp, hs_ms: hs_ms }) end
+}
+
+// The dialer.
+fn pqd(msg: (:dial, actor_ref) | :none, st: { keeper: actor_ref, id: int64, peer: string, fp: string, hs_ms: uint64 }) -> (:no_reply, { keeper: actor_ref, id: int64, peer: string, fp: string, hs_ms: uint64 }) {
+    case msg of {
+        (:dial, o: actor_ref) -> {
+            sequence proc[concurrency]
+                l: actor_ref <- link_over(carrier_of(0 - 1), 0, st.keeper, st.id, st.peer, st.fp, st.hs_ms);
+                _: boolean <- cast(o, (:accepted, l, "pq:dialled") impl ActorMessage {})
+            produces pure (:no_reply, st) end
+        };
+        :none -> (:no_reply, st)
+    }
+}
+
+// The listener of a TRUST node.
+fn n_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, keeper: actor_ref, id: int64, wl: actor_ref, hs_ms: uint64 }, me: actor_ref) -> actor_ref {
+    case msg of {
+        (:open, o: actor_ref, a: string) -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(st.car, (:open, me, a) impl ActorMessage {})
+            produces pure o end
+        };
+        :close -> { sequence proc[concurrency] _: boolean <- cast(st.car, :close impl ActorMessage {}) produces pure st.owner end };
+        (:link_up, i: string) -> { sequence proc[concurrency] _: boolean <- cast(st.owner, (:link_up, i) impl ActorMessage {}) produces pure st.owner end };
+        (:accepted, fd: int64, _p: string) -> {
+            sequence proc[concurrency]
+                c: dangerous_actor_ref <- carrier_of(fd);
+                l: actor_ref <- spawn({ owner: st.keeper, car: c, keeper: st.keeper, slot: 0 - 1, hp: actor_ref_of_word(0), role: 2, phase: 0, id: st.id, hs: 0 - 1, peer: "", fp: "", pend: "", opening: false, addr: "", cs: 0, cc: 0, outq: "", done: 0, oc: 0, cg: false, fpdue: false, wslot: false, whelp: false, hs_ms: st.hs_ms, tk: 0, wl: st.wl, ask: true, aud: true, ct: 0, m1: "", sp: 0, wu: 0, closing: false, au: false, hheld: false, held: "" }, bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                _: boolean <- cast(st.owner, (:accepted, l, "peer:accepted") impl ActorMessage {})
+            produces pure st.owner end
+        };
+        (:rx, _r: string) -> st.owner;
+        (:tx_credit, _k: int64) -> st.owner;
+        (:tx_failed, _w: atom) -> st.owner;
+        (:link_down, w2: atom) -> { sequence proc[concurrency] _: boolean <- cast(st.owner, (:link_down, w2) impl ActorMessage {}) produces pure st.owner end }
+    }
+}
+fn pqn(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, keeper: actor_ref, id: int64, wl: actor_ref, hs_ms: uint64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, keeper: actor_ref, id: int64, wl: actor_ref, hs_ms: uint64 }) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        owner: actor_ref <- n_act(msg, st, me);
+        car: dangerous_actor_ref <- st.car;
+        keeper: actor_ref <- st.keeper;
+        id: int64 <- st.id;
+        wl: actor_ref <- st.wl;
+        hs_ms: uint64 <- st.hs_ms
+    produces pure (:no_reply, { owner: owner, car: car, keeper: keeper, id: id, wl: wl, hs_ms: hs_ms }) end
+}

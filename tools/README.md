@@ -74,16 +74,15 @@ Untracked (in `.gitignore`); copy `.bees_build_hosts.example`. One line per mach
 
 ```
 PLATFORM_ID  USER@HOST  REMOTE_PATH  OPENSSL_PREFIX  JOBS  [NOTES]
-linux_x86_64 manager@aalang.org /opt/bees /opt/openssl 2 SILICA_COMPILER=/opt/silica/binaries/silica-compiler-linux_x86_64 SILICA_ROOT=/opt/silica
+linux_x86_64 manager@aalang.org /opt/bees /opt/openssl 2 BEES_COMPILE_JOBS=2
 ```
 
 `-` for no OpenSSL prefix or for this machine's `-j`. NOTES is free text; the tokens `SILICA_COMPILER`, `SILICA_ROOT`, `BEES_COMPILE_JOBS`,
-`SILICA_COMPILE_TIMEOUT` are passed to the remote run; `BEES_PATH_PREFIX=DIR[:DIR]` puts directories before the remote's `PATH` (a programmer's Erlang/OTP in the home directory: `BEES_PATH_PREFIX=/home/u/opt/erlang/bin`). `tools/silica.mk` takes `SILICA_COMPILER` from the make command line only, so the
+`SILICA_COMPILE_TIMEOUT` are passed to the remote run; `BEES_PATH_PREFIX=DIR[:DIR]` puts directories before the remote's `PATH` (a programmer's Erlang/OTP in the home directory: `BEES_PATH_PREFIX=/home/u/opt/erlang/bin`). **BEES pins no compiler**: every machine uses the latest release, as the silica command line installs it there (`~/.silica/bin/silica-compiler` with `~/.silica/stdlib`; `make compilers`, or `silica update` on the machine, moves to it), so a line needs no `SILICA_COMPILER`. To try another compiler, give one: `tools/silica.mk` takes `SILICA_COMPILER` from the make command line only, so the
 runner hands the one in its environment (here, or on the remote from the notes) to every make it starts as an argument
-(`make ... SILICA_COMPILER=...`); a remote line must name a compiler of that machine's platform, because the default
-`binaries/silica-compiler` of a checkout copied from a Mac is the macOS one. The file holds no keys, passwords or tokens (the reader refuses a line that mentions one);
-ssh is key-based in batch mode only: check a machine with `ssh -o BatchMode=yes user@host true`. The remote needs a Silica checkout (the tree's
-`../silica`, or `SILICA_ROOT`), a compiler for its platform, python3, rsync, make and clang.
+(`make ... SILICA_COMPILER=...`); it must be a compiler of that machine's platform. The file holds no keys, passwords or tokens (the reader refuses a line that mentions one);
+ssh is key-based in batch mode only: check a machine with `ssh -o BatchMode=yes user@host true`. The remote needs the silica command line (<https://github.com/Silica-Language-and-Compiler/silica-cli>; without it, a Silica checkout at the tree's
+`../silica` or `SILICA_ROOT`, and a compiler for its platform), python3, rsync, make and clang; for the trials that use PQC_encrypt, `swtpm` and `libtss2-dev` too.
 
 The runner reads the file when it exists (`--remote` insists on it, `--no-remote`/`--local-only` ignores it). For each line whose platform builds:
 (1) `ssh true` check; (2) `rsync -a --delete` of the tree with an exclude list modelled on silica's `sync_excludes.sh` (objects, archives,
@@ -144,7 +143,7 @@ command line); there, the hosts line's `SILICA_COMPILER`, `SILICA_ROOT` and Open
 ## Other tools
 
 `trial.mk` / `silica.mk` (the leaf Makefiles' machinery), `run_trial.py` / `run_pair.py` / `run_trio.py` (run executables on a pty), `bees_conf.py`,
-`bees_config*.py` (the `bees.config` and manifest readers and generators), `conformance.py`, `check_cbom.py` (checks `contract/cbom.cdx.json` against the TLS engine's lists, its source-line references and `contract/cryptography.md`; run by `make kit`; D57), the `test_*.py` unit tests, `n2_live.py`, `soak.py`, `bees_interchange.py` / `bees_interchange_node.py` (above).
+`bees_config*.py` (the `bees.config` and manifest readers and generators), `conformance.py`, `check_cbom.py` (checks `contract/cbom.cdx.json` against the TLS engine's lists, its source-line references (in this repository or in the installed PQC_encrypt release) and `contract/cryptography.md`; run by `make kit`; D57), `bees_bom.py` (writes and checks the bill of materials `contract/bom.cdx.json` from the files that decide each entry; `check` is run by `make kit`), `bees_pqc.py` (PQC_encrypt as `silica.bom` lists it: installs that release into `ext/` with the silica command line, checks that what is installed is what is listed, and runs PQC_encrypt's own handshake and signature tests of it; `make ext`, `check-pqc`, `pqc-selftest`; `prepare LEAF` gives a trial leaf the links to the package's modules, the sidecars and the archives it needs to compile and link the package, and `forget STORE...` takes away the key stores a run left, with their keys in the macOS Keychain), `pqc_trial.mk` (included by a leaf that compiles PQC_encrypt: runs `prepare` before the compile), `run_pq_nodes.py` (plays the two nodes of `trials/p2_pq_tcp`: one program, a working directory and a key store for each node, told what to do over a loopback connection), `bees_pq_gen.py` (writes the Silica sources of the TRUST session link from their `.silica.in` files, in which the long message and state types are shorthands: `src/trust/bees_pq_link.silica`, the same link with a plain actor as its carrier for `trials/p1_pq_link`, the listener and dialer `src/trust/dangerous_bees_pq_net.silica`, and the two trials' programs; `--check`, run by `make kit`, fails when a committed source is not what its `.silica.in` gives), the `test_*.py` unit tests, `n2_live.py`, `soak.py`, `bees_interchange.py` / `bees_interchange_node.py` (above).
 
 ## Configuration through the store carrier: `bees_pack*.py`
 
@@ -184,5 +183,39 @@ Design and results: `development-plan/spikes/N5-multiplexing.md`.
   `--rss TEXT:SECONDS:FILE` (the server's resident set, from `ps`, when TEXT first appears in its output and SECONDS later;
   the read-pause scenario of `trials/n5_trust_mux` uses it).
 - `test_bees_trust_mux.py`: the macros, the generated tables, the switch, the root unit of a node with and without sessions.
+
+## The compiler and PQC_encrypt: no pinned versions
+
+- `bees_compiler.py show | record | update` (`make check-compiler`, `make compilers`): the compiler in use is the silica
+  command line's, the latest release. `update` runs `silica update` and writes the compiler's generation on its platform's
+  line of `tools/silica.generation`, which records what the trials were last run with and refuses nothing.
+- `bees_pqc.py install` (`make ext`) moves to PQC_encrypt's latest release; the command line writes the release into
+  `silica.bom`. When `ext/PQC_encrypt` is a symbolic link to a checkout, the checkout is used as it stands and nothing
+  is installed (`ln -s ../../PQC_encrypt ext/PQC_encrypt`; take the link away to return to the latest release).
+- `pqc_trial.mk` gives a trial that uses PQC_encrypt a software TPM of its own on Linux (`PQC_TPM_RUN`, `PQC_TPM_BEFORE`,
+  `PQC_TPM_AFTER`), unless `PQC_TPM_TCTI` names one.
+
+## TRUST over PQNoise session links (`development-plan/semp-pqnoise.md`, 14.7 and 14.8)
+
+- `bees_trust_gen.py edge --link pq NAME OUT ROLE...` writes the root unit of a TRUST node whose links are PQNoise
+  session links: it pastes `src/shim/bees_trust_link_pq.part` where `--link tls` (the default) pastes the TLS link part,
+  writes `actor_ref` where the node part and the roles say `BEES_LINK_REF` (the TLS worker's reference is a
+  `dangerous_actor_ref`), names the language's carrier module `Carrier` as PQC_encrypt does, and writes the root unit's
+  own atoms to `NAME.atoms` beside it for the build's atom check. `mfa --link pq --sessions ROWS` writes the session unit
+  of such a program (`bees_trust_mux_gen.py`'s `generate(out_dir, rows, "pq")`), in the same second form.
+- `bees_pq_gen.py` also writes that link part from `src/shim/bees_trust_link_pq.part.in`, and the two modules a program
+  with session links needs in another form, under `src/trust/pq/`: `dangerous_bees_trust.silica` (a link's reference is an
+  `actor_ref`) and `bees_trust_frame.silica` (the carrier module's name). `--check`, run by `make kit`, covers them.
+- `bees_config.py check` leaves alone the standard library the silica command line installs (`~/.silica/stdlib`) and an
+  extension installed from `silica.bom` (`ext/`): their atoms are their own. A BEES unit that writes atoms of its own lists
+  them in a manifest beside it (`src/trust/bees_pq_link.atoms`, `src/trust/dangerous_bees_pq_net.atoms`).
+- `pqc_trial.mk` takes `PQC_BEES_NATIVE := trust`: the leaf gets BEES's own foreign functions of that name (the sidecar
+  folder and `libsilica_bees_trust.a`, built by `native/Makefile`) beside the ones `bees_pqc.py prepare` gives it.
+- `run_trust_pair.py` takes `--server-arg` and `--client-arg` (a program's arguments, one each) and `--server-cwd` and
+  `--client-cwd` (the directory a program is started in).
+- `run_trust_pq.py PORT` runs `trials/n6_trust_pq` and `trials/n7_trust_mux_pq` (sessions), whichever leaf it is started in
+  (its `TRIALS` table holds each trial's nodes and pairs): it has every node make its identity (a run with the argument `new`),
+  checks each printed fingerprint against the SHA-512 of the printed key with `hashlib`, runs the pairs with the peers'
+  keys as arguments, and plays three peers that are not nodes over plain sockets. Its header lists the nodes and outputs.
 - In `trials/n5_trust_mux` and `trials/n5_trust_mux_tls`: `make run ONLY=name` runs one scenario and `make integrate NOBUILD=1`
   runs them all, both without building; `make measure` is the soak (not part of `integrate`).

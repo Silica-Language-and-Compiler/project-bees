@@ -1,0 +1,4 @@
+# PQC_encrypt keeps identities on macOS (Keychain) and on Linux (a TPM 2.0; a trial is given a software TPM of its own:
+# tools/pqc_trial.mk). Linux was run by hand on 2026-12-12 (development-plan/semp-pqnoise.md, 14.8); its goldens are not
+# recorded yet, so only macOS is listed. Linux needs swtpm and libtss2-dev.
+macos_applesilicon

@@ -1,0 +1,17 @@
+# trials/n6_trust_pq: the atoms of the demo service and of the clients' requests (as trials/n4_trust_tls's nodes), and the
+# registered names this application gives the per-fingerprint and per-server actors
+demo
+add
+echo
+slow
+crash
+note
+secret
+badarith
+apply
+bees_trust_admin
+reset
+error
+bees_trust_peer_0
+bees_trust_peer_1
+bees_trust_srv_0

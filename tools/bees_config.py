@@ -659,6 +659,9 @@ def unit_private_atoms(unit):
     return set(read_atoms_manifest(manifest))
 
 
+EXT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "ext") + os.sep
+
+
 def check(units):
     rc = 0
     for u in units:
@@ -666,7 +669,12 @@ def check(units):
             continue
         # the language's own units (links into the Silica tree's compiler/stdlib: carrier, wireframe, wire_etf, the
         # (:tcp) carrier and its host wrappers) are the compiler's, not BEES's; D30 governs only what BEES writes
-        if "/compiler/stdlib/" in os.path.realpath(u):
+        real = os.path.realpath(u)
+        if "/compiler/stdlib/" in real or "/.silica/stdlib/" in real:
+            continue
+        # the same holds for the standard library the silica command line installs (~/.silica/stdlib), and for an
+        # extension installed from silica.bom (ext/, e.g. PQC_encrypt): its atoms are its own protocol's
+        if real.startswith(EXT_DIR):
             continue
         listed = unit_private_atoms(u)
         with open(u) as fh:

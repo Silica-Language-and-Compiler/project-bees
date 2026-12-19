@@ -751,3 +751,70 @@ trials/c20_tempus_calls/nodes/*/lib/bees_tempus_spec.silica
 trials/c20_tempus_calls/nodes/*/lib/bees_tempus_node.silica
 trials/c20_tempus_calls/nodes/*/lib/tempus_ids.silica
 trials/c20_tempus_calls/nodes/*/lib/*.derived
+
+# Extensions the silica command line installs from silica.bom (make ext), and the work of tools/bees_pqc.py selftest
+/ext/
+/build/pqc_encrypt/
+
+# What tools/bees_pqc.py prepare gives a trial leaf that compiles PQC_encrypt (links into ext/ and Silica's standard library,
+# sidecars, archives), the working directories of trials/p2_pq_tcp's nodes, and a key store a run was stopped before clearing
+/trials/p1_pq_link/lib/*
+!/trials/p1_pq_link/lib/bees_pq_link.silica
+/trials/p2_pq_tcp/lib/*
+!/trials/p2_pq_tcp/lib/bees_pq_link.silica
+!/trials/p2_pq_tcp/lib/dangerous_bees_pq_net.silica
+/trials/p1_pq_link/dangerous_exposure_source/
+/trials/p2_pq_tcp/dangerous_exposure_source/
+/trials/p2_pq_tcp/nodes/
+# trials/n6_trust_pq: the root units and the MFA table are generated when its Makefile is read; lib/ keeps only its
+# links to BEES's units
+/trials/n6_trust_pq/dangerous_*.silica
+/trials/n6_trust_pq/dangerous_*.atoms
+/trials/n6_trust_pq/dangerous_exposure_source/
+/trials/n6_trust_pq/nodes/
+!trials/n6_trust_pq/roles/
+/trials/n6_trust_pq/lib/*
+!/trials/n6_trust_pq/lib/bees_addr.silica
+!/trials/n6_trust_pq/lib/bees_check.silica
+!/trials/n6_trust_pq/lib/bees_check_trust.silica
+!/trials/n6_trust_pq/lib/bees_trust_values.silica
+!/trials/n6_trust_pq/lib/bees_trust_frame.silica
+!/trials/n6_trust_pq/lib/bees_trust_guard.silica
+!/trials/n6_trust_pq/lib/bees_trust_work.silica
+!/trials/n6_trust_pq/lib/dangerous_bees_trust_native.silica
+!/trials/n6_trust_pq/lib/dangerous_bees_trust_edge.silica
+!/trials/n6_trust_pq/lib/dangerous_bees_trust.silica
+!/trials/n6_trust_pq/lib/bees_pq_link.silica
+!/trials/n6_trust_pq/lib/dangerous_bees_pq_net.silica
+!/trials/n6_trust_pq/lib/n3_demo.silica
+!/trials/n6_trust_pq/lib/bees_trust.atoms
+!/trials/n6_trust_pq/lib/bees_trust_local.atoms
+pqc_keys.sildat
+# trials/n7_trust_mux_pq: as trials/n6_trust_pq (generated root units, MFA table and session units; lib/ keeps only
+# its links to BEES's units)
+/trials/n7_trust_mux_pq/dangerous_*.silica
+/trials/n7_trust_mux_pq/dangerous_*.atoms
+/trials/n7_trust_mux_pq/dangerous_exposure_source/
+/trials/n7_trust_mux_pq/nodes/
+!trials/n7_trust_mux_pq/roles/
+/trials/n7_trust_mux_pq/lib/*
+!/trials/n7_trust_mux_pq/lib/bees_addr.silica
+!/trials/n7_trust_mux_pq/lib/bees_check.silica
+!/trials/n7_trust_mux_pq/lib/bees_check_trust.silica
+!/trials/n7_trust_mux_pq/lib/bees_pq_link.silica
+!/trials/n7_trust_mux_pq/lib/bees_trust.atoms
+!/trials/n7_trust_mux_pq/lib/bees_trust_frame.silica
+!/trials/n7_trust_mux_pq/lib/bees_trust_guard.silica
+!/trials/n7_trust_mux_pq/lib/bees_trust_local.atoms
+!/trials/n7_trust_mux_pq/lib/bees_trust_mux.atoms
+!/trials/n7_trust_mux_pq/lib/bees_trust_mux_frame.silica
+!/trials/n7_trust_mux_pq/lib/bees_trust_values.silica
+!/trials/n7_trust_mux_pq/lib/bees_trust_work.silica
+!/trials/n7_trust_mux_pq/lib/dangerous_bees_pq_net.silica
+!/trials/n7_trust_mux_pq/lib/dangerous_bees_trust.silica
+!/trials/n7_trust_mux_pq/lib/dangerous_bees_trust_edge.silica
+!/trials/n7_trust_mux_pq/lib/dangerous_bees_trust_native.silica
+!/trials/n7_trust_mux_pq/lib/n5_demo.silica
+!/trials/n7_trust_mux_pq/lib/n5_ops.silica
+# the software TPM a PQNoise trial is given on Linux (tools/pqc_trial.mk), while it runs
+/trials/*/.pqc_swtpm/

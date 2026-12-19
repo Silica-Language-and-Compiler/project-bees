@@ -1,0 +1,375 @@
+// Trial of the TRUST session link alone (src/trust/bees_pq_link.silica; development-plan/semp-pqnoise.md, 14.5, step 1):
+// both ends in one program, joined by two relays in place of the carriers. The link is the node's link written for a
+// relay (tools/bees_pq_gen.py writes lib/bees_pq_link.silica from the one source, with actor_ref as the carrier's
+// reference type). Identities are made at the start, in PQC_encrypt, and each side is given the other's public key; the
+// trial's Makefile removes the key store the run leaves. Seven scenarios run one after another:
+//   1  a request and a result
+//   2  a fingerprint the responder does not list: closed before any KEM work
+//   3  a listed fingerprint, sent by the holder of another key: the handshake is refused
+//   4  a transport message altered on the way: it does not open, and the connection is closed
+//   5  the node holds as many connections as it may when the initiator asks (the keeper's one place is taken before
+//      it asks): closed before any KEM work. Only the initiator's end is opened.
+//   6  the same for the responder, which also closes the connection it was given. Only the responder's end is opened.
+//   7  a frame of 150,000 bytes: cut into three sealed messages, which arrive in order
+// Each scenario has a keeper of its own, and PQC_encrypt's actor serves all seven: a refusal does not disturb it.
+//
+// Each owner keeps what it saw as text and hands it to the driver when its link is down; the driver prints the
+// initiator's lines and then the responder's, so the output does not depend on which actor ran first. The link's own audit
+// line is printed when it happens, before both. Keys and sealed bytes differ on every run and are not printed.
+// GENERATED from dangerous_main.silica.in by tools/bees_pq_gen.py. Edit the .in file.
+use Supervisor;
+use dangerous_PqcEncrypt;
+use PqcReady;
+use bees_pq_link;
+
+fn byte_of(s: string, i: int64) -> int64 {
+    sequence proc[transport]
+        b: int64 <- byte_at(s, i)
+    produces pure b end
+}
+fn flipped(s: string, i: int64) -> string {
+    sequence proc[mem(normal), transport]
+        b: int64 <- byte_at(s, i);
+        one: List[int64, mem(normal)] <- [(b + 1) % 256];
+        parts: List[string, mem(normal)] <- [byte_slice(s, 0, i), bytes_of(one), byte_slice(s, i + 1, length_bytes(s))];
+        out: string <- join_bytes(parts)
+    produces pure out end
+}
+fn bytes_down(n: int64, acc: List[int64, mem(normal)]) -> List[int64, mem(normal)] {
+    case n == 0 of {
+        true -> acc;
+        false -> {
+            sequence proc[mem(normal)]
+                longer: List[int64, mem(normal)] <- prepend[int64, mem(normal)]((n * 7 + 3) % 256, acc)
+            produces pure bytes_down(n - 1, longer) end
+        }
+    }
+}
+fn copies(n: int64, block: string, acc: List[string, mem(normal)]) -> List[string, mem(normal)] {
+    case n == 0 of {
+        true -> acc;
+        false -> {
+            sequence proc[mem(normal)]
+                longer: List[string, mem(normal)] <- prepend[string, mem(normal)](block, acc)
+            produces pure copies(n - 1, block, longer) end
+        }
+    }
+}
+// thousands * 1000 bytes: a block of 1000 bytes, byte i of it (from 1) being (7 i + 3) mod 256, repeated
+fn pattern(thousands: int64) -> string {
+    sequence proc[mem(normal), transport]
+        none: List[int64, mem(normal)] <- empty[int64, mem(normal)]();
+        block: string <- bytes_of(bytes_down(1000, none));
+        nothing: List[string, mem(normal)] <- empty[string, mem(normal)]();
+        s: string <- join_bytes(copies(thousands, block, nothing))
+    produces pure s end
+}
+fn digit(d: int64) -> string { substring("0123456789", d, d + 1) }
+fn dec(n: int64) -> string {
+    case n < 10 of {
+        true -> digit(n);
+        false -> concat(dec(n / 10), digit(n % 10))
+    }
+}
+
+// A relay stands in for a carrier and keeps the carrier's contract (transport design 6.2): it grants 8 send credits
+// when it is opened and gives one back for every write; what the other end wrote is delivered only for a receive credit,
+// one delivery each; :close is answered (:link_down, :closed), the last message, and the other end's link is told the
+// same. A relay that was closed before it was opened says nothing, as a carrier does. It learns its own link from
+// (:open, link, _) and the other relay from (:peer, relay). st.flip > 0 alters one byte of that write (the 1st, 2nd, ...),
+// to show what the other end does. A relay does not end: it only stops acting (st.dead), so nothing is ever cast to an
+// actor that has ended.
+fn delivered(st: §RS) -> §RS {
+    case st.opened and st.credit > 0 and length_bytes(st.held) > 0 of {
+        false -> st;
+        true -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(st.mine, (:rx, st.held) impl ActorMessage {})
+            produces pure { mine: st.mine, to: st.to, flip: st.flip, seen: st.seen, opened: st.opened, dead: st.dead, credit: st.credit - 1, held: "" } end
+        }
+    }
+}
+fn joined(a: string, b: string) -> string {
+    sequence proc[mem(normal), transport]
+        parts: List[string, mem(normal)] <- [a, b];
+        s: string <- join_bytes(parts)
+    produces pure s end
+}
+fn down_told(st: §RS) -> boolean {
+    case st.opened of {
+        true -> {
+            sequence proc[concurrency]
+                ok: boolean <- cast(st.mine, (:link_down, :closed) impl ActorMessage {})
+            produces pure ok end
+        };
+        false -> true
+    }
+}
+fn relayed(msg: §RM, st: §RS) -> §RS {
+    case msg of {
+        (:open, me: actor_ref, _a: string) -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(me, (:link_up, "relay") impl ActorMessage {});
+                _: boolean <- cast(me, (:tx_credit, 8) impl ActorMessage {})
+            produces pure delivered({ mine: me, to: st.to, flip: st.flip, seen: st.seen, opened: true, dead: st.dead, credit: st.credit, held: st.held }) end
+        };
+        (:tx, s: string, from: actor_ref) -> {
+            sequence proc[concurrency]
+                _: boolean <- cast(st.to, (:carried, case st.seen + 1 == st.flip of { true -> flipped(s, 10); false -> s }) impl ActorMessage {});
+                _: boolean <- cast(from, (:tx_credit, 1) impl ActorMessage {})
+            produces pure { mine: st.mine, to: st.to, flip: st.flip, seen: st.seen + 1, opened: st.opened, dead: st.dead, credit: st.credit, held: st.held } end
+        };
+        (:credit, n: int64) -> delivered({ mine: st.mine, to: st.to, flip: st.flip, seen: st.seen, opened: st.opened, dead: st.dead, credit: st.credit + n, held: st.held });
+        :close -> {
+            sequence proc[concurrency]
+                _: boolean <- down_told(st);
+                _: boolean <- cast(st.to, :peer_closed impl ActorMessage {})
+            produces pure { mine: st.mine, to: st.to, flip: st.flip, seen: st.seen, opened: st.opened, dead: true, credit: st.credit, held: st.held } end
+        };
+        (:peer, p: actor_ref) -> { mine: st.mine, to: p, flip: st.flip, seen: st.seen, opened: st.opened, dead: st.dead, credit: st.credit, held: st.held };
+        (:carried, s2: string) -> delivered({ mine: st.mine, to: st.to, flip: st.flip, seen: st.seen, opened: st.opened, dead: st.dead, credit: st.credit, held: joined(st.held, s2) });
+        :peer_closed -> {
+            sequence
+                _: boolean <- down_told(st)
+            produces pure { mine: st.mine, to: st.to, flip: st.flip, seen: st.seen, opened: st.opened, dead: true, credit: st.credit, held: st.held } end
+        }
+    }
+}
+fn relay(msg: §RM, st: §RS) -> (:no_reply, §RS) {
+    case st.dead of {
+        true -> (:no_reply, st);
+        false -> (:no_reply, relayed(msg, st))
+    }
+}
+
+fn who(role: int64) -> string { case role == 0 of { true -> "initiator: "; false -> "responder: " } }
+// the owner's text with one more line
+fn line(st: §OS, what: string, more: string) -> string {
+    concat(concat(concat(concat(st.log, who(st.role)), what), more), "\n")
+}
+fn why_text(w: atom) -> string {
+    case w == :closed of {
+        true -> "closed";
+        false -> case w == :pq_unknown_peer of {
+            true -> "pq_unknown_peer";
+            false -> case w == :pq_refused of {
+                true -> "pq_refused";
+                false -> case w == :pq_slots_full of { true -> "pq_slots_full"; false -> "another reason" }
+            }
+        }
+    }
+}
+fn received(r: string) -> string {
+    case length_bytes(r) > 100 of {
+        true -> concat(concat(concat(concat(concat(dec(length_bytes(r)), " bytes, the first "), dec(byte_of(r, 0))), ", the last "), dec(byte_of(r, length_bytes(r) - 1))), "");
+        false -> r
+    }
+}
+fn tell_driver(role: int64, log: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_down, id: 100 + role, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: log, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+    produces pure ok end
+}
+
+// The owner of a link, as TRUST's connection actors are: role 0 sends a request when the link is up (st.big: one of
+// 150,000 bytes, which the link must cut into three sealed messages) and closes after the result; role 2 reads the peer's
+// fingerprint (its first bytes), then the request, and answers when the whole request has come. Each asks its link for
+// one delivery at a time, (:credit, 1), as a carrier's owner does.
+fn owner(msg: §OM, st: §OS) -> (:no_reply, §OS) {
+    case msg of {
+        (:lk, l: actor_ref) -> (:no_reply, { lk: l, role: st.role, got: st.got, big: st.big, log: st.log });
+        (:link_up, i: string) -> {
+            sequence proc[concurrency]
+                me: actor_ref <- self();
+                _: boolean <- cast(st.lk, (:credit, 1) impl ActorMessage {});
+                _: boolean <- case st.role == 0 of {
+                    true -> cast(st.lk, (:tx, case st.big of { true -> pattern(150); false -> "call demo:add [1, 2]" }, me) impl ActorMessage {});
+                    false -> true
+                }
+            produces pure (:no_reply, { lk: st.lk, role: st.role, got: st.got, big: st.big, log: line(st, "link up ", i) }) end
+        };
+        (:rx, r: string) -> {
+            sequence proc[concurrency]
+                me: actor_ref <- self();
+                fp: boolean <- st.role == 2 and st.got == 0;
+                last: boolean <- st.role == 2 and (st.got == 1 and st.big == false or st.got == 3);
+                _: boolean <- case last of {
+                    true -> cast(st.lk, (:tx, "result 3", me) impl ActorMessage {});
+                    false -> true
+                };
+                _: boolean <- case st.role == 0 of {
+                    true -> cast(st.lk, :close impl ActorMessage {});
+                    false -> cast(st.lk, (:credit, 1) impl ActorMessage {})
+                }
+            produces pure (:no_reply, { lk: st.lk, role: st.role, got: st.got + 1, big: st.big, log: case fp of {
+                true -> line(st, "the peer's fingerprint came first, 64 bytes: ", case length_bytes(r) == 64 of { true -> "yes"; false -> "NO" });
+                false -> line(st, "received ", received(r))
+            } }) end
+        };
+        (:tx_credit, k: int64) -> (:no_reply, { lk: st.lk, role: st.role, got: st.got, big: st.big, log: line(st, "send credits: ", dec(k)) });
+        (:tx_failed, _w: atom) -> (:no_reply, st);
+        (:link_down, w: atom) -> {
+            sequence
+                _: boolean <- tell_driver(st.role, line(st, "link down ", why_text(w)))
+            produces pure (:no_reply, st) end
+        }
+    }
+}
+
+// takes the keeper's answer for a name nobody uses (scenario 5)
+fn sink(msg: (:slot, int64), st: int64) -> (:no_reply, int64) {
+    case msg of {
+        (:slot, _n: int64) -> (:no_reply, st)
+    }
+}
+
+fn ask(to: atom, id: int64, op: atom, data: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+    produces pure ok end
+}
+
+fn title(scen: int64) -> string {
+    case scen of {
+        1 -> "1: a request and a result";
+        2 -> "2: a fingerprint the responder does not list";
+        3 -> "3: a listed fingerprint, sent by the holder of another key";
+        4 -> "4: a transport message altered on the way";
+        5 -> "5: no helper name is free for the initiator";
+        6 -> "6: no helper name is free for the responder";
+        _: int64 -> "7: a frame of 150,000 bytes"
+    }
+}
+// Both ends of one scenario; the responder's link is returned. Scenario 2: the initiator sends a fingerprint that is not
+// the listed one. 3: the initiator is identity C but sends A's fingerprint. 4: the initiator's first transport message is
+// altered by its relay. 5 and 6: the keeper has one place, and it is taken for nobody before an end is opened (the keeper
+// answers in the order it is asked); only the initiator's end is opened in 5, only the responder's in 6. 7: the request
+// is 150,000 bytes.
+fn connect(st: §DS) -> actor_ref {
+    sequence proc[concurrency, device_io]
+        _: atom <- print("--- scenario ");
+        _: atom <- println(title(st.scen));
+        none: actor_ref <- self();
+        ms: uint64 <- 30000;
+        k: actor_ref <- spawn({ size: case st.scen == 5 or st.scen == 6 of { true -> 1; false -> 4 }, live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        nobody: actor_ref <- spawn(0, sink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- case st.scen == 5 or st.scen == 6 of {
+            true -> cast(k, (:take, nobody) impl ActorMessage {});
+            false -> true
+        };
+        ra: actor_ref <- spawn({ mine: none, to: none, flip: case st.scen == 4 of { true -> 2; false -> 0 }, seen: 0, opened: false, dead: false, credit: 0, held: "" }, relay, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        rb: actor_ref <- spawn({ mine: none, to: none, flip: 0, seen: 0, opened: false, dead: false, credit: 0, held: "" }, relay, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        oa: actor_ref <- spawn({ lk: none, role: 0, got: 0, big: st.scen == 7, log: "" }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ob: actor_ref <- spawn({ lk: none, role: 2, got: 0, big: st.scen == 7, log: "" }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        la: actor_ref <- spawn(§NEW(owner: none, car: ra, keeper: k, role: 0, id: case st.scen == 3 of { true -> st.c_id; false -> st.a_id }, peer: st.b_key, fp: case st.scen == 2 of { true -> flipped(st.fp_a, 0); false -> st.fp_a }, hs_ms: ms), bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        lb: actor_ref <- spawn(§NEW(owner: none, car: rb, keeper: k, role: 2, id: st.b_id, peer: st.a_key, fp: st.fp_a, hs_ms: ms), bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- cast(ra, (:peer, rb) impl ActorMessage {});
+        _: boolean <- cast(rb, (:peer, ra) impl ActorMessage {});
+        _: boolean <- cast(oa, (:lk, la) impl ActorMessage {});
+        _: boolean <- cast(ob, (:lk, lb) impl ActorMessage {});
+        _: boolean <- case st.scen == 5 of {
+            true -> true;
+            false -> cast(lb, (:open, ob, "accepted") impl ActorMessage {})
+        };
+        _: boolean <- case st.scen == 6 of {
+            true -> true;
+            false -> cast(la, (:open, oa, "relay") impl ActorMessage {})
+        }
+    produces pure lb end
+}
+fn shown(a_log: string, b_log: string, last: boolean) -> boolean {
+    sequence proc[concurrency, device_io]
+        _: atom <- print(a_log);
+        _: atom <- print(b_log);
+        _: atom <- case last of { true -> println("--- done"); false -> :ok };
+        ok: boolean <- case last of { true -> cast_exit(0); false -> true }
+    produces pure ok end
+}
+// One end of the running scenario is down and has handed in its text. When every end that was opened is down (one in
+// scenarios 5 and 6, two in the others) the text is printed, the initiator's first, and the next scenario begins.
+fn down(st: §DS, role: int64, log: string) -> §DS {
+    sequence
+        a_log: string <- case role == 0 of { true -> log; false -> st.a_log };
+        b_log: string <- case role == 0 of { true -> st.b_log; false -> log };
+        both: boolean <- st.downs + 1 >= case st.scen == 5 or st.scen == 6 of { true -> 1; false -> 2 };
+        _: boolean <- case both of { true -> shown(a_log, b_log, st.scen >= 7); false -> true }
+    produces pure case both and st.scen < 7 of {
+        true -> begun({ a_id: st.a_id, a_key: st.a_key, b_id: st.b_id, b_key: st.b_key, c_id: st.c_id, fp_a: st.fp_a, scen: st.scen + 1, downs: 0, lb: st.lb, a_log: "", b_log: "" });
+        false -> { a_id: st.a_id, a_key: st.a_key, b_id: st.b_id, b_key: st.b_key, c_id: st.c_id, fp_a: st.fp_a, scen: st.scen, downs: st.downs + 1, lb: st.lb, a_log: a_log, b_log: b_log }
+    } end
+}
+fn begun(st: §DS) -> §DS {
+    sequence
+        lb: actor_ref <- connect(st)
+    produces pure { a_id: st.a_id, a_key: st.a_key, b_id: st.b_id, b_key: st.b_key, c_id: st.c_id, fp_a: st.fp_a, scen: st.scen, downs: 0, lb: lb, a_log: "", b_log: "" } end
+}
+
+// The driver: three identities (A, B, and C, whom B does not list), A's fingerprint, then the scenarios one after
+// another. Its message is PQC_encrypt's record, because the answers are cast back to it; an owner's text comes in the
+// same record, with id 100 (the initiator's) or 102 (the responder's).
+fn driver(msg: §R, st: §DS) -> (:no_reply, §DS) {
+    case msg.answer == :pqc_key_store_not_ready of {
+        // the key store has not given :pqc_session its identities back yet: the same request again
+        true -> {
+            sequence
+                _: boolean <- ask(:pqc_session, msg.id, :pqc_session_new_identity, "")
+            produces pure (:no_reply, st) end
+        };
+        false -> driven(msg, st)
+    }
+}
+fn driven(msg: §R, st: §DS) -> (:no_reply, §DS) {
+    case msg.id of {
+        0 -> {
+            sequence
+                _: boolean <- ask(:pqc_session, 1, :pqc_session_new_identity, "")
+            produces pure (:no_reply, st) end
+        };
+        1 -> {
+            sequence
+                _: boolean <- ask(:pqc_session, 2, :pqc_session_new_identity, "")
+            produces pure (:no_reply, { a_id: msg.key_id, a_key: msg.data, b_id: st.b_id, b_key: st.b_key, c_id: st.c_id, fp_a: st.fp_a, scen: st.scen, downs: st.downs, lb: st.lb, a_log: st.a_log, b_log: st.b_log }) end
+        };
+        2 -> {
+            sequence
+                _: boolean <- ask(:pqc_session, 3, :pqc_session_new_identity, "")
+            produces pure (:no_reply, { a_id: st.a_id, a_key: st.a_key, b_id: msg.key_id, b_key: msg.data, c_id: st.c_id, fp_a: st.fp_a, scen: st.scen, downs: st.downs, lb: st.lb, a_log: st.a_log, b_log: st.b_log }) end
+        };
+        3 -> {
+            sequence
+                _: boolean <- ask(:pqc_hasher, 4, :pqc_sha512, st.a_key)
+            produces pure (:no_reply, { a_id: st.a_id, a_key: st.a_key, b_id: st.b_id, b_key: st.b_key, c_id: msg.key_id, fp_a: st.fp_a, scen: st.scen, downs: st.downs, lb: st.lb, a_log: st.a_log, b_log: st.b_log }) end
+        };
+        4 -> (:no_reply, begun({ a_id: st.a_id, a_key: st.a_key, b_id: st.b_id, b_key: st.b_key, c_id: st.c_id, fp_a: msg.data, scen: 1, downs: 0, lb: st.lb, a_log: "", b_log: "" }));
+        _: int64 -> (:no_reply, down(st, msg.id - 100, msg.data))
+    }
+}
+
+fn region_dump_limit() -> int64 {
+    0
+}
+// The runtime reports every actor that ends without a supervisor, an ordinary end too (a helper, a relay and a link end
+// with every connection). Only a failure is printed and ends the program.
+fn report_failure(report: string, state: int64) -> (:no_reply, int64) {
+    sequence proc[concurrency, device_io]
+        ordinary: boolean <- contains(report, "reason:          :normal");
+        _: atom <- case ordinary of { true -> :ok; false -> println_stderr(report) };
+        _: boolean <- case ordinary of { true -> true; false -> cast_exit(70) }
+    produces
+        pure (:no_reply, state)
+    end
+}
+
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        reporter: actor_ref <- spawn(0, report_failure, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: atom <- register_failure_reporter(reporter);
+        pqc: supervisor_ref <- spawn_registered_supervisor(dangerous_PqcEncrypt, 0, :pqc_encrypt, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: atom <- PqcReady@root_ready(pqc);
+        _: actor_ref <- spawn_registered({ a_id: 0, a_key: "", b_id: 0, b_key: "", c_id: 0, fp_a: "", scen: 0, downs: 0, lb: reporter, a_log: "", b_log: "" }, driver, :bees_pq_drv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_start, id: 0, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {});
+        exit_code: int64 <- wait_for_exit()
+    produces
+        pure exit_code
+    end
+}

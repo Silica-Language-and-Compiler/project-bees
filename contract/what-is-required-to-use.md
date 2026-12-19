@@ -8,8 +8,8 @@
 |---|---|---|---|
 | macOS and other Apple platforms | OpenSSL (you install it; macOS's bundled TLS library is not OpenSSL) | The platform's system CSPRNG | **OpenSSL 4.1.0** |
 | Linux | OpenSSL | The Linux kernel CSPRNG | **OpenSSL 4.1.0** |
-| NUCLEO-L476RG, bare metal | Mbed TLS | The STM32L476RG hardware RNG | **Mbed TLS 4.2.0** (the latest release). **X25519MLKEM768 is not supported; the requirement is relaxed here (classical X25519 is used).** |
-| ESP32-S3, bare metal | Mbed TLS | The hardware RNG with its physical entropy source enabled | **Mbed TLS 4.2.0** (the latest release). **X25519MLKEM768 is not supported; the requirement is relaxed here (classical X25519 is used).** |
+
+The NUCLEO-L476RG, the ESP32-S3 and other boards too small for PQC_encrypt have no TLS engine and no TRUST, TEMPUS or bridge node (section 4).
 
 The programmer obtains and installs these. BEES neither downloads, vendors nor builds them.
 
@@ -36,7 +36,6 @@ Verified install on the Linux test machine: OpenSSL 4.1.0 at `/opt/openssl`.
 ## 2. How the minimum is chosen
 
 - **Hosted platforms (Apple, Linux):** the minimum is **the latest release that supports X25519MLKEM768**, the hybrid post-quantum key exchange that TRUST's TLS profile requires (spike S12, requirement R3). It is not the oldest release that supports it. When a newer release that supports it ships, this page is updated to that release.
-- **Boards (NUCLEO-L476RG, ESP32-S3):** the minimum is **the latest Mbed TLS release**, whether or not it supports X25519MLKEM768 (none does yet, see section 3). When a newer Mbed TLS ships, this page is updated to it.
 
 ## 3. X25519MLKEM768 support, checked 2026-11-10
 
@@ -48,26 +47,23 @@ Method: read-only web checks of the projects' own release pages and change logs.
 - **Latest stable release seen: OpenSSL 4.1.0 (23 Oct 2026), so that is the stated minimum.** Releases seen on the 3.x line since 3.5: 3.6.5 and 3.5.9 (security patches, 29 Sep 2026). A 3.5 or 3.6 build supports the group, but is below the stated minimum.
 - To confirm on an installed build: `openssl list -kem-algorithms`, and a TLS 1.3 handshake that negotiates X25519MLKEM768.
 
-**Mbed TLS (NUCLEO-L476RG and ESP32-S3)**
-- **No Mbed TLS release was found that supports X25519MLKEM768, ML-KEM, or any post-quantum or hybrid key exchange.** Releases read: 4.2.0 (7 Jul 2026), 4.1.1, 4.1.0 (31 Mar 2026), 4.0.0 and the 3.6 line (3.6.7 latest); the TF-PSA-Crypto releases 1.0.0 to 1.2.0 mention none either (1.1.0 adds SHAKE only).
-- A question on the Mbed TLS mailing list, "Do we have support for x25519mlkem768 in Mbed TLS?", showed no reply in the archive.
-- The latest Mbed TLS release is **4.2.0** (7 Jul 2026), so that is the stated board minimum, but TRUST's X25519MLKEM768 requirement cannot be met on the boards today.
+## 4. Small boards are not handled
 
-**For now the engine for both boards stays Mbed TLS (user decision 2026-11-10).** wolfSSL was looked at as a library that does support X25519MLKEM768 and was not adopted; its memory fit on the boards is unmeasured.
+**Decided 2026-12-19 (owner).** A board too small for PQC_encrypt is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. The NUCLEO-L476RG and the ESP32-S3 are such boards (PQC_encrypt suggests 16 MB of free memory as the least, and does not support either). **Use a bridge node on a larger board or a host.**
 
-## 4. Relaxation on the boards (roadmap D41)
-
-**Decided 2026-11-10 (user):** the X25519MLKEM768 requirement is relaxed for the NUCLEO-L476RG and ESP32-S3. They use classical X25519 key exchange in TLS 1.3; every other profile rule is unchanged. Hosted platforms keep X25519MLKEM768.
-
-Open consequences:
-1. A hosted node's TRUST profile refuses classical-only peers, so a board cannot connect to a hosted node unless the hosted side accepts X25519 for configured board peers. **Decided 2026-11-16 (D44): per-peer opt-in** (a whitelist entry marked classical-allowed, `classical_allowed_certs` in `bees.config`); built 2026-11-16. Peer trust is by pin and whitelist, and `cacertfile` is optional (D43, built).
-2. Revisit the relaxation when Mbed TLS adds the group.
-3. Each board's own SDK may pin its own Mbed TLS version (the ESP-IDF on the ESP32-S3 in particular); check the version a programmer actually gets.
+This withdraws the earlier plan of Mbed TLS with classical X25519 on the two boards (roadmap D40 and D41, 2026-11-10; withdrawn by D59). The option `classical_allowed_certs` (D44), which was made for those boards, is still in the TLS link and has no planned user.
 
 ## 5. Other requirements
 
-- The Silica compiler generation BEES is verified against is pinned in `tools/silica.generation`, one line per platform: macOS on Apple Silicon, Linux on x86-64 and Linux on AArch64. `make check-compiler` compares the compiler in use with the line of its own platform.
-- BEES builds on macOS and Apple Silicon first; Linux follows Silica's phase 3. The native C is common code plus one directory per platform (`native/macos/` built; `native/linux/`, `native/esp32s3/`, `native/nucleo/` placeholders); see `native/README.md`.
+- **BEES pins no version of the Silica compiler and no version of PQC_encrypt. It floats to the latest release of each** (the owner's decision, 2026-12-12). Both come through the silica command line (<https://github.com/Silica-Language-and-Compiler/silica-cli>).
+- The Silica compiler is the latest release, in `~/.silica/bin`, with the standard library sources of the same release in `~/.silica/stdlib`. `make compilers` runs `silica update` and records the compiler's generation in `tools/silica.generation`, one line per platform: macOS on Apple Silicon, Linux on x86-64 and Linux on AArch64. That file records what the trials were last run with; nothing is refused for differing from it. `make check-compiler` prints the compiler in use and what is recorded.
+- PQC_encrypt is the latest release. `make ext` asks the silica command line for it; the command line checks the release against its published SHA-256, refuses a package without a CBOM, unpacks it into `ext/PQC_encrypt`, and writes the release it installed into `silica.bom`, at the top of the repository. That line records the release BEES was last built with; nobody edits it. `make check-pqc` says whether what is installed is what is recorded. A TRUST node built with the PQNoise link part uses it (`tools/bees_trust_gen.py edge --link pq`; development-plan/semp-pqnoise.md, section 14.7); every other TRUST node still uses the TLS link and needs none of it.
+  - On macOS a program that uses it links the Security and CoreFoundation frameworks, and PQC_encrypt's key store keeps its key-encryption keys in the login Keychain. A Keychain item belongs to the program that made it, so **a program must be signed with a stable identity** for a new build of it to open the key store an older build wrote; an unsigned or ad-hoc-signed build loses its node's identity at every rebuild (ext/PQC_encrypt/docs/key-store.md).
+  - On Linux the key store keeps its key-encryption keys in a TPM 2.0, so a program that uses it needs `libtss2-dev` to build and links `tss2-esys` and `tss2-tctildr`, and its user must be able to open the TPM (on most systems: be in the group `tss`). A machine without a TPM runs a software one (`swtpm`), named in `PQC_TPM_TCTI`; its state is a file and protects nothing a real TPM would. Any process that may open the TPM can read those keys, which is a weaker boundary than the macOS Keychain's (ext/PQC_encrypt/docs/key-store.md). BEES's trials on Linux each run against a software TPM of their own. The link's own trials were run by hand on Linux on 2026-12-12; no golden is recorded there yet (development-plan/semp-pqnoise.md, section 14.8).
+  - **For now `ext/PQC_encrypt` is a link to a checkout of PQC_encrypt** (`../PQC_encrypt`), used as it stands, because no release has what BEES now uses. `make ext` installs nothing while the link is there.
+  - A node over PQNoise gets its identity from a provisioning run of its own program (`trust_new_identity`), which prints the handle, the public key and the fingerprint. Its configuration names the identity by handle and fingerprint and gives each peer's public key; no secret is in any configuration.
+- Everything on this page that has a version is also in the bill of materials, `contract/bom.cdx.json` (CycloneDX), which `tools/bees_bom.py generate` writes from the files that decide each version and `make kit` checks. The cryptography is in the CBOM, `contract/cbom.cdx.json`.
+- BEES builds on macOS and Apple Silicon first; Linux follows Silica's phase 3. The native C is common code plus one directory per platform (`native/macos/` and `native/linux/` built; `native/esp32s3/` and `native/nucleo/` are placeholders that are not going to be filled for TLS, section 4); see `native/README.md`.
 - Goldens carry the platform in their name (`NAME.macos_applesilicon.scout`); a run compares only with its own platform's golden and fails loudly when there is none (`tools/README.md`).
 
 ## 6. Configuration source and size limits (decided 2026-11-18, not built yet)
@@ -93,7 +89,7 @@ codec alike. Decided 2026-11-19: BEES does not work around this; it is documente
 - In a program's main function on Linux the stack is the process stack (8 MiB by default): decoding a dynamic term of about
   5,000 elements there faults. Do the decoding in an actor, or raise the process stack limit.
 - On a small device an actor's stack is small too. Choose the frame cap and the list lengths an application accepts with
-  that in mind; the boards are not measured yet.
+  that in mind.
 - A program's own function that calls itself and returns a record, or two functions that call each other, has the same
   behaviour: one stack frame per step.
 

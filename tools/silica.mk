@@ -2,20 +2,23 @@
 #
 # Include after setting BEES_ROOT (absolute path of the repository root, no trailing slash).
 #
-# The compiler is the newest macOS fixed-point selfhost in the sibling Silica checkout,
-# reached through its binaries/silica-compiler link. Override on the command line:
+# The compiler is the latest release of Silica, as the silica command line installs it: ~/.silica/bin/silica-compiler,
+# with the standard library sources of the same release in ~/.silica/stdlib (`make compilers` runs `silica update`).
+# BEES pins no compiler: it floats to the latest release on every platform (the owner's decision, 2026-12-12).
+# tools/silica.generation records, one line for each platform, the generation the trials were last run with; nothing
+# is refused for differing from it (tools/bees_compiler.py). A machine without the command line falls back to a
+# Silica checkout beside this repository (SILICA_ROOT). Override on the command line:
 #   make SILICA_COMPILER=/path/to/silica-compiler
-# The generation BEES was last verified against is pinned in tools/silica.generation, one
-# line per platform (macos-applesilicon, linux-x86_64, linux-aarch64), and checked by
-# `make check-compiler` (roadmap §4.9), which compares the compiler in use with the line
-# of its own platform.
 
+SILICA_HOME ?= $(HOME)/.silica
 SILICA_ROOT ?= $(abspath $(BEES_ROOT)/../silica)
 ifeq ($(filter command line,$(origin SILICA_COMPILER)),)
-SILICA_COMPILER := $(SILICA_ROOT)/binaries/silica-compiler
+SILICA_COMPILER := $(or $(wildcard $(SILICA_HOME)/bin/silica-compiler),$(SILICA_ROOT)/binaries/silica-compiler)
 endif
 
-SILICA_STDLIB := $(SILICA_ROOT)/compiler/stdlib
+# The standard library sources must be the ones of the compiler in use: the command line keeps them beside its compilers
+# (<compiler's folder>/../stdlib); a checkout has them in compiler/stdlib.
+SILICA_STDLIB := $(if $(wildcard $(dir $(SILICA_COMPILER))../stdlib/Supervisor.silica),$(abspath $(dir $(SILICA_COMPILER))../stdlib),$(SILICA_ROOT)/compiler/stdlib)
 
 # The platform (tools/platform.mk): BEES_PLATFORM (native/ directory) and BEES_PLATFORM_ID (the golden-name infix). Everything
 # the build needs that exists on one platform only (assembler/linker flags, the clang to prefer, BSD sed, where OpenSSL is)
@@ -106,11 +109,4 @@ TRUST_LATE_RESULT_LAST = perl -0pi -e 's/^(\[trust audit\] late_result_dropped [
 .PHONY: check-compiler
 check-compiler:
 	@if [ ! -x "$(SILICA_COMPILER)" ]; then echo "FAIL: no silica-compiler at $(SILICA_COMPILER)"; exit 1; fi
-	@gen=$$(basename "$$(readlink "$(SILICA_COMPILER)" || echo "$(SILICA_COMPILER)")"); \
-	platform=$$(printf '%s\n' "$$gen" | sed -n 's/^silica-[0-9]*-//p'); \
-	pinned=$$(grep -x "silica-[0-9]*-$$platform" "$(BEES_ROOT)/tools/silica.generation" 2>/dev/null | head -1); \
-	if [ -z "$$platform" ] || [ -z "$$pinned" ]; then \
-		echo "NOTE: compiler generation is $$gen; tools/silica.generation has no pin for its platform"; \
-	elif [ "$$gen" != "$$pinned" ]; then \
-		echo "NOTE: compiler generation is $$gen; BEES was last verified with $$pinned"; \
-	else echo "compiler generation $$gen (verified)"; fi
+	@SILICA_COMPILER="$(SILICA_COMPILER)" python3 "$(BEES_ROOT)/tools/bees_compiler.py" show

@@ -28,6 +28,28 @@ kit:
 	@python3 "$(BEES_ROOT)/tools/test_bees_conf.py" 2>&1 | tail -3
 	@python3 "$(BEES_ROOT)/tools/check_cbom.py"
 	@python3 "$(BEES_ROOT)/tools/test_check_cbom.py" 2>&1 | tail -3
+	@python3 "$(BEES_ROOT)/tools/bees_bom.py" check
+	@python3 "$(BEES_ROOT)/tools/test_bees_bom.py" 2>&1 | tail -3
+	@python3 "$(BEES_ROOT)/tools/test_bees_pqc.py" 2>&1 | tail -3
+	@python3 "$(BEES_ROOT)/tools/bees_pq_gen.py" --check
+	@python3 "$(BEES_ROOT)/tools/test_bees_pq_gen.py" 2>&1 | tail -3
+	@python3 "$(BEES_ROOT)/tools/test_run_trust_pq.py" 2>&1 | tail -3
+
+# PQC_encrypt (silica.bom, tools/bees_pqc.py). BEES pins no release. ext: move to the latest release, into ext/, with the silica command
+# line. check-pqc: ext/PQC_encrypt holds that release, with its hosted package and its CBOM. pqc-selftest: PQC_encrypt's own
+# handshake and signature tests of that release, built with the compiler in use (slow; not part of `integrate`).
+# The Silica compiler (tools/bees_compiler.py): BEES pins none. compilers: move to the latest release with `silica update`
+# and record its generation in tools/silica.generation.
+.PHONY: compilers
+compilers:
+	@python3 "$(BEES_ROOT)/tools/bees_compiler.py" update
+.PHONY: ext check-pqc pqc-selftest
+ext:
+	@python3 "$(BEES_ROOT)/tools/bees_pqc.py" install
+check-pqc:
+	@python3 "$(BEES_ROOT)/tools/bees_pqc.py" check
+pqc-selftest:
+	@SILICA_COMPILER="$(SILICA_COMPILER)" python3 "$(BEES_ROOT)/tools/bees_pqc.py" selftest
 
 record-golden: check-compiler
 	@$(MAKE) -C trials record-golden
@@ -47,7 +69,9 @@ help:
 	@echo "make integrate      build, run and diff every trial leaf against its goldens"
 	@echo "make integrate-parallel   the same, in parallel (tools/run_all_trials.sh -j N; remote machines: tools/README.md)"
 	@echo "make interchange    the two-machine trials (this machine and the remote of .bees_build_hosts; tools/README.md)"
-	@echo "make kit            check the conformance kit's goldens and the lowering-choices checker"
+	@echo "make kit            check the conformance kit's goldens, the lowering-choices checker, the CBOM and the BOM"
+	@echo "make compilers      move to the latest release of the Silica compiler (silica update) and record its generation"
+	@echo "make ext | check-pqc | pqc-selftest   PQC_encrypt: move to its latest release (into ext/), check what is installed, run its tests"
 	@echo "make record-golden  re-record every golden (after a deliberate change only)"
 	@echo "make build | clean"
 	@echo "compiler: $(SILICA_COMPILER)"

@@ -4,8 +4,13 @@
 // is cast from here, because a call to a dangerous_ unit's function is allowed only inside an FFI worker (E4042), and the edge
 // worker's spawn_dangerous site stays in the root unit (SD-17), as for the language's carrier. TRUST mode only (D36).
 //
-// The transport is mutual TLS 1.3, always (the user, 2026-12-02): every connection's link is a TLS worker over the carrier,
-// and the peer identity is the SHA-512 of its certificate (D11).
+// The transport is the link part's, pasted before this one. Mutual TLS 1.3 (bees_trust_link_tls.part): every connection's
+// link is a TLS worker over the carrier, and the peer identity is the SHA-512 of its certificate (D11). Or a PQNoise
+// session (bees_trust_link_pq.part; development-plan/semp-pqnoise.md 14.7): the link is a plain actor over the carrier,
+// and the peer identity is the SHA-512 of its ML-KEM-1024 public key. The link part gives trust_link_new, trust_link,
+// trust_listen_link, trust_dial_address, trust_record_check (the record's check for its transport),
+// trust_transport_text (the boot line) and trust_summary_text (the summary line, with its transport's words). BEES_LINK_REF below is the type of a link's reference, which the generator
+// writes: dangerous_actor_ref for the TLS worker, actor_ref for the session link.
 //
 // THE CONFIGURATION IS PASSED IN (development-plan/config-passed-in.md, step 3b). The application read its configuration
 // itself and passes three values; BEES reads no file and no generated configuration unit:
@@ -95,7 +100,7 @@ fn trust_program_why(cfg: { limits: { frame_size_max: int64, suspicion_limit: in
     }
 }
 fn trust_why(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> string {
-    r: (:ok, { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) <- bees_check_trust@check(cfg);
+    r: (:ok, { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) <- trust_record_check(cfg);
     case r of {
         (:error, e: { field: string, text: string }) -> concat(concat(e.field, ": "), e.text);
         (:ok, _c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> {
@@ -117,8 +122,8 @@ fn trust_boot(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, 
         false -> {
             sequence
                 t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- bees_trust_values@derive(cfg, names, mux);
-                _: atom <- trust_say("[trust] transport: mutual TLS 1.3 over the programmer-installed OpenSSL; peer identity: the SHA-512 of its certificate");
-                _: atom <- trust_say(bees_trust_values@summary_of(t, bees_trust_mfa@args_len_max(), bees_trust_mfa@term_depth_max()))
+                _: atom <- trust_say(trust_transport_text());
+                _: atom <- trust_say(trust_summary_text(bees_trust_values@summary_of(t, bees_trust_mfa@args_len_max(), bees_trust_mfa@term_depth_max())))
             produces pure 0 end
         }
     }
@@ -240,7 +245,7 @@ fn trpc_dial(h: actor_ref, t: { call_timeout_ms: uint64, connect_timeout_ms: uin
         ka: int64 <- bees_trust_values@word_a(t);
         kt: int64 <- bees_trust_values@word_t(t);
         tm: int64 <- bees_trust_values@word_l(t);
-        c: dangerous_actor_ref <- trust_link_new(carrier_new(), srv, h, tm);
+        c: BEES_LINK_REF <- trust_link_new(carrier_new(), srv, h, tm);
         tx: actor_ref <- spawn({ c: c, n: 0 }, dangerous_bees_trust@ttx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         k: actor_ref <- spawn({ asm: tx, c: c, tx: tx, phase: 1, live: false, replied: false, srv: srv, kind: rq.kind, req: rq.req, reply_to: rq.reply_to, req_id: concat("r", bees_trust_frame@int_text(rq.req)), m: rq.m, f: rq.f, a: rq.a, args: rq.args, cname: cn, ka: ka, kt: kt }, dangerous_bees_trust@tcli, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         tmr: timer_ref <- send_after(t.connect_timeout_ms, k, (:bees, 5, "", "", 0) impl ActorMessage {});
@@ -250,7 +255,7 @@ fn trpc_dial(h: actor_ref, t: { call_timeout_ms: uint64, connect_timeout_ms: uin
 }
 fn trpc_call(addr: string, m: atom, f: atom, arity: int64, args: string, reply_to: actor_ref, req: int64) -> atom { trpc_request(1, addr, m, f, arity, args, reply_to, req) }
 fn trpc_cast(addr: string, m: atom, f: atom, arity: int64, args: string, reply_to: actor_ref, req: int64) -> atom { trpc_request(2, addr, m, f, arity, args, reply_to, req) }
-fn trust_raw_writer(c: dangerous_actor_ref) -> actor_ref {
+fn trust_raw_writer(c: BEES_LINK_REF) -> actor_ref {
     sequence proc[concurrency]
         t: actor_ref <- spawn({ c: c, n: 0 }, dangerous_bees_trust@ttx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
     produces pure t end

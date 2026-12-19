@@ -1,0 +1,29 @@
+# The atoms src/trust/bees_pq_link.silica writes as literals (D30: a unit's own manifest). None is on TRUST's wire.
+# the link's own messages: the keeper's (:take, link), (:slot, n, helper) and (:gone, _), the helper's (:pq, ...), the end it is told, and the
+# question to the node's key holder, (:peer, fingerprint)
+take
+slot
+gone
+none
+pq
+bees_pq_end
+peer
+# the reasons a link ends with, beside the carrier contract's
+pq_refused
+pq_slots_full
+pq_unknown_peer
+server_not_pinned
+# PQC_encrypt's request record, as the link writes it: the session actor's registered name, the operations asked and the
+# answers read (ext/PQC_encrypt, lib/actors)
+pqc_session
+pqc_request
+pqc_done
+pqc_done_initiator_unauthenticated
+pqc_key_store_not_ready
+pqc_forget_key
+pqc_handshake_start_kk
+pqc_handshake_accept_kk
+pqc_handshake_answer
+pqc_handshake_finish
+pqc_session_seal
+pqc_session_open
