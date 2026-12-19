@@ -10,6 +10,11 @@
 >
 > Post-quantum readiness is tracked in [PQC-Gap-Analysis](https://github.com/Silica-Language-and-Compiler/PQC-Gap-Analysis).
 
+> [!IMPORTANT]
+> **The API and the specification**
+>
+> **[The BEES Specification](contract/bees-specification.md)** is the one reference for people and for AI agents: every function an application calls, every configuration field, the wire formats, the lines a node prints, the limits, and what is built and what is only designed. It is kept up to date with every change.
+
 This file records the **intended scope** of Project BEES.
 
 Project BEES is the **shim that lets BEAM languages** (Erlang, Elixir, Gleam, LFE) **be compiled to Silica and its constructs**. It is not a reproduction of the BEAM's code API for Silica programmers. Each BEAM language is compiled to Silica by its own language-to-Silica compiler. Those compilers are separate projects, and all of them target the BEES target contract. BEAM processes become plain Silica actors, BEAM atoms are Silica atoms held in Silica's atom table, and OTP's supervisors, gen_servers, and state machines become Silica's own constructs. BEES supplies the rest of what compiled BEAM code needs and Silica lacks: the term model, BIFs, ETS, ports, and distribution (timers are Silica's own). BEES does not duplicate every BEAM type or behaviour: its aim is to make compiling a BEAM language to Silica **possible, not easy**. It is built **in Silica**, as a transport and core management **extension** for Silica (a reusable package written in Silica): it adds mutual TLS, core balancing, Erlang distribution and other BEAM behaviours, and it uses the transport behaviours Silica provides. It is a platform for transpiling BEAM-language applications to Silica, and it is meant to **sit where a conventional BEAM would**, while adding **first-class support for running and balancing work across many cores** and **across a network**—so placement, migration, and integration with I/O and clustering are not afterthoughts.
@@ -72,9 +77,9 @@ Built and trialled on the hosted targets, macOS on Apple Silicon, Linux AArch64 
 - Configuring Silica's storage carrier for a node (`examples/store_node`). Sending the node's logs through it instead of standard output (D48) is decided but not built yet.
 - BEAM-style balancing of actors across cores (`src/shim/bees_place.silica`), balancing carrier threads on hosted targets.
 
-On the ESP32-S3, a balancing program is written (`examples/esp32s3_balance`), but the native TLS and transport support for the board is not built, so TRUST and TEMPUS do not run there yet.
+On the ESP32-S3, a balancing program is written (`examples/esp32s3_balance`), but TRUST and TEMPUS do not run there. Boards too small for PQC_encrypt (the ESP32-S3 and the NUCLEO-L476RG) are not handled: use a bridge node on a larger board or a host.
 
-Before a first release: an external security review, boot-time reading of `bees.config`, the ESP32-S3 platform, and the other items listed in the release definition. [development-plan/roadmap.md](development-plan/roadmap.md) has the detail.
+Before a first release: an external security review, boot-time reading of `bees.config`, and the other items listed in the release definition. [development-plan/roadmap.md](development-plan/roadmap.md) has the detail.
 
 ## License
 
