@@ -1,0 +1,8 @@
+serial open
+board hello
+sent call r1 demo:add
+result r1 = 3
+sent call r2 demo:add
+result r2 = 42
+sent call r3 erlang:apply
+link down :closed
