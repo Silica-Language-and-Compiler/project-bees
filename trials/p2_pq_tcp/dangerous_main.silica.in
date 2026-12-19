@@ -170,7 +170,7 @@ fn line(st: §NS, what: string, more: string) -> string {
 }
 fn tell_driver(log: string) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_down, id: 100, reply_to: :bees_pq_drv, answer: :pqc_request, data: log, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+        ok: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_down, id: 100, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: log, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
     produces pure ok end
 }
 fn request_size(big: boolean) -> int64 { case big of { true -> 600000; false -> 20 } }
@@ -249,7 +249,7 @@ fn node(msg: §NM, st: §NS) -> (:no_reply, §NS) {
 
 fn ask(to: atom, id: int64, op: atom, data: string, key_id: int64) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_pq_drv, answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
+        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
     produces pure ok end
 }
 fn said(text: string, status: int64) -> boolean {
@@ -280,7 +280,7 @@ fn started(st: §VS) -> boolean {
         listens: boolean <- starts(st.where, "listen:");
         big: boolean <- st.big;
         ms: uint64 <- 2000;
-        k: actor_ref <- spawn({ size: 4 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        k: actor_ref <- spawn({ size: 4, live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         n: actor_ref <- spawn({ lk: k, role: case listens of { true -> 2; false -> 0 }, addr: case listens of { true -> ""; false -> st.where }, got: 0, total: 0, first: 0, big: big, credits: 0, log: "" }, node, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         ok: boolean <- case listens of {
             true -> {
@@ -389,7 +389,7 @@ fn conf(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_fai
                     false -> cast(st.car, (:credit, 1) impl ActorMessage {})
                 };
                 _: boolean <- case whole of {
-                    true -> cast_registered(:bees_pq_drv, { op: :bees_pq_start, id: 0, reply_to: :bees_pq_drv, answer: :pqc_request, data: cut(text, 0, length_bytes(text) - 4), key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {});
+                    true -> cast_registered(:bees_pq_drv, { op: :bees_pq_start, id: 0, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: cut(text, 0, length_bytes(text) - 4), key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {});
                     false -> true
                 }
             produces pure (:no_reply, { car: st.car, text: text, done: st.done or whole }) end

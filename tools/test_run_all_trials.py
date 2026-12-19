@@ -29,7 +29,7 @@ class HostsFile(unittest.TestCase):
         h = hs[0]
         self.assertEqual((h.platform, h.conn, h.path, h.openssl, h.jobs), ("linux_x86_64", "manager@aalang.org", "/opt/bees", "/opt/openssl", "2"))
         self.assertEqual(h.env()["OPENSSL_PREFIX"], "/opt/openssl")
-        self.assertIn("SILICA_COMPILER", h.env())
+        self.assertNotIn("SILICA_COMPILER", h.env())  # BEES pins no compiler: a machine uses the latest release
 
     def test_errors_name_the_line(self):
         for text, word in (("linux_x86_64 manager@h /p\n", "expected"),
@@ -95,9 +95,17 @@ class CompilerChoice(unittest.TestCase):
     def test_make_takes_it_from_there_and_not_from_the_environment(self):
         root = os.path.dirname(HERE)
         mk = "BEES_ROOT := %s\ninclude %s/tools/silica.mk\nshow:\n\t@echo $(SILICA_COMPILER)\n" % (root, root)
-        env = dict(os.environ, SILICA_COMPILER="/from/the/environment", SILICA_ROOT="/s")
+        # no silica command line in SILICA_HOME: the fallback is a checkout's compiler
+        env = dict(os.environ, SILICA_COMPILER="/from/the/environment", SILICA_ROOT="/s", SILICA_HOME="/nowhere")
         out = subprocess.run(["make", "-s", "-f", "-", "show"], input=mk, capture_output=True, text=True, env=env).stdout.strip()
         self.assertEqual(out, "/s/binaries/silica-compiler")
+        # with one, its compiler (the latest release) is the default: BEES pins none
+        home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(home, "bin"))
+        open(os.path.join(home, "bin", "silica-compiler"), "w").close()
+        with_cli = dict(env, SILICA_HOME=home)
+        out = subprocess.run(["make", "-s", "-f", "-", "show"], input=mk, capture_output=True, text=True, env=with_cli).stdout.strip()
+        self.assertEqual(out, os.path.join(home, "bin", "silica-compiler"))
         out = subprocess.run(["make", "-s", "-f", "-", "show"] + R.make_vars(env), input=mk, capture_output=True, text=True, env=env).stdout.strip()
         self.assertEqual(out, "/from/the/environment")
 

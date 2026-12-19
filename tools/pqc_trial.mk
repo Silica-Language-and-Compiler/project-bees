@@ -16,6 +16,19 @@
 # (<compiler's folder>/../stdlib) when the compiler is its own, else SILICA_STDLIB of tools/silica.mk.
 PQC := python3 "$(BEES_ROOT)/tools/bees_pqc.py"
 PQC_FORGET := $(PQC) forget
+# On Linux the key store keeps its key-encryption keys in a TPM 2.0. A trial's programs are given a software TPM of their
+# own (swtpm, started on a fresh folder and taken away afterwards: PQC_encrypt's tools/swtpm.sh), so a trial never touches
+# the machine's TPM and leaves nothing in one; set PQC_TPM_TCTI to run against another. Elsewhere these are empty.
+#   PQC_TPM_RUN          put before the command of a leaf's TRIAL_RUN
+#   PQC_TPM_BEFORE, PQC_TPM_AFTER   put in TRIAL_BEFORE_RUN and TRIAL_AFTER_RUN of a leaf that runs its entries the ordinary way
+ifeq ($(BEES_PLATFORM),linux)
+ifeq ($(PQC_TPM_TCTI),)
+PQC_SWTPM := bash "$(BEES_ROOT)/ext/PQC_encrypt/tools/swtpm.sh"
+PQC_TPM_RUN := $(PQC_SWTPM) run
+PQC_TPM_BEFORE = PQC_TPM_TCTI="$$($(PQC_SWTPM) start "$(LEAF)/.pqc_swtpm")" && export PQC_TPM_TCTI;
+PQC_TPM_AFTER = $(PQC_SWTPM) stop "$(LEAF)/.pqc_swtpm"; $(RM) -r "$(LEAF)/.pqc_swtpm";
+endif
+endif
 PQC_STDLIB ?= $(if $(wildcard $(dir $(SILICA_COMPILER))../stdlib/Supervisor.silica),$(abspath $(dir $(SILICA_COMPILER))../stdlib),$(SILICA_STDLIB))
 
 bees_atoms: pqc-prepared

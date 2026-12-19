@@ -816,3 +816,5 @@ pqc_keys.sildat
 !/trials/n7_trust_mux_pq/lib/dangerous_bees_trust_native.silica
 !/trials/n7_trust_mux_pq/lib/n5_demo.silica
 !/trials/n7_trust_mux_pq/lib/n5_ops.silica
+# the software TPM a PQNoise trial is given on Linux (tools/pqc_trial.mk), while it runs
+/trials/*/.pqc_swtpm/

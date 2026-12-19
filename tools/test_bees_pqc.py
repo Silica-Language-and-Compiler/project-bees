@@ -12,18 +12,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bees_pqc  # noqa: E402
 
-# A stand-in for `silica install OWNER/REPO -v VERSION`: writes what the real one leaves in ext/<name>.
+# A stand-in for `silica install OWNER/REPO`: installs "the latest release" (the version in the file `latest` beside
+# silica.bom, v1.2.3 when there is none), writes what the real one leaves in ext/<name>, and records the release in silica.bom.
 SILICA = '''#!/usr/bin/env bash
-[ "$1" = install ] && [ "$3" = -v ] || exit 2
-[ "$4" = v6.6.6 ] && { echo "error: no such release"; exit 1; }
+[ "$1" = install ] && [ $# = 2 ] || exit 2
+v=v1.2.3; [ -f latest ] && v="$(cat latest)"
+[ "$v" = v6.6.6 ] && { echo "error: no such release"; exit 1; }
 d="ext/${2##*/}"
 mkdir -p "$d/dist/hosted" "$d/contract"
-echo "$2@$4" > "$d/.silica-install"
+echo "$2@$v" > "$d/.silica-install"
+: > "$d/dist/hosted/silica.config.lines"
 for f in pqc_encrypt_actors PqcDigests PqcKeys PqcEncrypt; do echo "// $f" > "$d/dist/hosted/$f.silica"; echo "$f.silica" >> "$d/dist/hosted/silica.config.lines"; done
 echo Carrier.silica > "$d/dist/hosted/stdlib.lines"
 mkdir -p "$d/tools"
 printf 'import os, sys\nos.path.exists(sys.argv[1]) and os.unlink(sys.argv[1])\n' > "$d/tools/forget_test_store.py"
 echo '{}' > "$d/contract/cbom.cdx.json"
+python3 - "$2@$v" <<'PY'
+import re, sys
+s = open("silica.bom").read()
+open("silica.bom", "w").write(re.sub(r'(?m)^(PQC_encrypt *= *")[^"]*(")', lambda m: m.group(1) + sys.argv[1] + m.group(2), s))
+PY
 '''
 
 
@@ -32,7 +40,7 @@ class BeesPqc(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         self.silica = os.path.join(self.root, "silica-standin")
         with open(self.silica, "w") as f:
-            f.write(SILICA)
+            f.write(SILICA.replace("dist/hosted", bees_pqc.PACKAGE[len(bees_pqc.EXT) + 1:]))  # the platform's package
         os.chmod(self.silica, os.stat(self.silica).st_mode | stat.S_IXUSR)
         self.bom("someone/PQC_encrypt@v1.2.3")
 
@@ -61,16 +69,38 @@ class BeesPqc(unittest.TestCase):
         problems, _ = bees_pqc.check(self.root)
         self.assertEqual(problems, ["ext/PQC_encrypt is not installed (make ext)"])
 
-    def test_install_then_check_passes_and_a_second_install_does_nothing(self):
+    def latest(self, version):
+        with open(os.path.join(self.root, "latest"), "w") as f:
+            f.write(version)
+
+    def test_install_then_check_passes_and_a_second_install_finds_it_the_latest(self):
         problems, notes = bees_pqc.install(self.root, self.silica)
         self.assertEqual(problems, [])
-        self.assertTrue(any("installed someone/PQC_encrypt@v1.2.3" in n for n in notes))
+        self.assertTrue(any("someone/PQC_encrypt@v1.2.3 is the latest release" in n for n in notes), notes)
         self.assertEqual(bees_pqc.check(self.root), ([], []))
-        problems, notes = bees_pqc.install(self.root, os.path.join(self.root, "no-such-program"))
+        problems, notes = bees_pqc.install(self.root, self.silica)
         self.assertEqual(problems, [])
-        self.assertTrue(any("already holds" in n for n in notes))
+        self.assertTrue(any("is the latest release" in n for n in notes))
 
-    def test_another_release_in_silica_bom_is_caught_and_installed(self):
+    def test_install_floats_to_a_newer_release_and_silica_bom_and_the_cbom_record_it(self):
+        bees_pqc.install(self.root, self.silica)
+        os.makedirs(os.path.join(self.root, "contract"))
+        cbom = os.path.join(self.root, bees_pqc.CBOM)
+        with open(cbom, "w") as f:
+            f.write('{"components": [{"type": "library",\n "bom-ref": "lib/pqc-encrypt",\n "name": "PQC_encrypt",\n '
+                    '"version": "1.2.3"}, {"bom-ref": "lib/other", "name": "x", "version": "1.2.3"}]}\n')
+        self.latest("v2.0.0")
+        problems, notes = bees_pqc.install(self.root, self.silica)
+        self.assertEqual(problems, [])
+        self.assertTrue(any("moved from someone/PQC_encrypt@v1.2.3 to someone/PQC_encrypt@v2.0.0" in n for n in notes), notes)
+        self.assertEqual(bees_pqc.dependency(self.root)[0], "someone/PQC_encrypt@v2.0.0")
+        self.assertEqual(bees_pqc.check(self.root), ([], []))
+        with open(cbom) as f:
+            text = f.read()
+        self.assertIn('"name": "PQC_encrypt",\n "version": "2.0.0"', text)
+        self.assertIn('"name": "x", "version": "1.2.3"', text)
+
+    def test_another_release_in_silica_bom_than_is_installed_is_caught_and_install_settles_it(self):
         bees_pqc.install(self.root, self.silica)
         self.bom("someone/PQC_encrypt@v2.0.0")
         problems, _ = bees_pqc.check(self.root)
@@ -78,6 +108,24 @@ class BeesPqc(unittest.TestCase):
                             for p in problems), problems)
         self.assertEqual(bees_pqc.install(self.root, self.silica)[0], [])
         self.assertEqual(bees_pqc.check(self.root)[0], [])
+        self.assertEqual(bees_pqc.dependency(self.root)[0], "someone/PQC_encrypt@v1.2.3")
+
+    def test_a_link_to_a_checkout_is_used_as_it_stands_and_install_installs_nothing(self):
+        bees_pqc.install(self.root, self.silica)
+        ext = os.path.join(self.root, bees_pqc.EXT)
+        checkout = os.path.join(self.root, "checkout")
+        os.rename(ext, checkout)
+        os.remove(os.path.join(checkout, ".silica-install"))
+        os.symlink(checkout, ext)
+        problems, notes = bees_pqc.check(self.root)
+        self.assertEqual(problems, [])
+        self.assertTrue(any("is a link to the checkout" in n for n in notes), notes)
+        self.latest("v2.0.0")
+        problems, notes = bees_pqc.install(self.root, self.silica)
+        self.assertEqual(problems, [])
+        self.assertTrue(any("nothing was installed" in n for n in notes), notes)
+        self.assertEqual(bees_pqc.dependency(self.root)[0], "someone/PQC_encrypt@v1.2.3")
+        self.assertTrue(os.path.islink(ext))
 
     def test_a_missing_package_file_or_cbom_is_a_problem(self):
         bees_pqc.install(self.root, self.silica)
@@ -88,7 +136,7 @@ class BeesPqc(unittest.TestCase):
         self.assertTrue(any("has no contract/cbom.cdx.json" in p for p in problems))
 
     def test_a_failed_install_is_reported_with_what_the_command_line_said(self):
-        self.bom("someone/PQC_encrypt@v6.6.6")
+        self.latest("v6.6.6")
         problems, _ = bees_pqc.install(self.root, self.silica)
         self.assertTrue(any("failed" in p and "no such release" in p for p in problems), problems)
 

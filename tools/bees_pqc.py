@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
-"""PQC_encrypt as BEES uses it: the release named in silica.bom, installed into ext/ by the silica command line.
+"""PQC_encrypt as BEES uses it: the latest release, installed into ext/ by the silica command line.
 
-silica.bom (at the top of the repository) lists PQC_encrypt and its release. The silica command line installs a listed
-extension into ext/<name>: it downloads the release zip, checks it against the release's published SHA-256, and refuses
-a package that has no cryptographic bill of materials. BEES compiles the hosted package of that release,
-ext/PQC_encrypt/dist/hosted. ext/ is not in git.
+BEES does not pin PQC_encrypt: it floats to the latest release (the owner's decision, 2026-12-12). `make ext` asks the
+silica command line for the latest release, which downloads the zip, checks it against the release's published SHA-256,
+refuses a package that has no cryptographic bill of materials, unpacks it into ext/PQC_encrypt and writes the release
+it installed into silica.bom. So the line in silica.bom is a record of the release BEES was last built and run with,
+written by the command line and committed; it is not a choice of version. BEES compiles the package of that release
+for the platform: ext/PQC_encrypt/dist/hosted on macOS, dist/linux on Linux. ext/ is not in git.
 
-  bees_pqc.py check              silica.bom names a release of PQC_encrypt, and ext/PQC_encrypt holds exactly that
-                                 release with its hosted package and its CBOM (run `make ext` when it does not)
-  bees_pqc.py install            install the listed release into ext/ with `silica install` (make ext). Needs the
-                                 silica command line: on PATH, or in ~/.silica/bin (SILICA_HOME)
+A CHECKOUT IN PLACE OF THE RELEASE. When ext/PQC_encrypt is a symbolic link to a PQC_encrypt checkout, BEES uses the
+checkout as it stands (`ln -s ../../PQC_encrypt ext/PQC_encrypt`): `check` passes with a note, `install` installs
+nothing, and nothing here writes into the checkout. This is for the time PQC_encrypt is being changed for BEES (the
+owner, 2026-12-12: temporary); take the link away and run `make ext` to return to the latest release.
+
+  bees_pqc.py check              silica.bom records a release of PQC_encrypt, and ext/PQC_encrypt holds exactly that
+                                 release with its package and its CBOM (run `make ext` when it does not). Asks nothing
+                                 of the network, so it does not say whether a newer release exists
+  bees_pqc.py install            move to the latest release with `silica install` (make ext): ext/PQC_encrypt and the
+                                 line in silica.bom, and the release's version in BEES's CBOM. Needs the network and
+                                 the silica command line: on PATH, or in ~/.silica/bin (SILICA_HOME)
   bees_pqc.py prepare LEAF       make a trial leaf ready to compile and link the hosted package (see prepare below):
                                  links in LEAF/lib to the package's modules and to the modules of Silica's standard
                                  library it needs, and LEAF/dangerous_exposure_source with the sidecars and archives of
@@ -36,13 +45,16 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 BOM = "silica.bom"
+CBOM = "contract/cbom.cdx.json"
 NAME = "PQC_encrypt"
 EXT = "ext/" + NAME
-PACKAGE = EXT + "/dist/hosted"
+# the package a program on this platform compiles: dist/hosted on macOS, dist/linux on Linux (AArch64 and x86-64); both
+# have the root dangerous_PqcEncrypt
+PACKAGE = EXT + ("/dist/linux" if sys.platform.startswith("linux") else "/dist/hosted")
 # what every hosted package has; the rest is in the package's own silica.config.lines, which differs by platform
 PACKAGE_FILES = ("pqc_encrypt_actors.silica", "PqcDigests.silica", "silica.config.lines")
 # the platform's pack in the release (platforms/<name>), by sys.platform
-PLATFORM_PACKS = {"darwin": "macos-applesilicon", "linux": "linux-aarch64"}
+PLATFORM_PACKS = {"darwin": "macos-applesilicon", "linux": "linux"}
 LINKS_LIST = ".pqc_links"
 SELFTESTS = ("session_actor_kat", "signer_actor_kat")
 
@@ -82,17 +94,32 @@ def installed_source(root=ROOT):
         return None
 
 
+def linked_checkout(root=ROOT):
+    """Where ext/PQC_encrypt points when it is a symbolic link to a checkout someone is working in, else None. The silica
+    command line leaves such a link alone, and so does BEES: the checkout is used as it stands."""
+    path = os.path.join(root, EXT)
+    return os.path.realpath(path) if os.path.islink(path) else None
+
+
 def check(root=ROOT):
     """(problems, notes)."""
     try:
         source, _ = dependency(root)
     except BomError as e:
         return [str(e)], []
-    have = installed_source(root)
-    if have is None:
-        return ["%s is not installed (make ext)" % EXT], []
-    if have != source:
-        return ["%s holds %s, %s lists %s (make ext)" % (EXT, have, BOM, source)], []
+    notes = []
+    checkout = linked_checkout(root)
+    if checkout:
+        if not os.path.isdir(checkout):
+            return ["%s is a link to %s, which is not there" % (EXT, checkout)], []
+        notes.append("%s is a link to the checkout %s, used as it stands: not the release %s records (%s)"
+                     % (EXT, checkout, BOM, source))
+    else:
+        have = installed_source(root)
+        if have is None:
+            return ["%s is not installed (make ext)" % EXT], []
+        if have != source:
+            return ["%s holds %s, %s lists %s (make ext)" % (EXT, have, BOM, source)], []
     problems = []
     listed = lines_of(os.path.join(root, PACKAGE, "silica.config.lines"))
     for f in list(PACKAGE_FILES) + [m for m in listed if m not in PACKAGE_FILES]:
@@ -100,7 +127,7 @@ def check(root=ROOT):
             problems.append("%s/%s is missing (make ext)" % (PACKAGE, f))
     if not os.path.isfile(os.path.join(root, EXT, "contract", "cbom.cdx.json")):
         problems.append("%s has no contract/cbom.cdx.json" % EXT)
-    return problems, []
+    return problems, notes
 
 
 def lines_of(path):
@@ -215,24 +242,55 @@ def find_silica():
     return shutil.which("silica") or (own if os.access(own, os.X_OK) else None)
 
 
-def install(root=ROOT, silica=None):
-    """Install the listed release with the silica command line. Returns (problems, notes)."""
+def record_in_cbom(root, source):
+    """Write the release's version into BEES's CBOM, where PQC_encrypt is a library component. True when it changed."""
+    path = os.path.join(root, CBOM)
     try:
-        source, _ = dependency(root)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    version = source.split("@v")[-1]
+    new = re.sub(r'("bom-ref":\s*"lib/pqc-encrypt",\s*"name":\s*"PQC_encrypt",\s*"version":\s*")[^"]*(")',
+                 lambda m: m.group(1) + version + m.group(2), text, count=1)
+    if new == text:
+        return False
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(new)
+    return True
+
+
+def install(root=ROOT, silica=None):
+    """Move to the latest release with the silica command line, which writes it into silica.bom. Returns (problems, notes)."""
+    try:
+        before, _ = dependency(root)
     except BomError as e:
         return [str(e)], []
-    if installed_source(root) == source and not check(root)[0]:
-        return [], ["%s already holds %s" % (EXT, source)]
+    if linked_checkout(root):
+        problems, notes = check(root)
+        return problems, notes + ["nothing was installed: take the link away to go back to the latest release"]
     silica = silica or find_silica()
     if not silica:
         return ["the silica command line is not installed (https://github.com/Silica-Language-and-Compiler/silica-cli)"], []
-    repo, version = source.split("@")
-    r = subprocess.run([silica, "install", repo, "-v", version], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    repo = before.split("@")[0]
+    r = subprocess.run([silica, "install", repo], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode != 0:
         tail = r.stdout.decode("utf-8", "replace").strip().split("\n")[-4:]
-        return ["silica install %s -v %s failed: %s" % (repo, version, " | ".join(tail))], []
+        return ["silica install %s failed: %s" % (repo, " | ".join(tail))], []
+    try:
+        after, _ = dependency(root)
+    except BomError as e:
+        return [str(e)], []
     problems, notes = check(root)
-    return problems, notes + ["installed %s into %s" % (source, EXT)]
+    if after == before:
+        notes.append("%s is the latest release; %s holds it" % (after, EXT))
+    else:
+        notes.append("moved from %s to %s, the latest release: %s and %s say so now. Run the trials that use it, then "
+                     "`python3 tools/bees_bom.py generate` and `python3 tools/check_cbom.py`, and commit"
+                     % (before, after, BOM, EXT))
+    if record_in_cbom(root, after):
+        notes.append("%s: PQC_encrypt's version is now %s" % (CBOM, after.split("@v")[-1]))
+    return problems, notes
 
 
 def find_compiler(root):

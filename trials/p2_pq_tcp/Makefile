@@ -6,11 +6,11 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 # PQC_encrypt's hosted package is one unit of 567 KB, and its key store another large one: more than the 300 s a unit is
 # given by default.
-SILICA_COMPILE_TIMEOUT := 1800
+SILICA_COMPILE_TIMEOUT := 5400
 PQC_STDLIB_MODULES := dangerous_tcp_carrier.silica dangerous_sockets.silica
 # the listening node's port, from the one table of the trials' ports (tools/trial_ports.py)
 PORT_A := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port p2_pq_tcp 0)
-TRIAL_RUN = python3 "$(BEES_ROOT)/tools/run_pq_nodes.py" ./dangerous_main $(PORT_A)
+TRIAL_RUN = $(PQC_TPM_RUN) python3 "$(BEES_ROOT)/tools/run_pq_nodes.py" ./dangerous_main $(PORT_A)
 GOLDEN_NAMES := identity.a identity.b call.a call.b big.a big.b timeout.a
 include $(BEES_ROOT)/tools/trial.mk
 include $(BEES_ROOT)/tools/pqc_trial.mk

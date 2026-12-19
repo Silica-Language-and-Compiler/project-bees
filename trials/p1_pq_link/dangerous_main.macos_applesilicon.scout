@@ -26,10 +26,10 @@ initiator: send credits: 1
 initiator: link down closed
 responder: link down pq_refused
 --- scenario 5: no helper name is free for the initiator
-[trust audit] pq_slots_full every helper name of this node is in use; the connection is closed before any KEM work
+[trust audit] pq_slots_full this node holds as many PQNoise connections as it may; the connection is closed before any KEM work
 initiator: link down pq_slots_full
 --- scenario 6: no helper name is free for the responder
-[trust audit] pq_slots_full every helper name of this node is in use; the connection is closed before any KEM work
+[trust audit] pq_slots_full this node holds as many PQNoise connections as it may; the connection is closed before any KEM work
 responder: link down pq_slots_full
 --- scenario 7: a frame of 150,000 bytes
 initiator: link up pq:initiator

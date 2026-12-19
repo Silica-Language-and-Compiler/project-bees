@@ -3,9 +3,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:6f0d6c0e-6a52-4f0b-9c55-1b7a8f2a4d31",
-  "version": 5,
+  "version": 7,
   "metadata": {
-    "timestamp": "2026-12-11T00:00:00Z",
+    "timestamp": "2026-12-19T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "project-bees",
@@ -180,7 +180,7 @@
         },
         {
           "name": "bees:source",
-          "value": "silica.bom:18"
+          "value": "silica.bom:22"
         }
       ]
     },
@@ -212,35 +212,6 @@
         }
       ],
       "scope": "required"
-    },
-    {
-      "type": "library",
-      "bom-ref": "lib/mbedtls",
-      "name": "Mbed TLS",
-      "version": "4.2.0",
-      "description": "Planned TLS engine on the NUCLEO-L476RG and ESP32-S3 (D40). Not built yet. No ML-KEM, hybrid groups or Ed25519 in any release up to 4.2.0, so the boards use classical X25519 (D41).",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "bees:status",
-          "value": "planned, not built"
-        },
-        {
-          "name": "bees:platforms",
-          "value": "nucleo, esp32s3"
-        },
-        {
-          "name": "bees:source",
-          "value": "contract/cbom.cdx.json"
-        }
-      ],
-      "scope": "excluded"
     },
     {
       "type": "library",
@@ -401,7 +372,6 @@
         "tool/silica-compiler/linux-aarch64",
         "lib/pqc-encrypt",
         "lib/openssl",
-        "lib/mbedtls",
         "lib/commoncrypto",
         "tool/jdk",
         "tool/dotnet",

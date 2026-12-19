@@ -29,7 +29,8 @@ ones made in the same run. The outputs, in the leaf:
     scenario.a/.b.sout       N3's scenario set: a call on the hello path, one on the token fast path, a cast, a binary
     negative.a/.b.sout       N3's negative suite, steps 2 to 16, the raw peers on session links (nodes an and bn)
     unlisted.a/.b.sout       node u calls: its fingerprint is not in the whitelist; closed before any KEM work
-    wrongkey.a/.b.sout       node x calls as node b (b's fingerprint, its own key): the handshake fails at node a
+    wrongkey.a/.b.sout       node x is started as node b (b's fingerprint, its own identity): its start is refused,
+                             because the fingerprint is not the SHA-512 of its key, and node a hears nothing
     nospec.a/.b.sout         node n calls: authenticated, listed, and permitted nothing
     wrongpin.a/.b.sout       node b calls node a's address with node n's key pinned to it: the handshake fails at node a
     silent.a.sout            three peers that are not nodes, by plain sockets: one sends nothing (the handshake's

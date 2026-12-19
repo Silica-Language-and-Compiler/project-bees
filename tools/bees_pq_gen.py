@@ -59,13 +59,13 @@ LINK_FORM_NOTE = ("// THIS FILE IS GENERATED from %s by tools/bees_pq_gen.py, fo
                   "// reference is an actor_ref (the source has the TLS worker's dangerous_actor_ref), and the language's carrier\n"
                   "// module is named Carrier, as PQC_encrypt names it (the source: carrier). Edit the source.\n")
 
-R = ("{ op: atom, id: int64, reply_to: atom, answer: atom, data: string, key: string, info: string, nonce: string, "
+R = ("{ op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, "
      "length: int64, key_id: int64 }")
 M = ("(:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | "
-     "(:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:slot, int64) | "
+     "(:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:slot, int64, actor_ref) | "
      "(:pq, atom, atom, string, int64, int64) | (:timeout, int64)")
 # The link's state: (field, type, the value a new link has; None: every new link is given one)
-FIELDS = [("owner", "actor_ref", None), ("car", "§CAR", None), ("keeper", "actor_ref", None), ("slot", "int64", "0 - 1"),
+FIELDS = [("owner", "actor_ref", None), ("car", "§CAR", None), ("keeper", "actor_ref", None), ("slot", "int64", "0 - 1"), ("hp", "actor_ref", "actor_ref_of_word(0)"),
           ("role", "int64", None), ("phase", "int64", "0"), ("id", "int64", None), ("hs", "int64", "0 - 1"),
           ("peer", "string", None), ("fp", "string", None), ("pend", "string", '""'), ("opening", "boolean", "false"),
           ("addr", "string", '""'), ("cs", "int64", "0"), ("cc", "int64", "0"), ("outq", "string", '""'),
@@ -87,9 +87,9 @@ SHORTHANDS = (  # longest names first: §RM before §R, §KM before §M's prefix
     ("§OS", "{ lk: actor_ref, role: int64, got: int64, big: boolean, log: string }"),
     ("§DS", "{ a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, "
             "downs: int64, lb: actor_ref, a_log: string, b_log: string }"),
-    ("§KM", "(:take, actor_ref) | :none"),
-    ("§KS", "{ size: int64 }"),
-    ("§HS", "{ lk: actor_ref, slot: int64, ending: boolean, wait: int64 }"),
+    ("§KM", "(:take, actor_ref) | (:gone, int64) | :none"),
+    ("§KS", "{ size: int64, live: int64 }"),
+    ("§HS", "{ lk: actor_ref, kp: actor_ref, ending: boolean, wait: int64 }"),
     ("§M", M), ("§S", S), ("§R", R),
 )
 LOCAL = re.compile(r"^//§ (\w+) = (.*)\n", re.M)

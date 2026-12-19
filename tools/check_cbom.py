@@ -12,8 +12,9 @@ No Silica is compiled. The check fails (exit 1) when:
 
 Evidence in PQC_encrypt. An occurrence whose location starts with `pqc_encrypt:` (for example
 `pqc_encrypt:lib/noise/pqc_pqnoise.silica`) names a file of the PQC_encrypt release that silica.bom lists, as the silica
-command line installed it in ext/PQC_encrypt, and is checked the same way there: the file must exist, the line must
-exist and must still mention the component. Nothing is installed here: when ext/PQC_encrypt is missing or holds another
+command line installed it in ext/PQC_encrypt. BEES floats to PQC_encrypt's latest release, so the lines of its files
+move between releases: the file must exist and some line of it must still mention the component; when that is no longer
+the line recorded, a NOTE gives the nearest line that does. Nothing is installed here: when ext/PQC_encrypt is missing or holds another
 release than silica.bom lists, those occurrences are not checked and a NOTE says how many (with --require-pqc that is a
 problem). `make ext` installs it.
 
@@ -41,7 +42,10 @@ PQC_EXT = "ext/PQC_encrypt"
 
 
 def pqc_installed(root):
-    """The directory of the installed PQC_encrypt when it is the release silica.bom lists, or None."""
+    """The directory of the installed PQC_encrypt when it is the release silica.bom lists, or a link to a checkout
+    in use in its place (tools/bees_pqc.py), or None."""
+    if os.path.islink(os.path.join(root, PQC_EXT)):
+        return os.path.join(root, PQC_EXT) if os.path.isdir(os.path.join(root, PQC_EXT)) else None
     try:
         m = re.search(r'(?m)^PQC_encrypt\s*=\s*"([^"]+)"', load(root, "silica.bom"))
         have = load(root, PQC_EXT + "/.silica-install").split("\n")[0].strip()
@@ -212,14 +216,19 @@ def check(root, notes=None, require_pqc=False):
                 continue
             lines = cache[loc]
             n = occ["line"]
-            if n < 1 or n > len(lines):
+            floats = loc.startswith(PQC_PREFIX)  # BEES floats to PQC_encrypt's latest release: its lines move
+            if (n < 1 or n > len(lines)) and not floats:
                 problems.append("%s: %s:%d is past the end of the file (%d lines)" % (c["bom-ref"], loc, n, len(lines)))
                 continue
             if loc.endswith(".md"):
                 continue  # prose references are by section; only their existence is checked
-            if not any(t in norm(lines[n - 1]) for t in toks):
+            if n < 1 or n > len(lines) or not any(t in norm(lines[n - 1]) for t in toks):
                 near = [i + 1 for i, l in enumerate(lines) if any(t in norm(l) for t in toks)]
                 best = min(near, key=lambda i: abs(i - n)) if near else None
+                if floats and best:
+                    notes.append("%s: %s:%d has moved in the installed release (nearest line that mentions it: %d)"
+                                 % (c["bom-ref"], loc, n, best))
+                    continue
                 hint = " (nearest line that does: %d)" % best if best else ""
                 problems.append("%s: %s:%d no longer mentions it%s" % (c["bom-ref"], loc, n, hint))
 

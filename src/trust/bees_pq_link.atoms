@@ -1,25 +1,10 @@
 # The atoms src/trust/bees_pq_link.silica writes as literals (D30: a unit's own manifest). None is on TRUST's wire.
-# the pool of helper names: a connection's helper is registered under one for as long as the connection lasts
-bees_pq_0
-bees_pq_1
-bees_pq_2
-bees_pq_3
-bees_pq_4
-bees_pq_5
-bees_pq_6
-bees_pq_7
-bees_pq_8
-bees_pq_9
-bees_pq_10
-bees_pq_11
-bees_pq_12
-bees_pq_13
-bees_pq_14
-bees_pq_15
-# the link's own messages: the keeper's (:take, link) and (:slot, n), the helper's (:pq, ...), the end it is told, and the
+# the link's own messages: the keeper's (:take, link), (:slot, n, helper) and (:gone, _), the helper's (:pq, ...), the end it is told, and the
 # question to the node's key holder, (:peer, fingerprint)
 take
 slot
+gone
+none
 pq
 bees_pq_end
 peer

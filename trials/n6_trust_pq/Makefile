@@ -20,6 +20,7 @@ N4_ROLES := $(BEES_ROOT)/trials/n4_trust_tls/roles
 GEN := $(BEES_ROOT)/tools/bees_trust_gen.py
 EDGE := python3 "$(GEN)" edge --link pq
 GENERATED := dangerous_s_main dangerous_s_negative dangerous_c_scenario dangerous_c_negative
+TRIAL_GENERATED_UNITS := $(GENERATED:=.silica)
 _ := $(shell cd "$(LEAF_DIR)" && python3 "$(GEN)" mfa -o lib demo.trust && \
 	$(EDGE) dangerous_s_main dangerous_s_main.silica $(ROLES)/keys.role $(ROLES)/server.role $(N4_ROLES)/operator_none.role && \
 	$(EDGE) dangerous_s_negative dangerous_s_negative.silica $(ROLES)/keys.role $(ROLES)/server.role $(ROLES)/operator_reset.role && \
@@ -27,13 +28,13 @@ _ := $(shell cd "$(LEAF_DIR)" && python3 "$(GEN)" mfa -o lib demo.trust && \
 	$(EDGE) dangerous_c_negative dangerous_c_negative.silica $(ROLES)/keys.role $(ROLES)/client_common.role $(ROLES)/client_negative.role)
 # PQC_encrypt's hosted package is one unit of 567 KB, and its key store another large one: more than the 300 s a unit is
 # given by default.
-SILICA_COMPILE_TIMEOUT := 1800
+SILICA_COMPILE_TIMEOUT := 5400
 PQC_STDLIB_MODULES := dangerous_tcp_carrier.silica dangerous_sockets.silica wireframe.silica wire_etf.silica
 # TRUST's own foreign functions (random bytes for tokens, the constant-time comparison): native/trust
 PQC_BEES_NATIVE := trust
 PORT_S := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port n6_trust_pq 0)
 # the runner makes nodes/ afresh at its start and takes the key stores away at its end
-TRIAL_RUN = python3 "$(BEES_ROOT)/tools/run_trust_pq.py" $(PORT_S)
+TRIAL_RUN = $(PQC_TPM_RUN) python3 "$(BEES_ROOT)/tools/run_trust_pq.py" $(PORT_S)
 GOLDEN_NAMES := identity scenario.a scenario.b negative.a negative.b unlisted.a unlisted.b wrongkey.a wrongkey.b \
 	nospec.a nospec.b wrongpin.a wrongpin.b silent.a
 include $(BEES_ROOT)/tools/trial.mk

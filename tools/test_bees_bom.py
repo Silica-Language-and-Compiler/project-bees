@@ -118,9 +118,9 @@ class BeesBom(unittest.TestCase):
     def test_a_cbom_library_change_reaches_the_bill(self):
         cbom_path = os.path.join(self.tmp, bees_bom.CBOM)
         cbom = json.load(open(cbom_path))
-        cbom["components"] = [c for c in cbom["components"] if c.get("bom-ref") != "lib/mbedtls"]
+        cbom["components"] = [c for c in cbom["components"] if c.get("bom-ref") != "lib/commoncrypto"]
         json.dump(cbom, open(cbom_path, "w"))
-        self.assertTrue(any("lists lib/mbedtls, which nothing in the repository gives any more" in p
+        self.assertTrue(any("lists lib/commoncrypto, which nothing in the repository gives any more" in p
                             for p in bees_bom.check(self.tmp)))
 
     def test_a_client_file_that_no_longer_gives_its_version_is_a_problem(self):

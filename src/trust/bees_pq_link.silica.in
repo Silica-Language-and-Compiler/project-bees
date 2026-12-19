@@ -11,14 +11,14 @@
 //
 // THREE ACTORS.
 //   plink    the LINK, one for each connection: the reference TRUST's actors hold, and the owner of the carrier.
-//   helper   one for each connection. PQC_encrypt casts every answer to a registered name, as its own message record, and
-//            a name is an atom fixed when the program is built (spec 20.3.1). The link's message type is the carrier
-//            vocabulary, so it cannot take the answers; the helper's message type is the record, and it holds a name from
-//            the node's pool for as long as the connection lasts and passes each answer to its link as
-//            (:pq, op, answer, data, handle, id). PQC_encrypt's actor FAILS when it answers a name nobody holds, so the
-//            helper outlives its link: it ends only when every answer it is owed has come (see helper).
-//   keeper   one for each node: starts a connection's helper under the first name of the pool that no live actor holds.
-//            The pool is therefore the limit on PQNoise connections a node holds at one time.
+//   helper   one for each connection. PQC_encrypt casts every answer as its own message record, to the reference a
+//            request carries (reply; reply_to is :none). The link's message type is the carrier vocabulary, so it cannot
+//            take the answers; the helper's message type is the record, its reference goes in every request of its link,
+//            and it passes each answer to its link as (:pq, op, answer, data, handle, id). It has no registered name. It
+//            outlives its link: every path that ends a connection must have its session, or its handshake, forgotten,
+//            and the helper ends only when every forget it asked for has been answered (see helper).
+//   keeper   one for each node: starts a connection's helper, and counts the helpers that live. PQC_encrypt sets no
+//            limit on what it holds, so the keeper's size is the limit on PQNoise connections a node holds at one time.
 //
 // THE WIRE. A link frame is a 2-byte length (big endian) and that many bytes. Frame 1, from the initiator: its fingerprint
 // in the clear (the SHA-512 of its public key, 64 bytes; pqKK carries no identity and the responder needs the initiator's
@@ -126,74 +126,34 @@ fn dec(n: int64) -> string {
         false -> concat(dec(n / 10), digit(n % 10))
     }
 }
-// ---- the pool of helper names (atoms are fixed when the program is built: spec 20.3.1): 16, the most a keeper is
-// given (its st.size) ----
-fn slot_name(n: int64) -> atom {
-    case n of {
-        0 -> :bees_pq_0;
-        1 -> :bees_pq_1;
-        2 -> :bees_pq_2;
-        3 -> :bees_pq_3;
-        4 -> :bees_pq_4;
-        5 -> :bees_pq_5;
-        6 -> :bees_pq_6;
-        7 -> :bees_pq_7;
-        8 -> :bees_pq_8;
-        9 -> :bees_pq_9;
-        10 -> :bees_pq_10;
-        11 -> :bees_pq_11;
-        12 -> :bees_pq_12;
-        13 -> :bees_pq_13;
-        14 -> :bees_pq_14;
-        _: int64 -> :bees_pq_15
-    }
-}
-// Whether a name of the pool is held by a live actor, asked of the registry (spec 20.3.1: a name never refers to an ended
-// actor, so a name is free as soon as its helper has ended, on whatever path).
-fn held(n: int64, who: actor_ref) -> boolean {
-    sequence proc[concurrency]
-        reg: actor_ref <- get_pid_registry();
-        r: (atom, actor_ref) <- call(reg, { op: :lookup, name: slot_name(n), pid: who } impl ActorMessage {})
-    produces pure found(r) end
-}
-fn found(r: (atom, actor_ref)) -> boolean {
-    case r of {
-        (a: atom, _p: actor_ref) -> a == :found
-    }
-}
-fn first_free(n: int64, size: int64, who: actor_ref) -> int64 {
-    case n >= size of {
-        true -> 0 - 1;
-        false -> case held(n, who) of { true -> first_free(n + 1, size, who); false -> n }
-    }
-}
-// The slot keeper: (:take, link) starts the link's helper under the first name of the pool that no live actor holds and
-// answers the link (:slot, n); n < 0 when every name is held. It is the only actor that takes a name of the pool, so two
-// connections never race for one. It keeps nothing: the registry says which names are free.
+// The keeper: one for each node. (:take, link) starts the link's helper and answers the link (:slot, 0, helper), or
+// (:slot, -1, _) when the node already holds as many PQNoise connections as it may (st.size): PQC_encrypt sets no limit
+// of its own, so the node does. A helper says (:gone, _) as the last thing it does, which gives its place back. The
+// keeper's state is two numbers.
 fn keeper(msg: §KM, st: §KS) -> (:no_reply, §KS) {
     case msg of {
-        (:take, who: actor_ref) -> {
-            sequence proc[concurrency]
-                n: int64 <- first_free(0, st.size, who);
-                _: boolean <- case n >= 0 of {
-                    true -> started(n, who);
-                    false -> true
-                };
-                _: boolean <- cast(who, (:slot, n) impl ActorMessage {})
-            produces pure (:no_reply, st) end
+        (:take, who: actor_ref) -> case st.live < st.size of {
+            true -> {
+                sequence proc[concurrency]
+                    kp: actor_ref <- self();
+                    h: actor_ref <- spawn({ lk: who, kp: kp, ending: false, wait: 0 }, helper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                    _: boolean <- cast(who, (:slot, 0, h) impl ActorMessage {})
+                produces pure (:no_reply, { size: st.size, live: st.live + 1 }) end
+            };
+            false -> {
+                sequence proc[concurrency]
+                    _: boolean <- cast(who, (:slot, 0 - 1, who) impl ActorMessage {})
+                produces pure (:no_reply, st) end
+            }
         };
+        (:gone, _n: int64) -> (:no_reply, { size: st.size, live: st.live - 1 });
         :none -> (:no_reply, st)
     }
 }
-fn started(n: int64, who: actor_ref) -> boolean {
-    sequence proc[concurrency]
-        _: actor_ref <- spawn_registered({ lk: who, slot: n, ending: false, wait: 0 }, helper, slot_name(n), stack_policy(0, :keep_last_message), state_policy(:keep_state_area))
-    produces pure true end
-}
 
-fn forget(slot: int64, h: int64) -> boolean {
+fn forget(me: actor_ref, h: int64) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(:pqc_session, { op: :pqc_forget_key, id: 0, reply_to: slot_name(slot), answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: h } impl ActorMessage {})
+        ok: boolean <- cast_registered(:pqc_session, { op: :pqc_forget_key, id: 0, reply_to: :none, reply: me, answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: h } impl ActorMessage {})
     produces pure ok end
 }
 fn good(answer: atom) -> boolean { answer == :pqc_done or answer == :pqc_done_initiator_unauthenticated }
@@ -215,14 +175,15 @@ fn h_kind(msg: §R, st: §HS) -> int64 {
         }
     }
 }
-// The helper: PQC_encrypt's answers arrive here, under the connection's name, and go to the link. PQC_encrypt's actor
-// fails when it answers a name nobody holds, so the helper outlives the link: when the link ends (:bees_pq_end, with the
-// handle the link held) the helper asks for that handle to be forgotten, and for any handshake whose answer was still on
-// its way, and ends only when every forget it asked for has been answered. Its name is then free again. It passes
+// The helper: PQC_encrypt's answers arrive here, by the reference its link's requests carry, and go to the link. It
+// outlives the link: when the link ends (:bees_pq_end, with the handle the link held) the helper asks for that handle to
+// be forgotten, and for any handshake whose answer was still on its way, and ends only when every forget it asked for
+// has been answered. The last thing it does is tell the keeper (:gone, _), which gives its place back. It passes
 // :bees_pq_end back to the link, which waits for it: from then on the helper casts nothing to the link, so the link may
 // end.
 fn helper(msg: §R, st: §HS) -> (:no_reply, §HS) {
     sequence proc[concurrency]
+        me: actor_ref <- self();
         k: int64 <- h_kind(msg, st);
         _: boolean <- case k of {
             0 -> cast(st.lk, (:pq, msg.op, msg.answer, msg.data, msg.key_id, msg.id) impl ActorMessage {});
@@ -230,8 +191,8 @@ fn helper(msg: §R, st: §HS) -> (:no_reply, §HS) {
             _: int64 -> true
         };
         _: boolean <- case k of {
-            1 -> forget(st.slot, msg.key_id);
-            3 -> forget(st.slot, msg.key_id);
+            1 -> forget(me, msg.key_id);
+            3 -> forget(me, msg.key_id);
             _: int64 -> true
         };
         wait: int64 <- case k of {
@@ -240,14 +201,15 @@ fn helper(msg: §R, st: §HS) -> (:no_reply, §HS) {
             2 -> st.wait - 1;
             _: int64 -> st.wait
         };
+        _: boolean <- case k == 2 and wait == 0 of { true -> cast(st.kp, (:gone, 0) impl ActorMessage {}); false -> true };
         _: atom <- case k == 2 and wait == 0 of { true -> stop_self(:normal); false -> :ok }
-    produces pure (:no_reply, { lk: st.lk, slot: st.slot, ending: st.ending or k == 1, wait: wait }) end
+    produces pure (:no_reply, { lk: st.lk, kp: st.kp, ending: st.ending or k == 1, wait: wait }) end
 }
 
 // a request to :pqc_session, answered to this connection's helper; id comes back with the answer
 fn ask(st: §S, op: atom, id: int64, key_id: int64, data: string, key: string, info: string) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(:pqc_session, { op: op, id: id, reply_to: slot_name(st.slot), answer: :pqc_request, data: data, key: key, info: info, nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
+        ok: boolean <- cast_registered(:pqc_session, { op: op, id: id, reply_to: :none, reply: st.hp, answer: :pqc_request, data: data, key: key, info: info, nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
     produces pure ok end
 }
 fn prologue() -> string { "trust/2" }
@@ -276,9 +238,9 @@ fn established(st: §S, how: string) -> atom {
         false -> :ok
     }
 }
-fn tell_helper_end(slot: int64, h: int64) -> boolean {
+fn tell_helper_end(hp: actor_ref, h: int64) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(slot_name(slot), { op: :bees_pq_end, id: 0, reply_to: :bees_pq_end, answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: h } impl ActorMessage {})
+        ok: boolean <- cast(hp, { op: :bees_pq_end, id: 0, reply_to: :bees_pq_end, reply: hp, answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: h } impl ActorMessage {})
     produces pure ok end
 }
 
@@ -291,7 +253,7 @@ fn ended(st: §S, why: atom) -> §S {
         false -> {
             sequence proc[concurrency]
                 _: boolean <- case st.slot >= 0 of {
-                    true -> tell_helper_end(st.slot, st.hs);
+                    true -> tell_helper_end(st.hp, st.hs);
                     false -> true
                 };
                 _: boolean <- case st.cs < 2 of {
@@ -323,24 +285,24 @@ fn timer(st: §S, me: actor_ref) -> boolean {
 }
 // The keeper's answer. A link that ended while it waited has a helper it never used: that helper is told to end, and the
 // link waits for its answer like any other.
-fn on_slot(st: §S, me: actor_ref, n: int64) -> §S {
+fn on_slot(st: §S, me: actor_ref, n: int64, hp: actor_ref) -> §S {
     case st.phase >= 10 of {
         true -> case n >= 0 of {
             true -> {
                 sequence
-                    _: boolean <- tell_helper_end(n, 0 - 1)
+                    _: boolean <- tell_helper_end(hp, 0 - 1)
                 produces pure §ST(wslot: false, whelp: true) end
             };
             false -> §ST(wslot: false)
         };
         false -> case n < 0 of {
-            true -> refused(§ST(wslot: false), "pq_slots_full", "every helper name of this node is in use; the connection is closed before any KEM work", :pq_slots_full);
+            true -> refused(§ST(wslot: false), "pq_slots_full", "this node holds as many PQNoise connections as it may; the connection is closed before any KEM work", :pq_slots_full);
             false -> {
                 sequence proc[concurrency]
                     a: string <- case st.role == 0 and st.ct > 0 of { true -> concat(concat(st.addr, ":"), dec(st.ct)); false -> st.addr };
                     _: boolean <- cast(st.car, (:open, me, a) impl ActorMessage {});
                     _: boolean <- case st.role == 2 of { true -> timer(st, me); false -> true }
-                produces pure §ST(wslot: false, slot: n, cs: 1, phase: case st.role == 0 of { true -> 2; false -> 6 }) end
+                produces pure §ST(wslot: false, slot: n, hp: hp, cs: 1, phase: case st.role == 0 of { true -> 2; false -> 6 }) end
             }
         }
     }
@@ -391,7 +353,7 @@ fn listed(st: §S, fp: string) -> string {
     case st.ask of {
         true -> {
             sequence proc[concurrency]
-                r: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref } <- call(st.wl, (:peer, fp) impl ActorMessage {})
+                r: { fp: string, id: int64, keeper: actor_ref, pub: string, wl: actor_ref, ck: int64 } <- call(st.wl, (:peer, fp) impl ActorMessage {})
             produces pure r.pub end
         };
         false -> case fp == st.fp of { true -> st.peer; false -> "" }
@@ -660,7 +622,7 @@ fn step(msg: §M, st: §S, me: actor_ref) -> §S {
         (:tx_credit, k: int64) -> on_tx_credit(st, me, k);
         (:tx_failed, _w: atom) -> st;
         (:link_down, w2: atom) -> ended(§ST(cs: 2), w2);
-        (:slot, n2: int64) -> on_slot(st, me, n2);
+        (:slot, n2: int64, hp: actor_ref) -> on_slot(st, me, n2, hp);
         (:pq, op: atom, answer: atom, data: string, h: int64, id: int64) -> on_pq(st, me, op, answer, data, h, id);
         (:timeout, mark: int64) -> on_timeout(st, mark)
     }
@@ -676,7 +638,7 @@ fn is_open(msg: §M) -> boolean {
         (:tx_credit, _k: int64) -> false;
         (:tx_failed, _w: atom) -> false;
         (:link_down, _w2: atom) -> false;
-        (:slot, _n2: int64) -> false;
+        (:slot, _n2: int64, _hp: actor_ref) -> false;
         (:pq, _op: atom, _answer: atom, _data: string, _h: int64, _id: int64) -> false;
         (:timeout, _mark: int64) -> false
     }

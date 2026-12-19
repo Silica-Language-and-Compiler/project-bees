@@ -18,6 +18,9 @@ PLATFORM_SRC_CFLAGS = $(if $(OPENSSL_PREFIX),-I$(OPENSSL_PREFIX)/include)
 PLATFORM_MAIN_STACK_KB := 262144
 PLATFORM_ASFLAGS :=
 PLATFORM_LDFLAGS := -no-pie -rdynamic -lpthread
+# what a program links besides the archive when it uses PQC_encrypt's key store (its platform key wrapper keeps the store's
+# key-encryption keys in a TPM 2.0, reached through tpm2-tss; ext/PQC_encrypt/docs/key-store.md; Debian and Ubuntu: libtss2-dev)
+PLATFORM_PQC_KEY_LDFLAGS := -ltss2-esys -ltss2-tctildr
 # the platform's sources, compiled into the archives (bees_platform.h): random into both the BEAM-mode and TRUST archives
 PLATFORM_NATIVE_SRCS := bees_platform_random.c bees_platform_md5.c
 PLATFORM_TRUST_SRCS := bees_platform_random.c

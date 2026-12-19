@@ -7,12 +7,11 @@
 //   2  a fingerprint the responder does not list: closed before any KEM work
 //   3  a listed fingerprint, sent by the holder of another key: the handshake is refused
 //   4  a transport message altered on the way: it does not open, and the connection is closed
-//   5  no helper name is free for the initiator (the pool's one name is taken before it asks): closed before any KEM
-//      work. Only the initiator's end is opened.
+//   5  the node holds as many connections as it may when the initiator asks (the keeper's one place is taken before
+//      it asks): closed before any KEM work. Only the initiator's end is opened.
 //   6  the same for the responder, which also closes the connection it was given. Only the responder's end is opened.
 //   7  a frame of 150,000 bytes: cut into three sealed messages, which arrive in order
-// The helper names of one scenario are free for the next, and PQC_encrypt's actor serves all seven: a refusal does not
-// disturb it.
+// Each scenario has a keeper of its own, and PQC_encrypt's actor serves all seven: a refusal does not disturb it.
 //
 // Each owner keeps what it saw as text and hands it to the driver when its link is down; the driver prints the
 // initiator's lines and then the responder's, so the output does not depend on which actor ran first. The link's own audit
@@ -168,7 +167,7 @@ fn received(r: string) -> string {
 }
 fn tell_driver(role: int64, log: string) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_down, id: 100 + role, reply_to: :bees_pq_drv, answer: :pqc_request, data: log, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+        ok: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_down, id: 100 + role, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: log, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
     produces pure ok end
 }
 
@@ -226,7 +225,7 @@ fn sink(msg: (:slot, int64), st: int64) -> (:no_reply, int64) {
 
 fn ask(to: atom, id: int64, op: atom, data: string) -> boolean {
     sequence proc[concurrency]
-        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_pq_drv, answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
     produces pure ok end
 }
 
@@ -243,7 +242,7 @@ fn title(scen: int64) -> string {
 }
 // Both ends of one scenario; the responder's link is returned. Scenario 2: the initiator sends a fingerprint that is not
 // the listed one. 3: the initiator is identity C but sends A's fingerprint. 4: the initiator's first transport message is
-// altered by its relay. 5 and 6: the pool has one name, and it is taken for nobody before an end is opened (the keeper
+// altered by its relay. 5 and 6: the keeper has one place, and it is taken for nobody before an end is opened (the keeper
 // answers in the order it is asked); only the initiator's end is opened in 5, only the responder's in 6. 7: the request
 // is 150,000 bytes.
 fn connect(st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) -> actor_ref {
@@ -252,7 +251,7 @@ fn connect(st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: i
         _: atom <- println(title(st.scen));
         none: actor_ref <- self();
         ms: uint64 <- 30000;
-        k: actor_ref <- spawn({ size: case st.scen == 5 or st.scen == 6 of { true -> 1; false -> 4 } }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        k: actor_ref <- spawn({ size: case st.scen == 5 or st.scen == 6 of { true -> 1; false -> 4 }, live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         nobody: actor_ref <- spawn(0, sink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- case st.scen == 5 or st.scen == 6 of {
             true -> cast(k, (:take, nobody) impl ActorMessage {});
@@ -262,8 +261,8 @@ fn connect(st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: i
         rb: actor_ref <- spawn({ mine: none, to: none, flip: 0, seen: 0, opened: false, dead: false, credit: 0, held: "" }, relay, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         oa: actor_ref <- spawn({ lk: none, role: 0, got: 0, big: st.scen == 7, log: "" }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         ob: actor_ref <- spawn({ lk: none, role: 2, got: 0, big: st.scen == 7, log: "" }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        la: actor_ref <- spawn({ owner: none, car: ra, keeper: k, slot: 0 - 1, role: 0, phase: 0, id: case st.scen == 3 of { true -> st.c_id; false -> st.a_id }, hs: 0 - 1, peer: st.b_key, fp: case st.scen == 2 of { true -> flipped(st.fp_a, 0); false -> st.fp_a }, pend: "", opening: false, addr: "", cs: 0, cc: 0, outq: "", done: 0, oc: 0, cg: false, fpdue: false, wslot: false, whelp: false, hs_ms: ms, tk: 0, wl: actor_ref_of_word(0), ask: false, aud: false, ct: 0, m1: "", sp: 0, wu: 0, closing: false, au: false, hheld: false, held: "" }, bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        lb: actor_ref <- spawn({ owner: none, car: rb, keeper: k, slot: 0 - 1, role: 2, phase: 0, id: st.b_id, hs: 0 - 1, peer: st.a_key, fp: st.fp_a, pend: "", opening: false, addr: "", cs: 0, cc: 0, outq: "", done: 0, oc: 0, cg: false, fpdue: false, wslot: false, whelp: false, hs_ms: ms, tk: 0, wl: actor_ref_of_word(0), ask: false, aud: false, ct: 0, m1: "", sp: 0, wu: 0, closing: false, au: false, hheld: false, held: "" }, bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        la: actor_ref <- spawn({ owner: none, car: ra, keeper: k, slot: 0 - 1, hp: actor_ref_of_word(0), role: 0, phase: 0, id: case st.scen == 3 of { true -> st.c_id; false -> st.a_id }, hs: 0 - 1, peer: st.b_key, fp: case st.scen == 2 of { true -> flipped(st.fp_a, 0); false -> st.fp_a }, pend: "", opening: false, addr: "", cs: 0, cc: 0, outq: "", done: 0, oc: 0, cg: false, fpdue: false, wslot: false, whelp: false, hs_ms: ms, tk: 0, wl: actor_ref_of_word(0), ask: false, aud: false, ct: 0, m1: "", sp: 0, wu: 0, closing: false, au: false, hheld: false, held: "" }, bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        lb: actor_ref <- spawn({ owner: none, car: rb, keeper: k, slot: 0 - 1, hp: actor_ref_of_word(0), role: 2, phase: 0, id: st.b_id, hs: 0 - 1, peer: st.a_key, fp: st.fp_a, pend: "", opening: false, addr: "", cs: 0, cc: 0, outq: "", done: 0, oc: 0, cg: false, fpdue: false, wslot: false, whelp: false, hs_ms: ms, tk: 0, wl: actor_ref_of_word(0), ask: false, aud: false, ct: 0, m1: "", sp: 0, wu: 0, closing: false, au: false, hheld: false, held: "" }, bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(ra, (:peer, rb) impl ActorMessage {});
         _: boolean <- cast(rb, (:peer, ra) impl ActorMessage {});
         _: boolean <- cast(oa, (:lk, la) impl ActorMessage {});
@@ -308,7 +307,7 @@ fn begun(st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int
 // The driver: three identities (A, B, and C, whom B does not list), A's fingerprint, then the scenarios one after
 // another. Its message is PQC_encrypt's record, because the answers are cast back to it; an owner's text comes in the
 // same record, with id 100 (the initiator's) or 102 (the responder's).
-fn driver(msg: { op: atom, id: int64, reply_to: atom, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) -> (:no_reply, { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) {
+fn driver(msg: { op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) -> (:no_reply, { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) {
     case msg.answer == :pqc_key_store_not_ready of {
         // the key store has not given :pqc_session its identities back yet: the same request again
         true -> {
@@ -319,7 +318,7 @@ fn driver(msg: { op: atom, id: int64, reply_to: atom, answer: atom, data: string
         false -> driven(msg, st)
     }
 }
-fn driven(msg: { op: atom, id: int64, reply_to: atom, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) -> (:no_reply, { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) {
+fn driven(msg: { op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 }, st: { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) -> (:no_reply, { a_id: int64, a_key: string, b_id: int64, b_key: string, c_id: int64, fp_a: string, scen: int64, downs: int64, lb: actor_ref, a_log: string, b_log: string }) {
     case msg.id of {
         0 -> {
             sequence
@@ -368,7 +367,7 @@ fn main() -> int64 {
         pqc: supervisor_ref <- spawn_registered_supervisor(dangerous_PqcEncrypt, 0, :pqc_encrypt, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: atom <- PqcReady@root_ready(pqc);
         _: actor_ref <- spawn_registered({ a_id: 0, a_key: "", b_id: 0, b_key: "", c_id: 0, fp_a: "", scen: 0, downs: 0, lb: reporter, a_log: "", b_log: "" }, driver, :bees_pq_drv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        _: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_start, id: 0, reply_to: :bees_pq_drv, answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {});
+        _: boolean <- cast_registered(:bees_pq_drv, { op: :bees_pq_start, id: 0, reply_to: :bees_pq_drv, reply: actor_ref_of_word(0), answer: :pqc_request, data: "", key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {});
         exit_code: int64 <- wait_for_exit()
     produces
         pure exit_code

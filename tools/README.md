@@ -74,16 +74,15 @@ Untracked (in `.gitignore`); copy `.bees_build_hosts.example`. One line per mach
 
 ```
 PLATFORM_ID  USER@HOST  REMOTE_PATH  OPENSSL_PREFIX  JOBS  [NOTES]
-linux_x86_64 manager@aalang.org /opt/bees /opt/openssl 2 SILICA_COMPILER=/opt/silica/binaries/silica-compiler-linux_x86_64 SILICA_ROOT=/opt/silica
+linux_x86_64 manager@aalang.org /opt/bees /opt/openssl 2 BEES_COMPILE_JOBS=2
 ```
 
 `-` for no OpenSSL prefix or for this machine's `-j`. NOTES is free text; the tokens `SILICA_COMPILER`, `SILICA_ROOT`, `BEES_COMPILE_JOBS`,
-`SILICA_COMPILE_TIMEOUT` are passed to the remote run; `BEES_PATH_PREFIX=DIR[:DIR]` puts directories before the remote's `PATH` (a programmer's Erlang/OTP in the home directory: `BEES_PATH_PREFIX=/home/u/opt/erlang/bin`). `tools/silica.mk` takes `SILICA_COMPILER` from the make command line only, so the
+`SILICA_COMPILE_TIMEOUT` are passed to the remote run; `BEES_PATH_PREFIX=DIR[:DIR]` puts directories before the remote's `PATH` (a programmer's Erlang/OTP in the home directory: `BEES_PATH_PREFIX=/home/u/opt/erlang/bin`). **BEES pins no compiler**: every machine uses the latest release, as the silica command line installs it there (`~/.silica/bin/silica-compiler` with `~/.silica/stdlib`; `make compilers`, or `silica update` on the machine, moves to it), so a line needs no `SILICA_COMPILER`. To try another compiler, give one: `tools/silica.mk` takes `SILICA_COMPILER` from the make command line only, so the
 runner hands the one in its environment (here, or on the remote from the notes) to every make it starts as an argument
-(`make ... SILICA_COMPILER=...`); a remote line must name a compiler of that machine's platform, because the default
-`binaries/silica-compiler` of a checkout copied from a Mac is the macOS one. The file holds no keys, passwords or tokens (the reader refuses a line that mentions one);
-ssh is key-based in batch mode only: check a machine with `ssh -o BatchMode=yes user@host true`. The remote needs a Silica checkout (the tree's
-`../silica`, or `SILICA_ROOT`), a compiler for its platform, python3, rsync, make and clang.
+(`make ... SILICA_COMPILER=...`); it must be a compiler of that machine's platform. The file holds no keys, passwords or tokens (the reader refuses a line that mentions one);
+ssh is key-based in batch mode only: check a machine with `ssh -o BatchMode=yes user@host true`. The remote needs the silica command line (<https://github.com/Silica-Language-and-Compiler/silica-cli>; without it, a Silica checkout at the tree's
+`../silica` or `SILICA_ROOT`, and a compiler for its platform), python3, rsync, make and clang; for the trials that use PQC_encrypt, `swtpm` and `libtss2-dev` too.
 
 The runner reads the file when it exists (`--remote` insists on it, `--no-remote`/`--local-only` ignores it). For each line whose platform builds:
 (1) `ssh true` check; (2) `rsync -a --delete` of the tree with an exclude list modelled on silica's `sync_excludes.sh` (objects, archives,
@@ -185,7 +184,18 @@ Design and results: `development-plan/spikes/N5-multiplexing.md`.
   the read-pause scenario of `trials/n5_trust_mux` uses it).
 - `test_bees_trust_mux.py`: the macros, the generated tables, the switch, the root unit of a node with and without sessions.
 
-## TRUST over PQNoise session links (`development-plan/semp-pqnoise.md`, 14.7)
+## The compiler and PQC_encrypt: no pinned versions
+
+- `bees_compiler.py show | record | update` (`make check-compiler`, `make compilers`): the compiler in use is the silica
+  command line's, the latest release. `update` runs `silica update` and writes the compiler's generation on its platform's
+  line of `tools/silica.generation`, which records what the trials were last run with and refuses nothing.
+- `bees_pqc.py install` (`make ext`) moves to PQC_encrypt's latest release; the command line writes the release into
+  `silica.bom`. When `ext/PQC_encrypt` is a symbolic link to a checkout, the checkout is used as it stands and nothing
+  is installed (`ln -s ../../PQC_encrypt ext/PQC_encrypt`; take the link away to return to the latest release).
+- `pqc_trial.mk` gives a trial that uses PQC_encrypt a software TPM of its own on Linux (`PQC_TPM_RUN`, `PQC_TPM_BEFORE`,
+  `PQC_TPM_AFTER`), unless `PQC_TPM_TCTI` names one.
+
+## TRUST over PQNoise session links (`development-plan/semp-pqnoise.md`, 14.7 and 14.8)
 
 - `bees_trust_gen.py edge --link pq NAME OUT ROLE...` writes the root unit of a TRUST node whose links are PQNoise
   session links: it pastes `src/shim/bees_trust_link_pq.part` where `--link tls` (the default) pastes the TLS link part,

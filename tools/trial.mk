@@ -43,7 +43,9 @@ MANIFESTS   := $(strip $(filter-out %/silica.atoms,$(wildcard $(LEAF)/lib/*.atom
 PAIR_FILES  := $(sort $(notdir $(wildcard $(LEAF)/*.pair)))
 # (cat with no file names would read the standard input, so it is only run when there are .pair files)
 PAIRED      := $(sort $(if $(PAIR_FILES),$(shell cat $(addprefix $(LEAF)/,$(PAIR_FILES)) 2>/dev/null)))
-ALL_UNITS   := $(sort $(notdir $(wildcard $(LEAF)/*.silica)))
+# TRIAL_GENERATED_UNITS (optional, set by the leaf's Makefile before the include): top-level units the leaf's Makefile
+# writes while it is read. GNU make 4 lists a folder once, so a file made later in the same reading is not in $(wildcard).
+ALL_UNITS   := $(sort $(notdir $(wildcard $(LEAF)/*.silica)) $(TRIAL_GENERATED_UNITS))
 FAIL_UNITS  := $(filter fail_% dangerous_fail_%,$(ALL_UNITS))
 ENTRY_UNITS := $(filter-out fail_% dangerous_fail_%,$(ALL_UNITS))
 ENTRIES     := $(ENTRY_UNITS:.silica=)

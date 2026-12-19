@@ -107,16 +107,24 @@ class PqcEvidence(CheckCbom):
         page = os.path.join(self.tmp, "contract/cryptography.md")
         open(page, "a").write("\nTEST-KEM-4096\n")
 
-    def test_a_line_of_the_pinned_commit_that_mentions_it_passes(self):
+    def test_a_line_of_the_installed_release_that_mentions_it_passes(self):
         self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 2)
         self.assertEqual(check_cbom.check(self.tmp), [])
 
-    def test_a_drifted_line_in_the_pinned_commit_is_reported(self):
+    def test_a_line_that_has_moved_in_the_installed_release_is_a_note_because_bees_floats(self):
         self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 3)
-        problems = check_cbom.check(self.tmp)
-        self.assertTrue(any("no longer mentions it (nearest line that does: 2)" in p for p in problems), problems)
+        notes = []
+        self.assertEqual(check_cbom.check(self.tmp, notes), [])
+        self.assertTrue(any("has moved in the installed release (nearest line that mentions it: 2)" in n for n in notes), notes)
 
-    def test_a_file_the_pinned_commit_lacks_is_reported(self):
+    def test_a_file_of_the_installed_release_that_no_longer_mentions_it_is_reported(self):
+        self.add_component("pqc_encrypt:lib/kem/pqc_mlkem1024.silica", 3)
+        with open(os.path.join(self.tmp, "ext/PQC_encrypt/lib/kem/pqc_mlkem1024.silica"), "w") as f:
+            f.write("// nothing of the kind\n" * 5)
+        problems = check_cbom.check(self.tmp)
+        self.assertTrue(any("no longer mentions it" in p for p in problems), problems)
+
+    def test_a_file_the_installed_release_lacks_is_reported(self):
         self.add_component("pqc_encrypt:lib/kem/gone.silica", 1)
         self.assertTrue(any("is not in the installed PQC_encrypt" in p for p in check_cbom.check(self.tmp)))
 
