@@ -1,0 +1,29 @@
+title: Project BEES
+description: The BEAM Elastic Execution Surface. The shim and target contract that let BEAM languages be compiled to Silica.
+url: "https://silica-language-and-compiler.github.io"
+baseurl: "/project-bees"
+
+repository_url: "https://github.com/Silica-Language-and-Compiler/project-bees"
+repository_blob: "https://github.com/Silica-Language-and-Compiler/project-bees/blob/main"
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  auto_ids: true
+  syntax_highlighter: rouge
+
+header_pages:
+  - purpose.md
+  - how-it-works.md
+  - security.md
+  - compiler-writers.md
+  - build-and-test.md
+  - specification.md
+  - status.md
+  - participate.md
+
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
