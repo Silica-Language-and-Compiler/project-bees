@@ -50,7 +50,7 @@ Built and trialled on macOS on Apple Silicon, Linux AArch64 and Linux x86_64:
 - BEAM-style balancing of actors across cores.
 - The `bees.config` file, read when the program is built. Silica cannot yet read a file at boot.
 
-The TRUST session link over PQNoise pqKK is built beside the TLS link, with recorded results on macOS only. TEMPUS over PQNoise pqIK is designed and not built. On the ESP32-S3 a balancing program is written, but TRUST and TEMPUS do not run there: boards too small for PQC_encrypt are not handled, and a bridge node on a larger board or a host is used for them.
+The TRUST session link over PQNoise pqKK is built beside the TLS link, with recorded results on macOS only. TEMPUS over PQNoise pqIK is designed and not built. On the ESP32-S3 a balancing program is written, but TRUST and TEMPUS do not run there: boards too small for PQC_encrypt are not handled, and a bridge node on a larger board or a host is used for them. Support for the ESP32-S3, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
 No external security review has been done. One is required before a first release. The [Status]({{ '/status/' | relative_url }}) page has the detail.
 

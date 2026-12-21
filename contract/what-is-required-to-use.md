@@ -49,7 +49,7 @@ Method: read-only web checks of the projects' own release pages and change logs.
 
 ## 4. Small boards are not handled
 
-**Decided 2026-12-19 (owner).** A board too small for PQC_encrypt is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. The NUCLEO-L476RG and the ESP32-S3 are such boards (PQC_encrypt suggests 16 MB of free memory as the least, and does not support either). **Use a bridge node on a larger board or a host.**
+**Decided 2026-12-19 (owner).** A board too small for PQC_encrypt is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. The NUCLEO-L476RG and the ESP32-S3 are such boards (PQC_encrypt suggests 16 MB of free memory as the least, and does not support either). **Use a bridge node on a larger board or a host.** Support for the ESP32-S3, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
 This withdraws the earlier plan of Mbed TLS with classical X25519 on the two boards (roadmap D40 and D41, 2026-11-10; withdrawn by D59). The option `classical_allowed_certs` (D44), which was made for those boards, is still in the TLS link and has no planned user.
 
