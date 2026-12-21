@@ -67,7 +67,7 @@ fn refused(e: { record: int64, schema: int64, text: string }) -> atom {
         o: atom <- println("done")
     produces pure o end
 }
-fn accepted(c: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) -> atom {
+fn accepted(c: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) -> atom {
     sequence proc[device_io]
         _: atom <- println("[node] configuration read from the store");
         o: atom <- bees_cfg_beam@show(c)
@@ -127,11 +127,11 @@ fn on_rx(seg: string, st: { c: dangerous_actor_ref, cap: int64, name: string, rx
 }
 
 fn node(
-    msg: (:ok, { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) | (:error, { record: int64, schema: int64, text: string }) | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom),
+    msg: (:ok, { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) | (:error, { record: int64, schema: int64, text: string }) | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom),
     st: { c: dangerous_actor_ref, cap: int64, name: string, rx: { mode: atom, expected: int64, pending: string }, where: string }
 ) -> (:no_reply, { c: dangerous_actor_ref, cap: int64, name: string, rx: { mode: atom, expected: int64, pending: string }, where: string }) {
     case msg of {
-        (:ok, c: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) -> {
+        (:ok, c: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) -> {
             _: atom <- accepted(c);
             _: boolean <- open_listener(st.c, c.net.listener);
             (:no_reply, { c: st.c, cap: c.time.frame_max, name: c.node.name, rx: st.rx, where: c.net.listener })

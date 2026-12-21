@@ -35,7 +35,7 @@ fail_wrong_arity.silica
 E2005
 
 bees_hello@answer argument count mismatch
-See specification: spec:sect6
+See specification: spec:sect10.3.4
 
 <!-- SILICA-ERROR-METADATA
 errorCode: E2005
@@ -44,6 +44,6 @@ file: fail_wrong_arity.silica
 line: 7
 column: 5
 offset: 258
-specSection: sect6
+specSection: sect10.3.4
 -->
 exit=1

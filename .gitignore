@@ -755,6 +755,8 @@ trials/c20_tempus_calls/nodes/*/lib/*.derived
 # Extensions the silica command line installs from silica.bom (make ext), and the work of tools/bees_pqc.py selftest
 /ext/
 /build/pqc_encrypt/
+# a link to the standard library of the compiler in use, made by tools/silica.mk
+/build/silica_stdlib
 
 # What tools/bees_pqc.py prepare gives a trial leaf that compiles PQC_encrypt (links into ext/ and Silica's standard library,
 # sidecars, archives), the working directories of trials/p2_pq_tcp's nodes, and a key store a run was stopped before clearing

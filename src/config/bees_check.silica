@@ -42,6 +42,8 @@ export path_why/2;
 export int_why/4;
 export len_why/4;
 export num/1;
+export uint_why/4;
+export unum/1;
 
 fn ok() -> { field: string, text: string } { { field: "", text: "" } }
 fn bad(field: string, text: string) -> { field: string, text: string } { { field: field, text: text } }
@@ -65,6 +67,14 @@ fn digits(n: int64, acc: string) -> string {
 fn num(n: int64) -> string {
     case n < 0 of { true -> concat("-", digits(0 - n, "")); false -> digits(n, "") }
 }
+// a uint64 as decimal text
+fn udigit(d: uint64) -> string {
+    case d of { 0 -> "0"; 1 -> "1"; 2 -> "2"; 3 -> "3"; 4 -> "4"; 5 -> "5"; 6 -> "6"; 7 -> "7"; 8 -> "8"; _: uint64 -> "9" }
+}
+fn udigits(n: uint64, acc: string) -> string {
+    case n < 10 of { true -> concat(udigit(n), acc); false -> udigits(n / 10, concat(udigit(n % 10), acc)) }
+}
+fn unum(n: uint64) -> string { udigits(n, "") }
 
 fn is_digit(b: int64) -> boolean { b >= 48 and b <= 57 }
 fn is_letter(b: int64) -> boolean { (b >= 65 and b <= 90) or (b >= 97 and b <= 122) }
@@ -224,11 +234,22 @@ fn path_why(field: string, s: string) -> { field: string, text: string } {
 }
 
 fn bounds(lo: int64, hi: int64) -> string { concat(concat(concat(concat(" (bounds ", num(lo)), " to "), num(hi)), "; never clamped)") }
+fn ubounds(lo: uint64, hi: uint64) -> string { concat(concat(concat(concat(" (bounds ", unum(lo)), " to "), unum(hi)), "; never clamped)") }
 fn int_why(field: string, v: int64, lo: int64, hi: int64) -> { field: string, text: string } {
     case v < lo of {
         true -> bad(field, concat(concat(concat(num(v), " is below "), num(lo)), bounds(lo, hi)));
         false -> case v > hi of {
             true -> bad(field, concat(concat(concat(num(v), " is above "), num(hi)), bounds(lo, hi)));
+            false -> ok()
+        }
+    }
+}
+// the same check for a uint64 (a duration in milliseconds: the timers and the clock that use it are uint64)
+fn uint_why(field: string, v: uint64, lo: uint64, hi: uint64) -> { field: string, text: string } {
+    case v < lo of {
+        true -> bad(field, concat(concat(concat(unum(v), " is below "), unum(lo)), ubounds(lo, hi)));
+        false -> case v > hi of {
+            true -> bad(field, concat(concat(concat(unum(v), " is above "), unum(hi)), ubounds(lo, hi)));
             false -> ok()
         }
     }

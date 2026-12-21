@@ -41,12 +41,17 @@ MS = 2147483647
 PORT = 65535
 
 # ---- the record set: one table for the packer, the generated Silica readers (tools/bees_pack_gen.py) and the document ----
-# field: (name, kind, lo, hi[, sub]) with kind int | str | secret | bool | rec | list. For int, lo..hi bound the value; for
+# field: (name, kind, lo, hi[, sub]) with kind int | ms | str | secret | bool | rec | list. For int and ms, lo..hi bound the
+# value (ms: a duration in milliseconds, uint64 in Silica, since the timers and the clock that use it are uint64); for
 # str and secret, the length in bytes; rec and list carry their fields in sub (a list is a list of records).
 
 
 def I(name, lo, hi):
     return (name, "int", lo, hi)
+
+
+def M(name, hi):
+    return (name, "ms", 0, hi)
 
 
 def S(name, lo, hi):
@@ -63,9 +68,9 @@ NODE = ("node", 2, "once", [I("creation", 0, CEILING), S("name", 1, 255)])
 BEAM = [
     ("net", 10, "once", [("epmd", "rec", 0, 0, [S("mode", 1, 16), I("port", 0, PORT)]),
                          S("listen_address", 0, 255), I("listen_port", 0, PORT), S("listener", 0, 280)]),
-    ("time", 11, "once", [I("frame_max", 1, CEILING), I("io_ms", 0, MS), I("open_ms", 0, MS), I("tick_ms", 0, MS)]),
+    ("time", 11, "once", [I("frame_max", 1, CEILING), M("io_ms", MS), M("open_ms", MS), M("tick_ms", MS)]),
     ("auth", 12, "once", [S("auth", 1, 16), ("cookie", "secret", 0, 255),
-                          ("redial", "rec", 0, 0, [I("initial_ms", 0, MS), I("max_ms", 0, MS), B("on")]), S("transport", 1, 16)]),
+                          ("redial", "rec", 0, 0, [M("initial_ms", MS), M("max_ms", MS), B("on")]), S("transport", 1, 16)]),
     ("link", 13, "many", [S("address", 0, 280), S("host", 0, 255),
                           ("how", "rec", 0, 0, [B("by_epmd"), B("dials"), I("port", 0, PORT), B("resolve")]), S("name", 1, 255)]),
 ]
@@ -74,13 +79,13 @@ TRUST = [
     ("net", 20, "once", [S("listen_address", 0, 255), S("listener", 0, 280), B("plaintext_test_only"), I("port", 0, PORT)]),
     ("limits", 21, "once", [I("args_len_max", 1, CEILING), I("frame_size_max", 1, CEILING), I("suspicion_limit", 0, MS),
                             I("term_depth_max", 1, 65535)]),
-    ("time", 22, "once", [I("call_timeout_ms", 0, MS), I("connect_stagger_ms", 0, MS), I("connect_timeout_ms", 0, MS),
-                          ("more", "rec", 0, 0, [I("client_handshake_timeout", 0, MS), I("dns_ns_timeout_ms", 0, MS),
-                                                 I("dns_total_timeout_ms", 0, MS), I("first_frame_timeout_ms", 0, MS)])]),
+    ("time", 22, "once", [M("call_timeout_ms", MS), M("connect_stagger_ms", MS), M("connect_timeout_ms", MS),
+                          ("more", "rec", 0, 0, [M("client_handshake_timeout", MS), M("dns_ns_timeout_ms", MS),
+                                                 M("dns_total_timeout_ms", MS), M("first_frame_timeout_ms", MS)])]),
     ("token", 23, "once", [I("token_bytes", 0, 65535), I("token_ttl_sec", 0, MS), B("whitelist_autoload"),
                            S("whitelist_default_spec", 1, 16)]),
-    ("session", 24, "once", [I("idle_ms", 0, MS), I("max_age_ms", 0, MS), I("max_inflight", 0, MS),
-                             ("more", "rec", 0, 0, [I("drain_ms", 0, MS), I("max_calls", 0, MS)])]),
+    ("session", 24, "once", [M("idle_ms", MS), M("max_age_ms", MS), I("max_inflight", 0, MS),
+                             ("more", "rec", 0, 0, [M("drain_ms", MS), I("max_calls", 0, MS)])]),
     ("tls", 25, "once", [S("ca_pem", 0, 65536), S("cert_pem", 0, 65536), ("key_pem", "secret", 0, 65536), S("self_fp", 0, 128)]),
     ("peer", 26, "many", [S("cert", 0, 255), B("classical"), S("fp", 128, 128),
                           ("spec", "rec", 0, 0, [S("all", 1, 8), ("perms", "list", 0, 4096, [I("a", -1, 255), S("f", 0, 255), S("m", 1, 255)])])]),
@@ -108,7 +113,7 @@ def _check(path, fields, value):
     for f in fields:
         name, kind, lo, hi = f[:4]
         v, p = value[name], f"{path}.{name}"
-        if kind == "int":
+        if kind in ("int", "ms"):
             if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
                 raise PackError(f"{p}: outside {lo}..{hi}")
         elif kind in ("str", "secret"):

@@ -246,19 +246,19 @@ fn tell_audit(owner: actor_ref, event: string, what: string) -> boolean {
 // (spec_of), and the pin and the D44 marker when the handshake has finished (post_of). kh is the holder; tm is
 // bees_trust_values@word_l (connect_timeout_ms and client_handshake_timeout); srv, a client's pinned server, is given by
 // whoever starts the link (the root unit knows the address it dials).
-fn vals(kh: actor_ref) -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
+fn vals(kh: actor_ref) -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
     sequence proc[concurrency]
-        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- call(kh, 0 impl ActorMessage {})
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- call(kh, 0 impl ActorMessage {})
     produces pure t end
 }
 fn spec_of(kh: actor_ref, role: int64) -> string {
-    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(kh);
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(kh);
     case role == 2 of { true -> t.tls_server_spec; false -> t.tls_client_spec }
 }
 // what the node's tables say of the certificate a peer presented (hex: its SHA-512): 1 when it is the one pinned for server
 // srv (a client's check), plus 2 when its whitelist entry is marked classical (D44)
 fn post_of(kh: actor_ref, srv: int64, hex: string) -> int64 {
-    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(kh);
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(kh);
     sv: { addr: string, fp: string, mgr: atom, name: atom } <- bees_trust_values@server_of(t, srv);
     pe: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, bees_trust_values@peer_index(t, hex));
     pin: int64 <- case srv >= 0 and sv.fp == hex of { true -> 1; false -> 0 };
@@ -269,7 +269,7 @@ fn post_of(kh: actor_ref, srv: int64, hex: string) -> int64 {
 // cast to before), the engine's handle, the role, the phase (0 fresh, 1 waiting for the carrier, 2 handshake, 3 up, 4 closing),
 // the owner's receive credit, whether the carrier holds a credit of the link's, the pinned server's index
 // (client), whether the owner was told the link is down, the holder's reference and the timing word.
-fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean, kh: actor_ref, tm: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean, kh: actor_ref, tm: int64 }) {
+fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean, kh: actor_ref, tm: uint64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, srv: int64, told: boolean, fp_sent: boolean, kh: actor_ref, tm: uint64 }) {
     sequence proc[external_danger, concurrency, transport]
         me: actor_ref <- self();
         kind: atom <- m_kind(msg);
@@ -288,7 +288,7 @@ fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
             false -> st.w
         };
         has_w: boolean <- st.phase != 0 or do_dial or do_adopt;
-        ctext: string <- case do_adopt of { true -> ""; false -> concat(concat(text, ":"), bees_trust_frame@int_text(bees_trust_values@l_connect_ms(st.tm))) };
+        ctext: string <- case do_adopt of { true -> ""; false -> concat(concat(text, ":"), bees_trust_frame@uint_text(bees_trust_values@l_connect_ms(st.tm))) };
         _: boolean <- case fresh of {
             true -> cast(st.car, (:open, me, ctext) impl ActorMessage {});
             false -> true
@@ -502,7 +502,7 @@ fn ttls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         role_next: int64 <- st.role;
         fp_sent_next: boolean <- st.fp_sent or (read_fp and fp_tag == 0);
         kh_next: actor_ref <- st.kh;
-        tm_next: int64 <- st.tm
+        tm_next: uint64 <- st.tm
     produces
         pure (:no_reply, { owner: owner, car: car_next, w: w, h: h, role: role_next, phase: phase_next,
             credit: credit_next, car_out: car_out_next, srv: srv, told: told_next, fp_sent: fp_sent_next, kh: kh_next, tm: tm_next })
@@ -597,7 +597,7 @@ fn ttlsw(msg: (:tx, string, actor_ref) | (:credit, int64) | :close | (:tx_credit
 }
 
 // ======================================================================== ttlsl, the listener
-fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: int64 }, me: actor_ref) -> actor_ref {
+fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: uint64 }, me: actor_ref) -> actor_ref {
     case msg of {
         (:open, o: actor_ref, a: string) -> {
             sequence proc[concurrency]
@@ -624,13 +624,13 @@ fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
 // The listening link: (:open, owner, "listen:...") from the node opens its carrier; the carrier's (:link_up, "port:N") and
 // (:link_down, _) go to the owner; every accepted connection gets its own link (role 2). The state is the owner, the carrier, and what
 // every accepted link is given: the holder's reference and the timing word.
-fn ttlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: int64 }) {
+fn ttlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: uint64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, tm: uint64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         owner: actor_ref <- l_act(msg, st, me);
         car: dangerous_actor_ref <- st.car;
         kh: actor_ref <- st.kh;
-        tm: int64 <- st.tm
+        tm: uint64 <- st.tm
     produces pure (:no_reply, { owner: owner, car: car, kh: kh, tm: tm }) end
 }
 

@@ -48,8 +48,8 @@ fn tempus_signer(e: dangerous_actor_ref, seed: string) -> actor_ref {
 // is the same number of ms from the same moment), so no stage gets a bound of its own.
 fn tempus_deadline(ms: uint64) -> uint64 {
     sequence proc[concurrency]
-        m: int64 <- monotonic_time()
-    produces pure to_uint64(m / 1000000) + ms end
+        m: uint64 <- monotonic_time_uint64()
+    produces pure m / 1000000 + ms end
 }
 // want: the id of the peer a dial means to reach, "" for none and for every accepted connection (the connection actor's
 // head says what it does with it). It is given to the connection actor and kept nowhere else.

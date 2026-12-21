@@ -2,8 +2,10 @@
 """Tests of tools/bees_pqc.py on a directory made for the test, with a stand-in for the silica command line: nothing is
 downloaded and no Silica is compiled."""
 import os
+import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,12 +21,21 @@ SILICA = '''#!/usr/bin/env bash
 v=v1.2.3; [ -f latest ] && v="$(cat latest)"
 [ "$v" = v6.6.6 ] && { echo "error: no such release"; exit 1; }
 d="ext/${2##*/}"
-mkdir -p "$d/dist/hosted" "$d/contract"
+mkdir -p "$d/contract" "$d/tools"
 echo "$2@$v" > "$d/.silica-install"
-: > "$d/dist/hosted/silica.config.lines"
-for f in pqc_encrypt_actors PqcDigests PqcKeys PqcEncrypt; do echo "// $f" > "$d/dist/hosted/$f.silica"; echo "$f.silica" >> "$d/dist/hosted/silica.config.lines"; done
-echo Carrier.silica > "$d/dist/hosted/stdlib.lines"
-mkdir -p "$d/tools"
+cat > "$d/tools/package.py" <<'PY'
+# a stand-in for the release's tools/package.py: a package with a module for each actor asked for
+import os, sys
+a = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+if "fail" in a["--actors"]:
+    print("package.py: no such actor"); sys.exit(1)
+out = a["--out"]; os.makedirs(out)
+names = ["pqc_encrypt_actors", "PqcKeys", "PqcEncrypt"] + ["actor_" + x for x in a["--actors"].split(",")]
+for f in names:
+    open(os.path.join(out, f + ".silica"), "w").write("// %s for %s\\n" % (f, a["--platform"]))
+open(os.path.join(out, "silica.config.lines"), "w").write("".join(f + ".silica\\n" for f in names))
+open(os.path.join(out, "stdlib.lines"), "w").write("Carrier.silica\\n")
+PY
 printf 'import os, sys\nos.path.exists(sys.argv[1]) and os.unlink(sys.argv[1])\n' > "$d/tools/forget_test_store.py"
 echo '{}' > "$d/contract/cbom.cdx.json"
 python3 - "$2@$v" <<'PY'
@@ -40,7 +51,7 @@ class BeesPqc(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         self.silica = os.path.join(self.root, "silica-standin")
         with open(self.silica, "w") as f:
-            f.write(SILICA.replace("dist/hosted", bees_pqc.PACKAGE[len(bees_pqc.EXT) + 1:]))  # the platform's package
+            f.write(SILICA)
         os.chmod(self.silica, os.stat(self.silica).st_mode | stat.S_IXUSR)
         self.bom("someone/PQC_encrypt@v1.2.3")
 
@@ -129,11 +140,50 @@ class BeesPqc(unittest.TestCase):
 
     def test_a_missing_package_file_or_cbom_is_a_problem(self):
         bees_pqc.install(self.root, self.silica)
-        os.remove(os.path.join(self.root, bees_pqc.PACKAGE, "PqcKeys.silica"))
+        os.remove(os.path.join(self.root, bees_pqc.PACKAGER))
         os.remove(os.path.join(self.root, bees_pqc.EXT, "contract", "cbom.cdx.json"))
         problems, _ = bees_pqc.check(self.root)
-        self.assertTrue(any("PqcKeys.silica is missing" in p for p in problems))
+        self.assertTrue(any("tools/package.py is missing" in p for p in problems))
         self.assertTrue(any("has no contract/cbom.cdx.json" in p for p in problems))
+
+    def test_a_package_has_the_actors_asked_for_and_only_bees_own(self):
+        bees_pqc.install(self.root, self.silica)
+        folder, problems = bees_pqc.package(self.root)
+        self.assertEqual(problems, [])
+        self.assertEqual(os.path.relpath(folder, self.root),
+                         os.path.join(bees_pqc.PACKAGES, bees_pqc.platform_name(), "session+hasher"))
+        have = sorted(f for f in os.listdir(folder) if f.startswith("actor_"))
+        self.assertEqual(have, ["actor_hasher.silica", "actor_session.silica"])
+        folder, problems = bees_pqc.package(self.root, ["signer", "session", "hasher"])
+        self.assertEqual(problems, [])
+        self.assertTrue(folder.endswith("session+hasher+signer"))
+        for asked in (["session", "partner"], ["kem"], ["all"], []):
+            folder, problems = bees_pqc.package(self.root, asked)
+            self.assertIsNone(folder)
+            self.assertIn("BEES uses only these actors", problems[0])
+
+    def test_a_package_that_has_not_changed_keeps_its_files_and_a_changed_one_follows(self):
+        bees_pqc.install(self.root, self.silica)
+        folder, _ = bees_pqc.package(self.root)
+        f = os.path.join(folder, "actor_session.silica")
+        os.utime(f, (1000, 1000))
+        with open(os.path.join(folder, "left_over.silica"), "w") as g:
+            g.write("// of an earlier release")
+        with open(os.path.join(folder, "PqcKeys.silica"), "w") as g:
+            g.write("// stale")
+        bees_pqc.package(self.root)
+        self.assertEqual(os.stat(f).st_mtime, 1000)
+        self.assertFalse(os.path.exists(os.path.join(folder, "left_over.silica")))
+        with open(os.path.join(folder, "PqcKeys.silica")) as g:
+            self.assertIn("PqcKeys for", g.read())
+        self.assertFalse(os.path.exists(folder + ".new"))
+
+    def test_nothing_is_written_into_the_release_when_a_package_is_made(self):
+        bees_pqc.install(self.root, self.silica)
+        ext = os.path.join(self.root, bees_pqc.EXT)
+        before = sorted(os.path.join(d, f) for d, _, fs in os.walk(ext) for f in fs)
+        bees_pqc.package(self.root)
+        self.assertEqual(sorted(os.path.join(d, f) for d, _, fs in os.walk(ext) for f in fs), before)
 
     def test_a_failed_install_is_reported_with_what_the_command_line_said(self):
         self.latest("v6.6.6")
@@ -188,6 +238,30 @@ class Prepare(unittest.TestCase):
         des = os.path.join(self.leaf, "dangerous_exposure_source")
         self.assertTrue(os.path.islink(os.path.join(des, "sockets", "w_wrapper.meta")))
         self.assertTrue(os.path.isfile(os.path.join(des, "lib", "libw.a")))
+        self.assertTrue(os.path.realpath(os.path.join(lib, "actor_session.silica")).startswith(
+            os.path.realpath(os.path.join(self.root, bees_pqc.PACKAGES))))
+        self.assertFalse(os.path.lexists(os.path.join(lib, "actor_signer.silica")))
+
+    def test_a_leaf_that_asks_for_the_signer_gets_it_and_loses_it_when_it_no_longer_asks(self):
+        self.assertEqual(bees_pqc.prepare(self.leaf, self.root, self.stdlib, actors=["session", "hasher", "signer"])[0], [])
+        self.assertTrue(os.path.isfile(os.path.join(self.leaf, "lib", "actor_signer.silica")))
+        self.assertEqual(bees_pqc.prepare(self.leaf, self.root, self.stdlib)[0], [])
+        self.assertFalse(os.path.lexists(os.path.join(self.leaf, "lib", "actor_signer.silica")))
+
+    def test_an_actor_bees_does_not_use_is_refused_before_anything_is_linked(self):
+        problems, _ = bees_pqc.prepare(self.leaf, self.root, self.stdlib, actors=["session", "controller"])
+        self.assertIn("BEES uses only these actors", problems[0])
+        self.assertFalse(os.path.exists(os.path.join(self.leaf, "lib")))
+
+    def test_the_foreign_functions_take_the_tpm_from_the_environment_only_when_asked(self):
+        with open(os.path.join(self.stdlib, "net", "w.c"), "w") as f:
+            f.write("#ifdef PQC_TPM_TCTI_FROM_ENV\nint w_from_env(void) { return 1; }\n#else\nint w_fixed(void) { return 1; }\n#endif\n")
+        import subprocess
+        archive = os.path.join(self.leaf, "dangerous_exposure_source", "lib", "libw.a")
+        self.assertEqual(bees_pqc.prepare(self.leaf, self.root, self.stdlib)[0], [])
+        self.assertIn(b"w_fixed", subprocess.run(["nm", archive], stdout=subprocess.PIPE).stdout)
+        self.assertEqual(bees_pqc.prepare(self.leaf, self.root, self.stdlib, tpm_from_env=True)[0], [])
+        self.assertIn(b"w_from_env", subprocess.run(["nm", archive], stdout=subprocess.PIPE).stdout)
 
     def test_a_link_the_package_no_longer_has_is_removed_and_a_file_of_the_leafs_own_is_kept(self):
         self.assertEqual(bees_pqc.prepare(self.leaf, self.root, self.stdlib, extra=["dangerous_tcp_carrier.silica"])[0], [])
@@ -217,6 +291,37 @@ class Prepare(unittest.TestCase):
             f.write("x")
         self.assertEqual(bees_pqc.forget([store], self.root)[0], [])
         self.assertFalse(os.path.exists(store))
+
+
+class WhereBeesUsesIt(unittest.TestCase):
+    """PQC_encrypt is for TRUST and TEMPUS. BEAM mode keeps OpenSSL TLS and uses none of it (the owner, 2026-12-10 and
+    2026-12-20), so no source and no trial of BEAM mode may name it. Read from the files git tracks."""
+    # where it may be named: the TRUST and TEMPUS sources, the TRUST link part, and trials of the link, TRUST and TEMPUS
+    ALLOWED = re.compile(r"^(src/trust/|src/tempus/|src/shim/bees_trust_|src/shim/bees_tempus_|"
+                         r"trials/(p\d+_pq_|n\d+_trust_|c\d+_tempus_))")
+    BEAM = re.compile(r"(^src/inter_nodal/|^src/shim/beam_|/dangerous_beam_|^trials/(n2|n2t)_|^trials/x1_interchange_beam/|beam|epmd)")
+
+    def tracked(self):
+        r = subprocess.run(["git", "grep", "-l", "-I", "-E", r":pqc_[a-z0-9_]+|PqcEncrypt|PqcReady|pqc_trial\.mk|bees_pqc\.py",
+                            "--", "src", "trials", "native", "examples"], cwd=bees_pqc.ROOT, stdout=subprocess.PIPE)
+        if r.returncode not in (0, 1):
+            self.skipTest("not a git checkout")
+        return r.stdout.decode().splitlines()
+
+    def test_only_trust_and_tempus_name_pqc_encrypt_and_beam_mode_never_does(self):
+        named = list(self.tracked())
+        self.assertTrue(named)
+        self.assertEqual([f for f in named if not self.ALLOWED.search(f)], [])
+        self.assertEqual([f for f in named if self.BEAM.search(f)], [])
+
+    def test_the_rule_would_catch_a_beam_source_and_a_beam_trial(self):
+        for f in ("src/inter_nodal/beam_dist.silica", "src/shim/beam_node_edge.part", "trials/n2_live/Makefile",
+                  "trials/x1_interchange_beam/main.silica", "src/shim/bees_term.silica"):
+            self.assertFalse(self.ALLOWED.search(f), f)
+        for f in ("src/trust/bees_pq_link.silica", "src/shim/bees_trust_link_pq.part", "trials/n6_trust_pq/Makefile",
+                  "trials/p1_pq_link/dangerous_main.silica.in"):
+            self.assertTrue(self.ALLOWED.search(f), f)
+            self.assertFalse(self.BEAM.search(f), f)
 
 
 if __name__ == "__main__":

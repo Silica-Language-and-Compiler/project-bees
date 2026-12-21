@@ -72,7 +72,7 @@ CI = ("{ id: string, pub: string, seed: string, seed2: string, addr: string, tok
       "wl: string, kid: string, ppub: string, now: int64, skew: int64, count: int64, ms: uint64, mst: string }")
 CS = "{ app: actor_ref, sig: actor_ref, sig2: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, na: int64, c: $CI$ }"
 # the bridge (T6): src/tempus/bees_tempus_bridge.silica says what each is
-BL = "{ slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }"
+BL = "{ slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: uint64 }"
 BTL = "List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)]"
 TYPES = {"$BL$": BL, "$BTL$": BTL, "$CI$": CI, "$CS$": CS, "$D$": D, "$L$": L, "$CFG$": CFG, "$NM$": NM, "$E$": E, "$DL$": DL, "$M$": M, "$ML$": ML, "$A$": A, "$AZ$": AZ,
          "$P$": P, "$PL$": PL, "$T5$": T5, "$NC$": NC, "$NV$": NV, "$NS$": NS, "$NB$": NB, "$RQ$": RQ,

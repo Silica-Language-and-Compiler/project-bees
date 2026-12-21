@@ -1,0 +1,6 @@
+listening on 127.0.0.1 port:26500
+[trust audit] pq_handshake_timeout the handshake was not finished in time; the connection is closed
+a connection was accepted
+send credits from the link, in all: 0
+link down timeout
+exit=0

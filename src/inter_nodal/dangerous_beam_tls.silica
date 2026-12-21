@@ -214,16 +214,16 @@ fn tell_audit(owner: actor_ref, event: string, what: string) -> boolean {
 // index (bees_peers@peer_index; -1 for an accepted connection), and whether the owner was told the link is down.
 // the engine's credential text for this link, from the node's holder (bees_beam_conf@hold): asked once, at the carrier's
 // link_up, so the link's state keeps no text (SD-35). A server's is the node's; a client's adds the dialed peer's host
-fn held(kh: actor_ref) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
+fn held(kh: actor_ref) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
     sequence proc[concurrency]
-        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- call(kh, 0 impl ActorMessage {})
+        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- call(kh, 0 impl ActorMessage {})
     produces pure k end
 }
 fn spec_of(kh: actor_ref, role: int64, peer: int64) -> string {
-    k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- held(kh);
+    k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- held(kh);
     case role == 2 of { true -> k.tls_server_spec; false -> bees_beam_conf@link_of(k, peer).client_spec }
 }
-fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean, kh: actor_ref, ms: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean, kh: actor_ref, ms: int64 }) {
+fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, int64) | :close | (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :poll | :timeout, st: { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean, kh: actor_ref, ms: uint64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, w: dangerous_actor_ref, h: int64, role: int64, phase: int64, credit: int64, car_out: boolean, peer: int64, told: boolean, kh: actor_ref, ms: uint64 }) {
     sequence proc[external_danger, concurrency, transport]
         me: actor_ref <- self();
         kind: atom <- m_kind(msg);
@@ -398,7 +398,7 @@ fn btls(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         _: boolean <- case opened of {
             true -> {
                 sequence proc[concurrency]
-                    _: timer_ref <- send_after(to_uint64(st.ms), me, :timeout impl ActorMessage {})
+                    _: timer_ref <- send_after(st.ms, me, :timeout impl ActorMessage {})
                 produces pure true end
             };
             false -> true
@@ -540,7 +540,7 @@ fn btlsw(msg: (:tx, string, actor_ref) | (:credit, int64) | :close | (:tx_credit
 }
 
 // ======================================================================== btlsl, the listener
-fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: int64 }, me: actor_ref) -> actor_ref {
+fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: uint64 }, me: actor_ref) -> actor_ref {
     case msg of {
         (:open, o: actor_ref, a: string) -> {
             sequence proc[concurrency]
@@ -566,7 +566,7 @@ fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
 }
 // The listening link: (:open, owner, "listen:...") from the node opens its carrier; the carrier's (:link_up, "port:N") and
 // (:link_down, _) go to the owner; every accepted connection gets its own link (role 2). The state is the owner and the carrier.
-fn btlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: int64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: int64 }) {
+fn btlsl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: uint64 }) -> (:no_reply, { owner: actor_ref, car: dangerous_actor_ref, kh: actor_ref, ms: uint64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         owner: actor_ref <- l_act(msg, st, me);

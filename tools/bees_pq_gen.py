@@ -72,7 +72,7 @@ FIELDS = [("owner", "actor_ref", None), ("car", "§CAR", None), ("keeper", "acto
           ("done", "int64", "0"), ("oc", "int64", "0"), ("cg", "boolean", "false"), ("fpdue", "boolean", "false"),
           ("wslot", "boolean", "false"), ("whelp", "boolean", "false"), ("hs_ms", "uint64", None), ("tk", "int64", "0"),
           ("wl", "actor_ref", "actor_ref_of_word(0)"), ("ask", "boolean", "false"), ("aud", "boolean", "false"),
-          ("ct", "int64", "0"), ("m1", "string", '""'), ("sp", "int64", "0"), ("wu", "int64", "0"),
+          ("ct", "uint64", "0"), ("m1", "string", '""'), ("sp", "int64", "0"), ("wu", "int64", "0"),
           ("closing", "boolean", "false"), ("au", "boolean", "false"), ("hheld", "boolean", "false"),
           ("held", "string", '""')]
 NAMES = [f[0] for f in FIELDS]

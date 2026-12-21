@@ -15,6 +15,7 @@ use wire_etf;
 
 export enc_ok/0;
 export enc_goaway/2;
+export kv_uint/2;
 export enc_hello_offer/0;
 export enc_token_present_offer/1;
 export offers/1;
@@ -35,6 +36,12 @@ export status_atom/1;
 fn e_atom(a: atom) -> string {
     sequence proc[mem(normal), transport]
         s: string <- encode((:etf), a)
+    produces pure bees_trust_frame@cut(s, 1, length_bytes(s)) end
+}
+// a duration in milliseconds: the same bytes as e_int for the same number
+fn e_uint(n: uint64) -> string {
+    sequence proc[mem(normal), transport]
+        s: string <- encode((:etf), n)
     produces pure bees_trust_frame@cut(s, 1, length_bytes(s)) end
 }
 fn e_int(n: int64) -> string {
@@ -100,9 +107,9 @@ fn enc_ok() -> string {
         v: string <- ver1()
     produces pure map_of(2, cat(t, v)) end
 }
-fn enc_goaway(reason: atom, drain: int64) -> string {
+fn enc_goaway(reason: atom, drain: uint64) -> string {
     sequence
-        d: string <- e_int(drain);
+        d: string <- e_uint(drain);
         dp: string <- kv(bees_atoms@a_drain_ms(), d);
         r: string <- e_atom(reason);
         rp: string <- kv(bees_atoms@a_reason(), r);
@@ -213,6 +220,7 @@ fn tel(event: string, fields: string, cid: int64) -> atom {
 }
 fn kv_text(k: string, v: string) -> string { concat(concat(k, "="), v) }
 fn kv_int(k: string, n: int64) -> string { concat(concat(k, "="), bees_trust_frame@int_text(n)) }
+fn kv_uint(k: string, n: uint64) -> string { concat(concat(k, "="), bees_trust_frame@uint_text(n)) }
 // a client connection's end as a trpc result: 1 closed, 2 protocol_error, 3 timeout, 4 connect_failed, 5 server_not_pinned
 fn status_atom(code: int64) -> atom {
     case code of {

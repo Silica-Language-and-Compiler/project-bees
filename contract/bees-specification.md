@@ -98,19 +98,33 @@ Both variables default from `uname -s` and `uname -m` (`tools/platform.mk`, `too
 
 | Dependency | Used by | How it is obtained | Version rule |
 |---|---|---|---|
-| The Silica compiler and its standard library | Everything | The silica command line installs the latest release: `~/.silica/bin/silica-compiler`, with the standard library sources of the same release in `~/.silica/stdlib` (`make compilers` runs `silica update`). A machine without the command line falls back to a Silica checkout beside this repository (`../silica`). Override: `make SILICA_COMPILER=/path` | See §1.6 |
+| The Silica compiler and its standard library | Everything | The silica command line installs the latest release: `~/.silica/bin/silica-compiler`, with the standard library sources of the same release in `~/.silica/stdlib` (`make compilers` runs `silica update`). A machine without the command line falls back to a Silica checkout beside this repository (`../silica`). Override: `make SILICA_COMPILER=/path`. The trials reach the standard library's units through `build/silica_stdlib`, a link `tools/silica.mk` makes to the standard library of the compiler in use (2026-12-20; before that 775 links in git named `../silica/compiler/stdlib`, so a machine whose checkout was older than its compiler could not build) | See §1.6 |
 | OpenSSL | TRUST over TLS, TEMPUS, BEAM mode with `transport tls` | The programmer installs it. BEES neither downloads, vendors nor builds it | 4.1.0 or later. An older one is refused at compile time (`native/tls/silica_bees_tls.c`), at build time (`native/Makefile`) and at run time (the TRUST TLS link) |
-| PQC_encrypt | A TRUST node built with the PQNoise link part (§5.5) | `make ext` moves to the latest release, into `ext/PQC_encrypt`, with the silica command line, which checks the release against its published SHA-256 and refuses a package without a cryptographic bill of materials. `ext/` is not in git. **For now `ext/PQC_encrypt` is a symbolic link to a checkout of PQC_encrypt (`../PQC_encrypt`), used as it stands**, because no release has what BEES now uses; `make ext` installs nothing while the link is there | See §1.6 |
+| PQC_encrypt | A TRUST node built with the PQNoise link part (§5.5) | `make ext` moves to the latest release, into `ext/PQC_encrypt`, with the silica command line, which checks the release against its published SHA-256 and refuses a package without a cryptographic bill of materials. `ext/` is not in git. BEES compiles only the actors it uses (see below) | See §1.6 |
 | Erlang/OTP | Only the trials that test BEAM mode against a stock node | The programmer installs it | 27 or 28 |
 | python3, make, clang | The build tools and trial harness | The programmer installs them | not established from the source |
 
-PQC_encrypt keeps a node's identity in its key store. On macOS the key store's key-encryption keys are in the login Keychain. A Keychain item belongs to the program that made it, so a program must be signed with a stable identity for a new build of it to open the key store an older build wrote. On Linux the key-encryption keys are in a TPM 2.0, reached through tpm2-tss (`libtss2-dev` to build); a machine without a TPM runs a software one (`swtpm`), named in `PQC_TPM_TCTI`. Any process that may open the TPM can read those keys. A trial on Linux is given a software TPM of its own (`tools/pqc_trial.mk`).
+PQC_encrypt keeps a node's identity in its key store. On macOS the key store's key-encryption keys are in the login Keychain. A Keychain item belongs to the program that made it, so a program must be signed with a stable identity for a new build of it to open the key store an older build wrote. On Linux the key-encryption keys are in a TPM 2.0, reached through tpm2-tss (`libtss2-dev` to build); a machine without a TPM runs a software one (`swtpm`), named in `PQC_TPM_TCTI`. A program reads that variable only when the key store's C was compiled with `-DPQC_TPM_TCTI_FROM_ENV` (PQC_encrypt v0.2.0 and later); a program for use is built without it and uses the machine's TPM whatever its environment says. Any process that may open the TPM can read those keys. A trial on Linux is built with the flag and given a software TPM of its own (`tools/pqc_trial.mk`).
+
+**What BEES takes from PQC_encrypt, and what it does not** (analysis of 2026-12-20, `development-plan/semp-pqnoise.md` section 14.10). BEES does not compile the release's ready-made package, which has every actor. `tools/bees_pqc.py` has the release's own `tools/package.py` make a package with the actors a program names, into `build/pqc_encrypt/package/` (not in git).
+
+| Actor of PQC_encrypt | Used by | For |
+|---|---|---|
+| `session` (`:pqc_session`) | TRUST, built. TEMPUS, designed | PQNoise pqKK (TRUST) and pqIK (TEMPUS), the sessions, a node's identity and the key store that keeps it |
+| `hasher` (`:pqc_hasher`) | TRUST, built. TEMPUS, designed | SHA-512: fingerprints, and TEMPUS's `peer_id`, token cache and replay window |
+| `signer` (`:pqc_signer`) | TEMPUS, designed | ML-DSA-87: the producer signs tokens, a node verifies them |
+| `cipher`, `kem`, `key_deriver` | Nothing | They are for a protocol a program builds itself. BEES builds none: everything it seals goes through a session |
+| `partner`, `controller`, PQC_encrypt's TCP link | Nothing | They are PQC_encrypt's own trust model and frames. BEES has its own whitelist, pins, tokens and wire |
+
+A leaf names its actors in `PQC_ACTORS` (`tools/pqc_trial.mk`; the default is `session hasher`). `tools/bees_pqc.py` refuses any actor other than the first three. **BEAM mode uses nothing of PQC_encrypt** and keeps OpenSSL TLS; `tools/test_bees_pqc.py` fails if a BEAM-mode source or trial names it.
+
+**SEMP's only encryption is PQC_encrypt** (owner's decision, 2026-12-20; roadmap D60). TRUST and TEMPUS are to have no TLS link. Not done yet: TRUST nodes built with `--link tls`, TEMPUS and the bridges still use TLS (§5, §6, §12).
 
 ### 1.6 Version policy (owner decisions)
 
-- **BEES does not pin PQC_encrypt.** It floats to the latest release (decided 2026-12-12). `make ext` asks the silica command line for the latest release. The command line writes the release it installed into `silica.bom`. That line records the release BEES was last built and run with. It is not a choice of version, and nobody edits it by hand. At the time of writing the line reads `PQC_encrypt = "Silica-Language-and-Compiler/PQC_encrypt@v0.1.1"`.
-- **BEES does not pin Silica compiler versions.** It floats to the latest release on every platform (decided 2026-12-12). `tools/silica.mk` takes the compiler the silica command line installed, and `tools/silica.generation` records, one line per platform, the generation the trials were last run with. Nothing is refused for differing from it; `make check-compiler` prints the compiler in use and what is recorded. At the time of writing the file reads `silica-999888-macos-applesilicon`, `silica-999934-linux-x86_64`, `silica-999926-linux-aarch64`. Until the change is committed, earlier documents may still call that file a pin.
-- **What has and has not been run under this policy** (2026-12-12): the generations recorded in `tools/silica.generation` are still the ones the trials were last run with (999888 on macOS, 999934 and 999926 on Linux). The latest releases are 999887, 999922 and 999919. No trial has yet been run to the end with them; `development-plan/semp-pqnoise.md` section 14.8 lists what was checked and with which compiler.
+- **BEES does not pin PQC_encrypt.** It floats to the latest release (decided 2026-12-12). `make ext` asks the silica command line for the latest release. The command line writes the release it installed into `silica.bom`. That line records the release BEES was last built and run with. It is not a choice of version, and nobody edits it by hand. At the time of writing the line reads `PQC_encrypt = "Silica-Language-and-Compiler/PQC_encrypt@v0.2.1"` (installed 2026-12-20; the four PQNoise trials were built and run against it on macOS, Linux x86-64 and Linux AArch64 that day: `development-plan/semp-pqnoise.md` section 14.11). PQC_encrypt v0.2.1 needs Silica v0.1.7 or later.
+- **BEES does not pin Silica compiler versions.** It floats to the latest release on every platform (decided 2026-12-12). `tools/silica.mk` takes the compiler the silica command line installed, and `tools/silica.generation` records, one line per platform, the generation the trials were last run with. Nothing is refused for differing from it; `make check-compiler` prints the compiler in use and what is recorded. At the time of writing the file reads `silica-999879-macos-applesilicon`, `silica-999912-linux-x86_64`, `silica-999912-linux-aarch64` (Silica v0.1.7). Until the change is committed, earlier documents may still call that file a pin.
+- **What has been run under this policy** (2026-12-21): every machine is on Silica v0.1.9 (`silica-999877-macos-applesilicon`, `silica-999910-linux-x86_64`, `silica-999910-linux-aarch64`) and PQC_encrypt v0.2.1. The whole suite was run on all three. macOS: 116 of 117 trials passed in the run; `n2_mesh` failed its redial case there and passed 9 of 9 three times when run alone afterwards. Linux x86-64 and Linux AArch64: 94 of 100 passed in the run; the other six (`c1_codec_map`, `r01_harness`, `s03_actor_ceiling`, `silica_defects`, `m3_actor_shapes`, `m2_ffi_shapes`) compared against goldens recorded with older compilers, were recorded again, and pass. The new Linux goldens are the same as the macOS ones, but for `dangerous_sd15_same_unit_adapter` (SD-15). `development-plan/semp-pqnoise.md` section 14.11 and `development-plan/silica-defects.md` (the section of 2026-12-20) have the details.
 - Silica and BEES have no common version numbers. Each has its own release schedule.
 
 ### 1.7 Status words
@@ -222,9 +236,9 @@ A `.part` file is not a unit. It is Silica text with no `module` line. Its funct
 The node part asks its link part for seven things. This is the whole interface between them:
 
 ```silica
-fn trust_link_new(c: dangerous_actor_ref, srv: int64, h: actor_ref, tm: int64) -> LINK_REF
+fn trust_link_new(c: dangerous_actor_ref, srv: int64, h: actor_ref, tm: uint64) -> LINK_REF
 fn trust_link(c: dangerous_actor_ref, addr: string) -> LINK_REF
-fn trust_listen_link(c: dangerous_actor_ref, l: actor_ref, spec: string, h: actor_ref, tm: int64) -> boolean
+fn trust_listen_link(c: dangerous_actor_ref, l: actor_ref, spec: string, h: actor_ref, tm: uint64) -> boolean
 fn trust_dial_address(addr: string) -> string
 fn trust_record_check(cfg: TRUST_CFG) -> (:ok, TRUST_CFG) | (:error, { field: string, text: string })
 fn trust_transport_text() -> string
@@ -615,15 +629,15 @@ TRUST does not use the resolver edge: a TRUST call to a host that is not an IPv4
 
 This is the BEAM's load balancing (`check_balance` of `erl_process.c`), done with Silica's `migrate_actor`. On a hosted platform a "core" is one of the runtime's carrier threads, and exclusive placement is never guaranteed. On a raw board it is a chip core. The code is the same.
 
-Silica's runtime reports no load, so the processes report it. A balanced process keeps two values in its state: the run-queue actor (`rq`) of its core, and an `int64` named `pl`. It calls `turn` once in each dispatch. A process that never calls `turn` is never moved.
+Silica's runtime reports no load, so the processes report it. A balanced process keeps two values in its state: the run-queue actor (`rq`) of its core, and a `uint64` named `pl`. It calls `turn` once in each dispatch. A process that never calls `turn` is never moved.
 
 ```silica
-fn start(cores: int64, check_every: int64) -> actor_ref
-fn first(core: int64, quantum: int64) -> int64
-fn child(pl: int64) -> int64
-fn place(process: actor_ref, pl: int64) -> atom
-fn core_of(pl: int64) -> int64
-fn turn(rq: actor_ref, pl: int64) -> { rq: actor_ref, pl: int64 }
+fn start(cores: uint64, check_every: uint64) -> actor_ref
+fn first(core: uint64, quantum: uint64) -> uint64
+fn child(pl: uint64) -> uint64
+fn place(process: actor_ref, pl: uint64) -> atom
+fn core_of(pl: uint64) -> uint64
+fn turn(rq: actor_ref, pl: uint64) -> { rq: actor_ref, pl: uint64 }
 fn check_balance(lens: List[int64, mem(normal)]) -> List[int64, mem(normal)]
 fn limit_of(lens: List[int64, mem(normal)]) -> int64
 fn plan_to(entry: int64) -> int64
@@ -641,6 +655,8 @@ fn plan_quota(entry: int64) -> int64
 | `check_balance(lens)` | The pure balance check. `lens` is the run-queue lengths in core order. Returns one plan entry per core, in core order |
 | `limit_of(lens)` | The migration limit: the average length, rounded up. 0 for an empty list |
 | `plan_to(entry)`, `plan_quota(entry)` | The target core and the quota of a plan entry. An entry is `quota * 65536 + target core`. 0 means the core sends nothing |
+
+A core id is a `uint64`, the type `migrate_actor` takes, and Silica has no data type conversions. So `pl`, a core, the quantum and `check_every` are `uint64` from their source. In a plan entry the target core is its place in `lens`, an `int64` count.
 
 The layout of `pl`:
 
@@ -942,7 +958,7 @@ fn trust_start(cfg: TRUST_CFG, names: TRUST_NAMES, mux: boolean) -> atom
 Written in full, as the source has it:
 
 ```silica
-fn trust_boot(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> int64
+fn trust_boot(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> int64
 ```
 
 | Argument | Meaning |
@@ -1080,7 +1096,7 @@ Outcomes that are specific to sessions:
 
 ### 5.5 TRUST over PQNoise
 
-**Status: Built, macOS only, beside the TLS link.** Recorded results exist for macOS on Apple Silicon. On Linux the link's own trials (`trials/p1_pq_link`, `p2_pq_tcp`) were built and run by hand on x86-64 and AArch64 under a software TPM on 2026-12-12, and `n6_trust_pq` on AArch64; no Linux result is recorded yet, so the trials' `platforms` files list macOS only (`semp-pqnoise.md` 14.8). Source: `src/shim/bees_trust_link_pq.part.in`, `src/trust/bees_pq_link.silica.in`, `src/trust/dangerous_bees_pq_net.silica.in`, `src/trust/pq/`. Evidence: `trials/p1_pq_link` (the link alone), `trials/p2_pq_tcp` (two programs over the `(:tcp)` carrier), `trials/n6_trust_pq` (TRUST nodes), `trials/n7_trust_mux_pq` (sessions).
+**Status: Built, macOS only, beside the TLS link, which is to go (SEMP's only encryption is PQC_encrypt, §1.5).** Recorded results exist for macOS on Apple Silicon. On Linux the link's own trials (`trials/p1_pq_link`, `p2_pq_tcp`) were built and run by hand on x86-64 and AArch64 under a software TPM on 2026-12-12, and `n6_trust_pq` on AArch64; no Linux result is recorded yet, so the trials' `platforms` files list macOS only (`semp-pqnoise.md` 14.8). Source: `src/shim/bees_trust_link_pq.part.in`, `src/trust/bees_pq_link.silica.in`, `src/trust/dangerous_bees_pq_net.silica.in`, `src/trust/pq/`. Evidence: `trials/p1_pq_link` (the link alone), `trials/p2_pq_tcp` (two programs over the `(:tcp)` carrier), `trials/n6_trust_pq` (TRUST nodes), `trials/n7_trust_mux_pq` (sessions).
 
 A TRUST node's link is chosen when its root unit is generated:
 
@@ -1139,6 +1155,8 @@ The check of fingerprints against keys, at start (step 5): an actor asks PQC_enc
 | Refusal text (after `[trust] boot refused: `) | When |
 |---|---|
 | `keys.id: PQC_encrypt's key store holds no identity under this handle` | The handle names no identity |
+| `keys.id: PQC_encrypt's key store could not give its records back, so the identity cannot be had in this run; no new identity is to be made in its place` | PQC_encrypt answered `:pqc_key_store_unavailable`. Compiled; not run (no trial makes a key store unavailable) |
+| `keys: this public key is not one ML-KEM-1024 may use (the check of FIPS 203, section 7.2); its fingerprint: HEX` | A peer's key matched its fingerprint and then failed `:pqc_session_check_peer_key`. Evidence: `trials/n6_trust_pq`, output `badkey.a` |
 | `keys: this fingerprint is not the SHA-512 of the public key given with it: HEX` | A hash is not the fingerprint. `HEX` is the fingerprint, 128 hex digits. Evidence: `trials/n6_trust_pq`, output `wrongkey.b` |
 
 This check is for early diagnosis only. A wrong pair is not a way in: the handshake proves the holder of the key the fingerprint found, and fails for anyone else. The check is not made by `trust_pq_boot`, because a plain function cannot hash (PQC_encrypt's SHA-512 is an actor).
@@ -1510,11 +1528,11 @@ Source: `src/config/bees_check_beam.silica`, `src/config/bees_beam_conf.silica`.
 
 ```silica
 BEAM_CFG =
-{ auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string },
+{ auth: { auth: string, cookie_file: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, tls_verify: string, transport: string },
   links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)],
   net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 },
   node: { creation: int64, name: string },
-  time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 },
+  time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 },
   tls: { ca_file: string, cert_file: string, key_file: string } }
 ```
 
@@ -1536,9 +1554,9 @@ In the order checked. "Reported as" is the `field` of a refusal.
 | `auth.auth` | string | `"cookie"` or `"none"` | `cookie` | `beam.auth` | `expected cookie or none` |
 | `net.epmd.mode` | string | `"external"` or `"none"` | `external` | `beam.epmd` | `expected external or none` |
 | `time.frame_max` | int64 | 512 to 4294967295 | 4294967295 | `beam.frame_size_max` | the integer texts |
-| `time.open_ms` | int64 | 1 to 60000 | the manifest's `open_ms` (10000) | `beam.open_timeout_ms` | the integer texts |
-| `time.io_ms` | int64 | 1 to 3600000 | from `net_ticktime_s` (60 s) | `beam.time.io_ms` | the integer texts |
-| `time.tick_ms` | int64 | 0 to `io_ms` (0: no net tick) | `net_ticktime_s / 4` | `beam.time.tick_ms` | `outside 0..io_ms (0: no net tick) (IO_MS)` |
+| `time.open_ms` | uint64 | 1 to 60000 | the manifest's `open_ms` (10000) | `beam.open_timeout_ms` | the integer texts |
+| `time.io_ms` | uint64 | 1 to 3600000 | from `net_ticktime_s` (60 s) | `beam.time.io_ms` | the integer texts |
+| `time.tick_ms` | uint64 | 0 to `io_ms` (0: no net tick) | `net_ticktime_s / 4` | `beam.time.tick_ms` | `outside 0..io_ms (0: no net tick) (IO_MS)` |
 | under `tls`: `auth.auth` | | `"cookie"` | | `beam.auth` | `none is the loopback test wire of M3 and is not built inside TLS: with transport tls use cookie` |
 | `auth.tls_verify` | string | `"verify_peer"` under `tls`, `""` under `tcp` | none: required under `tls` | `beam.tls_verify` | `required when transport is tls: verify_peer` |
 | `tls.ca_file`, `tls.cert_file`, `tls.key_file` | string | under `tls`: each a path of 1 to 4096 bytes. Under `tcp`: all `""` | none: required under `tls` | `beam.tls_opts.cacertfile`, `.certfile`, `.keyfile`; under `tcp`: `beam.tls_opts` | the path texts; under `tcp`: `transport is tcp, so there is no TLS to configure: no tls_verify and no TLS files` |
@@ -1573,7 +1591,7 @@ Field meanings not obvious from the table:
 
 ```silica
 BEAM_VALUES =
-{ auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }
+{ auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }
 ```
 
 `bees_beam_conf@derive(cfg)` computes it from an accepted record. An application does not build it. `summary` and `banner` are the boot lines of §9.1.
@@ -1591,8 +1609,8 @@ TRUST_CFG =
   node: { creation: int64, name: string },
   peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)],
   pins: List[{ addr: string, cert: string, fp: string }, mem(normal)],
-  session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } },
-  time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } },
+  session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } },
+  time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } },
   tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string },
   token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }
 ```
@@ -1616,22 +1634,22 @@ In the order checked.
 | `net.port` | int64 | 1 to 65535 | 6469 | `trust.port` | the integer texts |
 | `limits.frame_size_max` | int64 | 512 to 4294967295 | 4294967295 | `trust.frame_size_max` | the integer texts |
 | `limits.suspicion_limit` | int64 | 0 to 1000 | 3 | `trust.suspicion_limit` | the integer texts |
-| `time.call_timeout_ms` | int64 | 1 to 600000 | 5000 | `trust.call_timeout_ms` | the integer texts |
-| `time.connect_stagger_ms` | int64 | 0 to 5000 | 250 | `trust.connect_stagger_ms` | the integer texts |
-| `time.connect_timeout_ms` | int64 | 100 to 60000 | 3000 | `trust.connect_timeout_ms` | the integer texts |
-| `time.more.client_handshake_timeout` | int64 (ms) | 1000 to 30000 | 5000 | `trust.client_handshake_timeout` | the integer texts |
-| `time.more.dns_ns_timeout_ms` | int64 | 100 to 30000, and at most `dns_total_timeout_ms` | 2000 | `trust.dns_ns_timeout_ms` | the integer texts, or `N is above dns_total_timeout_ms T` |
-| `time.more.dns_total_timeout_ms` | int64 | 100 to 60000 | 5000 | `trust.dns_total_timeout_ms` | the integer texts |
-| `time.more.first_frame_timeout_ms` | int64 | 100 to 10000 | 2000 | `trust.first_frame_timeout_ms` | the integer texts |
+| `time.call_timeout_ms` | uint64 | 1 to 600000 | 5000 | `trust.call_timeout_ms` | the integer texts |
+| `time.connect_stagger_ms` | uint64 | 0 to 5000 | 250 | `trust.connect_stagger_ms` | the integer texts |
+| `time.connect_timeout_ms` | uint64 | 100 to 60000 | 3000 | `trust.connect_timeout_ms` | the integer texts |
+| `time.more.client_handshake_timeout` | uint64 (ms) | 1000 to 30000 | 5000 | `trust.client_handshake_timeout` | the integer texts |
+| `time.more.dns_ns_timeout_ms` | uint64 | 100 to 30000, and at most `dns_total_timeout_ms` | 2000 | `trust.dns_ns_timeout_ms` | the integer texts, or `N is above dns_total_timeout_ms T` |
+| `time.more.dns_total_timeout_ms` | uint64 | 100 to 60000 | 5000 | `trust.dns_total_timeout_ms` | the integer texts |
+| `time.more.first_frame_timeout_ms` | uint64 | 100 to 10000 | 2000 | `trust.first_frame_timeout_ms` | the integer texts |
 | `token.token_bytes` | int64 | 32 to 64 | 48 | `trust.token_bytes` | the integer texts |
 | `token.token_ttl_sec` | int64 | 10 to 3600 | 300 | `trust.token_ttl_sec` | the integer texts |
 | `token.whitelist_default_spec` | string | `"none"` or `"any"` | `none` | `trust.whitelist_default_spec` | `expected none or any` |
 | `token.whitelist_autoload` | boolean | either | `false` | not checked | |
 | `session.max_inflight` | int64 | 1 to 64 | 8 | `trust.session.max_inflight` | the integer texts |
-| `session.max_age_ms` | int64 | 1000 to 3600000 | 60000 | `trust.session.max_age_ms` | the integer texts |
-| `session.idle_ms` | int64 | 100 to 600000, and at most `max_age_ms` | 5000 | `trust.session.idle_ms` | the integer texts, or `I is above max_age_ms M` |
+| `session.max_age_ms` | uint64 | 1000 to 3600000 | 60000 | `trust.session.max_age_ms` | the integer texts |
+| `session.idle_ms` | uint64 | 100 to 600000, and at most `max_age_ms` | 5000 | `trust.session.idle_ms` | the integer texts, or `I is above max_age_ms M` |
 | `session.more.max_calls` | int64 | 1 to 100000 | 100 | `trust.session.max_calls` | the integer texts |
-| `session.more.drain_ms` | int64 | 0 to 60000 | 1000 | `trust.session.drain_ms` | the integer texts |
+| `session.more.drain_ms` | uint64 | 0 to 60000 | 1000 | `trust.session.drain_ms` | the integer texts |
 | `session.more.slots_max` | int64 | 0 to 1000000 (0: no limit on open connections) | unset | `trust.session_slots_max` | the integer texts |
 | `tls.cert_file`, `tls.key_file` | string | a path (required). TLS link only | none | `trust.tls_opts.certfile`, `trust.tls_opts.keyfile` | the path texts |
 | `tls.ca_file` | string | `""` or a path. TLS link only | none | `trust.tls_opts.cacertfile` | the path texts |
@@ -1733,7 +1751,7 @@ After the record, the names and the rules of the program. In order:
 
 ```silica
 TRUST_VALUES =
-{ call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }
+{ call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }
 ```
 
 `bees_trust_values@derive(cfg, names, mux)` computes it. An application does not build it. Facts an application may rely on:
@@ -1804,7 +1822,7 @@ TEMPUS_DRIVE = { driven: boolean, ext: actor_ref, draws: string }
 #### 7.6.4 `TEMPUS_LIMITS` and `TEMPUS_CONN_CFG`
 
 ```silica
-TEMPUS_LIMITS = { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }
+TEMPUS_LIMITS = { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: uint64 }
 TEMPUS_CONN_CFG = { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }
 ```
 

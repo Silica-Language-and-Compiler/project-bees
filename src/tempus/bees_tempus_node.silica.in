@@ -542,7 +542,7 @@ fn boot_why(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> string {
     w2: string <- case length_bytes(net.kid) < 1 or length_bytes(net.kid) > 64 or length_bytes(net.ppub) != 32 of { true -> "the producer key is not a kid of 1 to 64 bytes and a 32-byte key"; false ->
         case net.max < 1 or net.max > 64 of { true -> "inflight_max is not 1 to 64"; false ->
         case net.ms < 100 or net.ms > 60000 of { true -> "shuffle_timeout_ms is not 100 to 60000"; false ->
-        case net.mst != num(to_int64(net.ms)) of { true -> "shuffle_timeout_ms as text is not the same number"; false ->
+        case net.mst != bees_trust_frame@uint_text(net.ms) of { true -> "shuffle_timeout_ms as text is not the same number"; false ->
         case net.j0 < 100 or net.j0 > 3600000 or net.j1 < 100 or net.j1 > 3600000 of { true -> "join_retry_initial_ms or join_retry_max_ms is not 100 to 3600000"; false ->
         case net.j1 < net.j0 of { true -> "the join's initial delay is above its maximum"; false ->
         case net.skew < 0 or net.skew > 300 of { true -> "clock_skew is not 0 to 300 seconds (clock_skew_ms 0 to 300000)"; false ->

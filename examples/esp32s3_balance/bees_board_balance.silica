@@ -11,13 +11,13 @@ module bees_board_balance;
 use bees_reporter;
 use bees_place;
 
-fn check_every() -> int64 { 512 }
+fn check_every() -> uint64 { 512 }
 
-fn worker(msg: :tick | (:where, actor_ref, int64), state: { rq: actor_ref, pl: int64, ticks: int64 }) -> (:no_reply, { rq: actor_ref, pl: int64, ticks: int64 }) {
+fn worker(msg: :tick | (:where, actor_ref, int64), state: { rq: actor_ref, pl: uint64, ticks: int64 }) -> (:no_reply, { rq: actor_ref, pl: uint64, ticks: int64 }) {
     case msg of {
         :tick -> {
             sequence proc[concurrency]
-                r: { rq: actor_ref, pl: int64 } <- bees_place@turn(state.rq, state.pl);
+                r: { rq: actor_ref, pl: uint64 } <- bees_place@turn(state.rq, state.pl);
                 _: boolean <- cast(self(), :tick impl ActorMessage {})
             produces pure (:no_reply, { rq: r.rq, pl: r.pl, ticks: state.ticks + 1 }) end
         };
@@ -71,7 +71,7 @@ fn now_if(wanted: boolean, otherwise: int64) -> int64 {
     }
 }
 
-fn collector(msg: (:poll, actor_ref, actor_ref, actor_ref, actor_ref) | (:at, int64, int64, int64),
+fn collector(msg: (:poll, actor_ref, actor_ref, actor_ref, actor_ref) | (:at, int64, uint64, int64),
              state: { round: int64, got: int64, c0: int64, c1: int64, total: int64, mark_total: int64, mark_time: int64 })
     -> (:no_reply, { round: int64, got: int64, c0: int64, c1: int64, total: int64, mark_total: int64, mark_time: int64 }) {
     case msg of {
@@ -87,7 +87,7 @@ fn collector(msg: (:poll, actor_ref, actor_ref, actor_ref, actor_ref) | (:at, in
                 pure (:no_reply, { round: state.round + 1, got: 0, c0: 0, c1: 0, total: 0, mark_total: state.mark_total, mark_time: state.mark_time })
             end
         };
-        (:at, round: int64, core: int64, ticks: int64) -> case round == state.round of {
+        (:at, round: int64, core: uint64, ticks: int64) -> case round == state.round of {
             false -> (:no_reply, state);
             true -> {
                 sequence

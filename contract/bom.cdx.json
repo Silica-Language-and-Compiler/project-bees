@@ -3,9 +3,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:6f0d6c0e-6a52-4f0b-9c55-1b7a8f2a4d31",
-  "version": 7,
+  "version": 14,
   "metadata": {
-    "timestamp": "2026-12-19T00:00:00Z",
+    "timestamp": "2026-12-21T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "project-bees",
@@ -44,7 +44,7 @@
       "type": "application",
       "bom-ref": "tool/silica-compiler/macos-applesilicon",
       "name": "Silica compiler",
-      "version": "999888",
+      "version": "999877",
       "scope": "required",
       "description": "The Silica compiler generation BEES was last verified with on macos-applesilicon. It also writes the runtime that is linked into every program.",
       "licenses": [
@@ -67,7 +67,7 @@
         },
         {
           "name": "bees:generation",
-          "value": "silica-999888-macos-applesilicon"
+          "value": "silica-999877-macos-applesilicon"
         },
         {
           "name": "bees:source",
@@ -79,7 +79,7 @@
       "type": "application",
       "bom-ref": "tool/silica-compiler/linux-x86_64",
       "name": "Silica compiler",
-      "version": "999934",
+      "version": "999910",
       "scope": "required",
       "description": "The Silica compiler generation BEES was last verified with on linux-x86_64. It also writes the runtime that is linked into every program.",
       "licenses": [
@@ -102,7 +102,7 @@
         },
         {
           "name": "bees:generation",
-          "value": "silica-999934-linux-x86_64"
+          "value": "silica-999910-linux-x86_64"
         },
         {
           "name": "bees:source",
@@ -114,7 +114,7 @@
       "type": "application",
       "bom-ref": "tool/silica-compiler/linux-aarch64",
       "name": "Silica compiler",
-      "version": "999926",
+      "version": "999910",
       "scope": "required",
       "description": "The Silica compiler generation BEES was last verified with on linux-aarch64. It also writes the runtime that is linked into every program.",
       "licenses": [
@@ -137,7 +137,7 @@
         },
         {
           "name": "bees:generation",
-          "value": "silica-999926-linux-aarch64"
+          "value": "silica-999910-linux-aarch64"
         },
         {
           "name": "bees:source",
@@ -149,9 +149,9 @@
       "type": "library",
       "bom-ref": "lib/pqc-encrypt",
       "name": "PQC_encrypt",
-      "version": "0.1.1",
+      "version": "0.2.1",
       "scope": "required",
-      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles the hosted package of this release, which the silica command line installs into ext/PQC_encrypt (checked against the release's SHA-256). Its own cryptographic bill of materials is contract/cbom.cdx.json in the release.",
+      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles only the actors it uses, in a package made from this release, which the silica command line installs into ext/PQC_encrypt (checked against the release's SHA-256). Its own cryptographic bill of materials is contract/cbom.cdx.json in the release.",
       "licenses": [
         {
           "license": {
@@ -166,13 +166,13 @@
         },
         {
           "type": "distribution",
-          "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt/releases/download/v0.1.1/PQC_encrypt.zip"
+          "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt/releases/download/v0.2.1/PQC_encrypt.zip"
         }
       ],
       "properties": [
         {
           "name": "bees:release",
-          "value": "Silica-Language-and-Compiler/PQC_encrypt@v0.1.1"
+          "value": "Silica-Language-and-Compiler/PQC_encrypt@v0.2.1"
         },
         {
           "name": "bees:status",

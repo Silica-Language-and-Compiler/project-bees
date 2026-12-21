@@ -120,6 +120,13 @@ fn first_frame(pend: string) -> string { slice(pend, 2, 2 + rd16(pend, 0)) }
 fn after_frame(pend: string) -> string { slice(pend, 2 + rd16(pend, 0), length_bytes(pend)) }
 
 fn digit(d: int64) -> string { substring("0123456789", d, d + 1) }
+// a duration in milliseconds (uint64) as decimal text
+fn udigit(d: uint64) -> string {
+    case d of { 0 -> "0"; 1 -> "1"; 2 -> "2"; 3 -> "3"; 4 -> "4"; 5 -> "5"; 6 -> "6"; 7 -> "7"; 8 -> "8"; _: uint64 -> "9" }
+}
+fn udec(n: uint64) -> string {
+    case n < 10 of { true -> udigit(n); false -> concat(udec(n / 10), udigit(n % 10)) }
+}
 fn dec(n: int64) -> string {
     case n < 10 of {
         true -> digit(n);
@@ -299,7 +306,7 @@ fn on_slot(st: §S, me: actor_ref, n: int64, hp: actor_ref) -> §S {
             true -> refused(§ST(wslot: false), "pq_slots_full", "this node holds as many PQNoise connections as it may; the connection is closed before any KEM work", :pq_slots_full);
             false -> {
                 sequence proc[concurrency]
-                    a: string <- case st.role == 0 and st.ct > 0 of { true -> concat(concat(st.addr, ":"), dec(st.ct)); false -> st.addr };
+                    a: string <- case st.role == 0 and st.ct > 0 of { true -> concat(concat(st.addr, ":"), udec(st.ct)); false -> st.addr };
                     _: boolean <- cast(st.car, (:open, me, a) impl ActorMessage {});
                     _: boolean <- case st.role == 2 of { true -> timer(st, me); false -> true }
                 produces pure §ST(wslot: false, slot: n, hp: hp, cs: 1, phase: case st.role == 0 of { true -> 2; false -> 6 }) end

@@ -76,9 +76,9 @@ PIN_T = "{ addr: string, cert: string, fp: string }"
 NAMES_T = "{ mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }"
 CFG_T = ("{ limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, "
          "node: { creation: int64, name: string }, peers: List[" + PEER_T + ", mem(normal)], pins: List[" + PIN_T + ", mem(normal)], "
-         "session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, "
-         "time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, "
-         "dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, "
+         "session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, "
+         "time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, "
+         "dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, "
          "tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, "
          "token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }")
 

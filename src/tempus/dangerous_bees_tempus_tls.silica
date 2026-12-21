@@ -414,8 +414,8 @@ fn tlnk(msg: (:open, actor_ref, string) | (:tx, string, actor_ref) | (:credit, i
         _: boolean <- case opened of {
             true -> {
                 sequence proc[concurrency]
-                    mono: int64 <- monotonic_time();
-                    now_ms: uint64 <- to_uint64(mono / 1000000);
+                    mono: uint64 <- monotonic_time_uint64();
+                    now_ms: uint64 <- mono / 1000000;
                     left: uint64 <- case st.hs_ms > now_ms of { true -> st.hs_ms - now_ms; false -> 0 };
                     _: timer_ref <- send_after(left, me, :timeout impl ActorMessage {})
                 produces pure true end
@@ -568,8 +568,8 @@ fn l_act(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
                 // since 2026-11-20): the connection's carrier is started here, unsupervised, as the listener used to
                 c: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), fd: fd, rx_credit: 0, up: false, listening: false, link_spec: "" }, dangerous_tcp_carrier@carrier, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
                 // the accepted connection's one bound begins here (ruling NQ-14): its link gets the deadline
-                mono: int64 <- monotonic_time();
-                dl: uint64 <- to_uint64(mono / 1000000) + st.hs_ms;
+                mono: uint64 <- monotonic_time_uint64();
+                dl: uint64 <- mono / 1000000 + st.hs_ms;
                 l: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), car: c, w: c, h: 0 - 1, role: 2, phase: 0, credit: 0, car_out: false, sent: 0, told: false, spec: st.spec, dial: st.dial, hs_ms: dl }, tlnk, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
                 _: boolean <- cast(st.owner, (:accepted, l, "peer:accepted") impl ActorMessage {})
             produces pure st.owner end
@@ -593,4 +593,3 @@ fn tlnkl(msg: (:open, actor_ref, string) | :close | (:link_up, string) | (:accep
         hs: uint64 <- st.hs_ms
     produces pure (:no_reply, { owner: owner, car: car, spec: spec, dial: dial, hs_ms: hs }) end
 }
-

@@ -79,8 +79,8 @@ fn net_listen(c: dangerous_actor_ref, sl: actor_ref, me: actor_ref, io_ms: uint6
 }
 // the redial settings and a redial's link (nrd, below)
 fn node_redial_on() -> boolean { bees_peers@redial_on() }
-fn node_redial_initial() -> int64 { bees_peers@redial_initial_ms() }
-fn node_redial_max() -> int64 { bees_peers@redial_max_ms() }
+fn node_redial_initial() -> uint64 { bees_peers@redial_initial_ms() }
+fn node_redial_max() -> uint64 { bees_peers@redial_max_ms() }
 fn node_redial_link(i: int64, c: dangerous_actor_ref, aux: dangerous_actor_ref, rd: actor_ref, me: actor_ref, io_ms: uint64, tick_ms: uint64, k: int64) -> { conn: actor_ref, tx: actor_ref } {
     net_dial_link(i, c, rd, me, io_ms, tick_ms, k)
 }
@@ -93,12 +93,12 @@ fn node_redial_link(i: int64, c: dangerous_actor_ref, aux: dangerous_actor_ref, 
 //   5 stable    a link that lived max_ms (its generation is still the current one and it was not lost) resets the attempt count to 0
 // nrd is the only retry loop and every attempt is an audit line (never silent); the delay doubles to max_ms and stays there. A peer
 // whose name cannot be resolved at all (the resolver edge printed dns_error) never opens a carrier and so is not retried. The redial's attempt number is also the dial attempt k: a name with several addresses is tried address by address (bees_resolve_edge.part).
-fn nrd_delay(n: int64, d: int64, cap: int64) -> int64 {
+fn nrd_delay(n: int64, d: uint64, cap: uint64) -> uint64 {
     case d >= cap of { true -> cap; false -> case n <= 1 of { true -> d; false -> nrd_delay(n - 1, d * 2, cap) } }
 }
-fn nrd_after(me: actor_ref, ms: int64, op: int64, arg: int64) -> boolean {
+fn nrd_after(me: actor_ref, ms: uint64, op: int64, arg: int64) -> boolean {
     sequence proc[concurrency]
-        t: timer_ref <- send_after(to_uint64(ms), me, (:bees, op, arg, me, me) impl ActorMessage {})
+        t: timer_ref <- send_after(ms, me, (:bees, op, arg, me, me) impl ActorMessage {})
     produces pure true end
 }
 // the link's connection actor may end now: nothing here holds it any more (kind 9)
@@ -112,8 +112,8 @@ fn nrd_lost(st: { peer: int64, attempt: int64, gen: int64, alive: boolean, aux: 
         false -> { attempt: st.attempt, gen: st.gen, alive: false };
         true -> {
             sequence
-                d: int64 <- nrd_delay(st.attempt + 1, node_redial_initial(), node_redial_max());
-                _: atom <- bees_ingress@audit("link lost; redial scheduled, delay in ms", bees_peers@peer_name(st.peer), d);
+                d: uint64 <- nrd_delay(st.attempt + 1, node_redial_initial(), node_redial_max());
+                _: atom <- bees_ingress@audit_ms("link lost; redial scheduled, delay in ms", bees_peers@peer_name(st.peer), d);
                 _: boolean <- nrd_after(me, d, 3, 0)
             produces pure { attempt: st.attempt + 1, gen: st.gen, alive: false } end
         }

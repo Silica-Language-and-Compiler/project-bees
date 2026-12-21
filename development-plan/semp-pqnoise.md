@@ -846,7 +846,7 @@ finished there). Read against BEES's code; nothing was built or run, because the
 | The whitelist before any KEM work, the cap on connections, the handshake's timer | So (`pq_unknown_peer`, `pq_slots_full`, `hs_ms`) |
 | The owner is told of a peer only when its first transport message has opened | So (14.7) |
 | Forget on every path, also when `:pqc_handshake_finish` is refused (a message 2 that does not open now leaves the handshake standing) | So: any refused answer ends the link through `ended`, which hands the helper the handshake's handle (`st.hs`, kept since message 1 was made), and the helper forgets it |
-| `:pqc_session_check_peer_key` for a peer's key when first given | **Not done.** The check at boot proves each key's fingerprint, not that the key passes the check of FIPS 203. To add to the checker actor (`trust_pq_ck`) when builds are allowed |
+| `:pqc_session_check_peer_key` for a peer's key when first given | **Done 2026-12-20, built and run on the three platforms** (14.10, 14.11; `trials/n6_trust_pq`, output `badkey.a`): the checker actor asks it of every peer's and pin's key after its fingerprint has agreed |
 
 **Decided by PQC_encrypt, and what follows for BEES.**
 
@@ -870,3 +870,160 @@ finished there). Read against BEES's code; nothing was built or run, because the
   the latest macOS compiler ran out of time (14.8); BEES needs `:pqc_hasher` and the key store beside the session
   actor. Not tried.
 - *Compiling needs up to about 8 GB of memory.* Not checked against the two Linux hosts.
+
+### 14.10 PQC_encrypt v0.2.0: only what BEES uses, and SEMP's only encryption (2026-12-20)
+
+**Installed.** `make ext` moved BEES from v0.1.1 to **v0.2.0** (released 2026-12-20); `silica.bom`, the CBOM (version 7)
+and the BOM record it. The link from `ext/PQC_encrypt` to a checkout is gone. v0.2.0 has what 14.8 and 14.9 were
+written against (answers by reference, `:pqc_session_identity`, the Linux package and TPM key store), and the API BEES
+uses is unchanged from the checkout of 14.9.
+
+**The question: how much of PQC_encrypt should BEES use?** Read against PQC_encrypt's `docs/minimal-core.md`,
+`docs/developer-responsibilities.md` and `docs/specification.md`, and against the TRUST and TEMPUS designs here
+(sections 3, 12.5, 13, 14.5 to 14.7).
+
+| BEES needs | PQC_encrypt's way of use (minimal-core, section 3) | Actor |
+|---|---|---|
+| TRUST: a mutually authenticated, encrypted connection between two nodes that know each other's key (pqKK), the node's identity kept across restarts | "PQNoise sessions, with your own link" | `session` |
+| TRUST and TEMPUS: SHA-512 of a public key (the fingerprint, `peer_id`), of a token (the cache, section 13), of a message 1 (the replay window, 12.5) | "Hashing" | `hasher` |
+| TEMPUS: a connection from a caller the node does not know in advance, whose key travels encrypted (pqIK) | "PQNoise sessions, with your own link" | `session` |
+| TEMPUS: the producer signs a token, a node verifies it without contact (ML-DSA-87, context `tempus/2 token`) | "Signing and verifying" | `signer` |
+
+So: **TRUST needs `session` and `hasher`. TEMPUS needs those and `signer`. Nothing else.**
+
+| Part of PQC_encrypt | Used? | Why |
+|---|---|---|
+| `cipher`, `kem`, `key_deriver` ("your own protocol from parts") | No | BEES builds no protocol of its own. Everything it seals goes through a session, and it derives no key itself. PQC_encrypt's advice is to prefer a published construction, which PQNoise is |
+| `partner`, `controller`, its TCP link (the partner protocol) | No | It is PQC_encrypt's own trust model (a controller, enrollment, a trust list) and its own frames. BEES has its own: whitelist, pins, producer tokens, one session for each TCP connection behind a 2-byte length (R2 of section 11; PQC_encrypt's own advice of 2026-12-19) |
+| HSS/LMS verification | No | BEES verifies no firmware |
+| The ready-made packages `dist/hosted`, `dist/linux` | No longer | They hold every actor: 24,759 lines of Silica on macOS |
+
+**What changed in BEES.**
+
+- `tools/bees_pqc.py package` has the release's own `tools/package.py` make a package with the actors a program
+  names, into `build/pqc_encrypt/package/<platform>/<actors>` (not in git). With `session` and `hasher` it is 13,064
+  lines on macOS, a little over half of the full package; with `signer` 15,959. `prepare` links a leaf to it. A file
+  of the package is rewritten only when it differs, and nothing is written into `ext/`.
+- A leaf names its actors in `PQC_ACTORS` (`tools/pqc_trial.mk`); the default is `session hasher`, which the four
+  leaves that exist use. Any actor but `session`, `hasher` and `signer` is refused, with the reason.
+- **BEAM mode uses nothing of PQC_encrypt**, and keeps OpenSSL TLS (D58; the owner again, 2026-12-20).
+  `tools/test_bees_pqc.py` fails when a source or a trial of BEAM mode names PQC_encrypt, or when anything outside
+  TRUST, TEMPUS and their trials does.
+- On Linux, PQC_encrypt v0.2.0 reads `PQC_TPM_TCTI` only in a program whose key store was compiled with
+  `-DPQC_TPM_TCTI_FROM_ENV`. A trial's is (`prepare --tpm-from-env`), because a trial runs on a software TPM of its
+  own. A program for use is built without, and uses the machine's TPM whatever its environment says.
+- The check of the keys at boot (14.8) also asks PQC_encrypt whether each peer's and each pin's key may be used
+  (`:pqc_session_check_peer_key`, FIPS 203 section 7.2), and tells apart a key store that is out of use
+  (`:pqc_key_store_unavailable`: the identity exists and cannot be had in this run; no new one is made in its place)
+  from a handle that names nothing.
+
+**BEES's part of what PQC_encrypt leaves to a program** (`docs/developer-responsibilities.md`), for TRUST:
+
+| Responsibility | BEES |
+|---|---|
+| Decide whom to talk to; pin keys | The whitelist and the pins, with the public keys in the configuration |
+| Act on nothing until the peer is authenticated | The owner hears of a peer only when its first transport message opens (14.7) |
+| Bound handshakes in time | `hs_ms` |
+| End every session on every path, and forget | `ended` and the helper (14.5, 14.9) |
+| Limit what is accepted | 16 connections for a node; an unlisted fingerprint is closed before any KEM work |
+| Limit callers by address | **Not done for TRUST** (14.9). Designed for TEMPUS (12.5) |
+| The session limit of 2^32 messages | A refused seal closes the connection (`pq_refused`); TRUST then connects again. Not trialed |
+| Keep handles; ask `:pqc_session_identity` after a restart | The handle is in the node's configuration; asked at boot |
+| Never make a new identity when the store is unavailable | Refused at boot, as above (compiled; no trial makes a key store unavailable, so the refusal itself has not been run) |
+| Protect the store file, the Keychain and the TPM | The developer's, said in `contract/what-is-required-to-use.md` |
+| Use the package, not the sources | So |
+| Never call it FIPS 140-3 validated | So |
+
+**Decided 2026-12-20 (owner): SEMP uses PQC_encrypt as its only encryption option** (roadmap D60). TRUST and TEMPUS
+are to have no TLS link, not even as a choice. This is step 4 of 14.4 with nothing left behind. What it takes out:
+
+- the TLS link of TRUST (`src/shim/bees_trust_link_tls.part`, and `--link tls` as the default of
+  `tools/bees_trust_gen.py`), certificates as identities, the option `classical_allowed_certs` (D44), and the TLS
+  profiles of TRUST and TEMPUS in the native TLS engine, which stays for BEAM mode alone;
+- TEMPUS over TLS with Ed25519 tokens and proof of possession, in favour of pqIK and ML-DSA-87 tokens (sections 3.3,
+  12.5, 13), in the nodes, the bridges and the clients in other languages;
+- the trials and examples of TRUST and TEMPUS over TLS, which move to PQNoise or go.
+
+None of that is begun. It needs builds on every platform.
+
+**Checked.** `tools/test_bees_pqc.py` (24 tests), `tools/bees_pq_gen.py --check`, `tools/check_cbom.py --require-pqc`
+and `tools/bees_bom.py check` pass; both packages were made from the installed v0.2.0.
+
+**Not checked on 2026-12-20 when this section was written.** Nothing had been compiled. See 14.11 for the builds.
+
+### 14.11 PQC_encrypt v0.2.1 and Silica v0.1.7: built and run on the three platforms (2026-12-20)
+
+**Installed.** `make ext` moved BEES from v0.2.0 to **v0.2.1** (released 2026-12-20: no change of API, wire format or
+behaviour; it needs Silica v0.1.7 or later, whose runtime no longer loses a list entry on Linux). `make compilers`, and
+`silica update` on the two Linux machines, moved every machine to Silica v0.1.7: `silica-999879-macos-applesilicon`,
+`silica-999912-linux-x86_64`, `silica-999912-linux-aarch64`.
+
+**The four PQNoise trials**, each with the two-actor package (`session`, `hasher`), on macOS (Apple Silicon), Linux
+x86-64 (Ubuntu 24.04) and Linux AArch64 (Debian 13, a Raspberry Pi 5 with 4 GB):
+
+| Trial | Outputs | Result |
+|---|---|---|
+| `p1_pq_link` | 1 | The same bytes on the three platforms, and the same as the macOS golden recorded against PQC_encrypt `fe2f570` |
+| `p2_pq_tcp` | 7 | The same |
+| `n6_trust_pq` | 15 | The same for the 14 outputs there were; `badkey.a` is new (below) |
+| `n7_trust_mux_pq` | 9 | The same |
+
+The Linux goldens are recorded, and the four trials list the three platforms. On macOS a trial builds and runs in one
+to two and a half minutes; before the smaller package the compile of PQC_encrypt's one large unit had run past its
+time limit under the newest macOS compiler.
+
+**The check of the keys at boot, run.** `n6_trust_pq` starts node a once more with a second whitelist entry whose key
+is 1568 bytes of 255 and whose fingerprint is the SHA-512 of those bytes. The fingerprint agrees, PQC_encrypt answers
+`:pqc_mlkem_bad_encapsulation_key` to `:pqc_session_check_peer_key`, and the node refuses to start:
+`[trust] boot refused: keys: this public key is not one ML-KEM-1024 may use (the check of FIPS 203, section 7.2); its
+fingerprint: f7f4...d639`, then `[trust] no actor was started`, exit 1 (output `badkey.a`). Every other start in the
+two TRUST trials passes the same check with `:pqc_done`. The refusal for a key store that is out of use
+(`:pqc_key_store_unavailable`) is compiled and has not been run: no trial makes a key store unavailable.
+
+**Two faults of 14.10's tools, found by the first build and corrected.** Two trials made ready at one time wrote the
+package into one folder (each call now has a folder of its own, and a file is put in place whole). The check that no
+unit but `bees_atoms` writes an atom (D30) took the package's units for BEES's own (it now leaves the package alone,
+as it leaves `ext/` alone).
+
+**What Silica v0.1.7 changed for BEES** (not PQC_encrypt's doing; BEES floats to the latest compiler):
+
+- The width built-ins (`to_int8` ... `to_uint64`, and the float ones) left the language on 2026-12-15: Silica has no
+  data type conversions. BEES used `to_uint64` and `to_int64` in 16 units, mostly to hand a number of milliseconds
+  from a configuration (an `int64`) to `send_after` (a `uint64`). The answer (the owner's, 2026-12-20) is to give each
+  value its type at its source, so that nothing is converted. It was done on 2026-12-21, with Silica v0.1.9, which
+  added `monotonic_time_uint64()`:
+  - Every duration of a configuration is a `uint64`: the fields of the TRUST and BEAM configuration records, what
+    `tools/bees_config_trust.py` and `tools/bees_config_beam.py` write, the store's record table (`tools/bees_pack.py`,
+    a new field kind `ms`) and the reader units made from it, the checks (`bees_check@uint_why`, `bees_check@unum`),
+    and the derived values. A program that builds a configuration record itself writes these fields as `uint64`.
+  - The packed words of `bees_trust_values`: a word of durations is a `uint64` (`word_t`, `word_v`, `word_l`), a
+    word of counts an `int64` (`word_a`, `word_b`, `word_s`). `word_s` and `word_v` were regrouped to keep the two
+    apart: `s` is max_inflight, max_calls and slots_max; `v` is max_age_ms, drain_ms and idle_ms.
+  - A reading of the clock that is compared with a duration is `monotonic_time_uint64()`: the TEMPUS deadline
+    (`tempus_deadline`, `left_ms`, the TLS link's two readings) and the idle limit of a TRUST session.
+  - The session's `goaway` frame encodes its `drain_ms` from the `uint64` (the same bytes as before for the same
+    number), and the session actor hands the encoded frame to its sender.
+  - A core id is a `uint64` in `src/shim/bees_place.silica`: `first/2`, `core_of/1`, `place/2`, `turn/2` and `start/2`
+    take and give `uint64` (the `pl` word, a core, the quantum, `check_every`). A core's place in a list stays an
+    `int64` count; the coordinator learns each run queue's core id from the run queue.
+  - The wait of the TEMPUS test unit's clock message is decoded as a `uint64`.
+  No unit holds a function that changes a number's type. This touches BEAM-mode units too; it adds nothing of
+  PQC_encrypt to them.
+- A `float32` has no `(:etf)` form any more (E2419). The demo payload of `trials/m4_demo` carries a `float64` in its
+  place, and `contract/wire-v1.md` section 5.3 says so.
+- SD-61 (`development-plan/silica-defects.md`): a literal compared with a remainder of a `uint64` is typed `int64`.
+- 775 links in the trials named `../silica/compiler/stdlib`, a Silica checkout beside the repository. On the Linux
+  machines that checkout is older than the compiler, so every trial that uses a carrier or `wire_etf` failed to compile
+  there. `tools/silica.mk` now makes `build/silica_stdlib`, a link to the standard library of the compiler in use, for
+  the trials' links to name.
+
+**Silica v0.1.9 and the whole suite (2026-12-21).** Every machine was moved to Silica v0.1.9
+(`silica-999877-macos-applesilicon`, `silica-999910-linux-x86_64`, `silica-999910-linux-aarch64`) and the whole suite run
+on all three after the change of types above. macOS: 116 of 117 trials passed; `n2_mesh` failed its redial case in
+that run and passed 9 of 9 three times when run alone. Linux x86-64 and Linux AArch64: 94 of 100 passed; the other six
+compared against goldens recorded with older compilers, were recorded again and pass
+(`development-plan/silica-defects.md`, the section of 2026-12-20). The four PQNoise trials gave the same output as
+before on all three (`p1_pq_link` 1, `p2_pq_tcp` 7, `n6_trust_pq` 15, `n7_trust_mux_pq` 9). One fault outside the
+trials was corrected: the Python TEMPUS node's `stop()` did not end on Linux, where closing a listening socket does
+not wake a thread that is in `accept()`; it now shuts the socket down first
+(`example_tempus_clients/python/lib/bees_tempus_node.py`). `make kit` stopped at that test on both Linux machines.

@@ -51,7 +51,7 @@ Only the trials that test BEAM mode against a stock Erlang node need Erlang/OTP,
 
 **BEES pins no version of PQC_encrypt.** It moves to the latest release. `make ext` asks the silica command line for it; the command line checks the release against its published SHA-256, refuses a package without a cryptographic bill of materials, unpacks it into `ext/PQC_encrypt`, and writes the release it installed into `silica.bom`. That line records the release BEES was last built with; nobody edits it by hand. `make check-pqc` says whether what is installed is what is recorded.
 
-For now no release of PQC_encrypt has everything BEES uses, so the BEES working tree links `ext/PQC_encrypt` to a checkout of PQC_encrypt, and `make ext` installs nothing while that link is there.
+BEES compiles only the parts of PQC_encrypt it uses: the session actor (the PQNoise handshake, sessions and the node's identity) and the hasher (SHA-512). TEMPUS will add the signer (ML-DSA-87). BEAM mode uses none of it.
 
 PQC_encrypt keeps a node's identity in its key store:
 

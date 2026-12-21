@@ -83,7 +83,7 @@ TLS_USES = ["dangerous_bees_tls_native", "dangerous_bees_tls"]
 # go in a manifest beside it, NAME.atoms, which the build's atom check reads (D30).
 PQ_USES = ["Supervisor", "dangerous_PqcEncrypt", "PqcReady", "bees_pq_link", "dangerous_bees_pq_net"]
 PQ_ATOMS = ["peer", "pin", "pqc_session", "pqc_encrypt", "pqc_hasher", "pqc_sha512", "pqc_session_new_identity", "pqc_request",
-            "pqc_done", "pqc_key_store_not_ready", "pqc_session_identity", "none", "ck", "bees_trust_pq_keys", "bees_trust_pq_new"]
+            "pqc_done", "pqc_key_store_not_ready", "pqc_key_store_unavailable", "pqc_session_identity", "pqc_session_check_peer_key", "none", "ck", "bees_trust_pq_keys", "bees_trust_pq_new"]
 # N5 (sessions): the units the root unit of a program built with the session code uses, and the functions of bees_trust_node.part that
 # bees_trust_mux.part replaces (the originals stay in the root unit under the name with _b1)
 MUX_USES = ["bees_trust_mux_frame", "bees_trust_slots", "dangerous_bees_trust_mux"]

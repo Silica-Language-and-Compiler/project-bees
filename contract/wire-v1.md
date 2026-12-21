@@ -379,7 +379,7 @@ compared byte for byte with the vectors by `tools/test_bees_wire_gen.py`).
 | `int8`..`int64`, `uint8`..`uint64` | the smallest of `SMALL_INTEGER_EXT` (97, 0..255), `INTEGER_EXT` (98, 32-bit signed), `SMALL_BIG_EXT` (110, at most 8 digit bytes, fewest digits) | 97, 98 and 110 with **at most 8 digit bytes**; any valid encoding of a value in the declared range (a `SMALL_BIG_EXT` for 5 is accepted); a value outside the width is `:out_of_range`; a 9th digit byte is `:out_of_range`; a sign byte above 1 is `:bad_tag`; a `uint64` above the `int64` range is carried as a small big |
 | `char` | as an integer, 0 to 127 | the same, range-checked (`:out_of_range` above 127), and an element of a STRING_EXT |
 | `float64` | `NEW_FLOAT_EXT` (70) | 70 only; the old text float (99, written by `minor_version` 0) is `:unsupported`; infinity and NaN are `:out_of_range`; `-0.0` and subnormals round-trip |
-| `float32` | `NEW_FLOAT_EXT` of the same value as a `float64` (exact widening) | 70; a `float64` that a `float32` cannot hold exactly is `:out_of_range` |
+| `float32` | **Not in the typed subset since Silica v0.1.7** (found 2026-12-20): a `float32` component has no `(:etf)` form (E2419), because ETF carries a float only as a float64 and the language has no type conversions. Declare the component `float64`. Before that it was written as `NEW_FLOAT_EXT` of the same value | not read |
 | `boolean` | the atoms `true`, `false` as `SMALL_ATOM_UTF8_EXT` | any of the four atom tags; another atom is `:bad_variant`; an integer is `:bad_tag` |
 | `atom` | `SMALL_ATOM_UTF8_EXT` (119) | 119, 118, 115, 100; the spelling MUST be **an atom the program holds** (else `:unknown_atom`); an empty spelling is `:unknown_atom` |
 | `string` | `BINARY_EXT` (109), at most 1024 bytes | 109 only (a list is `:bad_tag`) |
@@ -433,7 +433,7 @@ are what a payload or a control message is refused with and what an audit line p
 | 5 | `:too_large` | a frame over 4096 bytes held, a write past the buffer |
 | 6 | `:too_deep` | the 17th level |
 | 7 | `:too_long` | a list or tuple over 256, a binary over 1024, an atom over 255 bytes |
-| 8 | `:out_of_range` | an integer outside the declared width, a 9-digit big, infinity, NaN, a `float64` a `float32` cannot hold |
+| 8 | `:out_of_range` | an integer outside the declared width, a 9-digit big, infinity, NaN |
 | 9 | `:bad_utf8` | text bytes that are not UTF-8 |
 | 10 | `:unknown_atom` | an atom the program does not hold (including the empty atom); a target name that is no message |
 | 11 | `:bad_variant` | a `boolean` that is another atom |

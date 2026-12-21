@@ -39,7 +39,7 @@ def ty(fields):
     parts = []
     for f in fields:
         k = f[1]
-        t = {"int": "int64", "str": "string", "secret": "string", "bool": "boolean"}.get(k)
+        t = {"int": "int64", "ms": "uint64", "str": "string", "secret": "string", "bool": "boolean"}.get(k)
         if k == "rec":
             t = ty(f[4])
         elif k == "list":
@@ -89,7 +89,7 @@ class Unit:
         parts = []
         for f in fields:
             k = f[1]
-            if k == "int":
+            if k in ("int", "ms"):
                 v = "0"
             elif k in ("str", "secret"):
                 v = '""'
@@ -124,6 +124,8 @@ class Unit:
             if k == "int":
                 lo_text = f"0 - {-lo}" if lo < 0 else str(lo)
                 checks.append((f"{v} < {lo_text} or {v} > {hi}", f"{p}: outside {lo}..{hi}"))
+            elif k == "ms":
+                checks.append((f"{v} > {hi}", f"{p}: outside {lo}..{hi}"))
             elif k in ("str", "secret"):
                 cond = f"length_bytes({v}) > {hi}" if lo == 0 else f"length_bytes({v}) < {lo} or length_bytes({v}) > {hi}"
                 checks.append((cond, f"{p}: length outside {lo}..{hi}"))
@@ -345,6 +347,8 @@ class Unit:
             p, v = f"{path}.{name}", f"{var}.{name}"
             if k == "int":
                 lines.append(f'_: atom <- say_n("{p} = ", {v})')
+            elif k == "ms":
+                lines.append(f'_: atom <- say_u("{p} = ", {v})')
             elif k == "str":
                 if f[3] > 512:
                     lines.append(f'_: atom <- say_len("{p} = ", {v})')
@@ -377,6 +381,7 @@ class Unit:
     def show_fns(self):
         self.w("// ---- the sanitized summary (bees-config-file.md section 4 rule 11): every value except the secrets ----")
         for fn, body in (("say_n(label: string, n: int64)", ["_: atom <- print(label)", "_: atom <- print_int64(n)"]),
+                         ("say_u(label: string, n: uint64)", ["_: atom <- print(label)", "_: atom <- print_uint64(n)"]),
                          ("say_s(label: string, s: string)", ["_: atom <- print(label)", '_: atom <- print("\\"")', "_: atom <- print(s)", '_: atom <- print("\\"")']),
                          ("say_len(label: string, s: string)", ["_: atom <- print(label)", '_: atom <- print("(")', "_: atom <- print_int64(length_bytes(s))", '_: atom <- print(" bytes)")']),
                          ("say_secret(label: string, s: string)", ["_: atom <- print(label)", '_: atom <- print(case length_bytes(s) > 0 of { true -> "(secret, not shown)"; false -> "(none)" })']),

@@ -1,7 +1,7 @@
 // ---- the node's startup (what a compiler's generated startup does): the language's (:tcp) carrier for the one link
 // (carrier_new, the edge section), then the node. open_ms is unused since the language's carrier replaced the native edge
 // (it connects or fails at once; the listener is bound before the dialer starts); it stays for the roles' shape.
-fn node_start(open_ms: int64, io_ms: uint64, tick_ms: uint64) -> actor_ref {
+fn node_start(open_ms: uint64, io_ms: uint64, tick_ms: uint64) -> actor_ref {
     sequence
         c: dangerous_actor_ref <- carrier_new();
         n: actor_ref <- net_start(c, io_ms, tick_ms)

@@ -69,12 +69,12 @@ fn verdict(ok: boolean, why: string) -> string { case ok of { true -> "accepted"
 // A body of no tempus/1 kind: a node's library refuses it (the first reason below is the library's). The two test-only
 // frames are read by the test unit alone (src/tempus_test/bees_tempus_test.silica; owner's ruling of 2026-11-20), which
 // this trial lists as a test program does.
-fn clock_text(r: { ok: boolean, why: string, ms: int64, wait: int64, later: int64 }) -> string {
+fn clock_text(r: { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 }) -> string {
     case r.ok of {
         false -> concat("refused: ", r.why);
         true -> case r.wait > 0 of {
             false -> concat("accepted ms ", snum(r.ms));
-            true -> concat(concat(concat("accepted ms ", snum(r.ms)), concat(" wait ", num(r.wait))), concat(" later ", snum(r.later)))
+            true -> concat(concat(concat("accepted ms ", snum(r.ms)), concat(" wait ", bees_trust_frame@uint_text(r.wait))), concat(" later ", snum(r.later)))
         }
     }
 }
@@ -83,7 +83,7 @@ fn read_test(body: string) -> string {
     lib: string <- concat("the library refuses it (", concat(bees_tempus_frame@why_refused(body), "); the test unit: "));
     case bees_tempus_test@kind(body) of {
         9 -> { r: { ok: boolean, why: string, store: int64 } <- bees_tempus_test@dec_tick(body); concat(lib, concat("tick ", case r.ok of { true -> concat("accepted store ", num(r.store)); false -> concat("refused: ", r.why) })) };
-        10 -> { r: { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } <- bees_tempus_test@dec_clock(body); concat(lib, concat("clock ", clock_text(r))) };
+        10 -> { r: { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } <- bees_tempus_test@dec_clock(body); concat(lib, concat("clock ", clock_text(r))) };
         _: int64 -> concat("refused: ", bees_tempus_frame@why_refused(body))
     }
 }

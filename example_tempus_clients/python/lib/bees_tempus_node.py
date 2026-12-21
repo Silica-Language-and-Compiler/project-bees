@@ -665,6 +665,12 @@ class Node:
             except Exception:
                 pass
         if self._listener is not None:
+            # On Linux a close does not wake a thread that is in accept(); a shutdown does. macOS refuses the
+            # shutdown of a listening socket (ENOTCONN), and there the close is what wakes it.
+            try:
+                self._listener.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             try:
                 self._listener.close()
             except OSError:

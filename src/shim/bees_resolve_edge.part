@@ -29,6 +29,13 @@ fn rs_text_from(n: int64, acc: string) -> string {
         false -> rs_text_from(n / 10, concat(substring("0123456789", n % 10, n % 10 + 1), acc))
     }
 }
+// a duration in milliseconds (uint64) as decimal text
+fn rs_udigit(d: uint64) -> string {
+    case d of { 0 -> "0"; 1 -> "1"; 2 -> "2"; 3 -> "3"; 4 -> "4"; 5 -> "5"; 6 -> "6"; 7 -> "7"; 8 -> "8"; _: uint64 -> "9" }
+}
+fn rs_utext_from(n: uint64, acc: string) -> string {
+    case n < 10 of { true -> concat(rs_udigit(n), acc); false -> rs_utext_from(n / 10, concat(rs_udigit(n % 10), acc)) }
+}
 fn rs_tag(msg: (:bees, int64, string)) -> int64 {
     case msg of { (:bees, t: int64, _s: string) -> t }
 }
@@ -119,14 +126,14 @@ fn rdial(msg: (:bees, int64, string), st: { c: dangerous_actor_ref, owner: actor
         _: atom <- case fin == 1 of { true -> stop_self(:normal); false -> :ok }
     produces pure (:no_reply, { c: st.c, owner: st.owner, host: st.host, port: st.port, ms: st.ms, tag: st.tag, k: st.k, lo: st.lo, done: st.done or t == 0 - 1 }) end
 }
-fn rs_timer(me: actor_ref, budget: int64) -> boolean {
+fn rs_timer(me: actor_ref, budget: uint64) -> boolean {
     sequence proc[concurrency]
-        t: timer_ref <- send_after(to_uint64(budget), me, (:bees, 0 - 1, "") impl ActorMessage {})
+        t: timer_ref <- send_after(budget, me, (:bees, 0 - 1, "") impl ActorMessage {})
     produces pure true end
 }
-fn rs_start(c: dangerous_actor_ref, owner: actor_ref, host: string, port: int64, budget: int64, k: int64, lo: boolean) -> boolean {
+fn rs_start(c: dangerous_actor_ref, owner: actor_ref, host: string, port: int64, budget: uint64, k: int64, lo: boolean) -> boolean {
     sequence proc[concurrency]
-        ms: string <- rs_text_from(budget, "");
+        ms: string <- rs_utext_from(budget, "");
         w: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_resolve@rslv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         d: actor_ref <- spawn({ c: c, owner: owner, host: host, port: port, ms: ms, tag: k + 1, k: k, lo: lo, done: false }, rdial, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- rs_timer(d, budget);
@@ -136,7 +143,7 @@ fn rs_start(c: dangerous_actor_ref, owner: actor_ref, host: string, port: int64,
 // net_resolve(c, owner, host, port, budget, k, lo): resolve host, then open the carrier c for owner at "<ipv4>:port:budget" (budget:
 // the dial budget open_ms, also the lookup's; k: the dial attempt, 0 for the first and the redial's number for a redial, which picks
 // the (k mod n)th address; lo: a loopback-only setting). An IPv6 literal is never looked up: not built yet (SR-2).
-fn net_resolve(c: dangerous_actor_ref, owner: actor_ref, host: string, port: int64, budget: int64, k: int64, lo: boolean) -> boolean {
+fn net_resolve(c: dangerous_actor_ref, owner: actor_ref, host: string, port: int64, budget: uint64, k: int64, lo: boolean) -> boolean {
     case bees_addr@is_ipv6_literal(host) of {
         true -> {
             sequence

@@ -1,0 +1,8 @@
+listening on 127.0.0.1 port:26500
+a connection was accepted
+link up pq:responder
+the peer's fingerprint came first, 64 bytes: yes
+received call demo:add [1, 2]
+send credits from the link, in all: 9
+link down closed
+exit=0

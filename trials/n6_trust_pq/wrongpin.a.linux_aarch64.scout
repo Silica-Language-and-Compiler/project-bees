@@ -1,0 +1,8 @@
+[trust] transport: PQNoise pqKK (ML-KEM-1024, AES-256-GCM, SHA-512) through PQC_encrypt; peer identity: the SHA-512 of its public key
+[trust] mode trust, transport PQNoise pqKK (prologue trust/2, ML-KEM-1024, AES-256-GCM, SHA-512; peers by the SHA-512 of their public key, the whitelist and the pins only), listen 127.0.0.1:26600, whitelist 2 entries, pinned servers 0, frame_size_max 4096, args_len_max 4096, term_depth_max 32, call_timeout_ms 400, first_frame_timeout_ms 500, suspicion_limit 8, token_bytes 48, token_ttl_sec 300, one request per connection (B1)
+[trust] listening on 127.0.0.1:26600
+[trust audit] pq_refused fp=- the session engine refused a handshake message or a transport message; the connection is closed 0
+[trust audit] pq_refused fp=- the session engine refused a handshake message or a transport message; the connection is closed 1
+[trust audit] pq_refused fp=- the session engine refused a handshake message or a transport message; the connection is closed 2
+[trust audit] pq_refused fp=- the session engine refused a handshake message or a transport message; the connection is closed 3
+exit=0

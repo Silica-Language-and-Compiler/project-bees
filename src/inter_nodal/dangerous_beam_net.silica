@@ -95,13 +95,13 @@ fn hsf(kc: int64, seg: string) -> string {
     case k_tls(kc) of { true -> bees_dist@frame4(beam_dist@span(seg, 2, length_bytes(seg))); false -> seg }
 }
 // the node's derived values, from its holder (bees_beam_conf@hold): asked only at the moments that need a text or a per-peer value
-fn held(h: actor_ref) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
+fn held(h: actor_ref) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
     sequence proc[concurrency]
-        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- call(h, 0 impl ActorMessage {})
+        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- call(h, 0 impl ActorMessage {})
     produces pure k end
 }
 fn link_dials(h: actor_ref, idx: int64) -> boolean {
-    k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- held(h);
+    k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- held(h);
     l: { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } <- bees_beam_conf@link_of(k, idx);
     l.dials
 }
@@ -840,7 +840,7 @@ fn link_on(car: dangerous_actor_ref, st: { reaper: actor_ref, io_ms: uint64, tic
 }
 fn register(st: { reaper: actor_ref, io_ms: uint64, tick_ms: uint64, accepted: int64, auth: dangerous_actor_ref, ec: dangerous_actor_ref, slot: actor_ref, kc: int64, fm: int64, h: actor_ref }, port: int64) -> boolean {
     sequence proc[concurrency]
-        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- held(st.h);
+        k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } <- held(st.h);
         e: actor_ref <- spawn({ c: st.ec, lcar: st.ec, conn: st.reaper, kind: 1, port: port, done: false, buf: "", peer: 0 - 1, host: "", tls: k.tls, ms: k.open_ms, mst: k.open_text, ns: k.node_short, ps: "" }, epm, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         ok: boolean <- cast(st.ec, (:open, e, k.epmd_address) impl ActorMessage {})
     produces pure ok end
@@ -974,7 +974,7 @@ fn int_text(n: int64) -> string {
         false -> concat(int_text(n / 10), substring("0123456789", n % 10, n % 10 + 1))
     }
 }
-fn epm_up(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }, me: actor_ref) -> boolean {
+fn epm_up(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }, me: actor_ref) -> boolean {
     sequence proc[concurrency]
         req: string <- case st.kind == 1 of {
             true -> beam_dist@alive2_req(st.port, st.ns);
@@ -987,19 +987,19 @@ fn epm_up(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_r
 }
 // F1-1: a lookup (kind 2) is bounded by beam.open_timeout_ms from the moment its EPMD carrier is up: an EPMD that accepts and then
 // says nothing, or only part of an answer, would otherwise hold the link for ever (a late timer for an ended lookup is dropped)
-fn epm_arm(me: actor_ref, ms: int64) -> boolean {
+fn epm_arm(me: actor_ref, ms: uint64) -> boolean {
     sequence proc[concurrency]
-        t: timer_ref <- send_after(to_uint64(ms), me, :timeout impl ActorMessage {})
+        t: timer_ref <- send_after(ms, me, :timeout impl ActorMessage {})
     produces pure true end
 }
 // -> true when the exchange is over
-fn epm_rx(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }, b: string) -> boolean {
+fn epm_rx(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }, b: string) -> boolean {
     case st.kind == 1 of {
         true -> epm_reg(st, beam_dist@alive2_resp(b));
         false -> epm_look(st, beam_dist@port2_resp(b))
     }
 }
-fn epm_reg(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }, r: { code: int64, creation: int64 }) -> boolean {
+fn epm_reg(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }, r: { code: int64, creation: int64 }) -> boolean {
     case r.code of {
         1 -> credit(st.c, 1);
         0 -> {
@@ -1027,7 +1027,7 @@ fn epm_reg(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_
 // anyone: a (:tcp) carrier by remove_actor (it ends :normal at its next dispatch; a :close would make an unopened carrier cast its
 // :link_down to no owner, and an open that fails on purpose would end it with a failure exit); on a {transport, tls} node the BEAM
 // TLS link, which on a :close before its :open removes its own unopened carrier the same way and ends (dangerous_beam_tls@btls).
-fn epm_fail_link(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }) -> boolean {
+fn epm_fail_link(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(st.conn, (:link_down, :fault) impl ActorMessage {});
         _: boolean <- case st.tls of { true -> close_link(st.lcar); false -> epm_drop(st.lcar) }
@@ -1045,7 +1045,7 @@ fn epm_more(c: dangerous_actor_ref) -> boolean {
         _: boolean <- credit(c, 1)
     produces pure false end
 }
-fn epm_look(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }, r: { code: int64, port: int64 }) -> boolean {
+fn epm_look(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }, r: { code: int64, port: int64 }) -> boolean {
     case r.code of {
         1 -> epm_more(st.c);
         0 -> {
@@ -1065,7 +1065,7 @@ fn epm_look(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor
         }
     }
 }
-fn epm_event(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }, me: actor_ref) -> boolean {
+fn epm_event(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }, me: actor_ref) -> boolean {
     case msg of {
         (:link_up, _i: string) -> {
             sequence
@@ -1079,7 +1079,7 @@ fn epm_event(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:t
             true -> false;
             false -> {
                 sequence
-                    _: atom <- bees_ingress@audit("epmd: no answer within open_timeout_ms", st.ps, st.ms);
+                    _: atom <- bees_ingress@audit_ms("epmd: no answer within open_timeout_ms", st.ps, st.ms);
                     _: boolean <- close_link(st.c);
                     _: boolean <- epm_fail_link(st)
                 produces pure true end
@@ -1105,10 +1105,10 @@ fn first_colon(s: string, i: int64) -> int64 {
         false -> case at(s, i) == 58 of { true -> i; false -> first_colon(s, i + 1) }
     }
 }
-fn epm_dial_host(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }) -> string {
+fn epm_dial_host(st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }) -> string {
     case length_bytes(st.host) > 0 of { true -> st.host; false -> "" }
 }
-fn epm_host(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }) -> string {
+fn epm_host(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }) -> string {
     case msg of {
         (:link_up, i: string) -> case st.kind == 2 and first_colon(i, 0) > 0 of { true -> substring(i, 0, first_colon(i, 0)); false -> st.host };
         (:rx, _s: string) -> st.host;
@@ -1118,7 +1118,7 @@ fn epm_host(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx
         :timeout -> st.host
     }
 }
-fn epm_buf(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }) -> string {
+fn epm_buf(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }) -> string {
     case msg of {
         (:rx, s: string) -> concat(st.buf, s);
         (:link_up, _i: string) -> st.buf;
@@ -1130,7 +1130,7 @@ fn epm_buf(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_
 }
 // N2c teardown: a lookup (kind 2) is over when its carrier says its last word, link_down: it ends then, so that a node that dials again
 // and again through EPMD does not keep one idle actor per attempt (the registration, kind 1, lives as long as the node)
-fn epm_ends(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }) -> boolean {
+fn epm_ends(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout, st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }) -> boolean {
     case msg of {
         (:link_down, _w: atom) -> st.kind == 2;
         (:link_up, _i: string) -> false;
@@ -1142,8 +1142,8 @@ fn epm_ends(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx
 }
 fn epm(
     msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | :timeout,
-    st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }
-) -> (:no_reply, { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: int64, mst: string, ns: string, ps: string }) {
+    st: { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }
+) -> (:no_reply, { c: dangerous_actor_ref, lcar: dangerous_actor_ref, conn: actor_ref, kind: int64, port: int64, done: boolean, buf: string, peer: int64, host: string, tls: boolean, ms: uint64, mst: string, ns: string, ps: string }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         over: boolean <- epm_event(msg, st, me);

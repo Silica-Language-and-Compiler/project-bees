@@ -27,15 +27,16 @@ fn report(count: int64, broken: boolean) -> atom {
     produces pure :ok end
 }
 
-fn send_n(a: actor_ref, i: int64, n: int64) -> atom {
+// core: the core of this hundred, a uint64 (what migrate_actor takes) kept beside the int64 count: 0 to 9, then 0 again
+fn send_n(a: actor_ref, i: int64, n: int64, core: uint64) -> atom {
     sequence proc[concurrency]
-        core: uint64 <- to_uint64((i / 100) % 10);
+        next: uint64 <- case (i + 1) % 100 == 0 of { true -> (core + 1) % 10; false -> core };
         _: atom <- case i % 100 == 0 of {
             true -> migrate_actor(a, core);
             false -> :ok
         };
         _: boolean <- cast(a, i impl ActorMessage {});
-        r: atom <- case i + 1 == n of { true -> :ok; false -> send_n(a, i + 1, n) }
+        r: atom <- case i + 1 == n of { true -> :ok; false -> send_n(a, i + 1, n, next) }
     produces pure r end
 }
 
@@ -43,7 +44,7 @@ fn main() -> int64 {
     sequence proc[concurrency, device_io]
         _: atom <- bees_reporter@start();
         a: actor_ref <- spawn({ expect: 0, broken: false }, checker, stack_policy(0, :keep_last_message), state_policy(:keep_state_area), 1);
-        _: atom <- send_n(a, 0, 100000);
+        _: atom <- send_n(a, 0, 100000, 0);
         _: boolean <- cast(a, 0 - 1 impl ActorMessage {});
         _: int64 <- wait_for_exit()
     produces pure 0 end

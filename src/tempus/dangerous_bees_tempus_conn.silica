@@ -107,8 +107,8 @@ fn arm(me: actor_ref, ms: uint64, tag: int64) -> boolean {
 // the milliseconds from now to a deadline given as the monotonic clock's value in ms (0 when it has passed)
 fn left_ms(deadline: uint64) -> uint64 {
     sequence proc[concurrency]
-        m: int64 <- monotonic_time();
-        now: uint64 <- to_uint64(m / 1000000)
+        m: uint64 <- monotonic_time_uint64();
+        now: uint64 <- m / 1000000
     produces pure case deadline > now of { true -> deadline - now; false -> 0 } end
 }
 fn str_of(r: (:ok, string) | (:rejected, atom)) -> string {

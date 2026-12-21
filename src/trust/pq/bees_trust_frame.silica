@@ -53,6 +53,7 @@ export frame4/1;
 export hex/1;
 export short/1;
 export int_text/1;
+export uint_text/1;
 export audit/4;
 export word7/2;
 export bytes7/2;
@@ -455,6 +456,13 @@ fn digits(n: int64, acc: string) -> string {
         true -> concat(substring("0123456789", n, n + 1), acc);
         false -> digits(n / 10, concat(substring("0123456789", n % 10, n % 10 + 1), acc))
     }
+}
+// a uint64 (a duration in milliseconds) as decimal text
+fn udigit(d: uint64) -> string {
+    case d of { 0 -> "0"; 1 -> "1"; 2 -> "2"; 3 -> "3"; 4 -> "4"; 5 -> "5"; 6 -> "6"; 7 -> "7"; 8 -> "8"; _: uint64 -> "9" }
+}
+fn uint_text(n: uint64) -> string {
+    case n < 10 of { true -> udigit(n); false -> concat(uint_text(n / 10), udigit(n % 10)) }
 }
 fn int_text(n: int64) -> string {
     case n < 0 of { true -> concat("-", digits(0 - n, "")); false -> digits(n, "") }

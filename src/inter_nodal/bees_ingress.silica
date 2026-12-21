@@ -10,6 +10,7 @@ module bees_ingress;
 use bees_atoms;
 
 export audit/3;
+export audit_ms/3;
 export banner/0;
 export reason_text/1;
 export reason_atom/1;
@@ -74,6 +75,18 @@ fn int_text(n: int64) -> string {
         true -> concat("-", digits(0 - n, ""));
         false -> digits(n, "")
     }
+}
+// the same line for a duration in milliseconds (a uint64)
+fn udigit(d: uint64) -> string {
+    case d of { 0 -> "0"; 1 -> "1"; 2 -> "2"; 3 -> "3"; 4 -> "4"; 5 -> "5"; 6 -> "6"; 7 -> "7"; 8 -> "8"; _: uint64 -> "9" }
+}
+fn uint_text(n: uint64) -> string {
+    case n < 10 of { true -> udigit(n); false -> concat(uint_text(n / 10), udigit(n % 10)) }
+}
+fn audit_ms(kind: string, who: string, n: uint64) -> atom {
+    sequence proc[device_io]
+        _: atom <- println(concat(concat(concat("[bees audit] ", kind), concat(" ", who)), concat(" ", uint_text(n))))
+    produces pure :ok end
 }
 fn audit(kind: string, who: string, n: int64) -> atom {
     sequence proc[device_io]

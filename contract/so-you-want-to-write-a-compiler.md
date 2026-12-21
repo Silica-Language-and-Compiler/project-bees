@@ -386,7 +386,7 @@ local name. Nothing in the source mentions the network.
 
 `<name>` is `[a-z][a-z0-9_]*`. At most 16 `remote` and 16 `local` lines. A name cannot be both, or listed twice, and a
 `remote` must name a listed `peer` (`bees_config` rejects the manifest with `file:line: message`). `<type>` is Silica's own
-type text, restricted to the typed subset (`contract/wire-v1.md` section 5.3): the integer widths, `float32`, `float64`,
+type text, restricted to the typed subset (`contract/wire-v1.md` section 5.3): the integer widths, `float64` (not `float32` since Silica v0.1.7),
 `boolean`, `char`, `atom`, `string`, tuples of two or more, records of one or more fields, and `List[T]`. Anything else is a
 build error that names the message, the field path and the type. **Keep each record to two to four fields and group
 larger messages into nested records**: a flat record of 22 fields did not compile in 300 s (SD-36). A frame is at most 4096

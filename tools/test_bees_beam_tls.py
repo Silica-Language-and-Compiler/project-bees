@@ -149,8 +149,8 @@ class EdgeGen(unittest.TestCase):
     def test_plaintext_beam_program_uses_no_tls_unit(self):
         unit = self.gen(["dangerous_beam_net"])
         self.assertIn("fn beam_tls_built() -> boolean { false }", unit)
-        self.assertIn("fn beam_tls_link(c: dangerous_actor_ref, peer: int64, tls: boolean, kh: actor_ref, ms: int64) -> dangerous_actor_ref { c }", unit)
-        self.assertIn("fn beam_tls_listen(c: dangerous_actor_ref, owner: actor_ref, address: string, tls: boolean, kh: actor_ref, ms: int64) -> boolean {", unit)
+        self.assertIn("fn beam_tls_link(c: dangerous_actor_ref, peer: int64, tls: boolean, kh: actor_ref, ms: uint64) -> dangerous_actor_ref { c }", unit)
+        self.assertIn("fn beam_tls_listen(c: dangerous_actor_ref, owner: actor_ref, address: string, tls: boolean, kh: actor_ref, ms: uint64) -> boolean {", unit)
         self.assertNotIn("dangerous_beam_tls", unit.replace("`--use dangerous_beam_tls`", ""))
 
     def test_tls_beam_program_wraps_its_carriers(self):

@@ -36,7 +36,7 @@ PORT_S := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port n6_trust_pq 0
 # the runner makes nodes/ afresh at its start and takes the key stores away at its end
 TRIAL_RUN = $(PQC_TPM_RUN) python3 "$(BEES_ROOT)/tools/run_trust_pq.py" $(PORT_S)
 GOLDEN_NAMES := identity scenario.a scenario.b negative.a negative.b unlisted.a unlisted.b wrongkey.a wrongkey.b \
-	nospec.a nospec.b wrongpin.a wrongpin.b silent.a
+	badkey.a nospec.a nospec.b wrongpin.a wrongpin.b silent.a
 include $(BEES_ROOT)/tools/trial.mk
 include $(BEES_ROOT)/tools/pqc_trial.mk
 

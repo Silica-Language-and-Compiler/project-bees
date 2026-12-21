@@ -660,6 +660,8 @@ def unit_private_atoms(unit):
 
 
 EXT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "ext") + os.sep
+# the package tools/bees_pqc.py has that release make with only the actors BEES uses: the same release's units
+PQC_PACKAGE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "build", "pqc_encrypt", "package") + os.sep
 
 
 def check(units):
@@ -674,7 +676,7 @@ def check(units):
             continue
         # the same holds for the standard library the silica command line installs (~/.silica/stdlib), and for an
         # extension installed from silica.bom (ext/, e.g. PQC_encrypt): its atoms are its own protocol's
-        if real.startswith(EXT_DIR):
+        if real.startswith(EXT_DIR) or real.startswith(PQC_PACKAGE_DIR):
             continue
         listed = unit_private_atoms(u)
         with open(u) as fh:

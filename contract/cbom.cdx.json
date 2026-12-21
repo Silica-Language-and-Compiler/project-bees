@@ -3,9 +3,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:12fac30e-d793-42cc-84fc-447466cdb4a4",
-  "version": 6,
+  "version": 7,
   "metadata": {
-    "timestamp": "2026-12-19T00:00:00Z",
+    "timestamp": "2026-12-20T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "project-bees",
@@ -72,7 +72,7 @@
       "type": "library",
       "bom-ref": "lib/pqc-encrypt",
       "name": "PQC_encrypt",
-      "version": "0.1.1",
+      "version": "0.2.1",
       "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, written in Silica. Listed in silica.bom and installed into ext/PQC_encrypt by the silica command line. Its own CBOM, contract/cbom.cdx.json in the release, describes the algorithms; this file records how BEES uses them.",
       "licenses": [
         {
@@ -85,6 +85,10 @@
         {
           "name": "bees:status",
           "value": "used by a TRUST node whose root unit is generated with the PQNoise link part (tools/bees_trust_gen.py edge --link pq; src/shim/bees_trust_link_pq.part), beside the TLS link, which every other TRUST node, TEMPUS bridge and example still uses. Run by trials/n6_trust_pq (TRUST nodes), trials/p2_pq_tcp and trials/p1_pq_link (the link alone), on macOS; on Linux x86-64 and AArch64 the link trials were run by hand under a software TPM and no golden is recorded there yet (development-plan/semp-pqnoise.md, 14.5 to 14.8)"
+        },
+        {
+          "name": "bees:actors",
+          "value": "BEES compiles only the actors it uses, in a package the release's own tools/package.py makes (tools/bees_pqc.py; PQC_encrypt's docs/minimal-core.md): session (PQNoise pqKK, the identities and the key store behind them) and hasher (SHA-512, for fingerprints), for a TRUST node. TEMPUS, when built, adds signer (ML-DSA-87). Not compiled into any BEES program: cipher, kem, key_deriver, partner, controller and PQC_encrypt's TCP link; tools/bees_pqc.py refuses them. BEAM mode uses nothing of PQC_encrypt."
         },
         {
           "name": "bees:platforms",
@@ -1045,12 +1049,12 @@
         "occurrences": [
           {
             "location": "src/trust/bees_pq_link.silica.in",
-            "line": 317,
+            "line": 324,
             "additionalContext": "prologue: the initiator begins pqKK"
           },
           {
             "location": "src/trust/bees_pq_link.silica.in",
-            "line": 215,
+            "line": 222,
             "additionalContext": "prologue trust/2"
           },
           {
@@ -1075,7 +1079,7 @@
         },
         {
           "name": "bees:peer-trust",
-          "value": "Each side knows the other's ML-KEM-1024 public key in advance (pqKK): a node's configuration gives the key of each whitelist entry and of each pinned server, with its fingerprint, and names its own identity by its handle in PQC_encrypt's key store and its fingerprint. Before a node starts, every fingerprint is checked against the SHA-512 of its key (the node's own key is asked of PQC_encrypt by the handle), and a pair that does not agree refuses the start. The responder looks the fingerprint of frame 1 up in the whitelist before any KEM work. A fingerprint only finds a key; the handshake proves the holder of that key."
+          "value": "Each side knows the other's ML-KEM-1024 public key in advance (pqKK): a node's configuration gives the key of each whitelist entry and of each pinned server, with its fingerprint, and names its own identity by its handle in PQC_encrypt's key store and its fingerprint. Before a node starts, every peer's key is checked by PQC_encrypt for use with ML-KEM-1024 (FIPS 203, section 7.2) and every fingerprint is checked against the SHA-512 of its key (the node's own key is asked of PQC_encrypt by the handle), and a pair that does not agree refuses the start. The responder looks the fingerprint of frame 1 up in the whitelist before any KEM work. A fingerprint only finds a key; the handshake proves the holder of that key."
         },
         {
           "name": "bees:exposure",
@@ -1190,12 +1194,12 @@
           },
           {
             "location": "src/shim/bees_trust_link_pq.part.in",
-            "line": 429,
+            "line": 449,
             "additionalContext": "pqc_session_new_identity"
           },
           {
             "location": "src/shim/bees_trust_link_pq.part.in",
-            "line": 289,
+            "line": 296,
             "additionalContext": "pqc_session_identity"
           },
           {
@@ -1248,12 +1252,12 @@
           },
           {
             "location": "pqc_encrypt:platforms/macos-applesilicon/dangerous_exposure_source/platform_key/silica_pqc_platform_key.c",
-            "line": 73,
+            "line": 74,
             "additionalContext": "SecRandomCopyBytes"
           },
           {
             "location": "pqc_encrypt:platforms/linux/dangerous_exposure_source/platform_key/silica_pqc_platform_key.c",
-            "line": 207,
+            "line": 213,
             "additionalContext": "getrandom"
           }
         ]

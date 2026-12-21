@@ -118,8 +118,8 @@ def pqc_encrypt(root):
     return {
         "type": "library", "bom-ref": "lib/pqc-encrypt", "name": "PQC_encrypt", "version": version.lstrip("v"),
         "scope": "required" if users else "excluded",
-        "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles the "
-                       "hosted package of this release, which the silica command line installs into ext/PQC_encrypt "
+        "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles only "
+                       "the actors it uses, in a package made from this release, which the silica command line installs into ext/PQC_encrypt "
                        "(checked against the release's SHA-256). Its own cryptographic bill of materials is "
                        "contract/cbom.cdx.json in the release.",
         "licenses": [{"license": {"id": "Apache-2.0"}}],
