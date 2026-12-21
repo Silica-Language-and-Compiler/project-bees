@@ -260,6 +260,9 @@ def _first_certificate(msg):
     return msg[p + 3:p + 3 + size]
 
 
+_NO_CERT_COMPRESSION = (1 << 32) | (1 << 33)   # SSL_OP_NO_TX_CERTIFICATE_COMPRESSION | SSL_OP_NO_RX_CERTIFICATE_COMPRESSION
+
+
 def tls_available():
     """"" when this Python can make tempus/1 connections in both positions, else what is missing."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -278,6 +281,14 @@ def _context(server, identity, watch):
     if hasattr(ctx, "set_groups"):                            # Python 3.15 and later: offer and accept no other group
         ctx.set_groups(GROUP_NAME)
     ctx.load_cert_chain(identity.certfile, identity.keyfile)
+    # No certificate compression (RFC 8879), in either direction. An OpenSSL built with a compression library (Debian's
+    # is) sends the Certificate message compressed, as message 25; the reader below knows the plain message, 11, and a
+    # server that does not see the client's certificate has no trust anchor for it and answers unknown_ca. Python's ssl
+    # has no names for these two options of OpenSSL 3.2 and later; an OpenSSL without them ignores the bits.
+    try:
+        ctx.options |= _NO_CERT_COMPRESSION
+    except (ValueError, OverflowError):                       # a Python whose option word cannot hold them
+        pass
     ctx._msg_callback = watch
     if server:
         ctx.verify_mode = ssl.CERT_REQUIRED                   # the only way Python's ssl gives a server the client's certificate

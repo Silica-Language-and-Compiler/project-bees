@@ -58,7 +58,7 @@ Every existing TRUST node, bridge and example still uses the TLS link.
 - Running every trial with the latest compiler releases, and recording Linux results for the PQNoise trials.
 - Name resolution for TRUST calls to a host that is not an IPv4 literal.
 - IPv6. Silica's `(:tcp)` carrier binds and dials IPv4 only.
-- TRUST, TEMPUS and bridge nodes on the ESP32-S3 and the NUCLEO-L476RG are not built: the boards are too small for PQC_encrypt. Use a bridge node on a larger board or a host. Support for the ESP32-S3, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
+- TRUST, TEMPUS and bridge nodes on the ESP32-S3 and the NUCLEO-L476RG are not built: the boards are too small for PQC_encrypt. Use a bridge node on a larger board or a host. Support for the ESP32-S3 and the NUCLEO-L476RG, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 - The node's logs through Silica's storage carrier (decided, not built).
 - ETS, ports, the BIF library and the rest of the term model.
 - In BEAM mode: remote spawn, `global`, `pg`, and a BEES EPMD server.

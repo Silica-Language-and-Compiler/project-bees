@@ -60,7 +60,7 @@ PQC_encrypt keeps a node's identity in its key store:
 
 ## The boards
 
-A board too small for PQC_encrypt (the NUCLEO-L476RG and the ESP32-S3 are; PQC_encrypt suggests 16 MB of free memory as the least) is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own, and no TLS engine is planned for it. Use a bridge node on a larger board or a host. Support for the ESP32-S3, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
+A board too small for PQC_encrypt (the NUCLEO-L476RG and the ESP32-S3 are; PQC_encrypt suggests 16 MB of free memory as the least) is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own, and no TLS engine is planned for it. Use a bridge node on a larger board or a host. Support for the ESP32-S3 and the NUCLEO-L476RG, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
 ## Known limit: stack use and long lists
 

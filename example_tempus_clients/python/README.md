@@ -373,8 +373,16 @@ The extension is usable. These are the things to know and to do before relying o
 
 What was tested and what was not:
 
-- It was run on one machine: a Mac with Apple Silicon, Python 3.14.5, OpenSSL 3.6.2 and `cryptography` 46.0.3. No
-  Linux run was made, and no other version of Python was run.
+- It was first run on one machine: a Mac with Apple Silicon, Python 3.14.5, OpenSSL 3.6.2 and `cryptography` 46.0.3.
+- On 2026-12-21 the two unit test files (`test_bees_tempus_client.py`, `test_bees_tempus_node.py`) were also run, and
+  pass, on: the same Mac with Python 3.15.2 and OpenSSL 4.1.0 (so the `set_groups` path below has now been run by the
+  unit tests) and with Python 3.14.2 and OpenSSL 3.6.1; Linux x86-64 with Python 3.15.2 and OpenSSL 4.1.0; Linux
+  AArch64 (Debian) with Python 3.13.5, OpenSSL 3.5.9 and `cryptography` 43.0.0. The trial was not run on Linux with
+  those versions.
+- Certificate compression (RFC 8879) is turned off on every connection, in both directions. An OpenSSL built with a
+  compression library (Debian's is) sends the Certificate message compressed; the extension reads the plain message
+  to learn a caller's certificate, and before this was turned off a node on such a machine refused every caller
+  (`unknown_ca`). Python's `ssl` has no names for the two OpenSSL options, so the extension sets their bits.
 - Its behaviour is held to the Silica node's by the trial `trials/c7_tempus_node_python`, case by case, and by the
   unit tests against the recorded outputs of the Silica trials. The section "What is not covered" lists what no test
   reaches: the bridge role, calling a bridge from a node, host names, and any measurement of memory or of many hours

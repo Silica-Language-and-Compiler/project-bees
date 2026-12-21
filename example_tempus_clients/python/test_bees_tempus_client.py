@@ -733,7 +733,10 @@ class Active(unittest.TestCase):
                 ("no client certificate", c.no_certificate(), None, LATE, "advert", "tls_failed",
                  "PEER_DID_NOT_RETURN_A_CERTIFICATE"),
                 ("a P-256 certificate", c.p256_cert(), None, LATE, "advert", "tls_failed", "CERTIFICATE_VERIFY_FAILED"),
-                ("a P-256 certificate the listener was given", c.p256_cert(), [p256[0]], "closed", "advert", "refused",
+                # the very certificate the listener holds. With a `cryptography` that cannot sign ECDSA deterministically
+                # (43.0.0 cannot) a second p256_certificate() is another certificate of the same key, and a listener that
+                # holds the first refused the second (unknown_ca, OpenSSL 3.5.9)
+                ("a P-256 certificate the listener was given", {"tls_cert": p256}, [p256[0]], "closed", "advert", "refused",
                  "the certificate's key is not Ed25519"),
                 # the limit of Python's ssl: a good self-signed Ed25519 certificate the listener was not given
                 ("an unknown Ed25519 certificate", {}, [THIRD.cert_pem], LATE, "advert", "tls_failed",

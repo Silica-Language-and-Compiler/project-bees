@@ -88,9 +88,9 @@ Status of the move to PQNoise (decision D58):
 | Linux x86_64 | `linux` | `linux_x86_64` | Built. Recorded results since 2026-11-18 |
 | Linux AArch64 | `linux` | `linux_aarch64` | Built. Recorded results since 2026-11-21 |
 | ESP32-S3, bare metal | `esp32s3` | not established from the source | A balancing program is written (`examples/esp32s3_balance`). TRUST and TEMPUS do not run there today; support for the ESP32-S3 is a future enhancement (see below) |
-| NUCLEO-L476RG, bare metal | `nucleo` | not established from the source | Not built; TRUST and TEMPUS are not going to run there (see below) |
+| NUCLEO-L476RG, bare metal | `nucleo` | not established from the source | Not built; TRUST and TEMPUS do not run there today; support for the NUCLEO-L476RG is a future enhancement (see below) |
 
-**Small boards.** A board too small for PQC_encrypt (the NUCLEO-L476RG and the ESP32-S3 are; PQC_encrypt suggests 16 MB of free memory as the least) is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. Use a bridge node on a larger board or a host (owner's decision, 2026-12-19). Support for the ESP32-S3, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
+**Small boards.** A board too small for PQC_encrypt (the NUCLEO-L476RG and the ESP32-S3 are; PQC_encrypt suggests 16 MB of free memory as the least) is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. Use a bridge node on a larger board or a host (owner's decision, 2026-12-19). Support for the ESP32-S3 and the NUCLEO-L476RG, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
 Both variables default from `uname -s` and `uname -m` (`tools/platform.mk`, `tools/platform_id.py`). A trial's recorded output carries the platform identifier in its name, for example `scenario.a.macos_applesilicon.scout`. A run is compared only with the recorded output of its own platform.
 
@@ -2531,7 +2531,7 @@ Reference: [../development-plan/gap-ledger.md](../development-plan/gap-ledger.md
 | File-system checks of paths and key modes in the boot checks | Designed, not built |
 | Name resolution for TRUST calls (a host that is not an IPv4 literal) | Not built: `dns_error` |
 | IPv6 | Not built (SR-2) |
-| ESP32-S3 and NUCLEO-L476RG: TRUST, TEMPUS and bridge nodes | Not built: the boards are too small for PQC_encrypt (owner's decision, 2026-12-19). Use a bridge node on a larger board or a host. Support for the ESP32-S3 is a future enhancement (owner, 2026-12-21); nothing is planned for the NUCLEO-L476RG (§1) |
+| ESP32-S3 and NUCLEO-L476RG: TRUST, TEMPUS and bridge nodes | Not built: the boards are too small for PQC_encrypt (owner's decision, 2026-12-19). Use a bridge node on a larger board or a host. Support for both boards is a future enhancement (owner, 2026-12-21) (§1) |
 | The node's logs through the storage carrier (D48) | Decided, not built |
 | ETS, ports, the BIF library, the rest of the term model | See `gap-ledger.md` sections 1 and 2 |
 | BEAM mode: remote spawn, `global`, `pg`, a BEES EPMD server | Not built |

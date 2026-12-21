@@ -77,7 +77,7 @@ Built and trialled on the hosted targets, macOS on Apple Silicon, Linux AArch64 
 - Configuring Silica's storage carrier for a node (`examples/store_node`). Sending the node's logs through it instead of standard output (D48) is decided but not built yet.
 - BEAM-style balancing of actors across cores (`src/shim/bees_place.silica`), balancing carrier threads on hosted targets.
 
-On the ESP32-S3, a balancing program is written (`examples/esp32s3_balance`), but TRUST and TEMPUS do not run there. Boards too small for PQC_encrypt (the ESP32-S3 and the NUCLEO-L476RG) are not handled: use a bridge node on a larger board or a host. Support for the ESP32-S3, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
+On the ESP32-S3, a balancing program is written (`examples/esp32s3_balance`), but TRUST and TEMPUS do not run there. Boards too small for PQC_encrypt (the ESP32-S3 and the NUCLEO-L476RG) are not handled: use a bridge node on a larger board or a host. Support for the ESP32-S3 and the NUCLEO-L476RG, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
 Before a first release: an external security review, boot-time reading of `bees.config`, and the other items listed in the release definition. [development-plan/roadmap.md](development-plan/roadmap.md) has the detail.
 
