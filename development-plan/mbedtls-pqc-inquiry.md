@@ -1,5 +1,9 @@
 # Mbed TLS post-quantum inquiry (D54, PQC plan P-5)
 
+> **Note, 2026-12-22.** Kept as written. D54, which this draft served, was withdrawn on 2026-12-19 (roadmap D59): no board has a
+> TLS engine, and the ESP32-S3 and the NUCLEO-L476RG run no TRUST, TEMPUS or bridge node. SEMP uses no TLS on any platform (D60).
+> Current source: [contract/bees-specification.md](../contract/bees-specification.md) section 1.4.
+
 **Status: draft, 2026-12-07, not sent.** The owner sends it. Where: the Mbed TLS mailing list
 (`mbed-tls@lists.trustedfirmware.org`) or a GitHub discussion on `Mbed-TLS/mbedtls` (TF-PSA-Crypto holds the crypto).
 When the answer comes, record it in D54 (roadmap.md) and set the review date there.

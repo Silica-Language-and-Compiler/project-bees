@@ -4,7 +4,10 @@
 // A key the Silica node requires is a property without a default here, so leaving it out does not compile. The keys of
 // calls (rulings OQ-26, NQ-26 to NQ-28 of 2026-11-30) are optional in bees.config, so they are optional here: the three
 // specs are none when not given (bees.config's own `none`), and without term_depth_max the node is passed 6, the
-// literal of tempus/1 (no default of the key: such a node takes a call frame exactly as it takes every other frame).
+// literal of tempus/2 (no default of the key: such a node takes a call frame exactly as it takes every other frame).
+// tempus/2 (development-plan/semp-pqnoise.md 14.12): the producer's key is an ML-DSA-87 public key, the tempus
+// whitelist is a list of ML-KEM-1024 public keys (an entry's peer id is the SHA-512 of its key), and a sentinel is an
+// address AND a public key, because a connection is dialed to a key.
 import TempusClient
 
 public enum PeerType: String, Sendable, CaseIterable {
@@ -29,14 +32,18 @@ public struct StoreConfig: Sendable {
     }
 }
 
-/// A sentinel the node joins through: an IPv4 literal and a port. Its TEMPUS certificate must be in `whitelist`.
+/// A sentinel the node joins through: an IPv4 literal, a port and the sentinel's public key (ML-KEM-1024, 1568 bytes).
+/// A sentinel is an address AND a key: a tempus/2 connection is dialed to a key, and an address alone reaches nobody.
+/// The key must also be in `whitelist`, or the node refuses the sentinel's advert (the whitelist rule).
 public struct Sentinel: Sendable {
     public var host: String
     public var port: Int
+    public var key: Bytes
 
-    public init(host: String, port: Int) {
+    public init(host: String, port: Int, key: Bytes) {
         self.host = host
         self.port = port
+        self.key = key
     }
 }
 
@@ -57,10 +64,12 @@ public struct TempusConfig: Sendable {
     public var edge: StoreConfig
     public var bridge: StoreConfig
     public var sentinel: StoreConfig
-    /// The one current producer key: its kid (1 to 64 bytes) and the 32-byte Ed25519 public key.
+    /// The one current producer key: its kid (1 to 64 bytes) and the ML-DSA-87 public key, 2592 bytes.
     public var producerKid: Bytes
     public var producerKey: Bytes
-    /// The `tempus` whitelist: the TEMPUS certificates (DER) of the bridges and sentinels this node accepts.
+    /// The `tempus` whitelist: the public keys (ML-KEM-1024, 1568 bytes each) of the bridges and sentinels this node
+    /// accepts, in the order the audit lines number them. An entry's peer id is the SHA-512 of its key: one key, one
+    /// peer id.
     public var whitelist: [Bytes]
     public var shuffleTimeoutMs: Int
     public var inflightMax: Int
@@ -79,7 +88,7 @@ public struct TempusConfig: Sendable {
     public var bridgeSpec: PermissionSpec
     public var sentinelSpec: PermissionSpec
     /// term_depth_max (ruling NQ-28): the nesting limit of a whole call, cast or result frame, 1 to 128; required when
-    /// a spec is not none. nil: the node uses 6. The frames of tempus/1 keep the literal 6.
+    /// a spec is not none. nil: the node uses 6. The frames of tempus/2 keep the literal 6.
     public var termDepthMax: Int?
     /// The atoms the application's program holds beside BEES's own (a Silica program's own .atoms file): the modules
     /// and functions it exports or calls, and every atom their arguments and results carry. A frame with an atom held
@@ -167,15 +176,21 @@ public struct TempusConfig: Sendable {
             }
         }
         if producerKid.count < 1 || producerKid.count > 64 { return "tempus.producer_key: the kid is not 1 to 64 bytes" }
-        if producerKey.count != 32 { return "tempus.producer_key: the public key is not 32 bytes" }
+        if producerKey.count != producerKeyBytes { return "tempus.producer_key: the public key is not 2592 bytes" }
+        for (k, key) in whitelist.enumerated() where key.count != publicKeyBytes {
+            return "tempus.whitelist: entry \(k) is not an ML-KEM-1024 public key (1568 bytes)"
+        }
         if sentinels.isEmpty {
             if role != .sentinel { return "tempus.sentinels: required unless the node is the first sentinel (role sentinel)" }
         } else if sentinels.count > 16 {
-            return "tempus.sentinels: expected a list of 1 to 16 {Host, Port}"
+            return "tempus.sentinels: expected a list of 1 to 16 {Host, Port, Key}"
         }
         for s in sentinels {
             if !isIPv4(s.host) { return "tempus.sentinels: \"\(s.host)\" is not an IPv4 literal (this extension resolves no host name)" }
             if let why = int("sentinels", s.port, 1, 65535) { return why }
+            if s.key.count != publicKeyBytes {
+                return "tempus.sentinels: the public key of \"\(s.host):\(s.port)\" is not 1568 bytes (a sentinel is an address and a key)"
+            }
         }
         // rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
         for t in PeerType.allCases where spec(t) != .nothing {
@@ -195,18 +210,16 @@ public struct TempusConfig: Sendable {
     }
 }
 
-/// The node's TEMPUS identity, passed by the application as bytes: the 32-byte Ed25519 private seed, the certificate
-/// self-signed over that key (DER), the producer's token, and the address other nodes dial ("a.b.c.d:port").
-/// The node makes its key from the seed when it is created and keeps no copy of the seed.
+/// The node's TEMPUS identity, passed by the application: its ML-KEM-1024 identity key (IdentityKey(pemFile:) reads
+/// a key file, IdentityKey() makes a new key), the producer's token for that key, and the address other nodes dial
+/// ("a.b.c.d:port"). The private key stays an object of the cryptographic library: the node never holds it as bytes.
 public struct NodeIdentity: Sendable {
-    public var seed: Bytes
-    public var certificateDER: Bytes
+    public var key: IdentityKey
     public var token: Bytes
     public var address: String
 
-    public init(seed: Bytes, certificateDER: Bytes, token: Bytes, address: String) {
-        self.seed = seed
-        self.certificateDER = certificateDER
+    public init(key: IdentityKey, token: Bytes, address: String) {
+        self.key = key
         self.token = token
         self.address = address
     }

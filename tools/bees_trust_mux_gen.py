@@ -144,7 +144,7 @@ def pick(n, field, default):
 
 
 def gen_sup(n):
-    st = "{ conn: actor_ref, n: int64, seq: int64, det: boolean, kt: int64, " + ", ".join(
+    st = "{ conn: actor_ref, n: int64, seq: int64, det: boolean, kt: uint64, " + ", ".join(
         f"a{i}: int64, b{i}: int64, c{i}: int64, m{i}: int64, t{i}: int64" for i in range(n)) + " }"
     L = []
     L.append("// ---- msup: the per-connection supervisor (a plain behaviour with a table; N5 Q11). Messages (:bees, k, s1, s2, n):")
@@ -165,12 +165,12 @@ def gen_sup(n):
     L.append(f"fn sup_m(st: {st}, i: int64) -> int64 {{ {pick(n, 'm', '0')} }}")
     L.append(f"fn sup_t(st: {st}, i: int64) -> int64 {{ {pick(n, 't', '0')} }}")
     L.append("// kt: bees_trust_values@word_t, the node's timeouts (the state keeps scalars only, SD-35)")
-    L.append("fn sup_arm(me: actor_ref, rid: string, seq: int64, kt: int64) -> boolean {")
+    L.append("fn sup_arm(me: actor_ref, rid: string, seq: int64, kt: uint64) -> boolean {")
     L.append("    sequence proc[concurrency]")
     L.append("        t: timer_ref <- send_after(bees_trust_values@t_call_ms(kt), me, (:bees, 5, rid, \"\", seq) impl ActorMessage {})")
     L.append("    produces pure true end")
     L.append("}")
-    L.append("fn sup_run(me: actor_ref, slot: int64, args: string, rid: string, k: int64, seq: int64, kt: int64) -> boolean {")
+    L.append("fn sup_run(me: actor_ref, slot: int64, args: string, rid: string, k: int64, seq: int64, kt: uint64) -> boolean {")
     L.append("    sequence proc[concurrency]")
     L.append(f"        w: actor_ref <- spawn(0, bees_trust_work@twork, {POL});")
     L.append("        ok: boolean <- cast(w, (slot, args, rid, me) impl ActorMessage {});")
@@ -229,7 +229,7 @@ def gen_sup(n):
     L.append("}")
     zero = ", ".join(f"a{i}: 0, b{i}: 0, c{i}: 0, m{i}: 0, t{i}: 0" for i in range(n))
     L.append("// a new supervisor for the connection actor conn")
-    L.append("fn sup_start(conn: actor_ref, kt: int64) -> actor_ref {")
+    L.append("fn sup_start(conn: actor_ref, kt: uint64) -> actor_ref {")
     L.append("    sequence proc[concurrency]")
     L.append(f"        s: actor_ref <- spawn({{ conn: conn, n: 0, seq: 0, det: false, kt: kt, {zero} }}, msup, {POL})")
     L.append("    produces pure s end")
@@ -239,7 +239,7 @@ def gen_sup(n):
 
 def gen_pend(n):
     st = ("{ tx: actor_ref, srv: int64, gen: int64, phase: int64, told: boolean, acked: boolean, txdone: boolean, seq: int64, fk: int64, fm: atom, ff: atom, "
-          "fa: int64, fargs: string, fwho: actor_ref, freq: int64, mgr: atom, kt: int64, mc: int64, "
+          "fa: int64, fargs: string, fwho: actor_ref, freq: int64, mgr: atom, kt: uint64, mc: int64, "
           + ", ".join(f"w{i}: actor_ref, r{i}: int64, q{i}: int64" for i in range(n)) + " }")
     PM = f"{WHO} | {M5}"
     L = []
@@ -284,7 +284,7 @@ def gen_pend(n):
     L.append("        ok: boolean <- cast_registered(mgr, (:who, k, m, f, a, args, who, req) impl ActorMessage {})")
     L.append("    produces pure ok end")
     L.append("}")
-    L.append("fn pend_arm(me: actor_ref, rid: string, kt: int64) -> boolean {")
+    L.append("fn pend_arm(me: actor_ref, rid: string, kt: uint64) -> boolean {")
     L.append("    sequence proc[concurrency]")
     L.append("        t: timer_ref <- send_after(bees_trust_values@t_call_ms(kt), me, (:bees, 5, rid, \"\", 0) impl ActorMessage {})")
     L.append("    produces pure true end")
@@ -371,7 +371,7 @@ def gen_pend(n):
     L.append("// the pending table of a new client connection to pinned server srv (the manager's session number gen), holding the")
     L.append("// connection's first request until the handshake frames are written")
     L.append("// lim: what the table keeps of the node's values: the manager's registered name, the timeouts word and session.max_calls")
-    L.append(f"fn pend_start(tx: actor_ref, srv: int64, gen: int64, first: {WHO}, lim: {{ mgr: atom, kt: int64, mc: int64 }}) -> actor_ref {{")
+    L.append(f"fn pend_start(tx: actor_ref, srv: int64, gen: int64, first: {WHO}, lim: {{ mgr: atom, kt: uint64, mc: int64 }}) -> actor_ref {{")
     L.append("    sequence proc[concurrency]")
     L.append("        p: actor_ref <- case first of {")
     L.append("            (:who, k: int64, m: atom, f: atom, a: int64, args: string, who: actor_ref, req: int64) ->")
@@ -440,18 +440,12 @@ def gen_slots(out_dir, n):
         fh.write("\n".join(L))
 
 
-def generate(out_dir, rows, link="tls"):
-    """link "pq": the session unit for a program whose links are PQNoise session links (tools/bees_pq_gen.py, LINK_FORMS:
-    a link's reference is an actor_ref and the language's carrier module is named Carrier)."""
+def generate(out_dir, rows):
     if not 1 <= rows <= 64:
         raise SystemExit("bees_trust_mux_gen: the session tables have 1 to 64 rows (session.max_inflight's bounds), not %r" % (rows,))
     os.makedirs(out_dir, exist_ok=True)
     gen_slots(out_dir, rows)
     text = expand(open(TEMPLATE).read())
-    if link == "pq":
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import bees_pq_gen
-        text = bees_pq_gen.link_form(text, "src/trust/dangerous_bees_trust_mux.silica.in", True)
     with open(os.path.join(out_dir, "dangerous_bees_trust_mux.silica"), "w") as fh:
         fh.write("// Generated by tools/bees_trust_mux_gen.py from src/trust/dangerous_bees_trust_mux.silica.in. Do not edit.\n" + text)
     for name in LINKS:

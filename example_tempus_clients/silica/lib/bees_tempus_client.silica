@@ -3,10 +3,11 @@
 // to send and the reading of what comes back, over the node's own frame unit (bees_tempus_frame); and the deliberately
 // wrong frames a client sends to reach a node's refusals, each by a named function. It is a source-only library unit: an
 // application lists it (and the units it uses) by path in its own silica.config; it reads no file, opens no carrier and
-// holds no key. The active part (connections, TLS, admission) is dangerous_bees_tempus_client, a later milestone (C2).
+// holds no key. The active part (connections, the PQNoise session, admission) is bees_tempus_client.part (C2).
 //
-// Operations (what a client sends once it is admitted, and first of all its advert and proof):
-//   advert(id, pub, addr, token)     challenge(nonce)     response(sig)
+// Operations (what a client sends once it is admitted, and first of all its advert; tempus/2 has no proof of
+// possession of its own, the session is the proof):
+//   advert(id, pub, addr, token)
 //   shuffle(store, entries)          the client as initiator; shuffle_answer(store, entries): the client as partner
 //   sample(store, n)                 sample_answer(store, entries): the client as the sentinel a joiner asks
 //   (the test-only tick and clock frames are not here: src/tempus_test/bees_tempus_test.silica has tick(store),
@@ -19,6 +20,8 @@
 //   bad_trailing(f) one byte after the term            bad_not_a_map()   a tuple, not a map
 //   bad_kind()      t is an atom that is no kind       bad_extra_key()   a done frame with a second key
 //   bad_store()     a sample whose store is no peer type
+//   bad_old_kind(name)  t is an atom by that name (at most 255 bytes), written as bytes: a kind a node does not
+//                   hold, such as tempus/1's pop_challenge and pop_response
 //   bad_nested()    a list in a list, eight deep (the structure check allows six)
 // Reading for a thin application's lines (C2): show(body, count) is one line for any frame a client receives: its kind,
 // and for a shuffle, shuffle_reply or sample_reply the store and every entry as id8@age/exp (the first eight hex digits
@@ -27,21 +30,24 @@
 // For a bridge (C3; design 17.3 and 17.4): call_frame(req_id, m, f, arity, args) and cast_frame(...) are TRUST's request frames as
 // a bridge reads them (bees_trust_frame@enc_request; args is an ETF span of a list, bees_trust_frame@enc_args_ints or enc_args_strs);
 // show(body, count) shows a result as `result REQ_ID value V` (V an integer or a string, else its size); pick_bridge(body,
-// count, draw) is the one library function that chooses a bridge with no policy of its own: the address of the entry
+// count, draw) is the one library function that chooses a bridge with no policy of its own: the DESCRIPTOR of the entry
 // draw mod n of a sample_reply's n entries ("" when there is none). The draw is the application's (a random draw, or a
-// literal in a trial): this unit holds no randomness.
+// literal in a trial): this unit holds no randomness. A tempus/2 connection is dialed to a key, so an address alone
+// reaches nobody: addr_of(descriptor) and pub_of(descriptor) give the two values a dial takes
+// (bees_tempus_client.part: tempus_client_dial).
 // For a tempus node (T9; design 17.8, rulings OQ-26 and NQ-24 of 2026-11-30): call_frame and cast_frame are the same
 // frames, sent to a tempus node that serves calls. pick_peer(body, count, draw) reads a sample_reply as pick_bridge
 // does and gives the chosen entry's DESCRIPTOR (its ETF bytes, "" when there is none): what the node's own call
 // takes (src/tempus/bees_tempus_node.part: tempus_node_call(node, app, store, descriptor, frame, tag)), which removes
 // a callee that is lost from the node's store. An application that is a member of the network calls through its
-// node; pick_bridge's address is for a program that has only single connections (tempus_client_dial).
+// node; a program that has only single connections dials the descriptor's address and key (tempus_client_dial).
 // A result nested deeper than 6 (the callee's term_depth_max allows up to 128) is read by reply_kind and show as a
 // result; an application that bounds what it reads walks the body with its own limit (bees_tempus_frame@kind_at).
-// For a dial that names its peer (bees_tempus_client.part: tempus_client_dial_to): expect_text(why) gives, for the two
-// outcomes only that dial has, the words every TEMPUS library uses for them: "unexpected_peer" is
-// `refused at=advert not the expected peer`, "expect_not_64" is `unreachable at=tls the expected peer id is not 64
-// bytes`; "" for any other reason of a failed dial.
+// A dial is made to the public key of the peer meant (bees_tempus_client.part: tempus_client_dial): only the holder
+// of that key completes the handshake, so there is no dial that names its peer apart from that, and no outcome
+// "another peer answered". dial_text(why) gives, for the one outcome a dial has before anything is dialed, the words
+// every TEMPUS library uses for it: "key_not_1568" is `unreachable at=handshake the peer's key is not 1568 bytes`;
+// "" for any other reason of a failed dial.
 // Frames that are well formed and break a bound (an age above 65535, a short id, too many entries, n out of range) are
 // made with the ordinary functions and the offending value.
 module bees_tempus_client;
@@ -51,8 +57,6 @@ use bees_tempus_view;
 use bees_tempus_frame;
 
 export advert/4;
-export challenge/1;
-export response/1;
 export shuffle/2;
 export shuffle_answer/2;
 export sample/2;
@@ -69,20 +73,21 @@ export bad_kind/0;
 export bad_extra_key/0;
 export bad_store/0;
 export bad_nested/0;
+export bad_old_kind/1;
 export show/2;
 export request_store/2;
 export call_frame/5;
 export cast_frame/5;
 export pick_bridge/3;
 export pick_peer/3;
-export expect_text/1;
+export dial_text/1;
+export addr_of/1;
+export pub_of/1;
 
 fn advert(id: string, pub: string, addr: string, tok: string) -> string {
     d: { addr: string, id: string, pub: string, token: string } <- bees_tempus_frame@desc(id, pub, addr, tok);
     bees_tempus_frame@enc_advert(d)
 }
-fn challenge(nonce: string) -> string { bees_tempus_frame@enc_challenge(nonce) }
-fn response(sig: string) -> string { bees_tempus_frame@enc_response(sig) }
 fn shuffle(store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)]) -> string { bees_tempus_frame@enc_entries(5, store, entries) }
 fn shuffle_answer(store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)]) -> string { bees_tempus_frame@enc_entries(6, store, entries) }
 fn sample(store: int64, n: int64) -> string { bees_tempus_frame@enc_sample(store, n) }
@@ -142,6 +147,10 @@ fn bad_not_a_map() -> string {
 }
 // #{t => tempus_edge}
 fn bad_kind() -> string { cat(map_head(1), kv(bees_atoms@a_t(), enc_atom(bees_atoms@a_tempus_edge()))) }
+// #{t => NAME}: the atom is written as its bytes (SMALL_ATOM_UTF8_EXT), since this program's atom table does not hold it
+fn bad_old_kind(name: string) -> string {
+    cat(map_head(1), kv(bees_atoms@a_t(), cat(cat(bees_trust_frame@b1(119), bees_trust_frame@b1(length_bytes(name))), name)))
+}
 // #{t => done, ver => 1}
 fn bad_extra_key() -> string {
     cat(map_head(2), cat(kv(bees_atoms@a_t(), enc_atom(bees_atoms@a_done())), kv(bees_atoms@a_ver(), enc_int(1))))
@@ -167,7 +176,7 @@ fn num(n: int64) -> string { bees_trust_frame@int_text(n) }
 fn typ_text(t: int64) -> string { case t of { 1 -> "tempus_edge"; 2 -> "tempus_bridge"; 3 -> "tempus_sentinel"; _: int64 -> "?" } }
 fn kind_text(k: int64) -> string {
     case k of {
-        1 -> "advert"; 2 -> "pop_challenge"; 3 -> "pop_response"; 4 -> "key_rotated"; 5 -> "shuffle"; 6 -> "shuffle_reply";
+        1 -> "advert"; 4 -> "key_rotated"; 5 -> "shuffle"; 6 -> "shuffle_reply";
         7 -> "sample"; 8 -> "sample_reply"; 11 -> "done"; 12 -> "call"; 13 -> "cast"; 14 -> "result";
         _: int64 -> "refused"
     }
@@ -234,33 +243,28 @@ fn request_store(body: string, count: int64) -> int64 {
     }
 }
 
-// ---- a dial that names its peer: the two outcomes of tempus_client_dial_to, in the words every library uses ----
-fn expect_text(why: string) -> string {
-    case why == "unexpected_peer" of {
-        true -> "refused at=advert not the expected peer";
-        false -> case why == "expect_not_64" of {
-            true -> "unreachable at=tls the expected peer id is not 64 bytes";
-            false -> ""
-        }
+// ---- a dial that was not made, in the words every library uses ----
+fn dial_text(why: string) -> string {
+    case why == "key_not_1568" of {
+        true -> "unreachable at=handshake the peer's key is not 1568 bytes";
+        false -> ""
     }
+}
+// the two values a dial takes, from a descriptor's ETF bytes ("" when it does not read)
+fn addr_of(desc: string) -> string {
+    r: { ok: boolean, d: { addr: string, id: string, pub: string, token: string } } <- bees_tempus_frame@desc_of(desc);
+    d: { addr: string, id: string, pub: string, token: string } <- r.d;
+    case r.ok of { true -> d.addr; false -> "" }
+}
+fn pub_of(desc: string) -> string {
+    r: { ok: boolean, d: { addr: string, id: string, pub: string, token: string } } <- bees_tempus_frame@desc_of(desc);
+    d: { addr: string, id: string, pub: string, token: string } <- r.d;
+    case r.ok of { true -> d.pub; false -> "" }
 }
 
 // ---- for a bridge (C3) ----
 fn call_frame(req_id: string, m: atom, f: atom, arity: int64, args: string) -> string { bees_trust_frame@enc_request(bees_atoms@a_call(), req_id, m, f, arity, args) }
 fn cast_frame(req_id: string, m: atom, f: atom, arity: int64, args: string) -> string { bees_trust_frame@enc_request(bees_atoms@a_cast(), req_id, m, f, arity, args) }
-fn nth_addr(v: List[{ id: string, d: string, age: int64 }, mem(normal)], i: int64) -> string {
-    case v of {
-        []: List[{ id: string, d: string, age: int64 }, mem(normal)] -> "";
-        [h: { id: string, d: string, age: int64 }, t: List[{ id: string, d: string, age: int64 }, mem(normal)]] -> case i == 0 of {
-            true -> {
-                r: { ok: boolean, d: { addr: string, id: string, pub: string, token: string } } <- bees_tempus_frame@desc_of(h.d);
-                d: { addr: string, id: string, pub: string, token: string } <- r.d;
-                d.addr
-            };
-            false -> nth_addr(t, i - 1)
-        }
-    }
-}
 fn nth_desc(v: List[{ id: string, d: string, age: int64 }, mem(normal)], i: int64) -> string {
     case v of {
         []: List[{ id: string, d: string, age: int64 }, mem(normal)] -> "";
@@ -279,11 +283,4 @@ fn pick_peer(body: string, count: int64, draw: int64) -> string {
         true -> nth_desc(r.entries, (case draw < 0 of { true -> 0 - draw; false -> draw }) % n)
     }
 }
-fn pick_bridge(body: string, count: int64, draw: int64) -> string {
-    r: { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } <- bees_tempus_frame@dec_entries(body, count);
-    n: int64 <- bees_tempus_view@size(r.entries);
-    case r.ok and n > 0 of {
-        false -> "";
-        true -> nth_addr(r.entries, (case draw < 0 of { true -> 0 - draw; false -> draw }) % n)
-    }
-}
+fn pick_bridge(body: string, count: int64, draw: int64) -> string { pick_peer(body, count, draw) }

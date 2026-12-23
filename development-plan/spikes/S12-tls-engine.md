@@ -1,5 +1,7 @@
 # Spike S12: The TLS Engine
 
+> **Note, 2026-12-22.** A dated record, kept as written. The TLS engine serves BEAM mode alone since roadmap D60: TRUST and TEMPUS use no TLS, and the engine's TRUST and TEMPUS profiles are removed (one profile is left, number 16). The Mbed TLS half for the boards is withdrawn (D59). Current source: [contract/bees-specification.md](../../contract/bees-specification.md) sections 4.3 and 10.6.
+
 **Update 2026-11-10 (D40, user decision): the engines are OpenSSL (Apple platforms, Linux) and Mbed TLS (NUCLEO-L476RG and ESP32-S3), so this spike's rustls track is superseded: rerun its questions against OpenSSL and Mbed TLS, X25519MLKEM768 first. Fetching or building either still needs the user's explicit approval.**
 **Status 2026-11-12: the hosted half is built and run on macOS (Apple Silicon) against OpenSSL 4.1.0 (23 Oct 2026, installed
 by the user with Homebrew; BEES downloads and builds no TLS library). 4.1.0 is the minimum, with no exception: the C stops at

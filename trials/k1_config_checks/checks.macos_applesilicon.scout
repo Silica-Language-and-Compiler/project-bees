@@ -32,7 +32,6 @@ beam_redial_order: refused beam.redial_initial_ms: 9000 is above redial_max_ms 8
 beam_redial_off_delays: refused beam.redial_initial_ms: redial is false, so there is no delay to set: both delays 0
 beam_redial_no_dial: refused beam.redial: this node has no dial-role peer, so nothing is dialed again: redial false, both delays 0
 trust_ok: ok
-trust_client_ok: ok
 trust_name_bad: refused node.name: ASCII letters, digits, _ . @ - only, 1 to 255 bytes
 trust_port_zero: refused trust.port: 0 is below 1 (bounds 1 to 65535; never clamped)
 trust_listen_missing: refused trust.listen_address: required in mode trust; there is no default (R6)
@@ -45,11 +44,14 @@ trust_token_small: refused trust.token_bytes: 16 is below 32 (bounds 32 to 64; n
 trust_default_spec: refused trust.whitelist_default_spec: expected none or any
 trust_idle_above_age: refused trust.session.idle_ms: 70000 is above max_age_ms 60000
 trust_inflight_above: refused trust.session.max_inflight: 65 is above 64 (bounds 1 to 64; never clamped)
-trust_no_cert: refused trust.tls_opts.certfile: a file path of 1 to 4096 bytes is required
-trust_client_no_key: refused trust.client_tls_opts.keyfile: a file path of 1 to 4096 bytes is required
-trust_fp_short: refused trust.peers.0.fp: a fingerprint is the SHA-512 of the certificate's DER as 128 lowercase hex digits
-trust_fp_upper: refused trust.peers.0.fp: a fingerprint is the SHA-512 of the certificate's DER as 128 lowercase hex digits
-trust_fp_twice: refused trust.peers.1.fp: the same fingerprint as an earlier entry (one certificate per node, 3.3)
+trust_identity_fp_short: refused trust.identity.fp: a fingerprint is the SHA-512 of the public key as 128 lowercase hex digits
+trust_identity_handle_zero: refused trust.identity.id: the handle of this node's identity in PQC_encrypt's key store is 1 or more
+trust_peer_key_short: refused trust.peers.0.key: a public key is an ML-KEM-1024 encapsulation key of 1568 bytes
+trust_peer_name_empty: refused trust.peers.0.name: length 0 outside 1..255
+trust_pin_key_long: refused trust.pins.0.key: a public key is an ML-KEM-1024 encapsulation key of 1568 bytes
+trust_fp_short: refused trust.peers.0.fp: a fingerprint is the SHA-512 of the public key as 128 lowercase hex digits
+trust_fp_upper: refused trust.peers.0.fp: a fingerprint is the SHA-512 of the public key as 128 lowercase hex digits
+trust_fp_twice: refused trust.peers.1.fp: the same fingerprint as an earlier entry (one key per node, 3.3)
 trust_spec_other: refused trust.peers.0.spec: a spec is none, any or list
 trust_spec_none_entries: refused trust.peers.0.spec: none has no module entries
 trust_spec_arity: refused trust.peers.0.spec: a function entry is {Fun, Arity} with 0 =< Arity =< 255
@@ -103,10 +105,8 @@ names_mux_no_mgr: refused names.mgrs: 0 names for 1 pinned servers (a node that 
 names_mgr_without_mux: refused names.mgrs: 1 names for 0 (a node that does not multiplex has no session managers)
 names_twice: refused names: an atom is given twice (every registered name is one actor's)
 trust derive one_per_connection
-  [trust] mode trust, transport mutual TLS 1.3 (ALPN trust/1, X25519MLKEM768, peers by the SHA-512 of their certificate, pins only, no cacertfile), listen 127.0.0.1:23412, whitelist 2 entries, pinned servers 1, frame_size_max 8192, args_len_max 4096, term_depth_max 32, call_timeout_ms 5000, first_frame_timeout_ms 2000, suspicion_limit 8, token_bytes 48, token_ttl_sec 300, one request per connection (B1)
+  [trust] mode trust, transport PQNoise pqKK (prologue trust/2, ML-KEM-1024, AES-256-GCM, SHA-512; peers by the SHA-512 of their public key, the whitelist and the pins only), listen 127.0.0.1:23412, whitelist 2 entries, pinned servers 1, frame_size_max 8192, args_len_max 4096, term_depth_max 32, call_timeout_ms 5000, first_frame_timeout_ms 2000, suspicion_limit 8, token_bytes 48, token_ttl_sec 300, one request per connection (B1)
   listens=true listen_spec=listen:23412 dial_text=3000
-  tls_server_spec=certs/a.pem|certs/a.key||0|
-  tls_client_spec=certs/a.pem|certs/a.key||0|
   single=true slots_max=0
   peer_index(b)=0 peer_index(n)=1 peer_index(other)=-1
   peer 0 name is the first name: true server 0 name: true
@@ -114,10 +114,8 @@ trust derive one_per_connection
   permitted demo:add/2=true demo:add/3=false math:any/7=true
   permitted entry 1 (none) demo:add/2=false no entry=false
 trust derive sessions
-  [trust] mode trust, transport mutual TLS 1.3 (ALPN trust/1, X25519MLKEM768, peers by the SHA-512 of their certificate, pins only, no cacertfile), listen 127.0.0.1:23412, whitelist 2 entries, pinned servers 1, frame_size_max 8192, args_len_max 4096, term_depth_max 32, call_timeout_ms 5000, first_frame_timeout_ms 2000, suspicion_limit 8, token_bytes 48, token_ttl_sec 300, sessions (B2): max_inflight 8, max_calls 100, max_age_ms 60000, idle_ms 5000, drain_ms 1000
+  [trust] mode trust, transport PQNoise pqKK (prologue trust/2, ML-KEM-1024, AES-256-GCM, SHA-512; peers by the SHA-512 of their public key, the whitelist and the pins only), listen 127.0.0.1:23412, whitelist 2 entries, pinned servers 1, frame_size_max 8192, args_len_max 4096, term_depth_max 32, call_timeout_ms 5000, first_frame_timeout_ms 2000, suspicion_limit 8, token_bytes 48, token_ttl_sec 300, sessions (B2): max_inflight 8, max_calls 100, max_age_ms 60000, idle_ms 5000, drain_ms 1000
   listens=true listen_spec=listen:23412 dial_text=3000
-  tls_server_spec=certs/a.pem|certs/a.key||0|
-  tls_client_spec=certs/a.pem|certs/a.key||0|
   single=false slots_max=0
   peer_index(b)=0 peer_index(n)=1 peer_index(other)=-1
   peer 0 name is the first name: true server 0 name: true

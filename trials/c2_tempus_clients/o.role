@@ -2,7 +2,6 @@
 // unit, so a tick or clock frame is to it a frame of no kind, refused like any other
 // (row 37 of design 16.2). It has no sentinel and its stores tick once an hour, so nothing in its output depends on time.
 fn port() -> string { "23902" }
-fn sents() -> string { "" }
 fn driven() -> boolean { false }
-fn ext_start(app: actor_ref) -> actor_ref { app }
+fn ext_start(app: actor_ref, now: int64) -> actor_ref { app }
 fn tick_ms() -> uint64 { 3600000 }

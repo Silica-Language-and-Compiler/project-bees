@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """A plain name for the Python TEMPUS test support, the name every trial tool imports (`import bees_tempus_client as
-c`: tools/bees_tempus_trial.py, bees_tempus_fixtures.py, bees_tempus_ids.py, test_bees_tempus_admission.py,
+c`: tools/bees_tempus_trial.py, bees_tempus_fixtures.py, test_bees_tempus_admission.py,
 bees_tempus_swift_trial.py, the walks of the client, node and bridge trials of every language, directly or through
 bees_tempus_trial.py, and test_bees_tempus_client.py beside this file). It holds no code of its own.
 
 The Python code is in two parts that must not be confused:
 
-  the extension    lib/bees_tempus_codec.py, bees_tempus_admission.py, bees_tempus_peer.py, bees_tempus_view.py,
-                   bees_tempus_store.py, bees_tempus_config.py, bees_tempus_node.py: what an application imports to be
+  the extension    lib/bees_tempus_codec.py, bees_tempus_pqnoise.py, bees_tempus_admission.py, bees_tempus_peer.py,
+                   bees_tempus_view.py, bees_tempus_store.py, bees_tempus_config.py, bees_tempus_node.py: what an application imports to be
                    a TEMPUS peer or a TEMPUS node. It holds nothing that is for tests only.
   test support     testing/bees_tempus_testing.py: the test-only tick and clock frames, token making, keys from fixed
                    seeds, fixed nonces, peers that misbehave on purpose. Only tests and trials import it.
@@ -18,8 +18,8 @@ The command line is the test support's too (it signs tokens with the TEST produc
 frames); the driver application's command line is driver/tempus_peer.py.
 
     bees_tempus_client.py read-hex HEX [SHUFFLE_LENGTH]
-    bees_tempus_client.py dial HOST:PORT --seed HEX --addr HOST:PORT --producer-pub HEX --kid KID --now SECONDS
-                               (--token HEX | --test-token TYP:NBF:EXP) [--skew S] [--timeout S] [--nonce HEX]
+    bees_tempus_client.py dial HOST:PORT --key HEX --seed HEX --addr HOST:PORT --producer-pub HEX --kid KID --now SECONDS
+                               (--token HEX | --test-token TYP:NBF:EXP) [--skew S] [--timeout S]
                                [--shuffle-length N] REQUEST
         REQUEST: sample STORE N | tick STORE | clock MS | shuffle STORE | raw HEX
         (`shuffle STORE` sends this client's own entry at age 0; `raw` is any body, for example TRUST's call or cast.)

@@ -11,7 +11,9 @@
 #   nodes/p   node P, shaped like a production program: its lib/ lists neither the test unit nor its atoms and its
 #             build line has no --use of it. It reads the machine's clock. A tick or clock frame is refused like any
 #             frame of no kind.
-# tools/bees_tempus_trial.py t6 starts each node in turn and walks the Python client's steps. Each program's output is
+# tools/bees_tempus_trial.py t6 makes each node's identity (a provisioning run in the node's directory, where its key
+# store is), starts each node in turn with its values as arguments (src/tempus_test/tempus_args.role) and walks the
+# Python client's steps. A node's peer id is new in every run and is written <h>, <s> or <p>. Each program's output is
 # copied here as h.sout, s.sout, p.sout and compared with its golden.
 # `make production-check` (part of integrate) searches everything node P was compiled to (the .sams of its root unit and
 # of every unit in nodes/p/lib, its atom table, its unit list and the linked program) for any trace of the test unit:
@@ -22,6 +24,7 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
+include $(BEES_ROOT)/tools/pqc_run.mk
 NODES := h s p
 OUTS := h s p
 # what must not be in a program built without the test unit: the unit's name, its functions, the names the handlers and
@@ -29,13 +32,8 @@ OUTS := h s p
 TRACES := bees_tempus_test|tdrv|dec_tick|dec_clock|enc_tick|enc_clock|tn_rq_tick|tn_rq_clock|clock_later|TEST ONLY|control_test_only|test_only_refused
 # the atoms of the two frames, as a line of an atom table
 TRACE_ATOMS := ^:?(tick|clock|ms|wait|later)$$
-.PHONY: build run integrate record-golden clean natives production-check
-natives:
-	@out=$$($(MAKE) --no-print-directory -C "$(BEES_ROOT)/native" tempus tls 2>&1); rc=$$?; \
-	[ -z "$$out" ] || printf '%s\n' "$$out" | grep -v '^ar \|^cc \|^mkdir ' ; \
-	if [ "$$rc" != 0 ]; then echo "FAIL: [t6_tempus_clock] needs the TEMPUS native edge and the TLS engine (make -C native tempus tls; OpenSSL 4.1.0 or later)"; exit 1; fi
-build: natives
-	@python3 "$(BEES_ROOT)/tools/bees_tempus_certs.py" check > /dev/null || { echo "FAIL: [t6_tempus_clock] the TEMPUS certificates are not what tools/bees_tempus_certs.py writes"; exit 1; }
+.PHONY: build run integrate record-golden clean production-check
+build:
 	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" build SILICA_COMPILER="$(SILICA_COMPILER)" || exit 1; done
 production-check: build
 	@cd "$(HERE)/nodes/p" && n=$$(ls *.sams lib/*.sams | wc -l | tr -d ' ') && \
@@ -45,7 +43,7 @@ production-check: build
 	cd ../h && grep -a -q -E '$(TRACES)' dangerous_h.sams && grep -a -q -E '$(TRACES)' dangerous_h && grep -q -E '$(TRACE_ATOMS)' silica.atoms || { echo "FAIL: [t6_tempus_clock] the search finds nothing in node H either, so it proves nothing"; exit 1; }; \
 	echo "[t6_tempus_clock] production check: no trace of the test unit in node P ($$n compiled units, its atom table, its unit list and the linked program); the same search finds the unit in node H"
 run: build
-	@cd "$(HERE)" && python3 "$(BEES_ROOT)/tools/bees_tempus_trial.py" t6 . ; \
+	@cd "$(HERE)" && $(PQC_TPM_RUN) python3 "$(BEES_ROOT)/tools/bees_tempus_trial.py" t6 . ; \
 	cp nodes/h/dangerous_h.sout h.sout; cp nodes/s/dangerous_s.sout s.sout; cp nodes/p/dangerous_p.sout p.sout; \
 	python3 "$(BEES_ROOT)/tools/bees_tempus_reports.py" h.sout s.sout p.sout
 integrate: run production-check

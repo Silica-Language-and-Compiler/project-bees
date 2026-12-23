@@ -12,7 +12,8 @@ the reply, for the node line that ends that work, so a node's lines come in one 
 on the wire is asserted here (a failed assertion fails the trial); what only the node knows is in its golden.
 Nothing of the wall clock is printed. Ports come from tools/trial_ports.py.
 
-Scenarios: t3 (trials/t3_tempus_nodes), c2 (trials/c2_tempus_clients; C2_ONLY=python or C2_ONLY=silica in the
+Scenarios: c4 (trials/c4_tempus_boot: `c4 LEAF_DIR CASE...`, one run of the leaf's one program for each case),
+t3 (trials/t3_tempus_nodes), c2 (trials/c2_tempus_clients; C2_ONLY=python or C2_ONLY=silica in the
 environment walks one client's half, for work on a scenario by hand), c3 (trials/c3_tempus_bridge; its nodes run in their
 own directories under nodes/, each writing its NAME.sout there; C3_ONLY as C2_ONLY), t6 (trials/t6_tempus_clock; nodes
 under nodes/ as c3).
@@ -21,6 +22,7 @@ import os
 import pty
 import re
 import select
+import struct
 import subprocess
 import socket
 import sys
@@ -30,20 +32,25 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "example_tempus_clients", "python"))  # the example Python client
+import bees_pqc  # noqa: E402
 import bees_tempus_client as c  # noqa: E402
+import bees_tempus_pq  # noqa: E402
 from bees_tempus_reports import BENIGN, REASON, REPORT  # noqa: E402
 import trial_ports  # noqa: E402
 
-CERTS = os.path.join(HERE, "..", "trials", "t5_tempus_tls", "certs")
+STORE = "pqc_keys.sildat"
 
 
 class Node:
     """One node process. wait(pattern) blocks until a line after the last one matched matches the pattern."""
 
-    def __init__(self, leaf, name):
-        self.name, self.out_path = name, os.path.join(leaf, name + ".sout")
+    def __init__(self, leaf, name, args=(), cwd=None, rename=None):
+        """args: the program's arguments (src/tempus_test/tempus_args.role). cwd: the node's directory, where its key
+        store is (default: the leaf). rename: a function applied to the output before it is written (Net.rename)."""
+        self.name, self.out_path, self.rename = name, os.path.join(leaf, name + ".sout"), rename
         master, slave = pty.openpty()
-        self.proc = subprocess.Popen([os.path.join(leaf, name)], cwd=leaf, stdin=subprocess.PIPE, stdout=slave,
+        self.proc = subprocess.Popen([os.path.abspath(os.path.join(leaf, name))] + [str(a) for a in args],
+                                     cwd=leaf if cwd is None else cwd, stdin=subprocess.PIPE, stdout=slave,
                                      stderr=subprocess.PIPE, close_fds=True)
         os.close(slave)
         self.master, self.chunks, self.seen = master, [], 0
@@ -128,9 +135,9 @@ class Node:
             self.chunks.append(b"\n[bees_tempus_trial] killed\n")
         self.thread.join(timeout=5)
         self.err_thread.join(timeout=5)
+        text = self.text() + "".join(ln + "\n" for ln in self.reports())
         with open(self.out_path, "w") as f:
-            f.write(self.text())
-            f.write("".join(ln + "\n" for ln in self.reports()))
+            f.write(text if self.rename is None else self.rename(text))
             f.write("exit=%d\n" % rc)
 
 
@@ -148,24 +155,88 @@ def ids8(entries):
     return sorted(d[c.Atom("id")][:4].hex() for _age, d in entries)
 
 
-def cert(name):
-    with open(os.path.join(CERTS, name + ".pem"), "rb") as f:
-        return f.read()
+class Net:
+    """The Silica nodes of a scenario, each a directory (LEAF/nodes/NAME: its key store is there) and a program of the
+    leaf. Every node's identity is made here by a provisioning run of its own program, so it is new in every run; the
+    test producer (c.fixture_key(0)) signs the tokens. rename() writes a node's peer id as <NAME> wherever an output
+    shows it (16 or 8 hex digits of it, or all of it), so that outputs are the same on every run."""
+
+    def __init__(self, leaf, programs, now=1500, trust=(), tempus=None):
+        """trust: the nodes that have a TRUST identity (a plain TRUST node, a bridge), made first (`new trust`) and kept
+        in tids as {handle, key, fp}. tempus: the nodes that have a TEMPUS identity (default: every node not in trust;
+        a bridge is in both, and its TEMPUS identity is made second, `new tempus`)."""
+        self.leaf, self.programs, self.now, self.ids, self.tids = leaf, dict(programs), now, {}, {}
+        tempus = [n for n in programs if n not in trust] if tempus is None else tempus
+        self.forget()
+        for name, program in programs.items():
+            os.makedirs(self.dir(name), exist_ok=True)
+            if name in trust:
+                got, out = bees_tempus_pq.provision_trust(os.path.join(leaf, program), self.dir(name), args=("new", "trust"))
+                if got is None:
+                    raise SystemExit("FAIL: node %s made no TRUST identity:\n%s" % (name, out))
+                self.tids[name] = got
+            if name in tempus:
+                got, out = bees_tempus_pq.provision(os.path.join(leaf, program), self.dir(name), args=("new", "tempus"))
+                if got is None:
+                    raise SystemExit("FAIL: node %s made no identity:\n%s" % (name, out))
+                self.ids[name] = got
+
+    def dir(self, name):
+        """a node's directory: where its program is when that is under nodes/ (a node built in its own directory),
+        else LEAF/nodes/NAME"""
+        program = self.programs[name]
+        return os.path.join(self.leaf, os.path.dirname(program) if "/" in program else os.path.join("nodes", name))
+
+    def forget(self):
+        stores = [os.path.join(self.dir(n), STORE) for n in self.programs]
+        problems, _ = bees_pqc.forget([p for p in stores if os.path.exists(p)])
+        for p in problems:
+            print("bees_tempus_trial: " + p)
+
+    def key(self, name):
+        return bytes.fromhex(self.ids[name]["key"])
+
+    def id(self, name):
+        return bytes.fromhex(self.ids[name]["id"])
+
+    def token(self, name, typ, nbf=1000, exp=2000, kid="k1", producer=None):
+        return c.make_token(c.fixture_key(0) if producer is None else producer, kid, self.key(name), typ, nbf, exp)
+
+    def args(self, name, token, whitelist=(), sentinels=(), now=None):
+        """A node program's arguments (tempus_args.role): HANDLE PUB ID TOKEN PRODUCER_PUB WHITELIST SENTINELS
+        SENTINEL_KEYS NOW. whitelist: peer ids (bytes); sentinels: (address, public key) pairs."""
+        i = self.ids[name]
+        return [i["handle"], i["key"], i["id"], token.hex(), c.producer_pub().hex(),
+                "".join(w.hex() for w in whitelist) or "-", ",".join(a for a, _k in sentinels) or "-",
+                "".join(k.hex() for _a, k in sentinels) or "-", str(self.now if now is None else now)]
+
+    def node(self, name, args):
+        return Node(self.leaf, self.programs[name], args, self.dir(name), self.rename)
+
+    def rename(self, text):
+        for name, i in sorted(self.ids.items()):
+            tag = "<%s>" % name
+            text = text.replace(i["id"], tag).replace(i["id"][:16], tag).replace(i["id"][:8], tag)
+        for name, i in sorted(self.tids.items()):
+            tag = "<%s's TRUST fingerprint>" % name
+            text = text.replace(i["fp"], tag).replace(i["fp"][:16], tag).replace(i["fp"][:8], tag)
+        return text
 
 
 class Peer:
-    """The Python client's side of a scenario: the verifier with the trial's clock, and one-line requests."""
+    """The Python client's side of a scenario: the verifier with the trial's clock, and one-line requests. A peer is
+    asked at (address, public key): a tempus/2 connection is dialed to a key."""
 
     def __init__(self, now=1500, skew=10):
         self.clock = [now]
-        self.verifier = c.Verifier(c._raw_public(c.fixture_key(0)), "k1", lambda: self.clock[0], skew)
+        self.verifier = c.Verifier(c.producer_pub(), "k1", lambda: self.clock[0], skew)
         self.log = []
 
-    def ask(self, addr, who, body, want="reply", kind=None, **kw):
-        out = c.dial(addr, who, self.verifier, body, **kw)
+    def ask(self, at, who, body, want="reply", kind=None, **kw):
+        out = c.dial(at[0], at[1], who, self.verifier, body, **kw)
         self.log.append(out.line())
         check(out.what == want and (kind is None or out.kind == kind),
-              "a request to %s: wanted %s %s, got: %s" % (addr, want, kind or "", out.line()))
+              "a request to %s: wanted %s %s, got: %s" % (at[0], want, kind or "", out.line()))
         return out
 
 
@@ -190,36 +261,38 @@ def t3(leaf):
             return c.shuffle_reply("tempus_edge", [dd.entry(0), forged.entry(0)])
         return c.CLOSE
 
+    net = Net(leaf, {"s": "dangerous_s", "a": "dangerous_a", "b": "dangerous_b"})
+    wl = [net.id("s")]
+    s_at, a_at, b_at = (s_addr, net.key("s")), (a_addr, net.key("a")), (b_addr, net.key("b"))
     try:
-        s = nodes["s"] = Node(leaf, "dangerous_s")
+        s = nodes["s"] = net.node("s", net.args("s", net.token("s", "tempus_sentinel"), wl))
         s.wait(r"^join: no sentinel is configured$")
-        a = nodes["a"] = Node(leaf, "dangerous_a")
+        a = nodes["a"] = net.node("a", net.args("a", net.token("a", "tempus_edge"), wl, [s_at]))
         a.wait(r"^join: done$")
-        b = nodes["b"] = Node(leaf, "dangerous_b")
+        b = nodes["b"] = net.node("b", net.args("b", net.token("b", "tempus_edge"), wl, [s_at]))
         b.wait(r"^join: done$")
         quiet()
 
         # 1. a tick on A's empty edge store: nothing to shuffle; A asks the sentinel again and learns B
-        p.ask(a_addr, dd, c.tick("tempus_edge"), kind="done")
+        p.ask(a_at, dd, c.tick("tempus_edge"), kind="done")
         a.wait(r"^join: the sentinel answered for tempus_edge")
         a.wait(r"^view tempus_edge:")
         quiet()
         # 2. the next tick: A shuffles with B (two Silica nodes, initiator and responder)
-        p.ask(a_addr, dd, c.tick("tempus_edge"), kind="done")
+        p.ask(a_at, dd, c.tick("tempus_edge"), kind="done")
         quiet()
         # 3. the client shuffles with B as the initiator: its own entry at age 0
-        out = p.ask(b_addr, cc, c.shuffle("tempus_edge", [cc.entry(0)]), kind="shuffle_reply")
+        out = p.ask(b_at, cc, c.shuffle("tempus_edge", [cc.entry(0)]), kind="shuffle_reply")
         check(out.fields["store"] == "tempus_edge", "the shuffle_reply names another store")
         quiet()
         # 4. sample: B's edge store now holds the client
-        out = p.ask(b_addr, dd, c.sample("tempus_edge", 3), kind="sample_reply")
+        out = p.ask(b_at, dd, c.sample("tempus_edge", 3), kind="sample_reply")
         check(cc.peer_id[:4].hex() in ids8(out.fields["entries"]), "the client is not in B's sample: " + out.line())
         quiet()
         # 5. ticks on B until it has dialed the client's listener, which answers with a forged entry among good ones
-        with c.Listener(cc, p.verifier, handler, [cert("other"), cert("node"), cert("sentinel")], port=base + 3,
-                        timeout=5.0) as lis:
+        with c.Listener(cc, p.verifier, handler, port=base + 3, timeout=5.0) as lis:
             for _ in range(4):
-                p.ask(b_addr, dd, c.tick("tempus_edge"), kind="done")
+                p.ask(b_at, dd, c.tick("tempus_edge"), kind="done")
                 quiet()
                 if seen_by_c:
                     break
@@ -228,80 +301,139 @@ def t3(leaf):
         # 6. A stops; B's ticks reach it as the oldest entry and the dial fails
         nodes.pop("a").stop()
         for _ in range(3):
-            p.ask(b_addr, dd, c.tick("tempus_edge"), kind="done")
+            p.ask(b_at, dd, c.tick("tempus_edge"), kind="done")
             quiet()
         # 7. the clock: a sample to the sentinel puts the client into the sentinel's edge store; at 1700 its token has
         #    expired, and the sentinel's next tick drops the entry
-        p.ask(s_addr, cc, c.sample("tempus_edge", 3), kind="sample_reply")
+        p.ask(s_at, cc, c.sample("tempus_edge", 3), kind="sample_reply")
         quiet()
         p.clock[0] = 1700
-        p.ask(s_addr, dd, c.clock(1700000), kind="done")
-        p.ask(s_addr, dd, c.tick("tempus_edge"), kind="done")
+        p.ask(s_at, dd, c.clock(1700000), kind="done")
+        p.ask(s_at, dd, c.tick("tempus_edge"), kind="done")
         quiet(1.0)
         # 8. a token under the old kid gets the one key_rotated frame
-        out = p.ask(s_addr, old, c.sample("tempus_edge", 1), want="key_rotated")
+        out = p.ask(s_at, old, c.sample("tempus_edge", 1), want="key_rotated")
         check(out.kid == b"k1", "key_rotated names another kid: " + out.line())
         quiet()
         # 9. inflight_max is 2: two connections stay silent before their advert, the third is closed at once. The three
         #    are opened half a second apart and the two held ones close in that order, so the sentinel's lines about
         #    them come in one order (each stays well inside the node's 2 s bound of a connection)
-        held = [threading.Thread(target=c.dial, args=(s_addr, dd, p.verifier, c.sample("tempus_edge", 1)),
+        held = [threading.Thread(target=c.dial, args=(s_addr, net.key("s"), dd, p.verifier, c.sample("tempus_edge", 1)),
                                  kwargs={"misbehaviour": c.silent_at("advert", 1.6), "timeout": 4.0})
                 for _ in range(2)]
         for t in held:
             t.start()
             time.sleep(0.5)
-        out = c.dial(s_addr, dd, p.verifier, c.sample("tempus_edge", 1), timeout=3.0)
-        check(out.what in ("closed", "tls_failed") and out.stage in ("tls", "advert"),
+        out = c.dial(s_addr, net.key("s"), dd, p.verifier, c.sample("tempus_edge", 1), timeout=3.0)
+        check(out.what in ("closed", "handshake_failed") and out.stage in ("handshake", "advert", "reply"),
               "the connection beyond inflight_max was not closed at once: " + out.line())
         for t in held:
             t.join()
         quiet(1.0)
         # ... and afterwards the sentinel serves again
-        p.ask(s_addr, dd, c.sample("tempus_sentinel", 1), kind="sample_reply")
+        p.ask(s_at, dd, c.sample("tempus_sentinel", 1), kind="sample_reply")
         quiet()
         # 10. the clock passes the nodes' own tokens (2000 + skew): the sentinel stops ticking and tells its application
         p.clock[0] = 1990
-        p.ask(s_addr, dd, c.clock(2100000), kind="done")
-        p.ask(s_addr, dd, c.tick("tempus_edge"), kind="done")
+        p.ask(s_at, dd, c.clock(2100000), kind="done")
+        p.ask(s_at, dd, c.tick("tempus_edge"), kind="done")
         quiet()
+        for n in list(nodes.values()):
+            n.stop()
+        nodes.clear()
+        # 11. a node whose identity is not the one its key store holds does not start (tempus_identity_why): A's
+        # program, in A's directory, with one of HANDLE, PUB and ID made wrong; refused.sout
+        t3_refused(leaf, net, wl, s_at)
     finally:
         for n in list(nodes.values()):
             n.stop()
+        net.forget()
     print("[t3] the client's steps passed (%d requests)" % len(p.log))
     return 0
 
 
-def c2_silica(leaf, nodes):
+def t3_refused(leaf, net, wl, s_at):
+    """A's program started with an identity that is not the one PQC_encrypt's key store holds under its handle. Every
+    other value is good (the token is one the producer signed for the key given), so the values pass the boot's own
+    judgement and the refusal is the key store's. Each run prints its refusal line and is ended; refused.sout."""
+    good = net.args("a", net.token("a", "tempus_edge"), wl, [s_at])
+    other = net.args("a", net.token("s", "tempus_edge"), wl, [s_at])
+    other[1], other[2] = net.ids["s"]["key"], net.ids["s"]["id"]
+    cases = [("the public key and the peer id of another node", other),
+             ("a handle that names no identity", ["999"] + good[1:]),
+             ("a peer id that is not the public key's", good[:2] + [net.ids["s"]["id"]] + good[3:])]
+    with open(os.path.join(leaf, "refused.sout"), "w") as f:
+        for label, args in cases:
+            r = subprocess.run([os.path.abspath(os.path.join(leaf, net.programs["a"]))] + args, cwd=net.dir("a"),
+                               input=b"exit\n", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+            f.write("case: %s\n%sexit=%d\n" % (label, net.rename(r.stdout.decode("utf-8", "replace")), r.returncode))
+
+
+C2_SEEDS = {3: 160, 4: 176, 5: 192, 6: 208, 7: 224}     # identities 3 (the bridge identity) and 4 to 7 (x1 to x4): keys from seeds
+
+
+def token_variant(pub, v):
+    """Identity `pub`'s token of variant v, as the scenarios number them (trials/c2_tempus_clients/client.role)."""
+    prod, old = c.fixture_key(0), c.fixture_key(96)
+    typ = {2: "tempus_bridge", 3: "tempus_sentinel", 11: "tempus_sentinel", 13: "tempus_bridge"}.get(v, "tempus_edge")
+    nbf = 1800 if v == 7 else 1000
+    exp = {5: 1400, 6: 3000, 7: 3000, 10: 1600, 11: 3000, 12: 2500, 13: 3000, 14: 4000000000}.get(v, 2000)
+    sub = c.Identity(c.seed_of(96), b"").pub if v == 9 else pub
+    return c.make_token(old if v in (4, 8) else prod, "k0" if v == 4 else "k1", sub, typ, nbf, exp)
+
+
+def c2_values(net, me, pairs):
+    """The pairs NAME VALUE a Silica client of c2 is told (client.role): the identities' ids and keys, and the tokens
+    its own scenario uses (pairs: (identity, variant)). Identity 1 is the edge client, 2 the sentinel client."""
+    pub = {1: net.key("ce"), 2: net.key("cs")}
+    pub.update({i: c.Identity(c.seed_of(first), b"").pub for i, first in C2_SEEDS.items()})
+    out = ["ppub", c.producer_pub().hex(), "wl", net.id("cs").hex(), "node.pub", net.key("m").hex(), "o.pub", net.key("o").hex()]
+    for i in sorted(pub):
+        out += ["id.%d" % i, c.peer_id(pub[i]).hex(), "pub.%d" % i, pub[i].hex()]
+    for i, v in pairs:
+        out += ["tok.%d.%d" % (i, v), token_variant(pub[i], v).hex()]
+    i = net.ids[me]
+    return [i["handle"], i["key"], i["id"]] + out
+
+
+def c2_silica(leaf, nodes, net):
     """the Silica client's half of c2: its scenarios are compiled into dangerous_cs and dangerous_ce; this only starts them
-    in order and waits for each to say it has finished"""
-    cs = nodes["cs"] = Node(leaf, "dangerous_cs")
+    in order, each with the values its scenario names, and waits for each to say it has finished"""
+    base = trial_ports.TABLE["c2_tempus_clients"][0]
+    cs = nodes["cs"] = net.node("cs", c2_values(net, "cs", [(2, 11), (2, 13), (6, 3), (4, 1), (3, 2), (3, 3)]))
     cs.wait(r"^the client listens")
-    m = nodes["m"] = Node(leaf, "dangerous_m")
+    m = nodes["m"] = net.node("m", net.args("m", net.token("m", "tempus_edge"), [net.id("cs")],
+                                            [("127.0.0.1:%d" % (base + 5), net.key("cs"))])
+                              + ["tok2", net.token("m", "tempus_edge", 1000, 2500).hex()])
     m.wait(r"^join: done$")
     cs.wait(r"^done$", timeout=120.0)
     quiet()
-    ce = nodes["ce"] = Node(leaf, "dangerous_ce")
+    ce = nodes["ce"] = net.node("ce", c2_values(net, "ce", [(1, 6), (1, 8), (1, 5), (1, 7), (1, 9), (1, 2), (1, 4), (1, 14),
+                                                            (4, 1), (5, 1), (6, 1), (7, 1), (7, 8), (2, 3), (3, 10)]))
     ce.wait(r"^done$", timeout=300.0)
     quiet(1.0)
 
 
 def c2(leaf):
     nodes = {}
+    net = Net(leaf, {n: "dangerous_" + n for n in ("n", "m", "o", "cs", "ce")})
     try:
-        o = nodes["o"] = Node(leaf, "dangerous_o")
+        # node O reads the machine's clock: its own token is valid by any present clock
+        o = nodes["o"] = net.node("o", net.args("o", net.token("o", "tempus_edge", 1000, 4000000000), [net.id("cs")])
+                                  + ["tok2", net.token("o", "tempus_edge", 1000, 4000000000).hex()])
         o.wait(r"^join: no sentinel is configured$")
         if os.environ.get("C2_ONLY", "") != "silica":
-            c2_python(leaf, nodes)
+            c2_python(leaf, nodes, net)
         if os.environ.get("C2_ONLY", "") != "python":
-            c2_silica(leaf, nodes)
+            c2_silica(leaf, nodes, net)
     finally:
         for n in list(nodes.values()):
             n.stop()
+        net.forget()
     return 0
 
 
-def c2_python(leaf, nodes):
+def c2_python(leaf, nodes, net):
     """The Python client's half of c2, against node N (and node O for row 37): the same steps as the Silica client's
     compiled-in scenarios (trials/c2_tempus_clients/cs.role and ce.role; the step numbers in the comments are theirs),
     and after them what only this client can do (steps named P)."""
@@ -309,10 +441,10 @@ def c2_python(leaf, nodes):
     base = trial_ports.TABLE["c2_tempus_clients"][0]
     n_addr, o_addr, s_addr, e_addr, dead = ("127.0.0.1:%d" % (base + k) for k in (0, 2, 3, 4, 7))
     seeds = {1: 176, 2: 192, 3: 208, 4: 224}
+    n_at, o_at = (n_addr, net.key("n")), (o_addr, net.key("o"))
 
-    def ident(first, typ, exp, addr, certname=None, nbf=1000, **kw):
-        i = c.fixture_identity(first, typ, nbf, exp, addr=addr, **kw)
-        return c.Identity(i.seed, i.token, addr, cert_pem=cert(certname)) if certname else i
+    def ident(first, typ, exp, addr, nbf=1000, **kw):
+        return c.fixture_identity(first, typ, nbf, exp, addr=addr, **kw)
 
     def x(i, age, typ="tempus_edge", exp=2000, **kw):
         return ident(seeds[i], typ, exp, dead, **kw).entry(age)
@@ -326,12 +458,12 @@ def c2_python(leaf, nodes):
     def view(out):
         return ["%s@%d" % (id8(e), e[0]) for e in out.fields["entries"]]
 
-    S = ident(128, "tempus_sentinel", 3000, s_addr, "sentinel")
-    SB = ident(128, "tempus_bridge", 3000, s_addr, "sentinel")
-    E = ident(64, "tempus_edge", 3000, e_addr, "other")
-    s8, e8, n8 = S.peer_id[:4].hex(), E.peer_id[:4].hex(), c.peer_id(c._raw_public(c.fixture_key(32)))[:4].hex()
+    S = ident(128, "tempus_sentinel", 3000, s_addr)
+    SB = ident(128, "tempus_bridge", 3000, s_addr)
+    E = ident(64, "tempus_edge", 3000, e_addr)
+    s8, e8, n8 = S.peer_id[:4].hex(), E.peer_id[:4].hex(), net.id("n")[:4].hex()
     p = Peer()
-    k9 = c.Verifier(c._raw_public(c.fixture_key(0)), "k9", lambda: p.clock[0], 10)
+    k9 = c.Verifier(c.producer_pub(), "k9", lambda: p.clock[0], 10)
     joined, seen_s, seen_e, mode = [False], [], [], [0]
     smp, tck = c.sample("tempus_edge", 3), c.tick("tempus_edge")
     bad_kind = c.etf_encode({A("t"): A("tempus_edge")})
@@ -361,7 +493,7 @@ def c2_python(leaf, nodes):
         if k == 12:
             return c.shuffle_reply("tempus_edge", [x(1, 0), x(4, 0, producer=c.fixture_key(96))])
         if k == 17:
-            second = c.dial(n_addr, E, p.verifier, tck)
+            second = c.dial(n_addr, net.key("n"), E, p.verifier, tck)
             check(second.what == "reply" and second.kind == "done", "the second tick during a held shuffle: " + second.line())
             return c.stay_silent(2.2)
         if k == 20:
@@ -370,9 +502,9 @@ def c2_python(leaf, nodes):
             return c.shuffle_reply("tempus_edge", [])
         return c.CLOSE
 
-    def step(k, who, body, want="reply", kind=None, addr=n_addr, wait=0.7, **kw):
+    def step(k, who, body, want="reply", kind=None, at=n_at, wait=0.7, **kw):
         mode[0] = k
-        out = p.ask(addr, who, body, want=want, kind=kind, **kw)
+        out = p.ask(at, who, body, want=want, kind=kind, **kw)
         quiet(wait)
         return out
 
@@ -387,9 +519,19 @@ def c2_python(leaf, nodes):
     def old(k):
         return step(k, E, c.shuffle("tempus_edge", [E.entry(50)]), kind="shuffle_reply")
 
-    with c.Listener(S, p.verifier, h_s, [cert("node")], port=base + 3, timeout=5.0) as ls, \
-            c.Listener(E, p.verifier, h_e, [cert("node")], port=base + 4, timeout=6.0) as le:
-        n = nodes["n"] = Node(leaf, "dangerous_n")
+    def no_session(k, name, key=None, **how):
+        """a dial that must end before any frame: the node refuses the handshake or the first sealed message"""
+        mode[0] = k
+        out = c.dial(n_addr, net.key("n") if key is None else key, E, p.verifier, smp, timeout=4.0, **how)
+        p.log.append(out.line())
+        check(out.what in ("handshake_failed", "closed", "timeout") and out.stage in ("handshake", "advert"),
+              "step %s, %s: %s" % (k, name, out.line()))
+        quiet()
+
+    with c.Listener(S, p.verifier, h_s, port=base + 3, timeout=5.0) as ls, \
+            c.Listener(E, p.verifier, h_e, port=base + 4, timeout=6.0) as le:
+        n = nodes["n"] = net.node("n", net.args("n", net.token("n", "tempus_edge"), [S.peer_id], [(s_addr, S.pub)])
+                                  + ["tok2", net.token("n", "tempus_edge", 1000, 2500).hex()])
         n.wait(r"^join: done$")
         quiet()
         # row 2: the node joined through the client: one sample per store
@@ -459,12 +601,12 @@ def c2_python(leaf, nodes):
         before = len(seen_e)
         step(20, E, tck, kind="done")
         dialed(20, before, "row 18, a wrong frame")
-        # P1, P2 (Python only): the partner closes after the node's advert; the partner is silent before its proof
+        # P1, P2 (Python only): the partner closes where its advert is due; the partner is silent there
         old("P1a")
-        le.misbehaviour = c.close_after_advert()
+        le.misbehaviour = c.close_at("advert")
         step("P1", E, tck, kind="done")
         old("P2a")
-        le.misbehaviour = c.silent_at("response", 2.4)
+        le.misbehaviour = c.silent_at("advert", 2.4)
         step("P2", E, tck, kind="done", timeout=8.0, wait=1.2)
         le.misbehaviour = None
         # row 12
@@ -473,13 +615,16 @@ def c2_python(leaf, nodes):
         refused(21, E.with_token(tok(signer=other)), smp)
         refused(22, E.with_token(tok(exp=1400)), smp)
         refused(23, E.with_token(tok(nbf=1800)), smp)
-        refused(24, E.with_token(tok(sub=c._raw_public(other))), smp)
+        refused(24, E.with_token(tok(sub=c.Identity(c.seed_of(96), b"").pub)), smp)
         refused(25, E.with_token(tok(typ="tempus_bridge")), smp)
-        refused(26, E, smp, misbehaviour=c.wrong_advert(c.advert(c.descriptor(c.peer_id(c._raw_public(c.fixture_key(176))), E.pub, E.addr, E.token))))
-        refused(27, E, smp, misbehaviour=c.wrong_proof_other_key(c.fixture_key(224)))
-        refused("P3", E, smp, misbehaviour=c.wrong_proof_other_nonce())
-        refused("P4", E, smp, misbehaviour=c.no_proof())
-        refused("P5", E, smp, misbehaviour=c.wrong_proof_bytes(bytes(63)))
+        refused(26, E, smp, misbehaviour=c.wrong_advert(c.advert(c.descriptor(x(1, 0)[1][A("id")], E.pub, E.addr, E.token))))
+        # 27: tempus/2 has no proof of possession of its own, the handshake is the proof: the node's address dialed with
+        # another peer's key. P3 to P5 and P7 (Python only), row 26: what the session link refuses
+        no_session(27, "another peer's key", key=x(1, 0)[1][A("pub")])
+        no_session("P3", "a first sealed message with one bit changed", **c.tampered_session())
+        no_session("P4", "another prologue", **c.other_prologue())
+        no_session("P5", "bytes that are no message 1", **c.raw_handshake(b"hello" * 8))
+        no_session("P7", "a message 1 of zeros", **c.raw_handshake(bytes(10000)))
         out = step(28, E.with_token(c.make_token(other, "k0", E.pub, "tempus_edge", 1000, 2000)), smp, want="key_rotated")
         check(out.kid == b"k1", "row 13: key_rotated names another kid: " + out.line())
         # row 19
@@ -500,19 +645,13 @@ def c2_python(leaf, nodes):
         refused(42, E, c.shuffle("tempus_edge", [ident(128, "tempus_sentinel", 2000, dead).entry(0)]))
         # row 37
         # (node O is not a test node: its clock is the system's, ruling NQ-11, so the token for it ends far away)
-        refused(43, E.with_token(tok(exp=4000000000)), tck, addr=o_addr)
+        refused(43, E.with_token(tok(exp=4000000000)), tck, at=o_at)
         # P9, P10 (Python only), ruling NQ-11: node O reads the system clock. The trial's own tokens (valid 1000 to 3000
         # seconds after 1970, which test node N admits at its clock of 1500) have expired for it, and a token that
         # begins at 3900000000 is not valid yet; the reason is in O's output. Neither line holds a time of day.
-        refused("P9", E, smp, addr=o_addr)
-        refused("P10", E.with_token(tok(nbf=3900000000, exp=4000000000)), smp, addr=o_addr)
-        # P7 (Python only), row 26: what the TLS link refuses, and a peer that connects and says nothing
-        for name, how in (("TLS 1.2 only", c.tls12_only()), ("another ALPN", c.other_alpn()), ("no certificate", c.no_certificate()),
-                          ("a P-256 certificate", c.p256_cert()), ("an RSA certificate", c.rsa_cert())):
-            out = c.dial(n_addr, E, p.verifier, smp, timeout=4.0, **how)
-            p.log.append(out.line())
-            check(out.what in ("tls_failed", "closed") and out.stage in ("tls", "advert"), "row 26, %s: %s" % (name, out.line()))
-            quiet()
+        refused("P9", E, smp, at=o_at)
+        refused("P10", E.with_token(tok(nbf=3900000000, exp=4000000000)), smp, at=o_at)
+        # row 26: a peer that connects and says nothing is closed at the handshake's bound
         t0 = time.monotonic()
         with socket.create_connection(("127.0.0.1", base), timeout=3.0) as raw:
             raw.settimeout(8.0)
@@ -524,13 +663,13 @@ def c2_python(leaf, nodes):
         check(data == b"" and 1.0 < took < 6.0, "row 26: a connection that says nothing was not closed at the handshake bound (%.1f s, %r)" % (took, data))
         quiet()
         # P8 (Python only), row 20: inflight_max is 2: two connections stay silent before their advert, the third is closed
-        held = [threading.Thread(target=c.dial, args=(n_addr, E, p.verifier, smp),
+        held = [threading.Thread(target=c.dial, args=(n_addr, net.key("n"), E, p.verifier, smp),
                                  kwargs={"misbehaviour": c.silent_at("advert", 1.6), "timeout": 4.0}) for _ in range(2)]
         for t in held:
             t.start()
             time.sleep(0.5)
-        out = c.dial(n_addr, E, p.verifier, smp, timeout=3.0)
-        check(out.what in ("closed", "tls_failed") and out.stage in ("tls", "advert"), "row 20: the connection beyond inflight_max was served: " + out.line())
+        out = c.dial(n_addr, net.key("n"), E, p.verifier, smp, timeout=3.0)
+        check(out.what in ("closed", "handshake_failed") and out.stage in ("handshake", "advert", "reply"), "row 20: the connection beyond inflight_max was served: " + out.line())
         for t in held:
             t.join()
         quiet(1.0)
@@ -562,18 +701,17 @@ def c2_python(leaf, nodes):
         out = step(54, E, smp, want="refused")
         check("expired" in out.reason, "row 15: the client did not refuse the node's expired token: " + out.line())
         # P11 (Python only), ruling NQ-14: shuffle_timeout_ms (2000 here) is ONE bound from the accept to the close. The
-        # client connects, waits a second before its TLS handshake, finishes it and then says nothing: the node closes
-        # two seconds after the accept (stage advert), not two seconds after the handshake (three seconds, as it was
-        # when each stage had the bound to itself).
-        ctx = c._context(False, E, "1.3", c.ALPN, "own", ())
+        # client connects, waits a second before its handshake, finishes it and then seals nothing: the node closes two
+        # seconds after the accept, not two seconds after the handshake (three seconds, as it would be if each stage
+        # had the bound to itself). The wait for the dialer's first sealed message is inside the same bound.
         t0 = time.monotonic()
         raw = socket.create_connection(("127.0.0.1", base), timeout=3.0)
         time.sleep(1.0)
-        tls = ctx.wrap_socket(raw)
+        c.pqnoise.initiate(raw, E.key, net.key("n"), E.token)
         shook = time.monotonic() - t0
-        tls.settimeout(8.0)
+        raw.settimeout(8.0)
         try:
-            while tls.recv(4096):
+            while raw.recv(4096):
                 pass
             ended = "closed"
         except socket.timeout:
@@ -581,7 +719,7 @@ def c2_python(leaf, nodes):
         except OSError:
             ended = "closed"
         took = time.monotonic() - t0
-        tls.close()
+        raw.close()
         check(ended == "closed" and shook < 1.8 and 1.7 < took < 2.75,
               "NQ-14: a connection silent after a late handshake was not closed at one bound from its accept "
               "(handshake done at %.2f s, %s at %.2f s; 2.0 s wanted, 3.0 s is one bound per stage)" % (shook, ended, took))
@@ -597,21 +735,31 @@ def c3(leaf):
     and bridge B1 quarantined at T by the trial itself, design 17.7). C3_ONLY=python or C3_ONLY=silica walks one client."""
     A = c.Atom
     base = trial_ports.TABLE["c3_tempus_bridge"][0]
-    t_dir, b1_dir, b2_dir, c_dir = (os.path.join(leaf, "nodes", n) for n in ("t", "b1", "b2", "c"))
-    b1, b2, lp = ("127.0.0.1:%d" % (base + k) for k in (1, 2, 3))
+    b1_addr, b2_addr, lp = ("127.0.0.1:%d" % (base + k) for k in (1, 2, 3))
     only = os.environ.get("C3_ONLY", "")
     p = Peer()
+    # T is a TRUST node; a bridge has a TRUST identity and a TEMPUS identity; the Silica client has a TEMPUS identity
+    net = Net(leaf, {n: "nodes/%s/dangerous_%s" % (n, n) for n in ("t", "b1", "b2", "c")}, trust=("t", "b1", "b2"),
+              tempus=("b1", "b2", "c"))
+    b1, b2 = (b1_addr, net.key("b1")), (b2_addr, net.key("b2"))          # a bridge is asked at its address and key
 
-    def ident(first, typ, addr, certname=None):
-        i = c.fixture_identity(first, typ, 1000, 3000, addr=addr)
-        return c.Identity(i.seed, i.token, addr, cert_pem=cert(certname)) if certname else i
+    def ident(first, typ, addr):
+        return c.fixture_identity(first, typ, 1000, 3000, addr=addr)
 
     P = ident(64, "tempus_edge", lp)          # the Python client's edge ("other")
     R = ident(128, "tempus_edge", lp)         # the edge of the rate bound ("sentinel"'s key with an edge token)
     H = ident(208, "tempus_edge", lp)         # the second edge, then the hostile one ("x3")
     N = ident(32, "tempus_edge", lp)          # the edge of the quarantine ("node")
-    X4 = ident(224, "tempus_bridge", lp, "x4")
-    B2E = ident(176, "tempus_bridge", b2).entry(0)
+    X4 = ident(224, "tempus_bridge", lp)
+    b_tok = {n: net.token(n, "tempus_bridge", 1000, 3000) for n in ("b1", "b2")}
+    B2E = (0, c.descriptor(net.id("b2"), net.key("b2"), b2_addr, b_tok["b2"]))     # bridge B2's own entry
+    # every bridge's tempus whitelist: B1, B2 and the Python client's bridge identity
+    wl = [net.id("b1"), net.id("b2"), X4.peer_id]
+
+    def bridge_args(n):
+        tt, bt = net.tids["t"], net.tids[n]
+        return net.args(n, b_tok[n], wl) + ["trust.handle", bt["handle"], "trust.fp", bt["fp"], "t.fp", tt["fp"], "t.key", tt["key"]]
+
     seen = []
 
     def handler(rq):
@@ -623,14 +771,14 @@ def c3(leaf):
     def call(rid, f, args, kind="call", m="demo"):
         return c.call_frame(rid, m, f, args, kind)
 
-    def ask(who, addr, body, want="reply", kind=None, wait=0.7):
-        out = p.ask(addr, who, body, want=want, kind=kind)
+    def ask(who, at, body, want="reply", kind=None, wait=0.7):
+        out = p.ask(at, who, body, want=want, kind=kind)
         quiet(wait)
         return out
 
     def result(who, addr, body, value):
         out = ask(who, addr, body, kind="result")
-        check(c.result_value(out) == value, "a call to %s: wanted %r, got %s" % (addr, value, out.line()))
+        check(c.result_value(out) == value, "a call to %s: wanted %r, got %s" % (addr[0], value, out.line()))
         return out
 
     def closed(who, addr, body, wait=0.7):
@@ -638,22 +786,29 @@ def c3(leaf):
 
     nodes = {}
     try:
-        t = nodes["t"] = Node(t_dir, "dangerous_t")
+        tt = net.tids["t"]
+        # T: its identity, and its two whitelist entries, the bridges' TRUST identities (roles/t_server.role)
+        t = nodes["t"] = net.node("t", [tt["handle"], tt["fp"], net.tids["b1"]["fp"], net.tids["b1"]["key"],
+                                        net.tids["b2"]["fp"], net.tids["b2"]["key"]])
         t.wait(r"listening on 127\.0\.0\.1")
-        n1 = nodes["b1"] = Node(b1_dir, "dangerous_b1")
+        n1 = nodes["b1"] = net.node("b1", bridge_args("b1"))
         n1.wait(r"^join: no sentinel is configured$")
-        n2 = nodes["b2"] = Node(b2_dir, "dangerous_b2")
+        n2 = nodes["b2"] = net.node("b2", bridge_args("b2"))
         n2.wait(r"^join: no sentinel is configured$")
-        with c.Listener(X4, p.verifier, handler, [cert("bridge")], port=base + 3, timeout=5.0):
+        with c.Listener(X4, p.verifier, handler, port=base + 3, timeout=5.0):
             # ---- part 1, row 29: a client with a bridge token shuffles itself into B1's bridge store; a tick of that store
             # dials it (it is the only entry), and it answers with B2's entry; B1's bridge store then holds B2 alone
             ask(X4, b1, c.shuffle("tempus_bridge", [X4.entry(0)]), kind="shuffle_reply")
             ask(X4, b1, c.tick("tempus_bridge"), kind="done")
             check(seen == [("shuffle", "tempus_bridge")], "row 29: B1 did not dial the listening bridge client: %r" % seen)
             one = ask(P, b1, c.sample("tempus_bridge", 2), kind="sample_reply")
-            check([e[1][A("addr")] for e in one.fields["entries"]] == [b2.encode()], "row 29: B1's bridge store: " + one.line())
+            check([e[1][A("addr")] for e in one.fields["entries"]] == [b2_addr.encode()], "row 29: B1's bridge store: " + one.line())
         if only != "python":
-            cl = nodes["c"] = Node(c_dir, "dangerous_c")
+            ci = net.ids["c"]
+            cl = nodes["c"] = net.node("c", [ci["handle"], ci["key"], ci["id"], "ppub", c.producer_pub().hex(),
+                                             "wl", net.id("b1").hex() + net.id("b2").hex(), "b1.pub", net.ids["b1"]["key"],
+                                             "b2.pub", net.ids["b2"]["key"], "id.5", ci["id"], "pub.5", ci["key"],
+                                             "tok.5.6", net.token("c", "tempus_edge", 1000, 3000).hex()])
             cl.wait(r"^done$", timeout=180.0)
             quiet(1.0)
         if only == "silica":
@@ -661,7 +816,8 @@ def c3(leaf):
         # ---- part 2: the steps of c.role with the Python client's own identity
         smp = ask(P, b1, c.sample("tempus_bridge", 2), kind="sample_reply")              # 1 (row 30)
         entries = smp.fields["entries"]
-        pick = entries[7 % len(entries)][1][A("addr")].decode()                           # the same draw as c.role's
+        d = entries[7 % len(entries)][1]                                                  # the same draw as c.role's
+        pick = (d[A("addr")].decode(), d[A("pub")])                                       # a pick is an address and a key
         result(P, pick, call("p2", "add", [2, 3]), 5)                                     # 2
         result(P, b1, call("p3", "add", [2, 3]), 5)                                       # 3 (row 32)
         result(P, b2, call("p4", "add", [2, 3]), 5)                                       # 4
@@ -675,7 +831,7 @@ def c3(leaf):
         held = []
 
         def hold(rid, n):
-            th = threading.Thread(target=lambda: held.append(c.dial(b1, P, p.verifier, call(rid, "hold", [n]), timeout=8.0)))
+            th = threading.Thread(target=lambda: held.append(c.dial(b1[0], b1[1], P, p.verifier, call(rid, "hold", [n]), timeout=8.0)))
             th.start()
             n1.wait(r"bridge_admitted peer=\S+ call demo:hold/1")
             return th
@@ -719,23 +875,25 @@ def c3(leaf):
         t.wait(r"quarantined")
         closed(N, b1, call("n3", "onward", [20, 22]))
         # ---- ruling NQ-19: what the connection actor refuses of an edge raises that edge's score at the bridge. Edge Q
-        # never has a request answered or refused by the bridge itself: six refusals of its connections (a proof of
-        # possession that does not verify, a frame that is no request, a frame above the ceiling, an expired token, a
-        # token another key signed, silence where its challenge was due until the bound) take its score to 6, above the
+        # never has a request answered or refused by the bridge itself: six refusals of its connections (a frame that is
+        # no request, another peer's advert on its session, a frame above the ceiling, an expired token, a token
+        # another key signed, silence where its request was due until the bound) take its score to 6, above the
         # limit of 5, and its first good request is then refused for its score.
         Q = ident(96, "tempus_edge", lp)
         prod = c.fixture_key(0)
         qtok = lambda signer=prod, exp=3000: c.make_token(signer, "k1", Q.pub, "tempus_edge", 1000, exp)  # noqa: E731
         good = call("s0", "add", [2, 3])
-        p.ask(b1, Q, good, want="closed", misbehaviour=c.wrong_proof_bytes())
-        quiet()
         p.ask(b1, Q, good, want="closed", misbehaviour=c.wrong_frame_at("request", c.etf_encode({A("t"): A("tempus_edge")})))
+        quiet()
+        # (the binding refusal comes second: it is judged before the token is verified, so it is reported with the id of
+        # the handshake's key alone, and a bridge makes no table entry for a peer it holds no verified token of)
+        p.ask(b1, Q, good, want="closed", misbehaviour=c.wrong_advert(H.advert()))
         quiet()
         p.ask(b1, Q, good, want="closed", misbehaviour=c.oversize_frame_at("request"))
         quiet()
         closed(Q.with_token(qtok(exp=1400)), b1, good)
         closed(Q.with_token(qtok(signer=c.fixture_key(96))), b1, good)
-        p.ask(b1, Q, good, want="closed", misbehaviour=c.silent_at("challenge", 7.0), timeout=9.0)
+        p.ask(b1, Q, good, want="closed", misbehaviour=c.silent_at("request", 7.0), timeout=9.0)
         quiet()
         n1.wait(r"bridge_score peer=\S+ raised to 6 by timeout")
         closed(Q, b1, call("s1", "add", [2, 3]))
@@ -747,10 +905,33 @@ def c3(leaf):
         closed(Z.with_token(ztok), b1, good)
         closed(Z.with_token(c.make_token(prod, "k1", Z.pub, "tempus_edge", 1000, 1400)), b1, good)
         result(Z, b1, call("z0", "add", [2, 3]), 5)
+        # a caller with no token of the current producer cannot raise another peer's score. W completes the handshake
+        # with its own key and sends an advert that claims Z's id, with a token under an old kid (nobody verifies such
+        # a token: the bridge answers key_rotated), and behind it the length of an oversize frame. The bridge refuses
+        # the frame; the refusal is counted against the id of the handshake's key, W's, of which the bridge has no
+        # entry, and never against the id the advert claims. Z is still served, and its score is as it was.
+        W = ident(144, "tempus_edge", lp)
+        wtok = c.make_token(c.fixture_key(1), "k0", W.pub, "tempus_edge", 1000, 4000000000)
+        claim = c.advert(c.descriptor(Z.peer_id, W.pub, lp, wtok))
+        out = c.dial(b1[0], b1[1], W.with_token(wtok), p.verifier, good,
+                     misbehaviour=c.raw_bytes_at("advert", c.raw_frame(claim) + struct.pack(">I", c.FRAME_MAX + 1)))
+        check(out.what in ("key_rotated", "closed"), "the caller with an old kid: " + out.line())
+        # the audit lines name the PROVEN caller, W (the SHA-512 of the key of its handshake), as every audit line of a
+        # connection does (owner's decision, 2026-12-22); no line of this connection names Z, whose id the advert claims
+        n1.wait(r"key_rotated peer=%s the peer's token is under another kid" % W.peer_id.hex()[:16])
+        n1.wait(r"protocol_error peer=%s frame refused before decoding: too_large" % W.peer_id.hex()[:16])
+        quiet()
+        for event in ("key_rotated", "protocol_error"):
+            check("%s peer=%s" % (event, Z.peer_id.hex()[:16]) not in n1.text(),
+                  "the bridge wrote Z's id into a %s line on the word of an advert it had not verified" % event)
+        check("bridge_score peer=%s raised" % Z.peer_id.hex()[:16] not in n1.text(),
+              "the bridge raised Z's score on the word of an advert it had not verified")
+        result(Z, b1, call("z1", "add", [2, 3]), 5)
         print("[c3] the Python client's steps passed (%d requests)" % len(p.log))
     finally:
         for n in list(nodes.values()):
             n.stop()
+        net.forget()
     return 0
 
 
@@ -763,12 +944,13 @@ def t6(leaf):
     clock frame); nothing of the wall clock is printed."""
     base = trial_ports.TABLE["t6_tempus_clock"][0]
     h_addr, s_addr, p_addr, sent_addr, c_addr = ("127.0.0.1:%d" % (base + k) for k in (0, 1, 2, 3, 4))
-    h_dir, s_dir, p_dir = (os.path.join(leaf, "nodes", n) for n in ("h", "s", "p"))
+    net = Net(leaf, {n: "nodes/%s/dangerous_%s" % (n, n) for n in ("h", "s", "p")})
+    h_at, s_at, p_at = (h_addr, net.key("h")), (s_addr, net.key("s")), (p_addr, net.key("p"))
     E = c.fixture_identity(64, "tempus_edge", 1000, 3000, addr=c_addr)
     short = c.fixture_identity(64, "tempus_edge", 1000, 1480, addr=c_addr)       # ends at 1480
     far = c.fixture_identity(64, "tempus_edge", 1000, 4000000000, addr=c_addr)   # valid by the machine's clock
-    i = c.fixture_identity(128, "tempus_sentinel", 1000, 3000, addr=sent_addr)
-    SENT = c.Identity(i.seed, i.token, sent_addr, cert_pem=cert("sentinel"))
+    SENT = c.fixture_identity(128, "tempus_sentinel", 1000, 3000, addr=sent_addr)
+    wl = [SENT.peer_id]
     smp, tck = c.sample("tempus_edge", 3), c.tick("tempus_edge")
     p = Peer()
     asked = []
@@ -777,117 +959,134 @@ def t6(leaf):
         asked.append((rq.kind, str(rq.fields.get("store"))))
         return c.sample_reply(rq.fields["store"], []) if rq.kind == "sample" else c.CLOSE
 
-    def ask(addr, who, body, want="reply", kind=None, wait=0.7):
-        out = p.ask(addr, who, body, want=want, kind=kind)
+    def ask(at, who, body, want="reply", kind=None, wait=0.7):
+        out = p.ask(at, who, body, want=want, kind=kind)
         quiet(wait)
         return out
 
-    def shut(addr, who, body):
+    def shut(at, who, body):
         """the node closes the connection at once, before any frame: the dial ends closed or with a failed handshake"""
-        out = c.dial(addr, who, p.verifier, body, timeout=4.0)
+        out = c.dial(at[0], at[1], who, p.verifier, body, timeout=4.0)
         p.log.append(out.line())
-        check(out.what in ("closed", "tls_failed"), "a connection to %s was not closed: %s" % (addr, out.line()))
+        check(out.what in ("closed", "handshake_failed"), "a connection to %s was not closed: %s" % (at[0], out.line()))
         quiet()
         return out
 
     nodes = {}
     try:
         # ---- H: clock_back hold, clock_fail continue
-        h = nodes["h"] = Node(h_dir, "dangerous_h")
+        h = nodes["h"] = net.node("h", net.args("h", net.token("h", "tempus_edge"), wl))
         h.wait(r"^join: no sentinel is configured$")
         quiet()
         # H1. the clock goes back by 50 s: the node holds its time (1500)
-        ask(h_addr, E, c.clock(1450000), kind="done")
+        ask(h_at, E, c.clock(1450000), kind="done")
         h.wait(r"the node holds its time")
         # H2. it goes on admitting by the held time: a token that ended at 1480 is refused (it has expired at 1500; by
         #     the clock's own 1450 it would be valid), a good one is served, and a tick is taken
-        ask(h_addr, short, smp, want="closed")
-        ask(h_addr, E, smp, kind="sample_reply")
-        ask(h_addr, E, tck, kind="done")
+        ask(h_at, short, smp, want="closed")
+        ask(h_at, E, smp, kind="sample_reply")
+        ask(h_at, E, tck, kind="done")
         #     ... and what the test unit does not serve is refused as on a node without it: a frame of no kind, and
         #     a clock frame that breaks a bound (the reason is in H's output)
-        ask(h_addr, E, c.etf_encode({c.Atom("t"): c.Atom("tempus_edge")}), want="closed")
-        ask(h_addr, E, c.clock(5, 0, 6), want="closed")
+        ask(h_at, E, c.etf_encode({c.Atom("t"): c.Atom("tempus_edge")}), want="closed")
+        ask(h_at, E, c.clock(5, 0, 6), want="closed")
         # H3. a reading that is still behind changes nothing and prints nothing
-        ask(h_addr, E, c.clock(1460000), kind="done")
-        ask(h_addr, short, smp, want="closed")
+        ask(h_at, E, c.clock(1460000), kind="done")
+        ask(h_at, short, smp, want="closed")
         # H4. the clock reaches the held time: the hold ends
-        ask(h_addr, E, c.clock(1500000), kind="done")
+        ask(h_at, E, c.clock(1500000), kind="done")
         h.wait(r"has reached the held time")
         # H5. a reading fails: the node goes on with its last reading, admits and ticks
-        ask(h_addr, E, c.clock(c.NO_TIME), kind="done")
+        ask(h_at, E, c.clock(c.NO_TIME), kind="done")
         h.wait(r"goes on with its last reading$")
         h.wait(r"^application: told \(86\)")
-        ask(h_addr, E, smp, kind="sample_reply")
-        ask(h_addr, E, tck, kind="done")
+        ask(h_at, E, smp, kind="sample_reply")
+        ask(h_at, E, tck, kind="done")
         # H6. the next good reading is taken without a line; a second failure is told again
-        ask(h_addr, E, c.clock(1510000), kind="done")
-        ask(h_addr, E, c.clock(c.NO_TIME), kind="done")
+        ask(h_at, E, c.clock(1510000), kind="done")
+        ask(h_at, E, c.clock(c.NO_TIME), kind="done")
         h.wait(r"goes on with its last reading$")
         quiet()
         nodes.pop("h").stop()
 
         # ---- S: clock_back stop with a limit of 60 s, clock_fail pause; its sentinel does not listen yet
-        s = nodes["s"] = Node(s_dir, "dangerous_s")
+        s = nodes["s"] = net.node("s", net.args("s", net.token("s", "tempus_edge"), wl, [(sent_addr, SENT.pub)]))
         s.wait(r"^join: no sentinel answered for tempus_edge; waiting to try again$")
         # S1. the reading fails: the node waits for its clock. The frame also holds the reading that ends the wait, 7 s
         #     later (no frame can bring it: the waiting node closes every connection)
-        ask(s_addr, E, c.clock(c.NO_TIME, 7000, 1500000), kind="done", wait=0.2)
+        ask(s_at, E, c.clock(c.NO_TIME, 7000, 1500000), kind="done", wait=0.2)
         s.wait(r"admits no connection and does not tick until it is read again$")
         s.wait(r"^application: told \(86\)")
         # S2. an accepted connection is closed at once (audit line clock_refused)
-        shut(s_addr, E, smp)
+        shut(s_at, E, smp)
         s.wait(r"clock_refused")
         # S3. the join's retry falls due (3 s after the failed dial): it is not dialed, it waits for the clock
         s.wait(r"^join: the request for tempus_edge waits until the system clock is read again$")
-        with c.Listener(SENT, p.verifier, sentinel, [cert("node")], port=base + 3, timeout=5.0):
+        with c.Listener(SENT, p.verifier, sentinel, port=base + 3, timeout=5.0):
             # S4. the clock is read again: one line, and the waiting request is dialed at once
             s.wait(r"^clock: the system clock is read again$")
             s.wait(r"^join: done$")
             quiet()
             check([k for k, _st in asked] == ["sample"] * 3, "the join after the wait did not ask the sentinel for the three stores: %r" % asked)
-        ask(s_addr, E, smp, kind="sample_reply")
+        ask(s_at, E, smp, kind="sample_reply")
         # S5. a step back of 30 s, inside the limit: followed
-        ask(s_addr, E, c.clock(1470000), kind="done")
+        ask(s_at, E, c.clock(1470000), kind="done")
         s.wait(r"went back by 30 s; the node follows it$")
-        ask(s_addr, E, smp, kind="sample_reply")
+        ask(s_at, E, smp, kind="sample_reply")
         # S6. a step back of 100 s, above the limit: the node stops. The frame holds a later, good reading too.
-        ask(s_addr, E, c.clock(1370000, 2500, 2000000), kind="done", wait=0.2)
+        ask(s_at, E, c.clock(1370000, 2500, 2000000), kind="done", wait=0.2)
         s.wait(r"the node has stopped")
         s.wait(r"^application: told \(87\)")
         # S7. an accepted connection is closed at once (audit line clock_stopped)
-        shut(s_addr, E, smp)
+        shut(s_at, E, smp)
         s.wait(r"clock_stopped")
         # S8. the later reading comes and changes nothing: the node stays stopped
         s.wait(r"^clock: 2000 s \(the later reading of a clock frame\)$")
         quiet()
-        shut(s_addr, E, smp)
+        shut(s_at, E, smp)
         s.wait(r"clock_stopped")
         quiet()
         nodes.pop("s").stop()
 
         # ---- P: built without the test unit; its clock is the machine's
-        pn = nodes["p"] = Node(p_dir, "dangerous_p")
+        # P's own token is valid by any present clock: it reads the machine's
+        pn = nodes["p"] = net.node("p", net.args("p", net.token("p", "tempus_edge", 1000, 4000000000), wl))
         pn.wait(r"^join: no sentinel is configured$")
         quiet()
-        ask(p_addr, far, smp, kind="sample_reply")
+        ask(p_at, far, smp, kind="sample_reply")
         for body in (tck, c.clock(1700000), c.clock(c.NO_TIME, 1000, 1700000)):
-            ask(p_addr, far, body, want="closed")
-        ask(p_addr, far, smp, kind="sample_reply")
+            ask(p_at, far, body, want="closed")
+        ask(p_at, far, smp, kind="sample_reply")
     finally:
         for n in list(nodes.values()):
             n.stop()
+        net.forget()
     print("[t6] the client's steps passed (%d requests)" % len(p.log))
     return 0
 
 
-SCENARIOS = {"t3": t3, "c2": c2, "c3": c3, "t6": t6}
+def c4(leaf, cases):
+    """trials/c4_tempus_boot: the one program, once for each value that is to be wrong; boot.CASE.sout each"""
+    me = c.fixture_identity(32, "tempus_edge", 1000, 2000)
+    bridge = c.make_token(c.fixture_key(0), "k1", me.pub, "tempus_bridge", 1000, 2000)
+    for case in cases:
+        r = subprocess.run([os.path.abspath(os.path.join(leaf, "dangerous_boot")), case, me.pub.hex(), me.peer_id.hex(),
+                            me.token.hex(), bridge.hex(), c.producer_pub().hex()], cwd=leaf, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        with open(os.path.join(leaf, "boot.%s.sout" % case), "w") as f:
+            f.write(r.stdout.decode("utf-8", "replace") + "exit=%d\n" % r.returncode)
+    return 0
+
+
+SCENARIOS = {"t3": t3, "c2": c2, "c3": c3, "t6": t6, "c4": c4}
 
 
 def main(argv):
-    if len(argv) != 3 or argv[1] not in SCENARIOS:
+    if len(argv) < 3 or argv[1] not in SCENARIOS or (len(argv) > 3 and argv[1] != "c4"):
         print(__doc__)
         return 2
+    if argv[1] == "c4":
+        return c4(os.path.abspath(argv[2]), argv[3:])
     return SCENARIOS[argv[1]](os.path.abspath(argv[2]))
 
 

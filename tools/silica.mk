@@ -20,6 +20,12 @@ endif
 # (<compiler's folder>/../stdlib); a checkout has them in compiler/stdlib.
 SILICA_STDLIB := $(if $(wildcard $(dir $(SILICA_COMPILER))../stdlib/Supervisor.silica),$(abspath $(dir $(SILICA_COMPILER))../stdlib),$(SILICA_ROOT)/compiler/stdlib)
 
+# A trial's lib/ reaches the language's own units (the carriers, wireframe, wire_etf, Supervisor, the store) through links
+# to build/silica_stdlib, which is itself a link, made here, to the standard library in use. So no link in git names a
+# folder outside the repository, and every machine builds with the standard library of its own compiler.
+# The link is left alone when the standard library named is not there (a test that runs make with made-up paths).
+_BEES_STDLIB_LINK := $(shell l="$(BEES_ROOT)/build/silica_stdlib"; [ "$$(readlink "$$l" 2>/dev/null)" = "$(SILICA_STDLIB)" ] || [ ! -f "$(SILICA_STDLIB)/Supervisor.silica" ] || { mkdir -p "$(BEES_ROOT)/build" && ln -sfn "$(SILICA_STDLIB)" "$$l"; })
+
 # The platform (tools/platform.mk): BEES_PLATFORM (native/ directory) and BEES_PLATFORM_ID (the golden-name infix). Everything
 # the build needs that exists on one platform only (assembler/linker flags, the clang to prefer, BSD sed, where OpenSSL is)
 # comes from native/$(BEES_PLATFORM)/platform.mk.
@@ -53,7 +59,9 @@ define RUN_SILICA_COMPILER
 endef
 
 # Run one trial executable with a wall-clock limit, capture stdout+stderr and the exit code.
-# Addresses printed by the runtime (actor_id: 0x...) vary between runs and are normalised.
+# Addresses printed by the runtime (actor_id: 0x...) vary between runs and are normalised. So is the end of a fault line: the
+# runtime adds the actor and its stack (actor=, sbase=, ssize=) only when the fault is on an actor's stack, and for one
+# program that differs from run to run on Linux AArch64 (trials/m2_ffi_shapes, dangerous_sd15_same_unit_adapter).
 SILICA_RUN_TIMEOUT ?= 120
 # A trial whose main ends in wait_for_exit() has a NAME.wait_for_exit file holding the marker line
 # after which "exit" is fed to it (tools/run_trial.py); every other trial runs with stdin closed.
@@ -67,7 +75,7 @@ define RUN_TRIAL
 		( $(if $(and $(NEEDS_MAIN_STACK),$(PLATFORM_MAIN_STACK_KB)),ulimit -s $(PLATFORM_MAIN_STACK_KB) && )exec perl -e 'alarm shift @ARGV; exec @ARGV' $(SILICA_RUN_TIMEOUT) "$(1)" ) < /dev/null > "$(2)" 2>&1; rc=$$?; \
 		printf 'exit=%s\n' "$$rc" >> "$(2)"; \
 	fi; \
-	$(SED_I) -E 's/0x[0-9a-f]{6,}/0xADDR/g' "$(2)"
+	$(SED_I) -E -e 's/0x[0-9a-f]{6,}/0xADDR/g' -e '/\[silica\] fault at /s/  actor=0xADDR  sbase=0xADDR  ssize=0xADDR$$//' "$(2)"
 endef
 
 # TRUST over TLS (N4.1): a program whose silica.link names the TLS engine's archive (libsilica_bees_tls.a) is linked with the

@@ -1,13 +1,17 @@
 // C16: the client half of the C# extension (example_tempus_clients/csharp) against real bridge nodes on 127.0.0.1:
 // two bridges, B1 and B2 (each a TRUST node and a TEMPUS node in one Silica program), and the TRUST node T behind
 // them. TEST CODE of this trial; it is not part of the extension. It uses the extension as an application would
-// (Client.Dial) with the TEST ONLY identities of tools/bees_tempus_certs.py, checks every step and prints one line per
-// step. Nothing printed depends on the time of day. COVERAGE.md beside this file says which row of the design's
-// section 16.2 each step reaches.
+// (Client.Dial: tempus/2, a PQNoise session dialed to the peer's address and its ML-KEM-1024 public key) with the TEST
+// ONLY identities of the extension's test support (keys from fixed seeds, tokens of the test producer), checks every
+// step and prints one line per step. Nothing printed depends on the time of day. COVERAGE.md beside this file says
+// which row of the design's section 16.2 each step reaches.
 //
-// What a client cannot do is asked of the trial tool (walk.py beside this file), one line `@request` on the
-// standard output answered by one line on the standard input: starting and stopping a node process, waiting for a
-// line of its output, and sending a bridge (a test program) the test-only tick frame, with the Python test support.
+// A bridge's TEMPUS identity is made anew in every run by the bridge's own provisioning run, so this program is told
+// each bridge's public key and token by the trial tool, as an application has them from its configuration or from a
+// descriptor. What a client cannot do is asked of the trial tool too (walk.py beside this file), one line `@request`
+// on the standard output answered by one line on the standard input: starting and stopping a node process, waiting
+// for a line of its output, and sending a bridge (a test program) the test-only tick frame, with the Python test
+// support. Where this program prints the first bytes of a bridge's peer id, the trial tool writes <b1> or <b2>.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -62,29 +66,31 @@ static class Bridge
 
     static void Run(string[] argv)
     {
-        string root = argv[0];
-        int port = int.Parse(argv[1]);
-        var certs = new Certs(root);
+        int port = int.Parse(argv[0]);
         var producerPub = Fixtures.Key(0).Pub;
-        string b1 = "127.0.0.1:" + (port + 1), b2 = "127.0.0.1:" + (port + 2), lp = "127.0.0.1:" + (port + 3);
-        // the TEMPUS certificates of B1 ("bridge") and B2 ("x1"): this client's tempus whitelist
-        var bridges = new[] { certs.Cert("bridge").Fingerprint, certs.Cert("x1").Fingerprint };
-        Verifier V(string[] whitelist = null) => new Verifier(producerPub, B("k1"), () => 1500, 10, whitelist ?? bridges);
+        string lp = "127.0.0.1:" + (port + 3);
+        // each bridge's public key and token, from the trial tool; a bridge is asked at its address and its key
+        byte[] key1 = Hex.Parse(Tool("key b1")), key2 = Hex.Parse(Tool("key b2"));
+        byte[] id1 = Crypto.PeerId(key1), id2 = Crypto.PeerId(key2);
+        (string Addr, byte[] Key) b1 = ("127.0.0.1:" + (port + 1), key1), b2 = ("127.0.0.1:" + (port + 2), key2);
+        // the peer ids of B1 and B2: this client's tempus whitelist
+        var bridges = new[] { id1, id2 };
+        Verifier V(byte[][] whitelist = null) => new Verifier(producerPub, B("k1"), () => 1500, 10, whitelist ?? bridges);
         var settings = new Settings(9000, 3);
-        var p = certs.Identity("other", "tempus_edge", 1000, 3000, lp);          // the client's edge
-        var n = certs.Identity("node", "tempus_edge", 1000, 3000, lp);           // a second edge
-        var r = certs.Identity("sentinel", "tempus_edge", 1000, 3000, lp);       // the edge of the rate bound
-        var x4 = certs.Identity("x4", "tempus_bridge", 1000, 3000, lp);          // a bridge identity whose certificate the bridges list
+        var p = Named.Identity("other", "tempus_edge", 1000, 3000, lp);          // the client's edge
+        var n = Named.Identity("node", "tempus_edge", 1000, 3000, lp);           // a second edge
+        var r = Named.Identity("sentinel", "tempus_edge", 1000, 3000, lp);       // the edge of the rate bound
+        var x4 = Named.Identity("x4", "tempus_bridge", 1000, 3000, lp);          // a bridge identity whose peer id the bridges list
         int step = 0;
         void Say(string what, string o) { step += 1; Console.WriteLine(step + " " + what + ": " + o); }
-        Outcome Ask(Identity who, string addr, Request request, Verifier v = null, int wait = 700)
+        Outcome Ask(Identity who, (string Addr, byte[] Key) at, Request request, Verifier v = null, int wait = 700)
         {
-            var o = Client.Dial(addr, who, v ?? V(), request, settings);
+            var o = Client.Dial(at.Addr, at.Key, who, v ?? V(), request, settings);
             Quiet(wait);
             return o;
         }
         Request.Call CallOf(string rid, string f, long[] args, string module = "demo") => new Request.Call(B(rid), module, f, args.Select(a => (Term)new TInt(a)).ToList());
-        Outcome Call(Identity who, string addr, string rid, string f, params long[] args) => Ask(who, addr, CallOf(rid, f, args));
+        Outcome Call(Identity who, (string Addr, byte[] Key) at, string rid, string f, params long[] args) => Ask(who, at, CallOf(rid, f, args));
         void Result(string what, Outcome o, long value)
         {
             Must(o.What == "reply" && o.Body is Body.Result b && new TInt(value).Equals(b.Value), what + ": wanted the result " + value + ", got: " + o.Line());
@@ -119,7 +125,7 @@ static class Bridge
         for (int i = 0; i < 2; i++)
         {
             int k = i;
-            var t = new Thread(() => held[k] = Client.Dial(b1, p, V(), CallOf("h" + k, "hold", new long[] { k + 1 }), settings));
+            var t = new Thread(() => held[k] = Client.Dial(b1.Addr, b1.Key, p, V(), CallOf("h" + k, "hold", new long[] { k + 1 }), settings));
             t.Start();
             threads.Add(t);
             Tool(@"wait b1 bridge_admitted peer=\S+ call demo:hold/1");
@@ -142,7 +148,7 @@ static class Bridge
         Result("another edge is still served", Call(n, b1, "n2", "add", 2, 3), 5);
         for (int i = 0; i < 20; i++)
         {
-            var o = Client.Dial(b1, r, V(), CallOf("r" + i, "add", new long[] { i, 1 }), settings);
+            var o = Client.Dial(b1.Addr, b1.Key, r, V(), CallOf("r" + i, "add", new long[] { i, 1 }), settings);
             Must(o.What == "reply" && o.Body is Body.Result b && new TInt(i + 1).Equals(b.Value), "request " + (i + 1) + " of the rate: " + o.Line());
         }
         Quiet();
@@ -151,41 +157,48 @@ static class Bridge
         Tool(@"wait b1 bridge_rate peer=\S+ more than 20 requests in 3600000 ms");
         Result("another edge is served", Call(n, b1, "n3", "add", 2, 3), 5);
 
-        Console.WriteLine("== C. the whitelist rule for a bridge's certificate, both ways (rows 11, 12, 26)");
+        Console.WriteLine("== C. the whitelist rule for a bridge's peer id, both ways, and a bridge dialed with a key that is not its own (rows 11, 12, 26)");
         var call = CallOf("w1", "add", new long[] { 2, 3 });
-        var o1 = Ask(p, b1, call, V(new string[0]));
-        Must(o1.What == "refused" && o1.Stage == "advert" && o1.Reason == "a tempus_bridge whose certificate is not in the tempus whitelist", "a bridge this client does not list was accepted: " + o1.Line());
+        var o1 = Ask(p, b1, call, V(new byte[0][]));
+        Must(o1.What == "refused" && o1.Stage == "advert" && o1.Reason == "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist", "a bridge this client does not list was accepted: " + o1.Line());
         Say("a client whose whitelist is empty refuses B1 before any request", NoPeer(o1));
-        var o2 = Ask(p, b1, call, V(new[] { certs.Cert("x1").Fingerprint }));
-        Must(o2.What == "refused" && o2.Stage == "advert", "B1 was accepted under B2's certificate alone: " + o2.Line());
-        Say("the same when it lists only B2's certificate", NoPeer(o2));
-        var o3 = Ask(p, b1, new Request.Sample("tempus_bridge", 2), V(new[] { certs.Cert("bridge").Fingerprint, certs.Cert("other").Fingerprint }));
+        var o2 = Ask(p, b1, call, V(new[] { id2 }));
+        Must(o2.What == "refused" && o2.Stage == "advert", "B1 was accepted under B2's peer id alone: " + o2.Line());
+        Say("the same when it lists only B2's peer id", NoPeer(o2));
+        var o3 = Ask(p, b1, new Request.Sample("tempus_bridge", 2), V(new[] { id1, Crypto.PeerId(Named.Pub("other")) }));
         Must(o3.What == "reply", "a sample of B1 by a client that lists B1: " + o3.Line());
-        Say("a client that lists B1's certificate is answered: a sample of B1's bridge store", Entries(o3));
-        var bogus = certs.Identity("other", "tempus_bridge", 1000, 3000, lp);
+        Say("a client that lists B1's peer id is answered: a sample of B1's bridge store", Entries(o3));
+        var bogus = Named.Identity("other", "tempus_bridge", 1000, 3000, lp);
         var o4 = Ask(bogus, b1, new Request.Sample("tempus_bridge", 2));
-        Must(o4.What == "closed", "B1 admitted a bridge token under a certificate it does not list: " + o4.Line());
+        Must(o4.What == "closed", "B1 admitted a bridge token under a key whose peer id it does not list: " + o4.Line());
         Tool("wait b1 whitelist_reject");
-        Say("this client with a bridge token, under a certificate B1 does not list", "closed, no reply");
-        var listedEdge = certs.Identity("x4", "tempus_edge", 1000, 3000, lp);
+        Say("this client with a bridge token, under a key whose peer id B1 does not list", "closed, no reply");
+        var listedEdge = Named.Identity("x4", "tempus_edge", 1000, 3000, lp);
         var o5 = Ask(listedEdge, b1, new Request.Sample("tempus_bridge", 2));
-        Must(o5.What == "closed", "B1 admitted an edge token under a certificate of its whitelist: " + o5.Line());
+        Must(o5.What == "closed", "B1 admitted an edge token under a key whose peer id is in its whitelist: " + o5.Line());
         Tool("wait b1 whitelist_reject");
-        Say("with an edge token, under a certificate B1 lists (x4)", "closed, no reply");
+        Say("with an edge token, under a key whose peer id B1 lists (x4)", "closed, no reply");
         var o6 = Ask(x4, b1, CallOf("w2", "add", new long[] { 2, 3 }));
         Must(o6.What == "closed" && o6.Stage == "reply", "B1 served a call of a peer with a bridge token: " + o6.Line());
-        Say("with a bridge token under that certificate, admitted: a call, which the bridge permits to edges only", "closed, no reply");
+        Say("with a bridge token under that key, admitted: a call, which the bridge permits to edges only", "closed, no reply");
+        // a tempus/2 connection is dialed to a key: B1 cannot open a first message that was sealed to B2's key
+        var o7 = Ask(n, (b1.Addr, key2), CallOf("w3", "add", new long[] { 2, 3 }));
+        Must(o7.What == "handshake_failed" && o7.Stage == "handshake", "B1's address dialed with B2's key: " + o7.Line());
+        Tool("wait b1 pq_refused");
+        Say("B1's address dialed with B2's key: no session, and nothing of the request is sent", o7.What + " at=" + o7.Stage);
+        Result("B1 dialed with its own key again", Call(n, b1, "w4", "add", 2, 3), 5);
 
         Console.WriteLine("== D. an application finds a bridge in a store and calls it (rows 29, 30)");
-        var b2Entry = certs.Identity("x1", "tempus_bridge", 1000, 3000, b2).Entry(1);
-        var b1Entry = certs.Identity("bridge", "tempus_bridge", 1000, 3000, b1).Entry(1);
+        // each bridge's own entry: its peer id, its key, its address and its token, as the bridge itself advertises them
+        var b2Entry = new Entry(1, new Descriptor(id2, key2, B(b2.Addr), Hex.Parse(Tool("token b2"))));
+        var b1Entry = new Entry(1, new Descriptor(id1, key1, B(b1.Addr), Hex.Parse(Tool("token b1"))));
         Must(Ask(x4, b1, new Request.Shuffle("tempus_bridge", new[] { b2Entry })).What == "reply", "the shuffle into B1's bridge store was not answered");
         Must(Ask(x4, b2, new Request.Shuffle("tempus_bridge", new[] { b1Entry })).What == "reply", "the shuffle into B2's bridge store was not answered");
         var found = Ask(n, b1, new Request.Sample("tempus_bridge", 2));
-        Must(found.What == "reply" && found.Body is Body.Entries fe && fe.List.Count == 1 && fe.List[0].D.AddrText() == b2, "the sample of B1's bridge store: " + found.Line());
+        Must(found.What == "reply" && found.Body is Body.Entries fe && fe.List.Count == 1 && fe.List[0].D.AddrText() == b2.Addr && fe.List[0].D.Pub.AsSpan().SequenceEqual(key2), "the sample of B1's bridge store: " + found.Line());
         Say("a bridge peer shuffles B2's entry into B1's bridge store; an edge samples that store (every entry of the reply verified)", Entries(found));
-        string picked = ((Body.Entries)found.Body).List[0].D.AddrText();
-        Result("the edge dials the address of the entry it was given and calls demo:add/2 there", Call(n, picked, "d1", "add", 40, 2), 42);
+        var d = ((Body.Entries)found.Body).List[0].D;
+        Result("the edge dials the address of the entry it was given, with the key of that entry, and calls demo:add/2 there", Call(n, (d.AddrText(), d.Pub), "d1", "add", 40, 2), 42);
         Say("B2's bridge store holds B1", Entries(Ask(n, b2, new Request.Sample("tempus_bridge", 2))));
 
         Console.WriteLine("== E. what a client sees when the TRUST side refuses or cannot be reached (design 17.7, row 33)");
@@ -199,7 +212,7 @@ static class Bridge
         Closed("T is stopped: demo:onward/2 on B2", Call(n, b2, "t7", "onward", 20, 22));
         Result("B2 itself still answers", Call(n, b2, "t8", "add", 2, 3), 5);
         Tool("stop b1");
-        var gone = Client.Dial(b1, n, V(), CallOf("t9", "add", new long[] { 2, 3 }), settings);
+        var gone = Client.Dial(b1.Addr, b1.Key, n, V(), CallOf("t9", "add", new long[] { 2, 3 }), settings);
         Must(gone.What == "unreachable", "a stopped bridge answered: " + gone.Line());
         Say("B1 is stopped: a call to it", gone.Line());
         Tool("tick b2 tempus_bridge");

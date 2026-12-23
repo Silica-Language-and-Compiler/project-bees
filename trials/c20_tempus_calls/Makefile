@@ -14,8 +14,10 @@
 # Every node is a test program (externally driven, with the test unit of src/tempus_test). walk.py starts S, B, A and N,
 # walks the steps (it stops B before the last three) and stops the rest. Each node's output is copied here as s.sout,
 # b.sout, a.sout and n.sout and compared with its golden, as walk.sout is.
-# Needs Python 3 with the `cryptography` package and an ssl module over OpenSSL 3.5 or later (the key exchange group
-# X25519MLKEM768), as every trial the Python client drives. Nothing is fetched.
+# Needs Python 3 with the `cryptography` package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87), as every trial the
+# Python client drives. Nothing is fetched. tempus/2 (development-plan/semp-pqnoise.md 14.12): a node's identity is
+# made by a provisioning run in its own directory (nodes/NAME: its key store is there) and its values are arguments;
+# its peer id is written <s>, <b>, <a> or <n> in every output.
 # Post-processing of the nodes' outputs: tools/bees_tempus_reports.py (the runtime's reports of actors that ended
 # normally land anywhere), addresses printed by the runtime become 0xADDR, and from node A's output the lines of the
 # connection with which its application asks its own node for a sample are removed (they end in d900: the connection's
@@ -23,25 +25,21 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
+include $(BEES_ROOT)/tools/pqc_run.mk
 NODES := s b a n
 OUTS := walk s b a n
 N := c20_tempus_calls
 .DEFAULT_GOAL := build
-.PHONY: build run integrate record-golden clean tools natives
+.PHONY: build run integrate record-golden clean tools
 tools:
-	@python3 -c "import cryptography, ssl, sys; sys.exit(0 if ssl.OPENSSL_VERSION_INFO >= (3, 5) and hasattr(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), '_msg_callback') else 1)" 2> /dev/null || { echo "FAIL: [$(N)] needs Python 3 with the cryptography package and an ssl module over OpenSSL 3.5 or later (example_tempus_clients/python/README.md says what to install)"; exit 1; }
-natives:
-	@out=$$($(MAKE) --no-print-directory -C "$(BEES_ROOT)/native" tempus tls 2>&1); rc=$$?; \
-	[ -z "$$out" ] || printf '%s\n' "$$out" | grep -v '^ar \|^cc \|^mkdir ' ; \
-	if [ "$$rc" != 0 ]; then echo "FAIL: [$(N)] needs the TEMPUS native edge and the TLS engine (make -C native tempus tls; OpenSSL 4.1.0 or later)"; exit 1; fi
-build: tools natives
-	@python3 "$(BEES_ROOT)/tools/bees_tempus_certs.py" check > /dev/null || { echo "FAIL: [$(N)] the TEMPUS certificates are not what tools/bees_tempus_certs.py writes"; exit 1; }
+	@python3 -c "from cryptography.hazmat.primitives.asymmetric import mlkem, mldsa" 2> /dev/null || { echo "FAIL: [$(N)] needs Python 3 with the cryptography package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87)"; exit 1; }
+build: tools
 	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" build SILICA_COMPILER="$(SILICA_COMPILER)" || exit 1; done
 # Node A's view lines come from its store actor and its audit lines from other actors, so where a view line lands among
 # them varies; the view lines are moved, in their order, to just before the exit line.
 run: build
 	@cd "$(HERE)" && for o in $(OUTS); do : > "$$o.sout"; done; \
-	python3 walk.py . ; rc=$$?; \
+	$(PQC_TPM_RUN) python3 walk.py . ; rc=$$?; \
 	for n in $(NODES); do [ ! -f nodes/$$n/dangerous_$$n.sout ] || cp nodes/$$n/dangerous_$$n.sout $$n.sout; done; \
 	python3 "$(BEES_ROOT)/tools/bees_tempus_reports.py" s.sout b.sout a.sout n.sout; \
 	$(SED_I) -E -e 's/0x[0-9a-f]{6,}/0xADDR/g' s.sout b.sout a.sout n.sout; \

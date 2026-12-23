@@ -3,7 +3,6 @@
 // machine's clock itself, and its application cannot pass the time in. The second initializer takes the sources as
 // values, which is how a test gives a node a clock, timers and draws of its own; a node made that way listens on a
 // loopback address only (the start is refused otherwise).
-import COpenSSL
 import Foundation
 import TempusClient
 
@@ -31,8 +30,6 @@ public protocol NodeTimers: Sendable {
 public protocol NodeRandom: Sendable {
     /// `count` non-negative integers for the choices of one tick or one answer, or nil when none can be had.
     func draws(_ count: Int) -> [Int]?
-    /// 32 bytes for one challenge, or nil when none can be had.
-    func nonce() -> Bytes?
 }
 
 public struct NodeSources: Sendable {
@@ -71,6 +68,4 @@ public struct SecureRandom: NodeRandom {
         guard let raw = try? randomBytes(7 * count) else { return nil }
         return (0..<count).map { i in raw[(7 * i)..<(7 * i + 7)].reduce(0) { ($0 << 8) | Int($1) } }
     }
-
-    public func nonce() -> Bytes? { try? randomBytes(32) }
 }

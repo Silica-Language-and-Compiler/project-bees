@@ -1,12 +1,17 @@
-// The tempus/1 frame bodies a client writes and reads (design section 5), with every bound of design section 8, and
-// the token (design section 4). The test-only tick and clock frames of src/tempus_test are not here: they are no part
-// of a client, and this reader refuses both as it refuses any frame of no kind.
+// The tempus/2 frame bodies a client writes and reads (design section 5; development-plan/semp-pqnoise.md 14.12;
+// example_tempus_clients/writing-a-tempus-client.md section 4), with every bound, and the token's structure
+// (section 5 of that document). tempus/1's pop_challenge and pop_response do not exist in tempus/2: the session is
+// the proof of possession. The test-only tick and clock frames of src/tempus_test are not here: they are no part of
+// a client, and this reader refuses both as it refuses any frame of no kind.
 // A usable example, to be used with care (README.md says what care means).
 
 public let peerTypes = ["tempus_edge", "tempus_bridge", "tempus_sentinel"]
-/// The kinds this client reads as tempus/1 frames.
-public let kinds = ["advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample",
-                    "sample_reply", "done"]
+/// The kinds this client reads as tempus/2 frames.
+public let kinds = ["advert", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done"]
+/// The `ver` of an advert.
+public let advertVersion: Int64 = 2
+/// A token: the producer's ML-DSA-87 signature (4627 bytes) and then a payload of 1 to 2048 bytes.
+public let tokenMin = signatureBytes + 1, tokenMax = signatureBytes + 2048
 public let ageMax: Int64 = 65535
 /// The literal ceiling of entries in one frame.
 public let entriesMax = 64
@@ -50,22 +55,18 @@ public struct Entry: Equatable, Sendable {
 /// A body as this client read it.
 public enum Frame: Equatable, Sendable {
     case advert(Descriptor)
-    case popChallenge(nonce: Bytes)
-    case popResponse(sig: Bytes)
     case keyRotated(kid: Bytes)
     case shuffle(store: String, entries: [Entry])
     case shuffleReply(store: String, entries: [Entry])
     case sample(store: String, n: Int64)
     case sampleReply(store: String, entries: [Entry])
     case done
-    /// A map whose `t` is no tempus/1 kind (TRUST's call, cast and result), with its other fields as decoded, unchecked.
+    /// A map whose `t` is no tempus/2 kind (TRUST's call, cast and result), with its other fields as decoded, unchecked.
     case other(kind: String, fields: [String: Term])
 
     public var kind: String {
         switch self {
         case .advert: return "advert"
-        case .popChallenge: return "pop_challenge"
-        case .popResponse: return "pop_response"
         case .keyRotated: return "key_rotated"
         case .shuffle: return "shuffle"
         case .shuffleReply: return "shuffle_reply"
@@ -108,9 +109,9 @@ private func bin(_ m: [String: Term], _ key: String, _ lo: Int, _ hi: Int, _ tex
 func readDescriptor(_ t: Term) throws -> Descriptor {
     let m = try checkKeys(t, ["id", "pub", "addr", "token"], "descriptor")
     return Descriptor(id: try bin(m, "id", 64, 64, "id is not 64 bytes"),
-                      pub: try bin(m, "pub", 32, 32, "pub is not 32 bytes"),
+                      pub: try bin(m, "pub", publicKeyBytes, publicKeyBytes, "pub is not 1568 bytes"),
                       addr: try bin(m, "addr", 3, 261, "addr is not 3 to 261 bytes"),
-                      token: try bin(m, "token", 65, 1024, "token is not 65 to 1024 bytes"))
+                      token: try bin(m, "token", tokenMin, tokenMax, "token is not 4628 to 6675 bytes"))
 }
 
 /// The field bounds of a descriptor held as a value (one built by the caller, or one read from a frame).
@@ -127,20 +128,17 @@ public struct TokenFields: Equatable, Sendable {
     public let exp: Int64
 }
 
-/// The bytes a producer signs: the ETF map of the five fields, times in whole seconds.
-public func tokenPayload(kid: Bytes, sub: Bytes, typ: String, nbf: Int64, exp: Int64) throws -> Bytes {
-    try etfEncode(.map(["kid": .binary(kid), "sub": .binary(sub), "typ": .atom(typ), "nbf": .int(nbf), "exp": .int(exp)]))
-}
-
-/// The structure and bounds of a token. The signature is NOT verified here.
+/// The structure and bounds of a token: the 4627 bytes of the producer's signature, then the payload it signs, the ETF
+/// map of the five fields (times in whole seconds). The signature is NOT verified here (Verifier does that, over the
+/// payload bytes as received). A client never makes or signs a token: the producer does.
 public func readToken(_ token: Bytes) throws -> (fields: TokenFields, payload: Bytes, sig: Bytes) {
-    guard token.count >= 65, token.count <= 1024 else { throw Refused("token is not 65 to 1024 bytes") }
-    let sig = Bytes(token[..<64]), payload = Bytes(token[64...])
+    guard token.count >= tokenMin, token.count <= tokenMax else { throw Refused("token is not 4628 to 6675 bytes") }
+    let sig = Bytes(token[..<signatureBytes]), payload = Bytes(token[signatureBytes...])
     let t = try etfDecode(payload, depthMax: 2)
     guard case .map(let five) = t, five.count == 5 else { throw Refused("the token is not a map of five keys") }
     let m = try checkKeys(t, ["kid", "sub", "typ", "nbf", "exp"], "token")
     let kid = try bin(m, "kid", 1, 64, "kid is not 1 to 64 bytes")
-    let sub = try bin(m, "sub", 32, 32, "sub is not 32 bytes")
+    let sub = try bin(m, "sub", publicKeyBytes, publicKeyBytes, "sub is not 1568 bytes")
     guard case .atom(let typ)? = m["typ"], peerTypes.contains(typ) else { throw Refused("typ is not a peer type") }
     guard case .int(let nbf)? = m["nbf"], case .int(let exp)? = m["exp"], nbf >= 0, exp >= 0 else {
         throw Refused("nbf or exp is not a time")
@@ -156,15 +154,7 @@ private func typ(_ store: String) throws -> Term {
 }
 
 public func advert(_ d: Descriptor) throws -> Bytes {
-    try etfEncode(.map(["t": .atom("advert"), "ver": .int(1), "d": d.term]))
-}
-
-public func challenge(nonce: Bytes) throws -> Bytes {
-    try etfEncode(.map(["t": .atom("pop_challenge"), "nonce": .binary(nonce)]))
-}
-
-public func response(sig: Bytes) throws -> Bytes {
-    try etfEncode(.map(["t": .atom("pop_response"), "sig": .binary(sig)]))
+    try etfEncode(.map(["t": .atom("advert"), "ver": .int(advertVersion), "d": d.term]))
 }
 
 public func keyRotated(kid: Bytes) throws -> Bytes {
@@ -245,14 +235,8 @@ public func readBody(_ body: Bytes, shuffleLength: Int) throws -> Frame {
     switch kind {
     case "advert":
         let m = try checkKeys(t, ["t", "ver", "d"], kind)
-        guard m["ver"] == .int(1) else { throw Refused("ver is not 1") }
+        guard m["ver"] == .int(advertVersion) else { throw Refused("ver is not 2") }
         return .advert(try readDescriptor(m["d"]!))
-    case "pop_challenge":
-        let m = try checkKeys(t, ["t", "nonce"], kind)
-        return .popChallenge(nonce: try bin(m, "nonce", 32, 32, "nonce is not 32 bytes"))
-    case "pop_response":
-        let m = try checkKeys(t, ["t", "sig"], kind)
-        return .popResponse(sig: try bin(m, "sig", 64, 64, "sig is not 64 bytes"))
     case "key_rotated":
         let m = try checkKeys(t, ["t", "kid"], kind)
         return .keyRotated(kid: try bin(m, "kid", 1, 64, "kid is not 1 to 64 bytes"))
@@ -287,11 +271,11 @@ public func readBody(_ body: Bytes, shuffleLength: Int) throws -> Frame {
     }
 }
 
-/// Any body: a tempus/1 frame by readBody; a map whose `t` is an atom that is no tempus/1 kind (TRUST's result, call,
+/// Any body: a tempus/2 frame by readBody; a map whose `t` is an atom that is no tempus/2 kind (TRUST's result, call,
 /// cast) with its fields as decoded, unchecked; otherwise Refused with readBody's reason. A TRUST frame is read in the
 /// `.trust` profile, so its args or value may be any term of TRUST's subset (tuples, floats, maps with any keys, and so
 /// on) but no integer of more than 255 bytes, bit string, improper list, pid, reference, port or fun, as a Silica
-/// bridge reads it; a tempus/1 frame is still read only in tempus/1's subset.
+/// bridge reads it; a tempus/2 frame is still read only in tempus/2's subset.
 public func readAny(_ body: Bytes, shuffleLength: Int = entriesMax) throws -> Frame {
     do {
         return try readBody(body, shuffleLength: shuffleLength)

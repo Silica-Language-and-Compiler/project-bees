@@ -1,0 +1,3 @@
+tempus: boot refused: the sentinels' keys are not one 1568-byte public key for each sentinel
+boot: refused, nothing started
+exit=1

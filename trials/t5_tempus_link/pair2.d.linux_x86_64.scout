@@ -1,0 +1,11 @@
+step 1: a bridge with a tempus_bridge token and a whitelisted peer id
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d1
+[tempus audit] admitted peer=<id of s> tempus_sentinel, tempus whitelist entry 0 d1
+step 1 outcome: a reply, frame kind 8
+step 2: a whitelisted peer id with a tempus_edge token
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d2
+[tempus audit] admitted peer=<id of s> tempus_sentinel, tempus whitelist entry 0 d2
+[tempus audit] closed_by_peer peer=<id of s> stage reply d2
+step 2 outcome: the connection failed: closed_by_peer
+done
+exit=0

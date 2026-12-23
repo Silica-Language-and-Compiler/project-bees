@@ -1,2 +1,2 @@
-# c7_tempus_gossip needs the Swift, Kotlin (and a JDK 27), .NET SDK 11 and Rust toolchains, installed on the Mac only: declared for the Mac, N/A elsewhere
+# c7_tempus_gossip runs the Python, Silica, Swift, Kotlin, C# and Rust drivers (tempus/2). Its checks are recorded on the Mac only so far, and the Swift, Kotlin, C# and Rust drivers were run there only: declared for the Mac, N/A elsewhere
 macos_applesilicon

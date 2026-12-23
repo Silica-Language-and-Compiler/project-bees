@@ -10,3 +10,5 @@ pt
 mark
 scaled
 badarith
+# the registered name of the one pinned server's actor (roles/bridge.role: b_names)
+bees_trust_srv_0

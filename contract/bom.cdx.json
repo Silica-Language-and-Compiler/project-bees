@@ -3,9 +3,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:6f0d6c0e-6a52-4f0b-9c55-1b7a8f2a4d31",
-  "version": 7,
+  "version": 20,
   "metadata": {
-    "timestamp": "2026-12-19T00:00:00Z",
+    "timestamp": "2026-12-22T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "project-bees",
@@ -44,7 +44,7 @@
       "type": "application",
       "bom-ref": "tool/silica-compiler/macos-applesilicon",
       "name": "Silica compiler",
-      "version": "999888",
+      "version": "999877",
       "scope": "required",
       "description": "The Silica compiler generation BEES was last verified with on macos-applesilicon. It also writes the runtime that is linked into every program.",
       "licenses": [
@@ -67,7 +67,7 @@
         },
         {
           "name": "bees:generation",
-          "value": "silica-999888-macos-applesilicon"
+          "value": "silica-999877-macos-applesilicon"
         },
         {
           "name": "bees:source",
@@ -79,7 +79,7 @@
       "type": "application",
       "bom-ref": "tool/silica-compiler/linux-x86_64",
       "name": "Silica compiler",
-      "version": "999934",
+      "version": "999910",
       "scope": "required",
       "description": "The Silica compiler generation BEES was last verified with on linux-x86_64. It also writes the runtime that is linked into every program.",
       "licenses": [
@@ -102,7 +102,7 @@
         },
         {
           "name": "bees:generation",
-          "value": "silica-999934-linux-x86_64"
+          "value": "silica-999910-linux-x86_64"
         },
         {
           "name": "bees:source",
@@ -114,7 +114,7 @@
       "type": "application",
       "bom-ref": "tool/silica-compiler/linux-aarch64",
       "name": "Silica compiler",
-      "version": "999926",
+      "version": "999910",
       "scope": "required",
       "description": "The Silica compiler generation BEES was last verified with on linux-aarch64. It also writes the runtime that is linked into every program.",
       "licenses": [
@@ -137,7 +137,7 @@
         },
         {
           "name": "bees:generation",
-          "value": "silica-999926-linux-aarch64"
+          "value": "silica-999910-linux-aarch64"
         },
         {
           "name": "bees:source",
@@ -149,9 +149,9 @@
       "type": "library",
       "bom-ref": "lib/pqc-encrypt",
       "name": "PQC_encrypt",
-      "version": "0.1.1",
+      "version": "0.2.1",
       "scope": "required",
-      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles the hosted package of this release, which the silica command line installs into ext/PQC_encrypt (checked against the release's SHA-256). Its own cryptographic bill of materials is contract/cbom.cdx.json in the release.",
+      "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, in Silica. BEES compiles only the actors it uses, in a package made from this release, which the silica command line installs into ext/PQC_encrypt (checked against the release's SHA-256). Its own cryptographic bill of materials is contract/cbom.cdx.json in the release.",
       "licenses": [
         {
           "license": {
@@ -166,17 +166,17 @@
         },
         {
           "type": "distribution",
-          "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt/releases/download/v0.1.1/PQC_encrypt.zip"
+          "url": "https://github.com/Silica-Language-and-Compiler/PQC_encrypt/releases/download/v0.2.1/PQC_encrypt.zip"
         }
       ],
       "properties": [
         {
           "name": "bees:release",
-          "value": "Silica-Language-and-Compiler/PQC_encrypt@v0.1.1"
+          "value": "Silica-Language-and-Compiler/PQC_encrypt@v0.2.1"
         },
         {
           "name": "bees:status",
-          "value": "used by 2 source file(s) under src/: src/shim/bees_trust_link_pq.part, src/trust/bees_pq_link.silica"
+          "value": "used by 5 source file(s) under src/: src/shim/bees_trust_link_pq.part, src/tempus/bees_tempus_link.part, src/tempus/bees_tempus_pq.silica, src/tempus/dangerous_bees_tempus_conn.silica, src/trust/bees_pq_link.silica"
         },
         {
           "name": "bees:source",
@@ -208,7 +208,7 @@
         },
         {
           "name": "bees:source",
-          "value": "contract/cbom.cdx.json; native/tls/silica_bees_tls.c:44"
+          "value": "contract/cbom.cdx.json; native/tls/silica_bees_tls.c:41"
         }
       ],
       "scope": "required"
@@ -236,7 +236,7 @@
       "name": "Java Development Kit",
       "version": "27",
       "scope": "optional",
-      "description": "Runs and builds the Kotlin example TEMPUS client; its own TLS offers the key exchange group.",
+      "description": "Builds and runs the Kotlin example TEMPUS client (tempus/2): ML-KEM-1024, AES-256-GCM, SHA-512 and HMAC are the JDK's. The client also calls the installed OpenSSL's libcrypto at run time, to verify ML-DSA-87 tokens and to derive the public key of a key file.",
       "properties": [
         {
           "name": "bees:version-rule",
@@ -248,7 +248,7 @@
         },
         {
           "name": "bees:source",
-          "value": "example_tempus_clients/kotlin/Makefile:38"
+          "value": "example_tempus_clients/kotlin/Makefile:49"
         }
       ]
     },
@@ -258,7 +258,7 @@
       "name": ".NET",
       "version": "11.0",
       "scope": "optional",
-      "description": "Builds and runs the C# example TEMPUS client, which calls the installed OpenSSL.",
+      "description": "Builds and runs the C# example TEMPUS client (tempus/2): AES-256-GCM, SHA-512 and HMAC are .NET's; ML-KEM-1024 and ML-DSA-87 verification are the installed OpenSSL's libcrypto, which the client calls. No NuGet package.",
       "properties": [
         {
           "name": "bees:version-rule",
@@ -280,7 +280,7 @@
       "name": "Swift",
       "version": "6.0",
       "scope": "optional",
-      "description": "Builds the Swift example TEMPUS client, which calls the installed OpenSSL.",
+      "description": "Builds the Swift example TEMPUS client (tempus/2), which links the installed OpenSSL's libcrypto only (there is no TLS; CryptoKit is not used).",
       "properties": [
         {
           "name": "bees:version-rule",
@@ -302,7 +302,7 @@
       "name": "Rust (cargo, rustc)",
       "version": "edition 2021",
       "scope": "optional",
-      "description": "Builds the Rust example TEMPUS client, which calls the installed OpenSSL.",
+      "description": "Builds the Rust example TEMPUS client (tempus/2), which links the installed OpenSSL's libcrypto only (there is no TLS).",
       "properties": [
         {
           "name": "bees:version-rule",
@@ -322,13 +322,13 @@
       "type": "application",
       "bom-ref": "tool/python",
       "name": "Python",
-      "version": "3.14.5",
+      "version": "3.15.2",
       "scope": "optional",
       "description": "Runs the Python example TEMPUS client.",
       "properties": [
         {
           "name": "bees:version-rule",
-          "value": "the version the client was run with; no other was run"
+          "value": "the version the client was run with on macOS and Linux x86-64; 3.13.5 on Linux AArch64"
         },
         {
           "name": "bees:used-by",
@@ -336,7 +336,7 @@
         },
         {
           "name": "bees:source",
-          "value": "example_tempus_clients/python/README.md:75"
+          "value": "example_tempus_clients/python/README.md:104"
         }
       ]
     },
@@ -344,13 +344,13 @@
       "type": "library",
       "bom-ref": "lib/python-cryptography",
       "name": "cryptography (Python package)",
-      "version": "46.0.3",
+      "version": "50.0.2",
       "scope": "optional",
-      "description": "Ed25519 for the Python example TEMPUS client.",
+      "description": "ML-KEM-1024, ML-DSA-87 verification, AES-256-GCM and SHA-512 for the Python example TEMPUS client (tempus/2). 50.0.2 is the first release with ML-KEM-1024 and ML-DSA-87, and the least that can run it.",
       "properties": [
         {
           "name": "bees:version-rule",
-          "value": "the version the client was run with; no other was run"
+          "value": "the least version; the client was run with 50.0.2 and 51.0.1"
         },
         {
           "name": "bees:used-by",
@@ -358,7 +358,7 @@
         },
         {
           "name": "bees:source",
-          "value": "example_tempus_clients/python/README.md:376"
+          "value": "example_tempus_clients/python/README.md:107"
         }
       ]
     }

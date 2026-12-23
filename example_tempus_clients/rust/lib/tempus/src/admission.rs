@@ -1,27 +1,36 @@
-//! Identities, the verifier (design section 4) and outcomes: what a client needs to be admitted by a peer and to
-//! admit it.
-use crate::crypto::{certificate_key, ed25519_verify, hex, sha512, SigningKey};
+//! Identities, the verifier (design section 4; development-plan/semp-pqnoise.md 14.12) and outcomes: what a client
+//! needs to be admitted by a peer and to admit it.
+//!
+//! There is no proof of possession of its own in tempus/2: the handshake is the proof. A peer that sealed a transport
+//! message holds the key the handshake carried.
+use crate::crypto::{hex, sha512, DsaPublicKey, KemKey};
 use crate::etf::Term;
 use crate::frames::{self, check_descriptor, read_token, Descriptor, Entry, Frame, TokenFields, PEER_TYPES};
 use crate::{Fault, Refused};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// One peer: its Ed25519 key, the certificate self-signed over that key (DER), its token exactly as the producer gave
-/// it, and the listen address text "host:port" it advertises. The key is shared, never copied out.
+/// The context string of the producer's ML-DSA-87 signature on a token.
+pub const TOKEN_CONTEXT: &[u8] = b"tempus/2 token";
+/// The bytes of the producer's public key: ML-DSA-87.
+pub const PRODUCER_KEY_BYTES: usize = 2592;
+
+/// One peer: its ML-KEM-1024 key, its token exactly as the producer gave it, and the listen address text "host:port"
+/// it advertises. The key is shared, never copied out. An application makes its key once (`KemKey::generate`), keeps
+/// it (`KemKey::to_pkcs8_pem`) and reads it back (`KemKey::from_pkcs8_pem`).
 #[derive(Clone)]
 pub struct Identity {
-    pub key: Arc<SigningKey>,
+    pub key: Arc<KemKey>,
     pub token: Vec<u8>,
     pub addr: Option<String>,
-    pub cert_der: Vec<u8>,
 }
 
 impl Identity {
-    pub fn new(key: Arc<SigningKey>, token: Vec<u8>, addr: Option<String>, cert_der: Vec<u8>) -> Identity {
-        Identity { key, token, addr, cert_der }
+    pub fn new(key: Arc<KemKey>, token: Vec<u8>, addr: Option<String>) -> Identity {
+        Identity { key, token, addr }
     }
 
+    /// The 1568-byte public key.
     pub fn public_key(&self) -> &[u8] {
         self.key.public()
     }
@@ -44,18 +53,20 @@ impl Identity {
     pub fn entry(&self, age: i64) -> Result<Entry, Fault> {
         Ok(Entry { age, d: self.descriptor(None)? })
     }
-
-    /// The proof of possession: this key's signature over the peer's nonce followed by this peer's own token.
-    pub fn prove(&self, nonce: &[u8]) -> Result<Vec<u8>, Fault> {
-        let mut message = nonce.to_vec();
-        message.extend_from_slice(&self.token);
-        self.key.sign(&message)
-    }
 }
 
-/// What this peer needs to check another: the current producer key (32 raw bytes) and its kid, the clock in whole
-/// seconds since 1970 (a function, so that the caller decides where the time comes from), the skew in seconds, the
-/// token types it admits, and the `tempus` whitelist.
+/// The tempus whitelist rule (rulings OQ-3 and NQ-4), both sides: `listed` says whether the peer's id is in the
+/// tempus whitelist. "" when it holds; else why the peer is refused, in the node's words.
+pub fn whitelist_why(typ: &str, listed: bool) -> &'static str {
+    if typ == "tempus_edge" {
+        return if listed { "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel" } else { "" };
+    }
+    if listed { "" } else { "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist" }
+}
+
+/// What this peer needs to check another: the current producer key (ML-DSA-87, 2592 raw bytes) and its kid, the clock
+/// in whole seconds since 1970 (a function, so that the caller decides where the time comes from), the skew in
+/// seconds, the token types it admits, and the `tempus` whitelist.
 #[derive(Clone)]
 pub struct Verifier {
     pub producer_key: Vec<u8>,
@@ -63,9 +74,11 @@ pub struct Verifier {
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     pub skew: i64,
     pub types: Vec<String>,
-    /// The SHA-512 of the DER of every bridge and sentinel certificate this client accepts (design sections 4 and 9:
-    /// a peer whose token says tempus_bridge or tempus_sentinel must present one of them, and a peer that presents one
-    /// of them must have such a token). None: the rule is not applied.
+    /// The peer id (the SHA-512 of the public key, 64 bytes) of every bridge and sentinel this client accepts (design
+    /// sections 4 and 9: a peer whose token says tempus_bridge or tempus_sentinel must have one of these ids, and a
+    /// peer that has one of them must present such a token). An empty list accepts no bridge and no sentinel. None:
+    /// the rule is not applied at all, which is only for a program that never treats a peer as a bridge or a
+    /// sentinel, because without the rule any holder of such a token is believed.
     pub whitelist: Option<Vec<Vec<u8>>>,
 }
 
@@ -75,17 +88,18 @@ impl Verifier {
     }
 
     /// The token's fields when the descriptor verifies; Refused(reason) otherwise. The checks are made in the node's
-    /// order: the field bounds; the channel binding, when `cert_der` is given (the certificate the peer presented in
-    /// the TLS handshake: its key must be the descriptor's `pub`); the token's structure; the kid, with the reason
+    /// order: the field bounds; the channel binding, when `peer_key` is given (the key of the handshake, the 1568
+    /// bytes the peer proved it holds: it must be the descriptor's `pub`; without this check a peer that holds one key
+    /// could present the descriptor and the token of another); the token's structure; the kid, with the reason
     /// "key_rotated" for a token under another one, whatever else is wrong with it (a signature under a key this
     /// verifier does not hold cannot be judged); the time window; `sub`; the whitelist rule in both directions, when a
-    /// certificate and a whitelist are given; the id hash; the producer's signature. An entry of a reply has no
-    /// connection, so it is checked without a certificate.
-    pub fn check_descriptor(&self, d: &Descriptor, cert_der: Option<&[u8]>) -> Result<TokenFields, Refused> {
+    /// handshake key and a whitelist are given; the id hash; the producer's signature, with the context string
+    /// "tempus/2 token". An entry of a reply has no connection, so it is checked without a handshake key.
+    pub fn check_descriptor(&self, d: &Descriptor, peer_key: Option<&[u8]>) -> Result<TokenFields, Refused> {
         check_descriptor(d)?;
-        if let Some(der) = cert_der {
-            if certificate_key(der)? != d.public_key {
-                return Err(Refused::new("the certificate's key is not the advert's pub"));
+        if let Some(key) = peer_key {
+            if key != d.public_key.as_slice() {
+                return Err(Refused::new("the advert's pub is not the key of the handshake"));
             }
         }
         let token = read_token(&d.token)?;
@@ -106,19 +120,17 @@ impl Verifier {
         if !self.types.contains(&fields.typ) {
             return Err(Refused::new("typ is not allowed"));
         }
-        if let (Some(der), Some(list)) = (cert_der, &self.whitelist) {
-            let listed = list.contains(&sha512(der));
-            if fields.typ != "tempus_edge" && !listed {
-                return Err(Refused(format!("the certificate of a {} is not in the whitelist", fields.typ)));
-            }
-            if fields.typ == "tempus_edge" && listed {
-                return Err(Refused::new("a certificate of the whitelist with a token whose typ is tempus_edge"));
+        if let (Some(key), Some(list)) = (peer_key, &self.whitelist) {
+            let why = whitelist_why(&fields.typ, list.contains(&sha512(key)));
+            if !why.is_empty() {
+                return Err(Refused::new(why));
             }
         }
         if sha512(&d.public_key) != d.id {
             return Err(Refused::new("id is not the SHA-512 of pub"));
         }
-        if !ed25519_verify(&self.producer_key, &token.payload, &token.sig) {
+        let verified = DsaPublicKey::from_bytes(&self.producer_key).map(|k| k.verify(&token.payload, &token.sig, TOKEN_CONTEXT)).unwrap_or(false);
+        if !verified {
             return Err(Refused::new("the signature does not verify"));
         }
         Ok(fields)
@@ -129,15 +141,6 @@ impl Verifier {
         let fields = self.check_descriptor(&e.d, None)?;
         if fields.typ != store {
             return Err(Refused::new("the entry's typ is not the store's"));
-        }
-        Ok(())
-    }
-
-    pub fn check_proof(&self, public_key: &[u8], nonce: &[u8], token: &[u8], sig: &[u8]) -> Result<(), Refused> {
-        let mut message = nonce.to_vec();
-        message.extend_from_slice(token);
-        if !ed25519_verify(public_key, &message, sig) {
-            return Err(Refused::new("the proof of possession does not verify"));
         }
         Ok(())
     }
@@ -188,12 +191,6 @@ fn shown_fields(f: &Frame) -> Vec<String> {
         Frame::Advert(d) => {
             m.insert("d".into(), show_descriptor(d));
         }
-        Frame::PopChallenge { nonce } => {
-            m.insert("nonce".into(), hex(nonce));
-        }
-        Frame::PopResponse { sig } => {
-            m.insert("sig".into(), hex(sig));
-        }
         Frame::KeyRotated { kid } => {
             m.insert("kid".into(), hex(kid));
         }
@@ -221,14 +218,16 @@ fn shown_fields(f: &Frame) -> Vec<String> {
 ///     what   "reply"        dialing: a reply frame arrived (frame, body)
 ///            "served"       listening: the peer was admitted and its request read (frame, body); `sent` says what
 ///                           went back: "reply" or "close"
-///            "key_rotated"  the peer answered this side's advert with key_rotated; `kid` is the kid it named
+///            "key_rotated"  the peer answered this side's advert with key_rotated, where its reply (dialing) or its
+///                           request (listening) was due; `kid` is the kid it named
 ///            "refused"      THIS side refused the peer or its frame; `reason` says why ("key_rotated": this side
 ///                           sent the frame)
 ///            "closed"       the connection closed before the exchange was complete
 ///            "timeout"      nothing came within the time allowed
-///            "tls_failed"   no tempus/1 TLS connection: the handshake failed, or a TLS alert came before any frame
-///            "unreachable"  dialing: no TCP connection
-///     stage  where it ended: "tls", "advert", "challenge", "response", "request", "reply", "done"
+///            "handshake_failed"  no tempus/2 session: the PQNoise handshake failed (dialing: the peer is not the holder
+///                           of the key dialed), or the first sealed message did not open
+///            "unreachable"  dialing: no TCP connection, or a key that cannot be dialed
+///     stage  where it ended: "handshake", "advert", "request", "reply", "done"
 ///     advert the peer's descriptor, once its advert was read (also when it was then refused)
 ///     typ    the type in the peer's token, once the advert verified
 /// ```

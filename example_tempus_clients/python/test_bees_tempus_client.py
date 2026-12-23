@@ -5,24 +5,25 @@ trials/t2_tempus_frames prints, for every frame and token it writes or mutates, 
 `NAME read: ...` saying what the Silica reader made of it. This test:
   - builds the same frames and tokens with example_tempus_clients/python/bees_tempus_client.py from the same inputs and requires the same bytes;
   - reads every HEX of the golden with the Python reader and requires the same verdict (accepted or refused);
-  - checks the Python codec on its own (round trips, the canonical key order, real Ed25519 tokens, identities).
+  - checks the Python codec on its own (round trips, the canonical key order, real ML-DSA-87 tokens, identities).
 It reads every recorded golden (frames.<platform>.scout) and the last run's output when there is one.
 
-The active part (class Active) is the Python client against itself over mutual TLS 1.3 on 127.0.0.1, a port the system
-assigns: admission both ways and every request kind, each refusal cause, key_rotated, the channel binding, every named
-misbehaviour and the TLS refusals. No Silica program runs; keys and certificates are TEST ONLY, from fixed seeds.
+The active part (class Active) is the Python client against itself over PQNoise pqIK sessions (tempus/2) on 127.0.0.1, a
+port the system assigns: admission both ways and every request kind, each refusal cause, key_rotated, the channel binding,
+every named misbehaviour and the session's refusals. No Silica program runs; keys are TEST ONLY, from fixed seeds.
 
     python3 example_tempus_clients/python/test_bees_tempus_client.py
 """
 import glob
 import os
+import re
 import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(ROOT, "tools"))  # bees_tempus_certs, the trial fixtures
+sys.path.insert(0, os.path.join(ROOT, "tools"))  # the trial tools
 import bees_tempus_client as c  # noqa: E402
 
 LEAF = os.path.join(ROOT, "trials", "t2_tempus_frames")
@@ -30,8 +31,8 @@ SHUFFLE_LENGTH = 3
 
 # the fixed values of the trial (trials/t2_tempus_frames/frames.silica)
 ADDR = "127.0.0.1:22801"
-SIG = b"S" * 64
-PUB = b"p" * 32
+SIG = b"S" * 4627
+PUB = b"p" * 1568
 TOKEN = SIG + c.token_payload("k1", PUB, "tempus_edge", 1000, 2000)
 
 
@@ -50,8 +51,6 @@ def built():
     one = lambda d, age=0: [(age, d)]  # noqa: E731
     return {
         "advert": c.advert(c.descriptor(ident("A"), PUB, ADDR, TOKEN)),
-        "pop_challenge": c.challenge(b"N" * 32),
-        "pop_response": c.response(b"G" * 64),
         "key_rotated": c.key_rotated("k2"),
         "shuffle": c.shuffle("tempus_edge", three),
         "shuffle_reply": c.shuffle_reply("tempus_bridge", []),
@@ -61,18 +60,18 @@ def built():
         "clock": c.clock(1763424000000),
         "done": c.done(),
         "token": TOKEN,
-        "token of a bridge": SIG + c.token_payload("producer-key-2026", b"q" * 32, "tempus_bridge", 0, 1763424300),
+        "token of a bridge": SIG + c.token_payload("producer-key-2026", b"q" * 1568, "tempus_bridge", 0, 1763424300),
         "token whose exp is not after nbf": SIG + c.token_payload("k1", PUB, "tempus_edge", 2000, 2000),
-        "token with a 31-byte sub": SIG + c.token_payload("k1", b"p" * 31, "tempus_edge", 1000, 2000),
+        "token with a 1567-byte sub": SIG + c.token_payload("k1", b"p" * 1567, "tempus_edge", 1000, 2000),
         "token with an empty kid": SIG + c.token_payload("", PUB, "tempus_edge", 1000, 2000),
         "token with a 65-byte kid": SIG + c.token_payload("k" * 65, PUB, "tempus_edge", 1000, 2000),
         "shuffle of four entries, shuffle length three": c.shuffle("tempus_edge", four),
         "entry of age 65536": c.shuffle("tempus_edge", [peer("A", 65536)]),
         "entry with a 63-byte id": c.shuffle("tempus_edge", one(c.descriptor(b"A" * 63, PUB, ADDR, TOKEN))),
-        "entry with a 31-byte pub": c.shuffle("tempus_edge", one(c.descriptor(ident("A"), b"p" * 31, ADDR, TOKEN))),
+        "entry with a 1567-byte pub": c.shuffle("tempus_edge", one(c.descriptor(ident("A"), b"p" * 1567, ADDR, TOKEN))),
         "entry with a 2-byte addr": c.shuffle("tempus_edge", one(c.descriptor(ident("A"), PUB, "a:", TOKEN))),
         "entry with a 262-byte addr": c.shuffle("tempus_edge", one(c.descriptor(ident("A"), PUB, "a" * 262, TOKEN))),
-        "entry with a 64-byte token": c.shuffle("tempus_edge", one(c.descriptor(ident("A"), PUB, ADDR, SIG))),
+        "entry with a 4627-byte token": c.shuffle("tempus_edge", one(c.descriptor(ident("A"), PUB, ADDR, SIG))),
         "advert with a 65-byte id": c.advert(c.descriptor(b"A" * 65, PUB, ADDR, TOKEN)),
         "sample of 0": c.sample("tempus_edge", 0),
         "sample of 4, shuffle length three": c.sample("tempus_edge", 4),
@@ -80,8 +79,6 @@ def built():
         "clock with a later reading": c.clock(-1, 3000, 1763424000000),
         "clock before -1": c.clock(-2),
         "clock whose wait is 0": c.clock(5, 0, 6),
-        "nonce of 31 bytes": c.challenge(b"N" * 31),
-        "sig of 65 bytes": c.response(b"G" * 65),
         "kid of no bytes": c.key_rotated(""),
     }
 
@@ -94,7 +91,8 @@ def parse(path):
             line = line.rstrip("\n")
             if " hex " in line:
                 name, _, h = line.partition(" hex ")
-                hexes[name] = bytes.fromhex(h)
+                # a run of 8 or more equal bytes is written [N*HH] (trials/t2_tempus_frames/frames.silica)
+                hexes[name] = bytes.fromhex(re.sub(r"\[(\d+)\*([0-9a-f]{2})\]", lambda m: m.group(2) * int(m.group(1)), h))
             elif " read: " in line:
                 name, _, text = line.partition(" read: ")
                 reads[name] = text
@@ -132,7 +130,7 @@ class AgainstSilica(unittest.TestCase):
     def test_same_verdict_on_every_frame(self):
         for path in outputs():
             seen = parse(path)
-            self.assertGreaterEqual(len(seen), 44)
+            self.assertGreaterEqual(len(seen), 42)
             for name, (data, text) in seen.items():
                 silica_ok = "refused" not in text
                 ok, why = python_accepts(name, data)
@@ -146,8 +144,12 @@ class AgainstSilica(unittest.TestCase):
             self.assertEqual([(age, d[c.Atom("id")][:4]) for age, d in f["entries"]], [(0, b"AAAA"), (7, b"BBBB"), (65535, b"CCCC")])
             self.assertIn("AAAA/64:0 BBBB/64:7 CCCC/64:65535", seen["shuffle"][1])
             fields, payload, sig = c.read_token(seen["token"][0])
-            self.assertEqual((fields["kid"], fields["typ"], fields["nbf"], fields["exp"], len(payload)), (b"k1", "tempus_edge", 1000, 2000, 98))
-            self.assertIn("kid k1 sub pppp/32 typ 1 nbf 1000 exp 2000 payload of 98 bytes", seen["token"][1])
+            self.assertEqual((fields["kid"], fields["typ"], fields["nbf"], fields["exp"], len(payload)), (b"k1", "tempus_edge", 1000, 2000, 1634))
+            self.assertIn("kid k1 sub pppp/1568 typ 1 nbf 1000 exp 2000 payload of 1634 bytes", seen["token"][1])
+            self.assertEqual(len(sig), 4627)
+            # the two frames tempus/1 had for a proof of possession are refused by both readers
+            for name in ("a pop_challenge of tempus/1", "a pop_response of tempus/1"):
+                self.assertIn("refused", seen[name][1], name)
             self.assertEqual(c.read_body(seen["clock"][0], 3), ("clock", {"ms": 1763424000000}))
 
 
@@ -173,15 +175,12 @@ class OnItsOwn(unittest.TestCase):
         self.assertEqual(len(c.peer_id(PUB)), 64)
 
     def test_a_real_token(self):
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        from cryptography.hazmat.primitives import serialization
-        raw = serialization.Encoding.Raw, serialization.PublicFormat.Raw
-        producer = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))        # TEST ONLY keys, fixed
-        node = Ed25519PrivateKey.from_private_bytes(bytes(range(32, 64)))
-        sub = node.public_key().public_bytes(*raw)
+        producer = c.fixture_key(0)                                              # TEST ONLY keys, fixed
+        sub = c.Identity(c.seed_of(32), b"").pub
         token = c.make_token(producer, "k1", sub, "tempus_edge", 1000, 2000)
-        self.assertEqual(len(token), 64 + 98)
-        self.assertEqual(token, c.make_token(producer, "k1", sub, "tempus_edge", 1000, 2000), "Ed25519 is deterministic")
+        self.assertEqual(len(token), 4627 + len(c.token_payload("k1", sub, "tempus_edge", 1000, 2000)))
+        self.assertEqual(c.producer_pub(), c.producer_pub(producer), "a key from a seed is the same key on every run")
+        self.assertEqual(len(c.producer_pub()), 2592)
         fields = c.verify_token(token, producer.public_key(), "k1", now=1500)
         self.assertEqual(fields["sub"], sub)
         for now, skew, ok in ((999, 0, False), (999, 1, True), (2000, 0, False), (2000, 1, True), (2001, 1, False)):
@@ -193,13 +192,15 @@ class OnItsOwn(unittest.TestCase):
         with self.assertRaisesRegex(c.Refused, "key_rotated"):
             c.verify_token(token, producer.public_key(), "k2", now=1500)
         with self.assertRaisesRegex(c.Refused, "producer"):
-            c.verify_token(token, node.public_key(), "k1", now=1500)
-        flipped = token[:70] + bytes([token[70] ^ 1]) + token[71:]
-        with self.assertRaises(c.Refused):
-            c.verify_token(flipped, producer.public_key(), "k1", now=1500)
-        # proof of possession: the node signs nonce || token
-        nonce = b"N" * 32
-        node.public_key().verify(node.sign(nonce + token), nonce + token)
+            c.verify_token(token, c.fixture_key(1).public_key(), "k1", now=1500)
+        for at in (70, 4700):                                # a bit of the signature, a bit of the payload
+            flipped = token[:at] + bytes([token[at] ^ 1]) + token[at + 1:]
+            with self.assertRaises(c.Refused):
+                c.verify_token(flipped, producer.public_key(), "k1", now=1500)
+        # the signature is made with the context "tempus/2 token": the same key without it does not verify
+        payload = c.token_payload("k1", sub, "tempus_edge", 1000, 2000)
+        with self.assertRaisesRegex(c.Refused, "producer"):
+            c.verify_token(producer.sign(payload) + payload, producer.public_key(), "k1", now=1500)
 
     def test_refusals_of_the_reader(self):
         for bad, why in ((b"", "truncated"), (b"\x82", "bad_version"), (c.done() + b"\0", "trailing_bytes"),
@@ -458,10 +459,9 @@ class TrustProfile(unittest.TestCase):
 # NOW, never the machine's.
 NOW, SKEW = 1500, 10
 ADVERTISED = "127.0.0.1:22899"          # the dialer's advertised listen address; nothing dials it in these tests
-PRODUCER_PUB = c._raw_public(c.fixture_key(0))
+PRODUCER_PUB = c.producer_pub()
 OLD = c.fixture_key(96)
-BINDING = "the certificate's key is not the advert's pub"
-PROOF = "the proof of possession does not verify"
+BINDING = "the advert's pub is not the key of the handshake"
 
 
 def who(first, typ="tempus_edge", nbf=1000, exp=2000, addr=None, **more):
@@ -481,40 +481,30 @@ def done(request):
     return c.done()
 
 
-def exchange(request=None, handler=done, dialer=DIALER, listener=LISTENER, trusted=None, dial_verifier=None,
+def exchange(request=None, handler=done, dialer=DIALER, listener=LISTENER, key=None, dial_verifier=None,
              listen_verifier=None, dial=None, listen=None):
-    """One connection: (the dialer's Outcome, the listener's Outcome)."""
-    trusted = [dialer.cert_pem] if trusted is None else trusted
-    with c.Listener(listener, listen_verifier or verifier(), handler, trusted, timeout=5.0, **(listen or {})) as lis:
-        out = c.dial(lis.address, dialer, dial_verifier or verifier(), c.tick("tempus_edge") if request is None else request,
-                     **(dial or {}))
+    """One connection: (the dialer's Outcome, the listener's Outcome). key: the key dialed (default the listener's)."""
+    with c.Listener(listener, listen_verifier or verifier(), handler, timeout=5.0, **(listen or {})) as lis:
+        out = c.dial(lis.address, listener.pub if key is None else key, dialer, dial_verifier or verifier(),
+                     c.tick("tempus_edge") if request is None else request, **(dial or {}))
         (served,) = lis.outcomes(1)
     return out, served
 
 
 class Active(unittest.TestCase):
-    def test_certificates_are_the_ones_of_the_certificate_tool(self):
-        import bees_tempus_certs as certs
-        files = certs.files()
-        for serial, name in enumerate(sorted(certs.SEEDS), start=1):
-            key = c.fixture_key(certs.SEEDS[name])
-            self.assertEqual(c.certificate_pem(key, "bees tempus test " + name, serial), files[name + ".pem"], name)
-            self.assertEqual(c._key_pem(key), files[name + "-key.pem"], name)
-
     def test_identity(self):
-        self.assertEqual(DIALER.pub, c._raw_public(c.fixture_key(32)))
+        self.assertEqual(DIALER.pub, who(32).pub, "a key from a seed is the same key on every run")
+        self.assertEqual(len(DIALER.pub), 1568)
         self.assertEqual(DIALER.peer_id, c.peer_id(DIALER.pub))
-        self.assertEqual(DIALER.cert_pem, who(32).cert_pem, "the certificate is the same on every run")
-        from cryptography import x509
-        from cryptography.hazmat.primitives import serialization
-        der = x509.load_pem_x509_certificate(DIALER.cert_pem).public_bytes(serialization.Encoding.DER)
-        self.assertEqual(c.certificate_key(der), DIALER.pub)
         import tempfile
+        import bees_tempus_peer
         with tempfile.TemporaryDirectory() as tmp:
-            cert, key = DIALER.write_pem(tmp)
-            for path, data in ((cert, DIALER.cert_pem), (key, DIALER.key_pem)):
-                with open(path, "rb") as f:
-                    self.assertEqual(f.read(), data)
+            path = DIALER.write_pem(tmp)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            self.assertEqual(bees_tempus_peer.Identity(path, DIALER.token, ADVERTISED).pub, DIALER.pub)
+            name = DIALER.write_pub(tmp, "dialer")
+            with open(os.path.join(tmp, name)) as f:
+                self.assertEqual(bytes.fromhex(f.read().strip()), DIALER.pub)
         self.assertEqual(verifier().check_descriptor(DIALER.descriptor())["typ"], "tempus_edge")
 
     def test_admission_both_ways_and_every_request(self):
@@ -558,6 +548,13 @@ class Active(unittest.TestCase):
         self.assertEqual((out.what, out.stage), ("closed", "reply"), out.line())
         self.assertEqual((served.what, served.kind, served.sent), ("served", "cast", "nothing"), served.line())
 
+    def test_a_frame_larger_than_one_sealed_message(self):
+        # 64 entries of about 8 KiB each: the frame is cut into several sealed messages and put together again
+        many = [THIRD.entry(i) for i in range(64)]
+        out, served = exchange(c.shuffle("tempus_edge", many), lambda r: c.shuffle_reply("tempus_edge", r.fields["entries"]))
+        self.assertGreater(len(out.body), 4 * 65535)
+        self.assertEqual(out.fields["entries"], many)
+
     def test_lines_are_deterministic(self):
         lines = set()
         for _ in range(2):
@@ -569,10 +566,9 @@ class Active(unittest.TestCase):
             "served sample n=2 store=tempus_edge sent=reply peer=%s typ=tempus_edge" % DIALER.peer_id[:8].hex())})
 
     def test_a_listener_serves_several_connections_in_order(self):
-        with c.Listener(LISTENER, verifier(), done, [DIALER.cert_pem],
-                        nonce=lambda i: bytes([i]) * 32) as lis:
+        with c.Listener(LISTENER, verifier(), done) as lis:
             for n in (1, 2, 3):
-                self.assertEqual(c.dial(lis.address, DIALER, verifier(), c.sample("tempus_edge", n), nonce=b"N" * 32).what, "reply")
+                self.assertEqual(c.dial(lis.address, LISTENER.pub, DIALER, verifier(), c.sample("tempus_edge", n)).what, "reply")
             self.assertEqual([o.fields["n"] for o in lis.outcomes(3)], [1, 2, 3])
 
     def test_each_refusal_cause_is_detected_by_the_listening_verifier(self):
@@ -589,15 +585,10 @@ class Active(unittest.TestCase):
             ("id is not the key's hash", me, c.wrong_advert(other_id), None, "advert", "id is not the SHA-512 of pub"),
             ("token cut short", me, c.wrong_advert(c.advert(c.descriptor(me.peer_id, me.pub, ADVERTISED, me.token[:-1]))), None,
              "advert", "truncated"),
-            ("proof over another nonce", me, c.wrong_proof_other_nonce(), None, "response", PROOF),
-            ("proof by another key", me, c.wrong_proof_other_key(THIRD.key), None, "response", PROOF),
-            ("proof of zero bytes", me, c.wrong_proof_bytes(), None, "response", PROOF),
-            ("proof of 63 bytes", me, c.wrong_proof_bytes(bytes(63)), None, "response", "sig is not 64 bytes"),
-            ("no proof", me, c.no_proof(), None, "response", "tick where pop_response was due"),
         ]
         for name, dialer, mis, types, stage, reason in cases:
             asked = []
-            out, served = exchange(dialer=dialer, trusted=[me.cert_pem], dial={"misbehaviour": mis},
+            out, served = exchange(dialer=dialer, dial={"misbehaviour": mis},
                                    handler=lambda r: asked.append(r) or c.done(),
                                    listen_verifier=verifier(types=types) if types else None)
             self.assertEqual((served.what, served.stage, served.reason), ("refused", stage, reason), name + ": " + served.line())
@@ -605,36 +596,36 @@ class Active(unittest.TestCase):
             self.assertEqual(asked, [], name)
         # inside the skew a token is still (or already) good
         for dialer in (who(32, exp=1495, addr=ADVERTISED), who(32, nbf=1505, addr=ADVERTISED)):
-            out, served = exchange(dialer=dialer, trusted=[me.cert_pem])
+            out, served = exchange(dialer=dialer)
             self.assertEqual((out.what, served.what), ("reply", "served"))
 
     def test_the_dialing_verifier_refuses_a_bad_listener(self):
-        for listener, mis, stage, reason in (
-                (who(64, exp=1400), None, "advert", "the token has expired"),
-                (who(64, producer=c.fixture_key(128)), None, "advert", "the signature does not verify"),
-                (LISTENER, c.wrong_proof_other_nonce(), "response", PROOF)):
-            out, served = exchange(listener=listener, listen={"misbehaviour": mis})
+        for listener, stage, reason in (
+                (who(64, exp=1400), "advert", "the token has expired"),
+                (who(64, producer=c.fixture_key(128)), "advert", "the signature does not verify")):
+            out, served = exchange(listener=listener)
             self.assertEqual((out.what, out.stage, out.reason), ("refused", stage, reason), out.line())
             self.assertEqual(served.what, "closed", served.line())
-        self.assertEqual(out.advert[c.Atom("id")], LISTENER.peer_id, "the refused peer's advert is still reported")
+        self.assertEqual(out.advert[c.Atom("id")], listener.peer_id, "the refused peer's advert is still reported")
 
     def test_key_rotated(self):
+        # the listener answers the dialer's old token where the dialer reads its reply: the request has gone by then
         old = who(32, addr=ADVERTISED, producer=OLD, kid="k0")
         out, served = exchange(dialer=old)
-        self.assertEqual((out.what, out.stage, out.kid), ("key_rotated", "challenge", b"k1"), out.line())
+        self.assertEqual((out.what, out.stage, out.kid), ("key_rotated", "reply", b"k1"), out.line())
         self.assertEqual((served.what, served.reason), ("refused", "key_rotated"), served.line())
-        self.assertEqual(out.line(), "key_rotated at=challenge kid=6b31 peer=%s typ=tempus_sentinel" % LISTENER.peer_id[:8].hex())
+        self.assertEqual(out.line(), "key_rotated at=reply kid=6b31 peer=%s typ=tempus_sentinel" % LISTENER.peer_id[:8].hex())
         # another kid comes before every other fault of the token (here it is expired too)
         out, served = exchange(dialer=who(32, addr=ADVERTISED, producer=OLD, kid="k0", exp=1400))
         self.assertEqual((out.what, out.kid), ("key_rotated", b"k1"))
         # the other way round: the listener's token is the old one and the dialer says so
         out, served = exchange(listener=who(64, producer=OLD, kid="k0"))
         self.assertEqual((out.what, out.reason), ("refused", "key_rotated"), out.line())
-        self.assertEqual((served.what, served.kid), ("key_rotated", b"k1"), served.line())
+        self.assertEqual((served.what, served.stage, served.kid), ("key_rotated", "request", b"k1"), served.line())
 
     def test_channel_binding(self):
-        # THIRD holds a good certificate and a good token of its own, and presents the DIALER's advert: every field of
-        # that advert verifies, so only the binding to the TLS certificate refuses it.
+        # THIRD holds a good key and a good token of its own, and presents the DIALER's advert: every field of that
+        # advert verifies, so only the binding to the key of the handshake refuses it.
         self.assertEqual(verifier().check_descriptor(DIALER.descriptor())["sub"], DIALER.pub)
         with self.assertRaisesRegex(c.Refused, BINDING):
             verifier().check_descriptor(DIALER.descriptor(), THIRD.pub)
@@ -651,11 +642,7 @@ class Active(unittest.TestCase):
     def test_misbehaviour_of_the_dialer(self):
         junk = c.raw_frame(b"hello")
         for name, mis, what, stage, reason in (
-                ("closes after the advert", c.close_after_advert(), "closed", "challenge", ""),
-                ("closes instead of the proof", c.close_at("response"), "closed", "response", ""),
-                ("closes instead of the request", c.close_at("request"), "closed", "request", ""),
-                ("a wrong frame for the challenge", c.wrong_frame_at("challenge", c.done()), "refused", "challenge",
-                 "done where pop_challenge or key_rotated was due"),
+                ("closes instead of the request", c.close_after_advert(), "closed", "request", ""),
                 ("a second advert for the request", c.wrong_frame_at("request", DIALER.advert()), "served", "done", ""),
                 ("an unknown key in the request", c.wrong_frame_at("request", c.etf_encode(
                     {c.Atom("t"): c.Atom("tick"), c.Atom("store"): c.Atom("tempus_edge"), c.Atom("x"): 1})), "refused",
@@ -663,31 +650,37 @@ class Active(unittest.TestCase):
                 ("an oversize advert", c.oversize_frame_at("advert"), "refused", "advert", "a frame above the ceiling"),
                 ("an oversize request", c.oversize_frame_at("request"), "refused", "request", "a frame above the ceiling"),
                 ("raw bytes for the advert", c.raw_bytes_at("advert", junk), "refused", "advert", "bad_version"),
-                ("half a frame, then nothing more", c.raw_bytes_at("request", b"\x00\x00\x00\x10abc") , "timeout", "request", ""),
-                ("no advert at all", c.Misbehaviour(skip=("advert",)), "refused", "advert",
-                 "pop_challenge where advert was due")):
-            with c.Listener(LISTENER, verifier(), done, [DIALER.cert_pem], timeout=0.4) as lis:
-                out = c.dial(lis.address, DIALER, verifier(), c.tick("tempus_edge"), misbehaviour=mis, timeout=3.0)
+                ("half a frame, then nothing more", c.raw_bytes_at("request", b"\x00\x00\x00\x10abc"), "timeout", "request", "")):
+            with c.Listener(LISTENER, verifier(), done, timeout=0.4) as lis:
+                out = c.dial(lis.address, LISTENER.pub, DIALER, verifier(), c.tick("tempus_edge"), misbehaviour=mis, timeout=3.0)
                 (served,) = lis.outcomes(1)
             self.assertEqual((served.what, served.stage, served.reason), (what, stage, reason), name + ": " + served.line())
             if what != "served":
                 self.assertNotEqual(out.what, "reply", name + ": " + out.line())
         # the close on purpose is said so at the side that made it
         out, served = exchange(dial={"misbehaviour": c.close_after_advert()})
-        self.assertEqual((out.what, out.stage, out.reason), ("closed", "challenge", c.ON_PURPOSE), out.line())
+        self.assertEqual((out.what, out.stage, out.reason), ("closed", "request", c.ON_PURPOSE), out.line())
+        # a dialer that closes straight after the handshake has sealed nothing: its key was never more than a claim
+        out, served = exchange(dial={"misbehaviour": c.close_at("advert")})
+        self.assertEqual((served.what, served.stage), ("handshake_failed", "handshake"), served.line())
 
     def test_silence(self):
         # a silent dialer: the listener gives up at its timeout and closes, which is what the dialer then sees
-        with c.Listener(LISTENER, verifier(), done, [DIALER.cert_pem], timeout=0.3) as lis:
-            out = c.dial(lis.address, DIALER, verifier(), c.tick("tempus_edge"), misbehaviour=c.silent_at("response", 5), timeout=8.0)
+        with c.Listener(LISTENER, verifier(), done, timeout=0.3) as lis:
+            out = c.dial(lis.address, LISTENER.pub, DIALER, verifier(), c.tick("tempus_edge"), misbehaviour=c.silent_at("request", 5), timeout=8.0)
             (served,) = lis.outcomes(1)
-        self.assertEqual((served.what, served.stage), ("timeout", "response"), served.line())
-        self.assertEqual((out.what, out.stage, out.reason), ("closed", "response", "silent on purpose"), out.line())
+        self.assertEqual((served.what, served.stage), ("timeout", "request"), served.line())
+        self.assertEqual((out.what, out.stage, out.reason), ("closed", "request", "silent on purpose"), out.line())
+        # a dialer that completes the handshake and then seals nothing: the listener's bound covers that wait too
+        with c.Listener(LISTENER, verifier(), done, timeout=0.3) as lis:
+            out = c.dial(lis.address, LISTENER.pub, DIALER, verifier(), c.tick("tempus_edge"), misbehaviour=c.silent_at("advert", 5), timeout=8.0)
+            (served,) = lis.outcomes(1)
+        self.assertEqual((served.what, served.stage), ("timeout", "handshake"), served.line())
         # a silent listener (during admission, and instead of the reply): the dialer times out
-        for listen, handler, stage in (({"misbehaviour": c.silent_at("challenge", 5)}, done, "challenge"),
+        for listen, handler, stage in (({"misbehaviour": c.silent_at("advert", 5)}, done, "advert"),
                                        ({}, lambda r: c.stay_silent(5), "reply")):
-            with c.Listener(LISTENER, verifier(), handler, [DIALER.cert_pem], **listen) as lis:
-                out = c.dial(lis.address, DIALER, verifier(), c.tick("tempus_edge"), timeout=0.3)
+            with c.Listener(LISTENER, verifier(), handler, **listen) as lis:
+                out = c.dial(lis.address, LISTENER.pub, DIALER, verifier(), c.tick("tempus_edge"), timeout=0.3)
                 (served,) = lis.outcomes(1)
             self.assertEqual((out.what, out.stage), ("timeout", stage), out.line())
         self.assertEqual((served.what, served.sent), ("served", "silent"), served.line())
@@ -697,7 +690,7 @@ class Active(unittest.TestCase):
         for name, handler, what, stage, reason in (
                 ("closes instead of replying", lambda r: c.CLOSE, "closed", "reply", ""),
                 ("raw bytes for the reply", lambda r: c.send_raw(c.raw_frame(b"hello")), "refused", "reply", "bad_version"),
-                ("an oversize reply", lambda r: c.send_raw(b"\x00\x02\x00\x01"), "refused", "reply", "a frame above the ceiling"),
+                ("an oversize reply", lambda r: c.send_raw(b"\x00\x10\x00\x01"), "refused", "reply", "a frame above the ceiling"),
                 ("more entries than the shuffle length", lambda r: c.shuffle_reply("tempus_edge", [THIRD.entry(i) for i in range(4)]),
                  "refused", "reply", "more entries than the shuffle length"),
                 ("an age above 65535", lambda r: c.shuffle_reply("tempus_edge", [THIRD.entry(65536)]), "refused", "reply",
@@ -711,60 +704,29 @@ class Active(unittest.TestCase):
         verifier().check_descriptor(out.fields["entries"][0][1])
         with self.assertRaisesRegex(c.Refused, "does not verify"):
             verifier().check_descriptor(out.fields["entries"][1][1])
-        # the listener closes after its advert
-        out, served = exchange(listen={"misbehaviour": c.close_after_advert()})
-        self.assertEqual((out.what, out.stage), ("closed", "challenge"), out.line())
 
-    def test_tls_refusals(self):
-        p256 = c.p256_certificate()
-        # (the dialer's switches, the certificates the listener trusts) -> what each side sees.
-        # LATE: the listener refuses the dialer's CERTIFICATE. In TLS 1.3 the dialer's handshake is complete before the
-        # listener has judged its certificate, so the refusal reaches the dialer afterwards, as an alert followed by the
-        # close. Which of the two the dialer meets first is a race it cannot win by any means: when its advert is
-        # written after the listener has closed, the write fails and the alert is never read ("closed"); otherwise the
-        # first read gives the alert ("tls_failed"). Both are the refusal, at the stage "advert", and a client can tell
-        # no more (writing-a-tempus-client.md section 7; tools/bees_tempus_trial.py accepts both for row 26). Which one
-        # comes depends on the versions of Python and OpenSSL and on the machine's load.
-        LATE = ("tls_failed", "closed")
-        for name, dial, trusted, d_what, d_stage, l_what, l_reason in (
-                ("TLS 1.2 only", c.tls12_only(), None, "tls_failed", "tls", "tls_failed", "UNSUPPORTED_PROTOCOL"),
-                ("another ALPN", c.other_alpn("h2"), None, "closed", "advert", "refused", "the ALPN protocol is not tempus/1"),
-                ("no ALPN", c.other_alpn(None), None, "closed", "advert", "refused", "the ALPN protocol is not tempus/1"),
-                ("no client certificate", c.no_certificate(), None, LATE, "advert", "tls_failed",
-                 "PEER_DID_NOT_RETURN_A_CERTIFICATE"),
-                ("a P-256 certificate", c.p256_cert(), None, LATE, "advert", "tls_failed", "CERTIFICATE_VERIFY_FAILED"),
-                ("a P-256 certificate the listener was given", c.p256_cert(), [p256[0]], "closed", "advert", "refused",
-                 "the certificate's key is not Ed25519"),
-                # the limit of Python's ssl: a good self-signed Ed25519 certificate the listener was not given
-                ("an unknown Ed25519 certificate", {}, [THIRD.cert_pem], LATE, "advert", "tls_failed",
-                 "CERTIFICATE_VERIFY_FAILED")):
+    def test_handshake_refusals(self):
+        # (the dialer's switches or another key dialed) -> what each side sees. Nothing of these reaches admission.
+        for name, dial, key, l_reason in (
+                ("another prologue", c.other_prologue(), None, "a sealed message did not open"),
+                ("the tempus/1 name with one more byte", c.other_prologue(b"tempus/2 "), None, "a sealed message did not open"),
+                ("bytes that are no message 1", c.raw_handshake(b"hello" * 8), None, "a handshake message is too short"),
+                ("a message 1 of the right size, all zeros", c.raw_handshake(bytes(10000)), None, "a sealed message did not open"),
+                ("the listener's address dialed with another peer's key", {}, THIRD.pub, "a sealed message did not open"),
+                ("a first sealed message with one bit changed", c.tampered_session(), None, "a sealed message did not open")):
             asked = []
-            out, served = exchange(dial=dial, trusted=trusted, handler=lambda r: asked.append(r) or c.done())
-            self.assertIn(out.what, d_what if isinstance(d_what, tuple) else (d_what,), name + ": " + out.line())
-            self.assertEqual(out.stage, d_stage, name + ": " + out.line())
-            self.assertEqual((served.what, served.stage, served.reason), (l_what, "tls", l_reason), name + ": " + served.line())
+            out, served = exchange(dial=dial, key=key, handler=lambda r: asked.append(r) or c.done())
+            self.assertEqual((served.what, served.stage, served.reason), ("handshake_failed", "handshake", l_reason),
+                             name + ": " + served.line())
+            self.assertNotEqual(out.what, "reply", name + ": " + out.line())
+            self.assertIsNone(served.advert, name)
             self.assertEqual(asked, [], name)
-
-    def test_an_rsa_certificate_is_refused(self):
-        rsa = c.rsa_certificate()
-        self.assertEqual(rsa, c.rsa_certificate())          # fixed primes: the same files on every run
-        out, served = exchange(dial=c.rsa_cert(), trusted=[rsa[0]])
-        self.assertEqual((served.what, served.stage, served.reason), ("refused", "tls", "the certificate's key is not Ed25519"), served.line())
-        self.assertEqual((out.what, out.stage), ("closed", "advert"), out.line())
-
-    def test_the_dialer_checks_the_listener_certificate(self):
-        issued = c.certificate_pem(LISTENER.key, "bees tempus test issued", 9, issuer_key=c.fixture_key(160), issuer_name="bees tempus test issuer")
-        other_name = c.certificate_pem(LISTENER.key, "bees tempus test issued", 9, issuer_name="somebody else")
-        for name, cert, reason in (("P-256", c.p256_certificate(), "the certificate's key is not Ed25519"),
-                                   ("issued by another key", (issued, LISTENER.key_pem), "the certificate is not self-signed"),
-                                   ("issuer name is not the subject", (other_name, LISTENER.key_pem), "the certificate is not self-signed")):
-            out, served = exchange(listen={"tls_cert": cert})
-            self.assertEqual((out.what, out.stage, out.reason), ("refused", "tls", reason), name + ": " + out.line())
-        # and a listener that speaks another ALPN or TLS 1.2
-        out, served = exchange(listen={"alpn": "h2"})
-        self.assertEqual((out.what, out.stage, out.reason), ("refused", "tls", "the ALPN protocol is not tempus/1"), out.line())
-        out, served = exchange(listen={"tls_version": "1.2"})
-        self.assertEqual((out.what, out.stage), ("tls_failed", "tls"), out.line())
+        # a listener with another prologue: the dialer cannot read message 2
+        out, served = exchange(listen={"prologue": b"tempus/1"})
+        self.assertEqual((out.what, out.stage), ("handshake_failed", "handshake"), out.line())
+        # a key that is not an ML-KEM-1024 key at all is refused before a byte is sent
+        out = c.dial("127.0.0.1:1", b"k" * 1567, DIALER, verifier(), c.tick("tempus_edge"), timeout=1.0)
+        self.assertIn(out.what, ("unreachable", "handshake_failed"), out.line())
 
     def test_unreachable(self):
         import socket
@@ -772,18 +734,22 @@ class Active(unittest.TestCase):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
         s.close()                                   # nothing listens there now
-        out = c.dial("127.0.0.1:%d" % port, DIALER, verifier(), c.tick("tempus_edge"), timeout=2.0)
-        self.assertEqual(out.line(), "unreachable at=tls")
+        out = c.dial("127.0.0.1:%d" % port, LISTENER.pub, DIALER, verifier(), c.tick("tempus_edge"), timeout=2.0)
+        self.assertEqual(out.line(), "unreachable at=handshake")
 
     def test_command_line(self):
         import contextlib
         import io
-        with c.Listener(LISTENER, verifier(), lambda r: c.sample_reply("tempus_edge", [THIRD.entry(3)]), [DIALER.cert_pem]) as lis:
-            common = ["bees_tempus_client.py", "dial", lis.address, "--seed", DIALER.seed.hex(), "--addr", ADVERTISED,
-                      "--producer-pub", PRODUCER_PUB.hex(), "--kid", "k1", "--now", str(NOW), "--skew", str(SKEW)]
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, \
+                c.Listener(LISTENER, verifier(), lambda r: c.sample_reply("tempus_edge", [THIRD.entry(3)])) as lis:
+            name = LISTENER.write_pub(tmp, "listener")
+            common = ["bees_tempus_client.py", "dial", lis.address, "--key", "@" + os.path.join(tmp, name), "--seed",
+                      DIALER.seed.hex(), "--addr", ADVERTISED, "--producer-pub", PRODUCER_PUB.hex(), "--kid", "k1",
+                      "--now", str(NOW), "--skew", str(SKEW)]
             lines = []
             for more in (["--token", DIALER.token.hex(), "sample", "tempus_edge", "2"],
-                         ["--test-token", "tempus_edge:1000:2000", "--nonce", "4e" * 32, "sample", "tempus_edge", "2"],
+                         ["--test-token", "tempus_edge:1000:2000", "sample", "tempus_edge", "2"],
                          ["--test-token", "tempus_edge:1000:1400", "tick", "tempus_edge"]):
                 text = io.StringIO()
                 with contextlib.redirect_stdout(text):
@@ -792,7 +758,7 @@ class Active(unittest.TestCase):
             lis.outcomes(3)
         peer = "peer=%s typ=tempus_sentinel" % LISTENER.peer_id[:8].hex()
         reply = "reply sample_reply entries=[3:%s] store=tempus_edge %s\n" % (THIRD.peer_id[:8].hex(), peer)
-        self.assertEqual(lines, [reply, reply, "closed at=challenge %s\n" % peer])
+        self.assertEqual(lines, [reply, reply, "closed at=reply %s\n" % peer])
 
 
 if __name__ == "__main__":

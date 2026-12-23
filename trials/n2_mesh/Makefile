@@ -7,10 +7,14 @@
 # answer is cast to the registered name of the ASKER at the responder, so it must leave over the link of that peer: a misrouted reply carries
 # the wrong sender or responder digit.
 # Scenario mesh (stagger 1 s: c, b, a; all six requests at 0.6 s intervals, "done" at 9 s everywhere): all three links up, each node asks both others.
-# Scenario redial (stagger 1 s: c1, b, a; then c2 at 10 s, the same node c on the same port): a and b dial with redial on (250 ms doubling to 2000 ms).
+# Scenario redial (stagger 1 s: c1, b, a; then c2 at 12 s, the same node c on the same port): a and b dial with redial on (250 ms doubling to 2000 ms).
 #   Round 0: a asks b and c, b asks c (c1 answers, then the harness ends it). Outage: a and b lose their c link and redial it; the OTHER links
-#   (a-b: a dialed b, b listens) keep answering in both directions (6.5 s, 7.0 s). Round 1/2: c2 is up; a and b dial it again and are answered over
-#   the NEW links (12.5 s, 13.0 s) while a-b still works (13.5 s, 14.0 s).
+#   (a-b: a dialed b, b listens) keep answering in both directions (7.5 s, 10.5 s). Round 1/2: c2 is up; a and b dial it again and are answered over
+#   the NEW links (15.5 s, 18.5 s) while a-b still works (19.5 s, 22.5 s).
+#   A node's timers run from its own start, and the harness cannot hold the third node (a) to its place: a program takes longer to start when the
+#   machine is busy (the whole suite at once). With 0.5 s between a request of a and the request of b after it, a start of a 0.7 s late changed the
+#   order of the lines (found 2026-12-21: a full run failed this case, a run alone passed; a start made 1.3 s late on purpose gave the same lines as
+#   the failed run). The requests are now 3 s apart, and c2 lives 10 s.
 # The audit lines of a run of consecutive [bees audit] lines are sorted (a node that dials two peers at once completes the handshakes in either order; the
 # index at the end of a handshake line is the peer's line in the manifest, so it stays). Racy audit lines (link-down blocks, reaper lines, the number of redial attempts) are dropped; the *.check files record what they proved: the
 # redial attempts of a and b, and that no node printed a failure (no case arm matched, actor_not_found, an unexpected failure report).
@@ -28,7 +32,7 @@ build: cookies
 run: build
 	@cd "$(HERE)" && \
 	"$(BEES_ROOT)/tools/run_trio.py" nodes/c/dangerous_cm mesh.c.sout "c: done" nodes/b/dangerous_b mesh.b.sout "b: done" nodes/a/dangerous_a mesh.a.sout "a: done" 1.0 90 || echo "trio: a run failed"; \
-	( sleep 10; "$(BEES_ROOT)/tools/run_trial.py" nodes/c/dangerous_c2 redial.c2.sout "c: done" 0.5 90 || echo "c2: a run failed" ) & \
+	( sleep 12; "$(BEES_ROOT)/tools/run_trial.py" nodes/c/dangerous_c2 redial.c2.sout "c: done" 0.5 90 || echo "c2: a run failed" ) & \
 	"$(BEES_ROOT)/tools/run_trio.py" nodes/c/dangerous_c1 redial.c1.sout "c: answer to b sent" nodes/br/dangerous_br redial.b.sout "b: done" nodes/ar/dangerous_ar redial.a.sout "a: done" 1.0 90 || echo "trio: a run failed"; \
 	wait; \
 	$(SED_I) -E -e 's/0x[0-9a-f]{6,}/0xADDR/g' mesh.*.sout redial.*.sout; $(STRIP_ROOT_EXIT) mesh.c.sout mesh.b.sout mesh.a.sout redial.c1.sout redial.b.sout redial.a.sout redial.c2.sout; \

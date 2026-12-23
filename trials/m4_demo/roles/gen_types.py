@@ -2,7 +2,7 @@
 """Writes the m4_payload library unit (the demo's payload: type texts and the builders) and the two manifests' message lines.
 
 The payload `body` uses every type the typed subset of contract/wire-v1.md section 5 allows (encoded by the language's
-encode((:etf), value) through the generated bees_msgs): the eight integer widths, float32, float64, boolean,
+encode((:etf), value) through the generated bees_msgs): the eight integer widths, float64, boolean,
 char, atom, string, a tuple, a record, and lists (of integers, strings, floats, bytes, records and lists). A request is
 { reply_to: atom, seq: int64, body } and the answer { n: int64, seq: int64, body }. `python3 roles/gen_types.py` rewrites
 roles/types.role, nodes/a/node.wire and nodes/b/node.wire; the outputs are committed.
@@ -19,7 +19,9 @@ ITEM = "{ k: atom, v: int16, ok: boolean }"
 GROUPS = [
     ("ints", [("i8", "int8"), ("i16", "int16"), ("i32", "int32"), ("i64", "int64")]),
     ("uints", [("u8", "uint8"), ("u16", "uint16"), ("u32", "uint32"), ("u64", "uint64")]),
-    ("floats", [("f32", "float32"), ("f64", "float64")]),
+    # f32 is a float64 holding the value a float32 0.1 has: Silica v0.1.7 gives a float32 no (:etf) form (E2419: ETF
+    # carries a float only as a float64, and the language has no type conversions)
+    ("floats", [("f32", "float64"), ("f64", "float64")]),
     ("scalars", [("flag", "boolean"), ("ch", "char"), ("who", "atom"), ("text", "string")]),
     ("comp", [("pair", "(int8, string, boolean)"), ("one", ITEM)]),
     ("lists", [("nums", "List[int32]"), ("items", "List[%s]" % ITEM), ("tags", "List[string]")]),

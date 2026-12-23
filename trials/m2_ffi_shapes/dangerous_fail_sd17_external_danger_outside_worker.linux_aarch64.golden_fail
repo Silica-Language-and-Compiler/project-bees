@@ -36,7 +36,7 @@ dangerous_fail_sd17_external_danger_outside_worker.silica
 W4001
 
 DANGER DANGER DANGER: this module uses FFI wrapper 'clock_monotonic_ns_raw' for foreign symbol 'bees_clock_monotonic_ns'. FFI breaks the Silica security model for this app and exposes the entire application to memory insecurity, ABI unsafety, undefined behavior, privilege-boundary collapse, and other security issues from the foreign code and wrapper boundary.
-See specification: spec:sect3
+See specification: spec:sect26.3.3
 
 <!-- SILICA-WARNING-METADATA
 warningCode: W4001
@@ -45,7 +45,7 @@ file: dangerous_fail_sd17_external_danger_outside_worker.silica
 line: 9
 column: 4
 offset: 390
-specSection: sect3
+specSection: sect26.3.3
 -->
   FFI metadata...
   FFI placement...
@@ -57,7 +57,7 @@ dangerous_fail_sd17_external_danger_outside_worker.silica
 E4041
 
 external_danger sequence blocks are only valid directly inside the cast-only behavior function installed by spawn_dangerous for an FFI worker actor (spec 4.6)
-See specification: spec:sect4
+See specification: spec:sect26.3.4
 
 <!-- SILICA-ERROR-METADATA
 errorCode: E4041
@@ -66,6 +66,6 @@ file: dangerous_fail_sd17_external_danger_outside_worker.silica
 line: 14
 column: 21
 offset: 549
-specSection: sect4
+specSection: sect26.3.4
 -->
 exit=1

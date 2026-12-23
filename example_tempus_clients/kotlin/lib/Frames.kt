@@ -1,8 +1,8 @@
 // A usable example, to be used carefully. See README.md beside the lib directory.
 //
-// The tempus/1 messages a client writes and reads, with every bound of the design's section 8, and the token's
-// structure (section 4). The two test-only frames (tick and clock) and their answer (done) are not here: they are no
-// part of a client.
+// The tempus/2 messages a client writes and reads, with every bound of the design's section 8 as tempus/2 has them
+// (development-plan/semp-pqnoise.md 14.12), and the token's structure (section 4). The two test-only frames (tick and
+// clock) and their answer (done) are not here: they are no part of a client.
 package bees.tempus
 
 import java.security.MessageDigest
@@ -11,6 +11,12 @@ val PEER_TYPES = listOf("tempus_edge", "tempus_bridge", "tempus_sentinel")
 const val AGE_MAX = 65535
 const val ENTRIES_MAX = 64          // the ceiling of entries in one frame; a network's shuffle length is at or below it
 const val REQ_ID_MAX = 16
+/** An ML-DSA-87 signature: the producer's, the first bytes of a token. */
+const val SIG_BYTES = 4627
+const val TOKEN_MIN = SIG_BYTES + 1
+const val TOKEN_MAX = SIG_BYTES + 2048
+/** The `ver` of an advert. */
+const val ADVERT_VER = 2L
 
 /** The record that describes one peer. */
 class Descriptor(val id: ByteArray, val pub: ByteArray, val addr: ByteArray, val token: ByteArray) {
@@ -44,11 +50,7 @@ fun frame(body: ByteArray): ByteArray {
     return byteArrayOf((n ushr 24).toByte(), (n ushr 16).toByte(), (n ushr 8).toByte(), n.toByte()) + body
 }
 
-fun advert(d: Descriptor): ByteArray = etfEncode(TMap(mapOf("t" to TAtom("advert"), "ver" to TInt(1), "d" to d.term())))
-
-fun challenge(nonce: ByteArray): ByteArray = etfEncode(TMap(mapOf("t" to TAtom("pop_challenge"), "nonce" to TBin(nonce))))
-
-fun response(sig: ByteArray): ByteArray = etfEncode(TMap(mapOf("t" to TAtom("pop_response"), "sig" to TBin(sig))))
+fun advert(d: Descriptor): ByteArray = etfEncode(TMap(mapOf("t" to TAtom("advert"), "ver" to TInt(ADVERT_VER), "d" to d.term())))
 
 fun keyRotated(kid: ByteArray): ByteArray = etfEncode(TMap(mapOf("t" to TAtom("key_rotated"), "kid" to TBin(kid))))
 
@@ -67,7 +69,7 @@ fun sample(storeName: String, n: Int): ByteArray =
 
 /**
  * TRUST's request frame, which an edge sends to a bridge: kind is "call" or "cast". The arguments are terms of
- * tempus/1's subset, written in the TEMPUS profile: a list of integers is LIST_EXT (the bytes the Python example
+ * TEMPUS's subset, written in the TEMPUS profile: a list of integers is LIST_EXT (the bytes the Python example
  * writes). `a` is the number of arguments.
  */
 fun requestFrame(kind: String, reqId: ByteArray, module: String, function: String, args: List<Term>): ByteArray =
@@ -100,8 +102,6 @@ fun resultFrame(reqId: ByteArray, value: Term): ByteArray {
 /** A body as this client read it. */
 sealed class Body {
     class Advert(val d: Descriptor) : Body()
-    class Challenge(val nonce: ByteArray) : Body()
-    class Response(val sig: ByteArray) : Body()
     class KeyRotated(val kid: ByteArray) : Body()
     /** kind is "shuffle", "shuffle_reply" or "sample_reply" */
     class Entries(val kind: String, val store: String, val entries: List<Entry>) : Body()
@@ -111,8 +111,6 @@ sealed class Body {
 
     fun kind(): String = when (this) {
         is Advert -> "advert"
-        is Challenge -> "pop_challenge"
-        is Response -> "pop_response"
         is KeyRotated -> "key_rotated"
         is Entries -> kind
         is Sample -> "sample"
@@ -135,8 +133,8 @@ private fun bin(f: Map<String, Term>, key: String, lo: Int, hi: Int, text: Strin
 
 fun readDescriptor(t: Term): Descriptor {
     val f = checkKeys(t, listOf("id", "pub", "addr", "token"), "descriptor")
-    return Descriptor(bin(f, "id", 64, 64, "id is not 64 bytes"), bin(f, "pub", 32, 32, "pub is not 32 bytes"),
-        bin(f, "addr", 3, 261, "addr is not 3 to 261 bytes"), bin(f, "token", 65, 1024, "token is not 65 to 1024 bytes"))
+    return Descriptor(bin(f, "id", 64, 64, "id is not 64 bytes"), bin(f, "pub", PUB_BYTES, PUB_BYTES, "pub is not 1568 bytes"),
+        bin(f, "addr", 3, 261, "addr is not 3 to 261 bytes"), bin(f, "token", TOKEN_MIN, TOKEN_MAX, "token is not 4628 to 6675 bytes"))
 }
 
 private fun storeOf(f: Map<String, Term>): String {
@@ -146,10 +144,10 @@ private fun storeOf(f: Map<String, Term>): String {
 }
 
 /**
- * The map of a body. A tempus/1 frame is read only in tempus/1's subset. TRUST's result frame, whose value may be any
+ * The map of a body. A TEMPUS frame is read only in TEMPUS's subset. TRUST's result frame, whose value may be any
  * term of TRUST's subset (tuples, floats, and so on; no big integer beyond 255 bytes, bit string, improper list, pid,
- * reference, port or fun), is read in the TRUST profile when the tempus/1 subset refuses it; anything else is refused
- * with the tempus/1 subset's reason.
+ * reference, port or fun), is read in the TRUST profile when the TEMPUS subset refuses it; anything else is refused
+ * with the TEMPUS subset's reason.
  */
 private fun bodyMap(body: ByteArray): TMap {
     try {
@@ -171,11 +169,9 @@ fun readBody(body: ByteArray, shuffleLength: Int): Body {
     when (kind) {
         "advert" -> {
             val f = checkKeys(m, listOf("t", "ver", "d"), kind)
-            if (f.getValue("ver") != TInt(1)) throw Refused("ver is not 1")
+            if (f.getValue("ver") != TInt(ADVERT_VER)) throw Refused("ver is not 2")
             return Body.Advert(readDescriptor(f.getValue("d")))
         }
-        "pop_challenge" -> return Body.Challenge(bin(checkKeys(m, listOf("t", "nonce"), kind), "nonce", 32, 32, "nonce is not 32 bytes"))
-        "pop_response" -> return Body.Response(bin(checkKeys(m, listOf("t", "sig"), kind), "sig", 64, 64, "sig is not 64 bytes"))
         "key_rotated" -> return Body.KeyRotated(bin(checkKeys(m, listOf("t", "kid"), kind), "kid", 1, 64, "kid is not 1 to 64 bytes"))
         "shuffle", "shuffle_reply", "sample_reply" -> {
             val f = checkKeys(m, listOf("t", "store", "entries"), kind)
@@ -221,19 +217,19 @@ fun readResult(body: ByteArray): Body.Result {
 }
 
 // ---------------------------------------------------------------- the token
-/** The five fields of a token, the payload bytes the producer signed, and the signature. */
+/** The five fields of a token, the payload bytes the producer signed, and the signature (ML-DSA-87, 4627 bytes). */
 class Token(val kid: ByteArray, val sub: ByteArray, val typ: String, val nbf: Long, val exp: Long, val payload: ByteArray, val sig: ByteArray)
 
 /** The structure and bounds of a token. The signature is NOT verified here (Verifier does that). */
 fun readToken(token: ByteArray): Token {
-    if (token.size < 65 || token.size > 1024) throw Refused("token is not 65 to 1024 bytes")
-    val sig = token.copyOfRange(0, 64)
-    val payload = token.copyOfRange(64, token.size)
+    if (token.size < TOKEN_MIN || token.size > TOKEN_MAX) throw Refused("token is not 4628 to 6675 bytes")
+    val sig = token.copyOfRange(0, SIG_BYTES)
+    val payload = token.copyOfRange(SIG_BYTES, token.size)
     val m = etfDecode(payload, depthMax = 2) as? TMap ?: throw Refused("the token is not a map of five keys")
     if (m.fields.size != 5) throw Refused("the token is not a map of five keys")
     val f = checkKeys(m, listOf("kid", "sub", "typ", "nbf", "exp"), "token")
     val kid = bin(f, "kid", 1, 64, "kid is not 1 to 64 bytes")
-    val sub = bin(f, "sub", 32, 32, "sub is not 32 bytes")
+    val sub = bin(f, "sub", PUB_BYTES, PUB_BYTES, "sub is not 1568 bytes")
     val typ = (f.getValue("typ") as? TAtom)?.name ?: throw Refused("typ is not a peer type")
     if (typ !in PEER_TYPES) throw Refused("typ is not a peer type")
     val nbf = (f.getValue("nbf") as? TInt)?.value ?: throw Refused("nbf or exp is not a time")

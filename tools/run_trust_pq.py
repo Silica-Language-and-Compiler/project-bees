@@ -31,6 +31,9 @@ ones made in the same run. The outputs, in the leaf:
     unlisted.a/.b.sout       node u calls: its fingerprint is not in the whitelist; closed before any KEM work
     wrongkey.a/.b.sout       node x is started as node b (b's fingerprint, its own identity): its start is refused,
                              because the fingerprint is not the SHA-512 of its key, and node a hears nothing
+    badkey.a.sout            node a is started with a second whitelist entry whose key is 1568 bytes of 255 (its
+                             fingerprint is the SHA-512 of those bytes): its start is refused, because the key is not
+                             one ML-KEM-1024 may use (FIPS 203, section 7.2; PQC_encrypt's :pqc_session_check_peer_key)
     nospec.a/.b.sout         node n calls: authenticated, listed, and permitted nothing
     wrongpin.a/.b.sout       node b calls node a's address with node n's key pinned to it: the handshake fails at node a
     silent.a.sout            three peers that are not nodes, by plain sockets: one sends nothing (the handshake's
@@ -78,7 +81,7 @@ TRIALS = {
             ("nospec", "a", ("b", "n"), "n", "n", "a", "scenario done", 60),
             ("wrongpin", "a", ("b", "n"), "b", "b", "n", "scenario done", 60),
         ),
-        "silent": True, "settle": False,
+        "silent": True, "settle": False, "badkey": True,
     },
     # N5's session scenarios (trials/n5_trust_mux_tls): one client program for each, so one identity for each; node n is
     # only the whitelist's second entry
@@ -91,7 +94,7 @@ TRIALS = {
             ("protocol", "a", ("bp", "n"), "bp", "bp", "a", "protocol done", 60),
             ("cancel", "a", ("bc", "n"), "bc", "bc", "a", "cancel done", 60),
         ),
-        "silent": False, "settle": True,
+        "silent": False, "settle": True, "badkey": False,
     },
 }
 NODES = TRIALS["n6_trust_pq"]["nodes"]
@@ -215,6 +218,20 @@ def pair(ids, name, server, listed, client, presents, pinned, done, cap):
     rewrite(name + ".b", ids)
 
 
+def badkey(ids):
+    """Node a, started with a listed key that is the right length and not an ML-KEM-1024 encapsulation key."""
+    bad = b"\xff" * 1568
+    args = [ids["a"]["handle"], ids["a"]["fp"], ids["b"]["fp"], ids["b"]["key"], hashlib.sha512(bad).hexdigest(), bad.hex()]
+    try:
+        r = subprocess.run([os.path.abspath(PROGRAM["a"])] + args, cwd=node_dir("a"), stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        out, status = r.stdout.decode("utf-8", "replace"), r.returncode
+    except subprocess.TimeoutExpired as e:
+        out, status = (e.stdout or b"").decode("utf-8", "replace") + "the program did not end within 60 s\n", "timeout"
+    with open("badkey.a.sout", "w", encoding="utf-8") as f:
+        f.write(cleaned(out, ids) + "exit=%s\n" % status)
+
+
 def frame(body):
     return len(body).to_bytes(2, "big") + body
 
@@ -285,6 +302,8 @@ def main():
         else:
             for p in PAIRS:
                 pair(ids, *p)
+            if trial["badkey"]:
+                badkey(ids)
             if trial["silent"]:
                 silent(ids, port)
     finally:

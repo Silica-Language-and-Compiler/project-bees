@@ -1,20 +1,20 @@
 clock: the system clock is read
-tempus_edge node b19edad2 listening on 127.0.0.1:24502
+tempus_edge node <p> listening on 127.0.0.1:24502
 store tempus_edge: capacity 4, shuffle length 3
 store tempus_bridge: capacity 4, shuffle length 2
 store tempus_sentinel: capacity 4, shuffle length 2
 join: no sentinel is configured
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a1
-[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a1
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a2
-[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a2
-[tempus audit] protocol_error peer=1fae2ad7f75a0ded not a request: unknown_atom a2
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a3
-[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a3
-[tempus audit] protocol_error peer=1fae2ad7f75a0ded not a request: unknown_atom a3
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a4
-[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a4
-[tempus audit] protocol_error peer=1fae2ad7f75a0ded not a request: unknown_atom a4
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a5
-[tempus audit] admitted peer=1fae2ad7f75a0ded tempus_edge, token and proof of possession a5
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a1
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a1
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a2
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a2
+[tempus audit] protocol_error peer=61b827134497970c not a request: unknown_atom a2
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a3
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a3
+[tempus audit] protocol_error peer=61b827134497970c not a request: unknown_atom a3
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a4
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a4
+[tempus audit] protocol_error peer=61b827134497970c not a request: unknown_atom a4
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a5
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a5
 exit=0

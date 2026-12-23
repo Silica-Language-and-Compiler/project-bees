@@ -1,3 +1,3 @@
 argument some
-case_clause
-exit=1
+bound asome
+exit=0

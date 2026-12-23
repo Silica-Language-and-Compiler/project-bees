@@ -14,12 +14,12 @@
 //   (:bees, 90, args span, "m:f/arity", slot, 1 call or 2 cast, rq)
 // told, just before it, who called (an application that does not need it ignores op 91):
 //   (:bees, 91, peer id, "tempus_edge", 1, 1 call or 2 cast, rq)
-// the admitted caller's peer id (the SHA-512 of the Ed25519 key it proved in TLS, 64 bytes; never an id a frame or an
+// the admitted caller's peer id (the SHA-512 of the ML-KEM-1024 key the pqIK handshake proved it holds, 64 bytes; never an id a frame or an
 // advert claims) and its token's type,
 // and answers each exactly once: bees_tempus_bridge@rq_result(rq, value span), bees_tempus_bridge@rq_fail(rq, why),
 // bees_tempus_bridge@rq_run(rq) (BEES runs the program's MFA table function in a per-request worker), or
 // tempus_bridge_onward(rq, addr, m, f, arity, args): one TRUST call of the application's choosing (plain TRUST, under the
-// bridge's TRUST certificate); its result becomes the edge's result, any failure the edge's close. Nothing an edge sends
+// bridge's TRUST identity); its result becomes the edge's result, any failure the edge's close. Nothing an edge sends
 // goes to a TRUST node unless the application's code builds that call.
 fn tempus_bridge_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, tst: $NT$, lim: $BL$) -> actor_ref {
     why: string <- bees_tempus_bridge@lim_why(lim);

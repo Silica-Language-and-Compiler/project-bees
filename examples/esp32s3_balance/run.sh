@@ -28,7 +28,7 @@ for kind in balanced control; do
     d="$WORK/$kind/$APP"
     mkdir -p "$d"
     if [ $kind = control ]; then
-        sed 's/^fn check_every() -> int64 { 512 }$/fn check_every() -> int64 { 1000000000000 }/' "$HERE/$APP.silica" > "$d/$APP.silica"
+        sed 's/^fn check_every() -> uint64 { 512 }$/fn check_every() -> uint64 { 1000000000000 }/' "$HERE/$APP.silica" > "$d/$APP.silica"
         cmp -s "$HERE/$APP.silica" "$d/$APP.silica" && die "the control's check_every() line was not found"
     else
         cp "$HERE/$APP.silica" "$d/$APP.silica"

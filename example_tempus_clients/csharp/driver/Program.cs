@@ -2,7 +2,8 @@
 //
 // The driver application of the C# extension: a thin program over the library in ../lib. It reads its values from
 // the command line and from the files the command line names, hands them to the library, and prints what the library
-// reports, one line each. It holds no test code: it makes no key and no token.
+// reports, one line each. It holds no test code: it makes no token, and no key but a new identity key when it is
+// asked for one (new-key).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -31,36 +32,44 @@ namespace Bees.Tempus.Driver
                                       with its own entry at age 0, and of another type with no entries; print each
                                       outcome as one line
   read-hex HEX SHUFFLE_LENGTH         read one frame body given as hex digits and print what it is
+  new-key KEYFILE PUBFILE             make a new ML-KEM-1024 identity key: KEYFILE gets the private key (PEM, PKCS#8,
+                                      not encrypted, readable by its owner only), PUBFILE the public key as 3136 hex
+                                      digits; the peer id is printed. Neither file may exist already.
   node KEY=VALUE ...                  be a TEMPUS node (an edge or a sentinel) until the standard input says exit or ends
 
   OPTIONS of gossip, dial and listen, all required unless marked:
-      --cert FILE            this client's certificate, PEM, self-signed over its Ed25519 key
-      --key FILE             its private key, PEM (PKCS#8, not encrypted)
+      --key FILE             this peer's identity key: ML-KEM-1024, PEM (PKCS#8, not encrypted)
       --token FILE           its token from the producer, as hex digits in a file
-      --addr HOST:PORT       the listen address this client advertises
-      --producer-pub HEX     the producer's current public key, 64 hex digits
+      --addr HOST:PORT       the listen address this peer advertises
+      --producer-pub FILE    the producer's current public key (ML-DSA-87, 2592 bytes) as 5184 hex digits in a file
       --kid TEXT             the identifier of that key
-      --skew SECONDS         the clock difference this client allows
+      --skew SECONDS         the clock difference this peer allows
       --timeout-ms MS        the time bound of a whole connection
-      --shuffle-length N     dial and listen: the shuffle length of the network
-      --whitelist-cert FILE  optional, may be repeated: the certificate (PEM) of a bridge or sentinel this client accepts
+      --whitelist-key FILE   optional, may be repeated: the public key of a bridge or sentinel this peer accepts
+                             (ML-KEM-1024, 1568 bytes, as 3136 hex digits in a file: the form a node's provisioning
+                             run prints). dial and listen: with none, the whitelist rule is not applied at all. gossip:
+                             a sentinel named with --sentinel is accepted without it.
       --now SECONDS          optional: the time for token checks, in seconds since 1970 UTC, in place of the system clock
-    gossip only (in place of --shuffle-length; --addr is also where the node listens; a --sentinel needs its
-    certificate among the --whitelist-cert files; --now, when given, is the node's clock, on a loopback --addr only):
+    dial only:
+      --peer-key FILE        the public key of the peer dialed, in a file as above: a connection is dialed to a key
+    dial and listen:
+      --shuffle-length N     the shuffle length of the network
+    gossip only (--addr is also where the node listens; --now, when given, is the node's clock, on a loopback --addr only):
       --store-edge CAP:LEN:TICK_MS      capacity, shuffle length and tick of the edge store
       --store-bridge CAP:LEN:TICK_MS    the same of the bridge store
       --store-sentinel CAP:LEN:TICK_MS  the same of the sentinel store
       --join-retry-ms FIRST:MAX         the join's first and greatest retry delay
-      --sentinel HOST:PORT   may be repeated; none for a first sentinel
+      --sentinel HOST:PORT=KEYFILE   may be repeated; none for a first sentinel. A sentinel is an address AND its
+                             public key (a file as for --whitelist-key): a connection is dialed to a key
       --run-ms MS            optional: stop after that long
   STORE is tempus_edge, tempus_bridge or tempus_sentinel.
 
   KEYS of node, every one required unless marked optional; nothing has a default:
       role=edge|sentinel  listen_address=A.B.C.D  port=N  address=A.B.C.D:PORT (what other nodes dial)
-      cert_file=PATH (PEM)  key_file=PATH (PEM, PKCS#8, not encrypted)  token_file=PATH (the token as hex digits)
-      producer_kid=TEXT  producer_key=HEX
-      sentinels=HOST:PORT:CERTNAME,... (optional for a first sentinel)
-      whitelist=CERTNAME:PEM_FILE,... (optional)
+      key_file=PATH (ML-KEM-1024, PEM, PKCS#8, not encrypted)  token_file=PATH (the token as hex digits)
+      producer_kid=TEXT  producer_key=PATH (the ML-DSA-87 public key as 5184 hex digits in a file)
+      sentinels=HOST:PORT:KEYNAME,... (optional for a first sentinel; KEYNAME names an entry of whitelist)
+      whitelist=KEYNAME:PUB_FILE,... (optional; PUB_FILE holds an ML-KEM-1024 public key as 3136 hex digits)
       edge=CAPACITY/SHUFFLE_LENGTH/TICK_MS  bridge=...  sentinel=...
       shuffle_timeout_ms=N  inflight_max=N  clock_skew_ms=N  clock_back=follow|hold|stop  clock_back_limit_s=N (with stop)
       clock_fail=continue|pause  clock_read_ms=N  join_retry_initial_ms=N  join_retry_max_ms=N
@@ -109,6 +118,24 @@ namespace Bees.Tempus.Driver
             try { return Hex.Parse(text); } catch (ArgumentException) { throw new Problem(what + " is not hex digits"); }
         }
 
+        // the `size` bytes a file holds as hex digits (white space is ignored)
+        static byte[] HexFile(string path, int size, string what)
+        {
+            string text = new string(ReadText(path).Where(c => !char.IsWhiteSpace(c)).ToArray());
+            if (text.Length != 2 * size || !text.All(Uri.IsHexDigit)) throw new Problem(path + ": " + what + " is not " + size + " bytes as " + 2 * size + " hex digits");
+            return Convert.FromHexString(text);
+        }
+
+        static byte[] PublicKey(string path) => HexFile(path, Crypto.PubBytes, "a public key");
+
+        static byte[] ProducerKey(string path) => HexFile(path, Crypto.ProducerPubBytes, "the producer's key");
+
+        static Identity LoadIdentity(string keyFile, string tokenFile, string addr)
+        {
+            try { return Identity.Load(keyFile, TokenFile(tokenFile), addr); }
+            catch (Exception e) when (e is ArgumentException || e is IOException || e is UnauthorizedAccessException) { throw new Problem("the identity cannot be used: " + e.Message); }
+        }
+
         static int Run(string[] argv)
         {
             if (argv.Length == 0) { Console.Write(Usage); return 2; }
@@ -125,19 +152,28 @@ namespace Bees.Tempus.Driver
                     catch (Refused e) { Console.WriteLine("refused reason=\"" + e.Why + "\""); }
                     return 0;
                 }
+                case "new-key":
+                {
+                    if (argv.Length != 3) throw new Problem("new-key KEYFILE PUBFILE");
+                    if (File.Exists(argv[1]) || File.Exists(argv[2])) throw new Problem("a file of that name exists already: nothing is written over");
+                    var key = IdentityKey.Generate();
+                    key.WritePem(argv[1]);
+                    File.WriteAllText(argv[2], Hex.Of(key.Pub) + "\n");
+                    Console.WriteLine("peer id: " + Hex.Of(Crypto.PeerId(key.Pub)));
+                    return 0;
+                }
                 case "dial":
                 case "listen":
                 {
                     var o = new Options(argv.Skip(1));
                     if (o.Rest.Count == 0) throw new Problem(argv[0] + " HOST:PORT ...");
-                    Identity me;
-                    try { me = Identity.Load(o.Need("--cert"), o.Need("--key"), TokenFile(o.Need("--token")), o.Need("--addr")); }
-                    catch (Exception e) when (e is ArgumentException || e is Refused || e is IOException) { throw new Problem("the identity cannot be used: " + e.Message); }
+                    var me = LoadIdentity(o.Need("--key"), o.Need("--token"), o.Need("--addr"));
                     string nowText = o.Maybe("--now");
                     long fixedNow = nowText == null ? 0 : long.Parse(nowText);
                     Func<long> now = nowText == null ? Verifier.SystemSeconds : () => fixedNow;
-                    var whitelist = o.All("--whitelist-cert").Select(f => Certificate.FromPem(ReadText(f)).Fingerprint).ToList();
-                    var verifier = new Verifier(HexOf(o.Need("--producer-pub"), "--producer-pub"), Encoding.UTF8.GetBytes(o.Need("--kid")), now, o.Number("--skew"), whitelist);
+                    // with no --whitelist-key the whitelist rule is not applied: a single connection, with a peer of any type
+                    var whitelist = o.All("--whitelist-key").Select(f => Crypto.PeerId(PublicKey(f))).ToList();
+                    var verifier = new Verifier(ProducerKey(o.Need("--producer-pub")), Encoding.UTF8.GetBytes(o.Need("--kid")), now, o.Number("--skew"), whitelist.Count > 0 ? whitelist : null);
                     var settings = new Settings(o.Number("--timeout-ms"), (int)o.Number("--shuffle-length"));
                     if (argv[0] == "dial")
                     {
@@ -152,7 +188,7 @@ namespace Bees.Tempus.Driver
                             request = r[0] == "call" ? new Request.Call(id, r[2], r[3], args) : (Request)new Request.Cast(id, r[2], r[3], args);
                         }
                         else throw new Problem("the request is sample STORE N, shuffle STORE, call REQ_ID MODULE FUNCTION [INT]... or cast ...");
-                        Console.WriteLine(Client.Dial(o.Rest[0], me, verifier, request, settings).Line());
+                        Console.WriteLine(Client.Dial(o.Rest[0], PublicKey(o.Need("--peer-key")), me, verifier, request, settings).Line());
                         return 0;
                     }
                     int at = o.Rest[0].LastIndexOf(':');
@@ -205,14 +241,12 @@ namespace Bees.Tempus.Driver
             return (text.Substring(0, at), port);
         }
 
-        // `gossip`: a member of a TEMPUS network, as the Python, Swift and Kotlin drivers' `gossip` commands are, for the
+        // `gossip`: a member of a TEMPUS network, as the Python driver's `gossip` command is, for the
         // gossip example in ../gossip. A thin command over TempusNode: no second implementation of anything.
         static int Gossip(Options o)
         {
             if (o.Rest.Count != 0) throw new Problem("gossip OPTIONS");
-            Identity me;
-            try { me = Identity.Load(o.Need("--cert"), o.Need("--key"), TokenFile(o.Need("--token")), o.Need("--addr")); }
-            catch (Exception e) when (e is ArgumentException || e is Refused || e is IOException) { throw new Problem("the identity cannot be used: " + e.Message); }
+            var me = LoadIdentity(o.Need("--key"), o.Need("--token"), o.Need("--addr"));
             // the node's role is the type its token carries
             string role;
             try { role = Frames.ReadToken(me.Token).Typ.Substring("tempus_".Length); }
@@ -220,14 +254,23 @@ namespace Bees.Tempus.Driver
             var retry = o.Need("--join-retry-ms").Split(':');
             if (retry.Length != 2 || !retry.All(x => long.TryParse(x, out _))) throw new Problem("--join-retry-ms is FIRST:MAX");
             var (host, port) = HostPort(me.Addr, "--addr");
-            // The whitelist's entries are named by their place on the command line. The command line does not say which
-            // certificate is which sentinel's, and the node does not need it: it requires only that a sentinel's name is
-            // an entry of the whitelist, and admits a sentinel when its certificate is any entry. So every sentinel is
-            // given the first name; with no --whitelist-cert the node refuses to start, since it could admit no sentinel.
-            var whitelist = o.All("--whitelist-cert").Select((f, k) => new KeyValuePair<string, Certificate>("cert" + (k + 1), Certificate.FromPem(ReadText(f)))).ToList();
-            var sentinels = o.All("--sentinel").Select(s => { var (h, p) = HostPort(s, "--sentinel"); return new SentinelAddress(h, p, whitelist.Count > 0 ? whitelist[0].Key : ""); }).ToList();
+            // The node's configuration takes its whitelist as named public keys and names one of them for each sentinel.
+            // This command line gives key files: first each sentinel's (a sentinel named is accepted), then those of
+            // --whitelist-key. The entries are named by their place.
+            var whitelist = new List<KeyValuePair<string, byte[]>>();
+            var sentinels = new List<SentinelAddress>();
+            foreach (var text in o.All("--sentinel"))
+            {
+                int eq = text.IndexOf('=');
+                if (eq <= 0) throw new Problem("a --sentinel is HOST:PORT=KEYFILE: a sentinel is an address and its public key");
+                var (h, p) = HostPort(text.Substring(0, eq), "--sentinel");
+                string name = "key" + (whitelist.Count + 1);
+                whitelist.Add(new KeyValuePair<string, byte[]>(name, PublicKey(text.Substring(eq + 1))));
+                sentinels.Add(new SentinelAddress(h, p, name));
+            }
+            foreach (var f in o.All("--whitelist-key")) whitelist.Add(new KeyValuePair<string, byte[]>("key" + (whitelist.Count + 1), PublicKey(f)));
             var config = new TempusConfig(role, host, port, sentinels, GossipStore(o, "--store-edge"), GossipStore(o, "--store-bridge"), GossipStore(o, "--store-sentinel"),
-                Encoding.UTF8.GetBytes(o.Need("--kid")), HexOf(o.Need("--producer-pub"), "--producer-pub"), whitelist, o.Number("--timeout-ms"),
+                Encoding.UTF8.GetBytes(o.Need("--kid")), ProducerKey(o.Need("--producer-pub")), whitelist, o.Number("--timeout-ms"),
                 GossipInflightMax, o.Number("--skew") * 1000, GossipClockBack, GossipClockBackLimitS, GossipClockFail, GossipClockReadMs,
                 long.Parse(retry[0]), long.Parse(retry[1]));
             // every line, the node's and this command's, is printed under one lock
@@ -236,12 +279,12 @@ namespace Bees.Tempus.Driver
             // the node's clock: the machine's, or the fixed time of --now
             string nowText = o.Maybe("--now");
             long fixedNow = nowText == null ? 0 : long.Parse(nowText);
-            // The library's node takes the clock of any environment it is given. The Silica node, and the Swift and Rust
-            // nodes, accept a clock of their caller's on a loopback listen address only; this command keeps that rule.
+            // The library's node takes the clock of any environment it is given. The Silica node accepts a clock of its
+            // caller's on a loopback listen address only; this command keeps that rule.
             if (nowText != null && host != "localhost" && !(Addresses.Kind(host) == "ipv4" && host.StartsWith("127.")))
                 throw new Problem("--now is taken on a loopback listen address only");
             var environment = nowText == null ? NodeEnvironment.System(Say)
-                : new NodeEnvironment(() => fixedNow, new SystemTimers(), new SecureDraws(), () => Crypto.RandomBytes(32), Say);
+                : new NodeEnvironment(() => fixedNow, new SystemTimers(), new SecureDraws(), Say);
             // every peer this node ever held in a store, from the views the node reports; the listener runs on the node's thread
             var known = Frames.PeerTypes.ToDictionary(t => t, t => new SortedSet<string>(StringComparer.Ordinal));
             TempusNode node;
@@ -301,27 +344,25 @@ namespace Bees.Tempus.Driver
                 if (p.Length != 3 || !p.All(x => long.TryParse(x, out _))) throw new Problem(key + " is not CAPACITY/SHUFFLE_LENGTH/TICK_MS");
                 return new StoreConfig(int.Parse(p[0]), int.Parse(p[1]), long.Parse(p[2]));
             }
-            var whitelist = new List<KeyValuePair<string, Certificate>>();
+            var whitelist = new List<KeyValuePair<string, byte[]>>();
             foreach (var w in (given.GetValueOrDefault("whitelist") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 int c = w.IndexOf(':');
-                if (c <= 0) throw new Problem("a whitelist entry is CERTNAME:PEM_FILE");
-                whitelist.Add(new KeyValuePair<string, Certificate>(w.Substring(0, c), Certificate.FromPem(ReadText(w.Substring(c + 1)))));
+                if (c <= 0) throw new Problem("a whitelist entry is KEYNAME:PUB_FILE");
+                whitelist.Add(new KeyValuePair<string, byte[]>(w.Substring(0, c), PublicKey(w.Substring(c + 1))));
             }
             var sentinels = new List<SentinelAddress>();
             foreach (var s in (given.GetValueOrDefault("sentinels") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 var p = s.Split(':');
-                if (p.Length != 3 || !int.TryParse(p[1], out int port)) throw new Problem("a sentinel is HOST:PORT:CERTNAME");
+                if (p.Length != 3 || !int.TryParse(p[1], out int port)) throw new Problem("a sentinel is HOST:PORT:KEYNAME");
                 sentinels.Add(new SentinelAddress(p[0], port, p[2]));
             }
             var config = new TempusConfig(Need("role"), Need("listen_address"), (int)Number("port"), sentinels, Store("edge"), Store("bridge"), Store("sentinel"),
-                Encoding.UTF8.GetBytes(Need("producer_kid")), HexOf(Need("producer_key"), "producer_key"), whitelist, Number("shuffle_timeout_ms"),
+                Encoding.UTF8.GetBytes(Need("producer_kid")), ProducerKey(Need("producer_key")), whitelist, Number("shuffle_timeout_ms"),
                 (int)Number("inflight_max"), Number("clock_skew_ms"), Need("clock_back"), given.ContainsKey("clock_back_limit_s") ? Number("clock_back_limit_s") : (long?)null,
                 Need("clock_fail"), Number("clock_read_ms"), Number("join_retry_initial_ms"), Number("join_retry_max_ms"));
-            Identity identity;
-            try { identity = Identity.Load(Need("cert_file"), Need("key_file"), TokenFile(Need("token_file")), Need("address")); }
-            catch (Exception e) when (e is ArgumentException || e is Refused || e is IOException) { throw new Problem("the identity cannot be used: " + e.Message); }
+            var identity = LoadIdentity(Need("key_file"), Need("token_file"), Need("address"));
             TempusNode node;
             try
             {

@@ -1,16 +1,20 @@
 // C17 trial (the Rust client against bridges), the application of each bridge (B1, B2): a thin program that starts the TRUST side as every TRUST node
-// starts it (trust_boot, trust_start: bees.config, TEST-ONLY certificates of the N4.1 trial) and the TEMPUS side with
-// tempus_bridge_start (src/tempus/bees_tempus_bridge.part), passing the TEST-ONLY values of lib/tempus_ids.silica and the
-// limits below, and answers every admitted call or cast of an edge (design 17.4 step 2). The entry's own role file gives
-// port(), me() (the TEMPUS identity), trust_at() (node T's address). B1 has no sentinel; B2 (identity 4) joins through the
-// Rust client listening as a sentinel at 127.0.0.1:25903, so that its join and its asking again are seen by that client.
+// starts it (trust_boot, trust_start) and the TEMPUS side with tempus_bridge_start (src/tempus/bees_tempus_bridge.part),
+// passing the values it is told when it starts and the limits below, and answers every admitted call or cast of an
+// edge (design 17.4 step 2). The entry's own role file gives port(), trust_at() (node T's address) and trust_port().
+// A bridge has TWO identities in one key store (design 17.2), each made by a provisioning run of its own. What the
+// program is told (src/tempus_test/tempus_args.role):
+//   new trust | new tempus     a provisioning run: trust_new_identity or tempus_new_identity
+//   HANDLE PUB ID TOKEN PRODUCER_PUB WHITELIST SENTINELS SENTINEL_KEYS NOW   the TEMPUS side, as trials/t3_tempus_nodes,
+//   then the pairs  trust.handle N  trust.fp HEX  (the TRUST identity)  t.fp HEX  t.key HEX  (node T, the pinned server)
+// TRUST side: a client only: no whitelist, so no TRUST listener; it calls node T, pinned by its fingerprint and key.
 // TEMPUS side: a test program's node (externally driven, by the test unit of src/tempus_test), role bridge, stores of capacity 4 (shuffle length 3, 2, 2), inflight_max 4,
-// shuffle_timeout_ms 5000; its tempus whitelist holds the TEMPUS certificates of B1, B2 and x4 (the bridge identity the Rust
-// client takes) and the sentinel (the sentinel identity the Rust client takes). Limits (ruling OQ-25): score limit 5, table of 4, 20 requests per peer per hour, 2 in flight per peer, 4 in
+// shuffle_timeout_ms 5000; its tempus whitelist holds the peer ids of B1, B2, the bridge identity the Rust
+// client takes (seed 224) and the sentinel identity the Rust client takes (seed 128). Limits (ruling OQ-25): score limit 5, table of 4, 20 requests per peer per hour, 2 in flight per peer, 4 in
 // total, call timeout 4000 ms.
 // What the application does with each function an edge may call (bridge_fns.silica, edge.trust):
 //   add, crash, note   bees_tempus_bridge@run: BEES runs the function in a per-request worker
-//   onward             tempus_bridge_onward: demo:add/2 on node T with the edge's arguments (plain TRUST, B's certificate)
+//   onward             tempus_bridge_onward: demo:add/2 on node T with the edge's arguments (plain TRUST, B's TRUST identity)
 //   bad                tempus_bridge_onward: demo:secret/0 on node T, which T's whitelist does not permit for a bridge (the
 //                      trial's way to make T raise its suspicion of the bridge, design 17.7)
 //   hold, release      a held call is not answered until an edge calls release (the bridge closes it at the call timeout
@@ -19,12 +23,6 @@
 //   slow               answered 4300 ms later, after the call timeout
 //$ BA = { h1: actor_ref, h2: actor_ref, n: int64 }
 fn region_dump_limit() -> int64 { 0 }
-fn say(s: string) -> atom {
-    sequence proc[device_io]
-        _: atom <- println(s)
-    produces pure :ok end
-}
-fn hx(s: string) -> string { tempus_ids@unhex(s) }
 fn none_ref() -> actor_ref { actor_ref_of_word(0) }
 fn int_span(n: int64) -> string { bees_trust_frame@enc_value_int(n) }
 fn no_ints() -> List[int64, mem(normal)] {
@@ -87,7 +85,7 @@ fn app(msg: $NM$, s: $BA$) -> (:no_reply, $BA$) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         s2: $BA$ <- case msg of {
-            (:accepted, _l: dangerous_actor_ref, _i: string) -> s;
+            (:accepted, _l: actor_ref, _i: string) -> s;
             (:link_up, _info: string) -> s;
             (:rx, _s: string) -> s;
             (:tx_credit, _n: int64) -> s;
@@ -97,14 +95,13 @@ fn app(msg: $NM$, s: $BA$) -> (:no_reply, $BA$) {
         }
     produces pure (:no_reply, s2) end
 }
-fn wl() -> string { concat(concat(concat(tempus_ids@fp_hex(3), tempus_ids@fp_hex(4)), tempus_ids@fp_hex(7)), tempus_ids@fp_hex(2)) }
-fn tempus_side() -> atom {
+fn tempus_side(args: List[string, mem(normal)]) -> atom {
     sequence proc[concurrency]
         a: actor_ref <- spawn({ h1: none_ref(), h2: none_ref(), n: 0 }, app, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        idn: $NI$ <- { id: hx(tempus_ids@id_hex(me())), pub: hx(tempus_ids@pub_hex(me())), seed: hx(tempus_ids@seed_hex(me())), addr: concat("127.0.0.1:", port()), token: hx(tempus_ids@tok_hex(me(), 13)), typ: 2 };
-        net: $NN$ <- { listen: concat("listen:", port()), spec: tempus_spec(tempus_ids@certfile(me()), tempus_ids@keyfile(me())), sents: case me() of { 4 -> "127.0.0.1:25903"; _: int64 -> "" }, wl: wl(), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 5000, mst: "5000", max: 4, skew: tempus_ids@skew(), j0: 200, j1: 800, back: 1, blim: 0, fail: 2, every: 1000, depth: 6 };
+        idn: $NI$ <- { id: hx(arg(args, 2)), pub: hx(arg(args, 1)), hid: arg_num(arg(args, 0), 0, 0), addr: concat("127.0.0.1:", port()), token: hx(arg(args, 3)), typ: 2 };
+        net: $NN$ <- { listen: concat("listen:", port()), skeys: hx(opt(arg(args, 7))), sents: opt(arg(args, 6)), wl: opt(arg(args, 5)), kid: "k1", ppub: hx(arg(args, 4)), ms: 5000, mst: "5000", max: 4, skew: 10, j0: 200, j1: 800, back: 1, blim: 0, fail: 2, every: 1000, depth: 6 };
         sz: $NZ$ <- { k1: 4, c1: 3, t1: 1000, k2: 4, c2: 2, t2: 1000, k3: 4, c3: 2, t3: 1000 };
-        x: actor_ref <- bees_tempus_test@start(tempus_ids@now());
+        x: actor_ref <- bees_tempus_test@start(arg_num(arg(args, 8), 0, 0));
         drv: $NT$ <- { driven: true, ext: x, draws: "0,1,2,3" };
         lim: $BL$ <- { slim: 5, size: 4, rate: 20, ivl: 3600000, pin: 2, tin: 4, cms: 4000 };
         b: actor_ref <- tempus_bridge_start(a, idn, net, sz, drv, lim)
@@ -124,24 +121,52 @@ fn start_reporter() -> atom {
         ok: atom <- register_failure_reporter(r)
     produces pure ok end
 }
-fn bridge_start() -> atom {
+// ---- the TRUST side's record, from the values the program is told (the record of trials/n6_trust_pq/roles/keys.role:
+// n6_cfg takes the identity from a list whose first two items are the handle and the fingerprint)
+fn b_no_peers() -> List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- empty[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]()
+    produces pure xs end
+}
+fn b_pins() -> List[{ addr: string, fp: string, key: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ addr: string, fp: string, key: string }, mem(normal)] <- [{ addr: trust_at(), fp: val("t.fp"), key: n6_key(val("t.key")) }]
+    produces pure xs end
+}
+fn b_names() -> { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } {
+    sequence proc[mem(normal)]
+        s0: atom <- bees_atoms@a_bees_trust_srv_0();
+        ps: List[atom, mem(normal)] <- empty[atom, mem(normal)]();
+        ss: List[atom, mem(normal)] <- [s0];
+        ms: List[atom, mem(normal)] <- empty[atom, mem(normal)]();
+        r: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- { mgrs: ms, peers: ps, servers: ss }
+    produces pure r end
+}
+fn b_cfg() -> { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
+    np: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- b_no_peers();
+    pins: List[{ addr: string, fp: string, key: string }, mem(normal)] <- b_pins();
+    n6_cfg(n6_two(val("trust.handle"), val("trust.fp")), "b@127.0.0.1", trust_port(), np, pins, 3, 2000, 2000)
+}
+fn bridge_start(args: List[string, mem(normal)]) -> atom {
     sequence
-        _: atom <- start_reporter();
-        scfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
-        snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
-        smux: boolean <- bees_trust_conf@mux();
-        _: atom <- trust_start(scfg, snames, smux);
-        _: atom <- tempus_side()
-    produces pure :ok end
+        scfg: { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- b_cfg();
+        snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- b_names();
+        r: atom <- trust_start(scfg, snames, false);
+        _: atom <- case r == :error of { true -> :ok; false -> tempus_side(args) }
+    produces pure r end
+}
+// a provisioning run: `new trust` makes the TRUST identity, `new tempus` the TEMPUS identity
+fn b_new(args: List[string, mem(normal)]) -> atom {
+    case arg(args, 1) == "tempus" of { true -> tempus_new_identity(); false -> trust_new_identity() }
 }
 fn main() -> int64 {
     sequence proc[concurrency, device_io]
-        // the application's side: what it read of its configuration (lib/bees_trust_conf, written by the trial's build), passed to BEES
-        tcfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
-        tnames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
-        tmux: boolean <- bees_trust_conf@mux();
-        b: int64 <- case bees_trust_conf@refused() == 1 of { true -> 1; false -> bees_trust_conf@noted(trust_boot(tcfg, tnames, tmux)) };
-        _: atom <- case b == 0 of { true -> bridge_start(); false -> :ok };
-        rc: int64 <- case b == 0 of { true -> wait_for_exit(); false -> 1 }
+        args: List[string, mem(normal)] <- program_args();
+        // the failure reporter first: no actor may start before it is registered
+        _: atom <- start_reporter();
+        _: atom <- vals_start(args);
+        b: int64 <- case is_new(args) of { true -> 0; false -> trust_boot(b_cfg(), b_names(), false) };
+        s: atom <- case b == 0 of { true -> case is_new(args) of { true -> b_new(args); false -> bridge_start(args) }; false -> :error };
+        rc: int64 <- case s == :error of { true -> 1; false -> wait_for_exit() }
     produces pure rc end
 }

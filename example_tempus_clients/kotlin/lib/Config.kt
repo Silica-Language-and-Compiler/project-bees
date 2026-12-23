@@ -6,23 +6,24 @@
 // must be written, and a value outside its bounds is refused, never clamped. The four exceptions are the keys the
 // design itself gives a value when they are absent (rulings of 2026-11-30, OQ-26 and NQ-26 to NQ-28): the three
 // permission specs, `none` when absent (design 17.4), and term_depth_max, which a node that serves no call may leave
-// out and is then given 6, the literal of every tempus/1 frame (tools/bees_tempus_conf.py says the same).
+// out and is then given 6, the literal of every tempus/2 frame (tools/bees_tempus_conf.py says the same).
 package bees.tempus
-
-import java.security.cert.X509Certificate
 
 /** One store: its capacity, its shuffle length and how often it ticks. */
 class StoreConfig(val capacity: Int, val shuffleLength: Int, val tickMs: Long)
 
-/** One sentinel a node joins through. certName names an entry of the node's tempus whitelist. */
-class SentinelAddress(val host: String, val port: Int, val certName: String) {
+/**
+ * One sentinel a node joins through. keyName names an entry of the node's tempus whitelist: a sentinel is an address
+ * AND a public key, because a tempus/2 connection is dialed to a key.
+ */
+class SentinelAddress(val host: String, val port: Int, val keyName: String) {
     val address: String get() = "$host:$port"
 }
 
 /** The start of a node was refused. why is the reason, the text after "tempus: boot refused: ". */
 class ConfigRefused(val why: String) : Exception("tempus: boot refused: $why")
 
-/** The nesting limit of every tempus/1 frame's walk, a literal; what a node whose configuration has no term_depth_max is given. */
+/** The nesting limit of every tempus/2 frame's walk, a literal; what a node whose configuration has no term_depth_max is given. */
 const val TERM_DEPTH_TEMPUS = 6
 
 /** The literal ceiling of term_depth_max, TRUST's (src/tempus/bees_tempus_frame.silica: depth_max). */
@@ -67,8 +68,10 @@ class PermissionSpec private constructor(val kind: String, val modules: Map<Stri
  * listenAddress     the address the node listens on, an IPv4 literal or a host name; port its port
  * sentinels         the sentinels the node joins through, 1 to 16; empty only for a first sentinel
  * edge, bridge, sentinel   the three stores
- * producerKid, producerKey   the one current producer key: its kid (1 to 64 bytes) and the 32 raw bytes of the key
- * whitelist         the tempus whitelist: by name, the certificate of each bridge and sentinel this node accepts
+ * producerKid, producerKey   the one current producer key: its kid (1 to 64 bytes) and the key, ML-DSA-87, 2592 raw bytes
+ * whitelist         the tempus whitelist: by name, the public key (ML-KEM-1024, 1568 bytes) of each bridge and sentinel
+ *                   this node accepts, in the order the audit lines number them (a LinkedHashMap keeps the order
+ *                   given). An entry's peer id is the SHA-512 of its key
  * shuffleTimeoutMs  ONE bound for a whole connection, from the dial or the accept to the close
  * inflightMax       accepted connections at once
  * clockSkewMs       the clock difference allowed when a token's time is judged
@@ -78,7 +81,7 @@ class PermissionSpec private constructor(val kind: String, val modules: Map<Stri
  * clockReadMs       how often the system clock is read
  * joinRetryInitialMs, joinRetryMaxMs   the delays between attempts to join when no sentinel answers
  * termDepthMax      the nesting limit of a whole call, cast or result frame, 1 to 128 (ruling NQ-28); required when one
- *                   of the three specs is not NONE; null otherwise means 6. The frames of tempus/1 keep the literal 6
+ *                   of the three specs is not NONE; null otherwise means 6. The frames of tempus/2 keep the literal 6
  * edgeSpec, bridgeSpec, sentinelSpec   what a peer of each type may call when the node serves calls (TempusNode.serve);
  *                   NONE when not given (design 17.4). On a tempus node only edgeSpec may be other than NONE (ruling
  *                   NQ-26), on a sentinel none of them (ruling NQ-27)
@@ -93,7 +96,7 @@ class TempusConfig(
     val sentinel: StoreConfig,
     val producerKid: ByteArray,
     val producerKey: ByteArray,
-    val whitelist: Map<String, X509Certificate>,
+    val whitelist: Map<String, ByteArray>,
     val shuffleTimeoutMs: Long,
     val inflightMax: Int,
     val clockSkewMs: Long,
@@ -155,17 +158,18 @@ class TempusConfig(
         }
         (store("edge", edge) ?: store("bridge", bridge) ?: store("sentinel", sentinel))?.let { return it }
         if (producerKid.size !in 1..64) return "tempus.producer_key: the kid is not 1 to 64 bytes"
-        if (producerKey.size != 32) return "tempus.producer_key: the public key is not 32 bytes as 64 hex digits"
+        if (producerKey.size != PRODUCER_PUB_BYTES) return "tempus.producer_key: the public key is not 2592 bytes"
+        for ((name, key) in whitelist) if (key.size != PUB_BYTES) return "tempus.whitelist: \"$name\": a public key is an ML-KEM-1024 public key (1568 bytes)"
         if (sentinels.isEmpty()) {
             if (role != "sentinel") return "tempus.sentinels: required unless the node is the first sentinel (role sentinel)"
         } else {
-            if (sentinels.size > 16) return "tempus.sentinels: expected a list of 1 to 16 {Host, Port, CertName}"
+            if (sentinels.size > 16) return "tempus.sentinels: expected a list of 1 to 16 {Host, Port, KeyName}"
             for (s in sentinels) {
                 if (addrKind(s.host) !in listOf("ipv4", "name")) return "tempus.sentinels: \"${s.host}\" is not an IPv4 literal or a host name"
                 int("sentinels", s.port.toLong(), 1, 65535)?.let { return it }
-                // not a refusal of tools/bees_tempus_conf.py, which does not read the whitelist: section 11 says CertName
-                // names an entry of the tempus whitelist, and a sentinel that is not in it could never be admitted
-                if (s.certName !in whitelist) return "tempus.sentinels: \"${s.certName}\" names no entry of the tempus whitelist"
+                // KeyName names an entry of the tempus whitelist: the sentinel's key is dialed, and a sentinel that is
+                // not in the whitelist could never be admitted
+                if (s.keyName !in whitelist) return "tempus.sentinels: \"${s.keyName}\" names no entry of the tempus whitelist"
             }
         }
         // rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
@@ -210,26 +214,28 @@ internal fun dialable(addr: String): Boolean {
 /**
  * Why the Silica node refuses to start from its arguments alone (bees_tempus_node@boot_why), the same checks in the
  * same order with the same texts; null when it may start. The numbers are the Silica node's: typ 1 edge, 2 bridge,
- * 3 sentinel; back 1 follow, 2 hold, 3 stop; fail 1 continue, 2 pause. stores holds capacity, shuffle length and
- * tick_ms of the edge, bridge and sentinel store. The node's token is judged as far as its structure, its type and
+ * 3 sentinel; back 1 follow, 2 hold, 3 stop; fail 1 continue, 2 pause. handle is the Silica node's handle of its
+ * identity in PQC_encrypt's key store (1 or more); this extension has no key store and passes 1. stores holds capacity,
+ * shuffle length and tick_ms of the edge, bridge and sentinel store. The node's token is judged as far as its structure, its type and
  * its key. (The Silica node's refusal of an externally driven node on an address that is not loopback has no place
  * here: this extension has no externally driven node.) depth is term_depth_max, 1 to 128 (6 for a node whose
  * configuration has none).
  */
-fun bootWhy(typ: Int, idBytes: Int, pub: ByteArray, seedBytes: Int, token: ByteArray, kidBytes: Int, producerKeyBytes: Int, inflightMax: Long,
+fun bootWhy(typ: Int, idBytes: Int, pub: ByteArray, handle: Int, token: ByteArray, kidBytes: Int, producerKeyBytes: Int, inflightMax: Long,
             shuffleTimeoutMs: Long, joinInitialMs: Long, joinMaxMs: Long, skew: Long, whitelistHexChars: Int, stores: List<StoreConfig>,
             back: Int, backLimit: Long, fail: Int, clockReadMs: Long, depth: Int): String? {
     if (typ !in 1..3) return "the node's type is not edge, bridge or sentinel"
-    if (idBytes != 64 || pub.size != 32 || seedBytes != 32) return "the identity is not a 64-byte peer id, a 32-byte key and a 32-byte seed"
+    if (idBytes != 64 || pub.size != PUB_BYTES || handle < 1)
+        return "the identity is not a 64-byte peer id, a 1568-byte public key and the handle (1 or more) of the identity in PQC_encrypt's key store"
     val t = try { readToken(token) } catch (e: Refused) { return "the node's token does not read: ${e.why}" }
     if (PEER_TYPES.indexOf(t.typ) + 1 != typ) return "the node's token is for another peer type than the node's"
     if (!t.sub.contentEquals(pub)) return "the node's token names another key"
-    if (kidBytes !in 1..64 || producerKeyBytes != 32) return "the producer key is not a kid of 1 to 64 bytes and a 32-byte key"
+    if (kidBytes !in 1..64 || producerKeyBytes != PRODUCER_PUB_BYTES) return "the producer key is not a kid of 1 to 64 bytes and a 2592-byte key"
     if (inflightMax !in 1..64) return "inflight_max is not 1 to 64"
     if (shuffleTimeoutMs < 1) return "shuffle_timeout_ms is below 1"
     if (joinInitialMs < 1 || joinMaxMs < joinInitialMs) return "the join's initial delay is below 1 or above its maximum"
     if (skew < 0) return "clock_skew is below 0"
-    if (whitelistHexChars % 128 != 0) return "the tempus whitelist is not 128 hex characters per certificate"
+    if (whitelistHexChars % 128 != 0) return "the tempus whitelist is not 128 hex characters per peer id"
     for ((i, s) in stores.withIndex()) {
         val name = PEER_TYPES[listOf(0, 1, 2)[i]]
         if (s.capacity !in 1..256) return "$name: capacity is not 1 to 256"
@@ -248,7 +254,7 @@ fun bootWhy(typ: Int, idBytes: Int, pub: ByteArray, seedBytes: Int, token: ByteA
 /** Why a node with this configuration and identity may not start, or null: the configuration's refusal, then the node's. */
 fun startRefusal(config: TempusConfig, identity: Identity): String? {
     config.refusal()?.let { return it }
-    return bootWhy(listOf("edge", "bridge", "sentinel").indexOf(config.role) + 1, identity.peerId.size, identity.pub, 32, identity.token,
+    return bootWhy(listOf("edge", "bridge", "sentinel").indexOf(config.role) + 1, identity.peerId.size, identity.pub, 1, identity.token,
         config.producerKid.size, config.producerKey.size, config.inflightMax.toLong(), config.shuffleTimeoutMs, config.joinRetryInitialMs,
         config.joinRetryMaxMs, config.skewSeconds, config.whitelist.size * 128, listOf(config.edge, config.bridge, config.sentinel),
         listOf("follow", "hold", "stop").indexOf(config.clockBack) + 1, config.clockBackLimitS ?: 0, listOf("continue", "pause").indexOf(config.clockFail) + 1,

@@ -1,7 +1,6 @@
 // The listening position (design 16.1; writing-a-tempus-client.md section 9): a node that learned of this client
 // through gossip dials the address the client advertises. The same admission runs, then ONE request is read and answered.
 // A usable example, to be used with care (README.md says what care means).
-import COpenSSL
 import Darwin
 import Foundation
 
@@ -40,23 +39,21 @@ public func standardAnswer(_ request: Request, entries: (String) -> [Entry]) -> 
 /// ends as one Outcome, kept in accept order: outcomes(count:) waits for them, and `onOutcome` is called with each, in
 /// accept order.
 ///
-/// Unlike the Python example's listener, this one needs no list of the certificates expected to dial it: any
-/// self-signed Ed25519 certificate passes the handshake, and admission decides.
+/// A peer with any ML-KEM-1024 key can complete the handshake with a listener; admission decides who is served. The
+/// listener learns its dialer's key in the handshake and treats it as the peer's only once the dialer's first sealed
+/// message has opened. The entries of a shuffle are verified before the handler sees the frame; one that does not
+/// verify refuses the whole frame, with no reply.
 public final class Listener {
     public let identity: Identity
     public let verifier: Verifier
     public let handler: (Request) -> Answer
     public let timeout: Double
     public let shuffleLength: Int
-    public let verifyEntries: Bool
     public let port: Int
     public let address: String
     public var onOutcome: ((Int, Outcome) -> Void)?
-    /// A fixed challenge nonce per connection number, for a test; nil takes each from the secure random source.
-    public var nonce: ((Int) -> Bytes)?
 
     private let fd: Int32
-    private let context: TLSContext
     private let changed = NSCondition()
     private var done: [Int: Outcome] = [:]
     private var reported = 0
@@ -65,15 +62,13 @@ public final class Listener {
     private var accepting = false
 
     public init(identity: Identity, verifier: Verifier, host: String = "127.0.0.1", port: Int = 0, timeout: Double,
-                shuffleLength: Int = entriesMax, verifyEntries: Bool = true,
+                shuffleLength: Int = entriesMax,
                 handler: @escaping (Request) -> Answer) throws {
         self.identity = identity
         self.verifier = verifier
         self.handler = handler
         self.timeout = timeout
         self.shuffleLength = shuffleLength
-        self.verifyEntries = verifyEntries
-        context = try TLSContext(server: true, identity: identity)
         var hints = addrinfo()
         hints.ai_socktype = SOCK_STREAM
         hints.ai_flags = AI_PASSIVE | AI_NUMERICHOST
@@ -183,30 +178,13 @@ public final class Listener {
     private func serve(_ peer: Int32, _ index: Int) -> Outcome {
         let deadline = monotonic() + timeout
         let state = State()
-        setNonBlocking(peer)
-        guard let ssl = SSL_new(context.ctx) else {
-            close(peer)
-            return Outcome("tls_failed", "tls", reason: "no TLS object")
+        let conn: Conn
+        switch pqOpen(fd: peer, key: identity.key, token: identity.token, server: true, deadline: deadline) {
+        case .success(let c): conn = c
+        case .failure(let why): return handshakeOutcome(why)
         }
-        SSL_set_fd(ssl, peer)
-        SSL_set_accept_state(ssl)
-        let conn = Conn(ssl: ssl, fd: peer, deadline: deadline)
-        if let failed = conn.handshake() {
-            conn.close()
-            switch failed {
-            case .timeout: return Outcome("timeout", "tls")
-            case .tlsFailed(let why): return Outcome("tls_failed", "tls", reason: why)
-            default: return Outcome("tls_failed", "tls", reason: "closed during the handshake")
-            }
-        }
-        let certDER: Bytes
-        do {
-            certDER = try tlsChecks(conn)
-        } catch {
-            return end(conn, "refused", "tls", state, "\(error)")
-        }
-        if let out = admit(conn, me: identity, addr: identity.addr ?? address, verifier: verifier, nonce: nonce?(index),
-                           certDER: certDER, state: state, shuffleLength: shuffleLength) {
+        if let out = admit(conn, me: identity, addr: identity.addr ?? address, verifier: verifier, state: state,
+                           shuffleLength: shuffleLength) {
             return out
         }
         let result = conn.read()
@@ -214,9 +192,16 @@ public final class Listener {
         let f: Frame
         do {
             f = try readAny(body, shuffleLength: shuffleLength)
-            if verifyEntries { try checkEntries(f, verifier) }
+            if case .shuffle(let store, let entries) = f { try verifier.checkEntries(store: store, entries) }
         } catch {
             var out = end(conn, "refused", "request", state, "\(error)")
+            out.body = body
+            return out
+        }
+        if case .keyRotated(let kid) = f {
+            // the dialer's answer to this side's token (ruling OQ-10): it takes another producer key as current
+            var out = end(conn, "key_rotated", "request", state)
+            out.kid = kid
             out.body = body
             return out
         }

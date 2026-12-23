@@ -3,9 +3,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "serialNumber": "urn:uuid:12fac30e-d793-42cc-84fc-447466cdb4a4",
-  "version": 6,
+  "version": 8,
   "metadata": {
-    "timestamp": "2026-12-19T00:00:00Z",
+    "timestamp": "2026-12-20T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "project-bees",
@@ -72,7 +72,7 @@
       "type": "library",
       "bom-ref": "lib/pqc-encrypt",
       "name": "PQC_encrypt",
-      "version": "0.1.1",
+      "version": "0.2.1",
       "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, written in Silica. Listed in silica.bom and installed into ext/PQC_encrypt by the silica command line. Its own CBOM, contract/cbom.cdx.json in the release, describes the algorithms; this file records how BEES uses them.",
       "licenses": [
         {
@@ -84,11 +84,15 @@
       "properties": [
         {
           "name": "bees:status",
-          "value": "used by a TRUST node whose root unit is generated with the PQNoise link part (tools/bees_trust_gen.py edge --link pq; src/shim/bees_trust_link_pq.part), beside the TLS link, which every other TRUST node, TEMPUS bridge and example still uses. Run by trials/n6_trust_pq (TRUST nodes), trials/p2_pq_tcp and trials/p1_pq_link (the link alone), on macOS; on Linux x86-64 and AArch64 the link trials were run by hand under a software TPM and no golden is recorded there yet (development-plan/semp-pqnoise.md, 14.5 to 14.8)"
+          "value": "used by every TRUST node, every TEMPUS node and every bridge (roadmap D60: SEMP's two modes have no TLS). Run on macOS and on Linux x86-64 by the trials of TRUST (trials/n6_trust_pq, n7_trust_mux_pq, examples/trust_mesh), of the link alone (p1_pq_link, p2_pq_tcp), of TEMPUS (t3 to t6, c2, c4, c7_tempus_node_python, c20) and of the bridges (c3, c19); development-plan/semp-pqnoise.md 14.12 says which are recorded on which platform"
+        },
+        {
+          "name": "bees:actors",
+          "value": "BEES compiles only the actors it uses, in a package the release's own tools/package.py makes (tools/bees_pqc.py; PQC_encrypt's docs/minimal-core.md): session (PQNoise pqKK and pqIK, the identities and the key store behind them) and hasher (SHA-512, for fingerprints and peer ids) for a TRUST node; a TEMPUS node and a bridge add signer (ML-DSA-87: the producer's signature on a token is verified, nothing is signed). Not compiled into any BEES program: cipher, kem, key_deriver, partner, controller and PQC_encrypt's TCP link; tools/bees_pqc.py refuses them. BEAM mode uses nothing of PQC_encrypt."
         },
         {
           "name": "bees:platforms",
-          "value": "macos_applesilicon; linux_x86_64 and linux_aarch64 run by hand, goldens not recorded"
+          "value": "macos_applesilicon, linux_x86_64; linux_aarch64 as the goldens of each trial say"
         },
         {
           "name": "bees:own-cbom",
@@ -121,7 +125,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146,
+            "line": 97,
             "additionalContext": "SSL_CTX_set1_groups_list"
           }
         ]
@@ -163,7 +167,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
+            "line": 97
           }
         ]
       },
@@ -207,17 +211,76 @@
             "location": "src/trust/bees_pq_link.silica.in",
             "line": 5,
             "additionalContext": "Noise_pqKK_MLKEM1024_AESGCM_SHA512"
+          },
+          {
+            "location": "src/trust/bees_pq_link.silica.in",
+            "line": 68,
+            "additionalContext": "Noise_pqIK_MLKEM1024_AESGCM_SHA512"
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "The TRUST session link: the long-term key of each node and the ephemeral key of each handshake (pqKK)"
+          "value": "The session links of TRUST (pqKK) and TEMPUS (pqIK): the long-term identity key of each node and the ephemeral key of each handshake"
         },
         {
           "name": "bees:status",
-          "value": "used by a TRUST node whose root unit is generated with the PQNoise link part (tools/bees_trust_gen.py edge --link pq; src/shim/bees_trust_link_pq.part), beside the TLS link, which every other TRUST node, TEMPUS bridge and example still uses. Run by trials/n6_trust_pq (TRUST nodes), trials/p2_pq_tcp and trials/p1_pq_link (the link alone), on macOS; on Linux x86-64 and AArch64 the link trials were run by hand under a software TPM and no golden is recorded there yet (development-plan/semp-pqnoise.md, 14.5 to 14.8)"
+          "value": "used by every TRUST node, every TEMPUS node and every bridge (roadmap D60: SEMP's two modes have no TLS). Run on macOS and on Linux x86-64 by the trials of TRUST (trials/n6_trust_pq, n7_trust_mux_pq, examples/trust_mesh), of the link alone (p1_pq_link, p2_pq_tcp), of TEMPUS (t3 to t6, c2, c4, c7_tempus_node_python, c20) and of the bridges (c3, c19); development-plan/semp-pqnoise.md 14.12 says which are recorded on which platform"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo/ml-dsa-87",
+      "name": "ML-DSA-87",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "certificationLevel": [
+            "none"
+          ],
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "parameterSetIdentifier": "87",
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "2.16.840.1.101.3.4.3.19"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "pqc_encrypt:lib/sig/pqc_mldsa87.silica",
+            "line": 18
+          },
+          {
+            "location": "src/tempus/bees_tempus_pq.silica",
+            "line": 46,
+            "additionalContext": "pqc_mldsa_verify"
+          },
+          {
+            "location": "pqc_encrypt:lib/actors/pqc_signer.silica",
+            "line": 47,
+            "additionalContext": "pqc_mldsa_verify"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TEMPUS: the producer's signature on a token (FIPS 204, pure ML-DSA with the context string \"tempus/2 token\"). A node, a bridge and a client only VERIFY: no BEES program holds a producer's private key or signs with ML-DSA"
+        },
+        {
+          "name": "bees:status",
+          "value": "used by every TRUST node, every TEMPUS node and every bridge (roadmap D60: SEMP's two modes have no TLS). Run on macOS and on Linux x86-64 by the trials of TRUST (trials/n6_trust_pq, n7_trust_mux_pq, examples/trust_mesh), of the link alone (p1_pq_link, p2_pq_tcp), of TEMPUS (t3 to t6, c2, c4, c7_tempus_node_python, c20) and of the bridges (c3, c19); development-plan/semp-pqnoise.md 14.12 says which are recorded on which platform"
+        },
+        {
+          "name": "bees:note",
+          "value": "A signature is 4627 bytes and a producer's public key 2592. The token format has no algorithm field: ML-DSA-87 is the one algorithm of tempus/2. The trials' TEST-ONLY producers sign with OpenSSL (the Python extension's test support through the `cryptography` package, and tools/bees_tempus_pq.py through the openssl command), so every admission in a trial is PQC_encrypt verifying another implementation's signature"
         }
       ]
     },
@@ -248,19 +311,15 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
-          },
-          {
-            "location": "src/trust/dangerous_bees_tls.silica",
-            "line": 212,
-            "additionalContext": "group_allowed"
+            "line": 97,
+            "additionalContext": "X25519MLKEM768:X25519"
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "Classical half of X25519MLKEM768; alone: TRUST peers marked classical_allowed_certs (D44), any verified BEAM-mode peer"
+          "value": "BEAM mode only: the classical half of X25519MLKEM768, and alone from any verified BEAM-mode peer (stock OTP 28 has no hybrid group)"
         }
       ]
     },
@@ -293,7 +352,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 143
+            "line": 95
           },
           {
             "location": "pqc_encrypt:lib/cipher/pqc_aes256_gcm.silica",
@@ -309,7 +368,7 @@
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "TLS record protection (TLS_AES_256_GCM_SHA384), all profiles; the TRUST session link's transport messages and handshake payloads (PQC_encrypt; trials only so far); the wrapping of identities at rest in PQC_encrypt's key store (macOS)"
+          "value": "The transport messages and handshake payloads of the TRUST and TEMPUS session links, and the wrapping of the key store (PQC_encrypt); TLS record protection (TLS_AES_256_GCM_SHA384) in BEAM mode"
         }
       ]
     },
@@ -339,7 +398,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 143
+            "line": 95
           }
         ]
       },
@@ -373,11 +432,11 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 143
+            "line": 95
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 147
+            "line": 65
           },
           {
             "location": ".github/workflows/release.yml",
@@ -415,11 +474,11 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 143
+            "line": 95
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 73
+            "line": 64
           }
         ]
       },
@@ -452,18 +511,13 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 365,
-            "additionalContext": "X509_digest"
-          },
-          {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 70,
-            "additionalContext": "bees_tempus_sha512"
-          },
-          {
             "location": "pqc_encrypt:lib/hash/pqc_sha512.silica",
             "line": 18
+          },
+          {
+            "location": "src/tempus/bees_tempus_pq.silica",
+            "line": 43,
+            "additionalContext": "pqc_sha512"
           },
           {
             "location": "trials/p1_pq_link/dangerous_main.silica.in",
@@ -475,7 +529,7 @@
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "TRUST peer identity (SHA-512 of the certificate DER, D11); TEMPUS peer_id (SHA-512 of the public key); rsa_pss_*_sha512 (BEAM mode); the hash of the PQNoise handshake and the fingerprint of an ML-KEM-1024 public key in the TRUST session link (PQC_encrypt; trials only so far)"
+          "value": "The hash of the PQNoise handshakes; a TRUST peer's fingerprint and a TEMPUS peer's id (each the SHA-512 of the peer's ML-KEM-1024 public key, through PQC_encrypt's hasher); rsa_pss_*_sha512 (BEAM mode)"
         }
       ]
     },
@@ -507,34 +561,15 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 147
-          },
-          {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 383,
-            "additionalContext": "bees_tls_peer_key: Ed25519 only"
-          },
-          {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 26,
-            "additionalContext": "bees_tempus_ed25519_verify"
-          },
-          {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 41,
-            "additionalContext": "bees_tempus_ed25519_sign"
-          },
-          {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 58,
-            "additionalContext": "bees_tempus_ed25519_public"
+            "line": 65,
+            "additionalContext": "BEES_TLS_BEAM_SIGALGS"
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "TLS certificates and handshake signatures (all profiles); TEMPUS identity keys, producer tokens and proof of possession"
+          "value": "BEAM-mode TLS only: certificates and handshake signatures. (TEMPUS used Ed25519 for identity keys, producer tokens and proof of possession until tempus/2; it uses none now)"
         }
       ]
     },
@@ -565,7 +600,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 147
+            "line": 65
           }
         ]
       },
@@ -603,11 +638,11 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 73
+            "line": 64
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 140
+            "line": 92
           }
         ]
       },
@@ -708,184 +743,11 @@
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "TRUST tokens, TEMPUS nonces, BEAM-mode challenges, key generation"
+          "value": "TRUST tokens, BEAM-mode challenges, a TEMPUS node's draws; key generation inside PQC_encrypt uses the platform's source through its own wrapper"
         },
         {
           "name": "bees:note",
           "value": "macOS: CommonCrypto CCRandomGenerateBytes. Linux: getrandom(2)."
-        }
-      ]
-    },
-    {
-      "type": "cryptographic-asset",
-      "bom-ref": "proto/tls13-trust",
-      "name": "TLS 1.3, TRUST profile (ALPN trust/1)",
-      "cryptoProperties": {
-        "assetType": "protocol",
-        "protocolProperties": {
-          "type": "tls",
-          "version": "1.3",
-          "cipherSuites": [
-            {
-              "name": "TLS_AES_256_GCM_SHA384",
-              "algorithms": [
-                "algo/aes-256-gcm",
-                "algo/sha-384"
-              ],
-              "identifiers": [
-                "0x13,0x02"
-              ]
-            },
-            {
-              "name": "TLS_CHACHA20_POLY1305_SHA256",
-              "algorithms": [
-                "algo/chacha20-poly1305",
-                "algo/sha-256"
-              ],
-              "identifiers": [
-                "0x13,0x03"
-              ]
-            }
-          ],
-          "cryptoRefArray": [
-            "algo/x25519mlkem768",
-            "algo/x25519",
-            "algo/ed25519",
-            "algo/ecdsa-p256-sha256"
-          ]
-        }
-      },
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 146
-          },
-          {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 147
-          },
-          {
-            "location": "src/trust/dangerous_bees_tls.silica",
-            "line": 427,
-            "additionalContext": "tls_established audit line"
-          }
-        ]
-      },
-      "properties": [
-        {
-          "name": "bees:used-in",
-          "value": "TRUST: node-to-node RPC, mutual TLS, SEMP default mode"
-        },
-        {
-          "name": "bees:groups",
-          "value": "X25519MLKEM768; X25519 added only when a whitelist entry is in classical_allowed_certs (D44), and then accepted only from those peers"
-        },
-        {
-          "name": "bees:signature-algorithms",
-          "value": "ed25519, ecdsa_secp256r1_sha256"
-        },
-        {
-          "name": "bees:options",
-          "value": "TLS 1.3 only; no tickets, resumption, 0-RTT, renegotiation or compression; client certificate required"
-        },
-        {
-          "name": "bees:peer-trust",
-          "value": "SHA-512 pin of the certificate DER plus whitelist; cacertfile optional (D43)"
-        },
-        {
-          "name": "bees:exposure",
-          "value": "network, between nodes"
-        },
-        {
-          "name": "bees:data-lifetime",
-          "value": "application-defined; may be years"
-        },
-        {
-          "name": "bees:hndl",
-          "value": "protected by X25519MLKEM768; exposed for D44 peers using X25519"
-        }
-      ]
-    },
-    {
-      "type": "cryptographic-asset",
-      "bom-ref": "proto/tls13-tempus",
-      "name": "TLS 1.3, TEMPUS profile (ALPN tempus/1)",
-      "cryptoProperties": {
-        "assetType": "protocol",
-        "protocolProperties": {
-          "type": "tls",
-          "version": "1.3",
-          "cipherSuites": [
-            {
-              "name": "TLS_AES_256_GCM_SHA384",
-              "algorithms": [
-                "algo/aes-256-gcm",
-                "algo/sha-384"
-              ],
-              "identifiers": [
-                "0x13,0x02"
-              ]
-            },
-            {
-              "name": "TLS_CHACHA20_POLY1305_SHA256",
-              "algorithms": [
-                "algo/chacha20-poly1305",
-                "algo/sha-256"
-              ],
-              "identifiers": [
-                "0x13,0x03"
-              ]
-            }
-          ],
-          "cryptoRefArray": [
-            "algo/x25519mlkem768",
-            "algo/ed25519",
-            "algo/ecdsa-p256-sha256"
-          ]
-        }
-      },
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 146
-          },
-          {
-            "location": "src/tempus/dangerous_bees_tempus_tls.silica",
-            "line": 381,
-            "additionalContext": "tls_established audit line"
-          }
-        ]
-      },
-      "properties": [
-        {
-          "name": "bees:used-in",
-          "value": "TEMPUS: transient node membership, admission and calls; mutual TLS"
-        },
-        {
-          "name": "bees:groups",
-          "value": "X25519MLKEM768 only (no classical opt-in, NQ-8)"
-        },
-        {
-          "name": "bees:signature-algorithms",
-          "value": "ed25519 (self-signed certificate over the node's identity key)"
-        },
-        {
-          "name": "bees:options",
-          "value": "TLS 1.3 only; no tickets, resumption, 0-RTT, renegotiation or compression; client certificate required"
-        },
-        {
-          "name": "bees:exposure",
-          "value": "network, any admitted peer"
-        },
-        {
-          "name": "bees:data-lifetime",
-          "value": "descriptors public; calls application-defined"
-        },
-        {
-          "name": "bees:hndl",
-          "value": "protected (hybrid only)"
         }
       ]
     },
@@ -933,20 +795,20 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 73
+            "line": 64
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 140,
+            "line": 92,
             "additionalContext": "SSL_CTX_set_security_level"
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 146
+            "line": 97
           },
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 147
+            "line": 98
           }
         ]
       },
@@ -1045,13 +907,13 @@
         "occurrences": [
           {
             "location": "src/trust/bees_pq_link.silica.in",
-            "line": 317,
-            "additionalContext": "prologue: the initiator begins pqKK"
+            "line": 5,
+            "additionalContext": "Noise_pqKK_MLKEM1024_AESGCM_SHA512"
           },
           {
             "location": "src/trust/bees_pq_link.silica.in",
-            "line": 215,
-            "additionalContext": "prologue trust/2"
+            "line": 239,
+            "additionalContext": "trust/2"
           },
           {
             "location": "pqc_encrypt:lib/noise/pqc_pqnoise.silica",
@@ -1067,7 +929,7 @@
         },
         {
           "name": "bees:status",
-          "value": "used by a TRUST node whose root unit is generated with the PQNoise link part (tools/bees_trust_gen.py edge --link pq; src/shim/bees_trust_link_pq.part), beside the TLS link, which every other TRUST node, TEMPUS bridge and example still uses. Run by trials/n6_trust_pq (TRUST nodes), trials/p2_pq_tcp and trials/p1_pq_link (the link alone), on macOS; on Linux x86-64 and AArch64 the link trials were run by hand under a software TPM and no golden is recorded there yet (development-plan/semp-pqnoise.md, 14.5 to 14.8)"
+          "value": "used by every TRUST node, every TEMPUS node and every bridge (roadmap D60: SEMP's two modes have no TLS). Run on macOS and on Linux x86-64 by the trials of TRUST (trials/n6_trust_pq, n7_trust_mux_pq, examples/trust_mesh), of the link alone (p1_pq_link, p2_pq_tcp), of TEMPUS (t3 to t6, c2, c4, c7_tempus_node_python, c20) and of the bridges (c3, c19); development-plan/semp-pqnoise.md 14.12 says which are recorded on which platform"
         },
         {
           "name": "bees:options",
@@ -1075,7 +937,7 @@
         },
         {
           "name": "bees:peer-trust",
-          "value": "Each side knows the other's ML-KEM-1024 public key in advance (pqKK): a node's configuration gives the key of each whitelist entry and of each pinned server, with its fingerprint, and names its own identity by its handle in PQC_encrypt's key store and its fingerprint. Before a node starts, every fingerprint is checked against the SHA-512 of its key (the node's own key is asked of PQC_encrypt by the handle), and a pair that does not agree refuses the start. The responder looks the fingerprint of frame 1 up in the whitelist before any KEM work. A fingerprint only finds a key; the handshake proves the holder of that key."
+          "value": "Each side knows the other's ML-KEM-1024 public key in advance (pqKK): a node's configuration gives the key of each whitelist entry and of each pinned server, with its fingerprint, and names its own identity by its handle in PQC_encrypt's key store and its fingerprint. Before a node starts, every peer's key is checked by PQC_encrypt for use with ML-KEM-1024 (FIPS 203, section 7.2) and every fingerprint is checked against the SHA-512 of its key (the node's own key is asked of PQC_encrypt by the handle), and a pair that does not agree refuses the start. The responder looks the fingerprint of frame 1 up in the whitelist before any KEM work. A fingerprint only finds a key; the handshake proves the holder of that key."
         },
         {
           "name": "bees:exposure",
@@ -1088,6 +950,97 @@
         {
           "name": "bees:limits",
           "value": "A node holds at most 16 PQNoise connections at one time (the keeper of src/trust/bees_pq_link.silica counts them; PQC_encrypt sets no limit of its own). One beyond that is closed before any KEM work (pq_slots_full in the audit). Every path that ends a connection asks PQC_encrypt to forget its session, or its handshake when one is under way."
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "proto/pqnoise-pqik-tempus",
+      "name": "PQNoise pqIK, TEMPUS session link (prologue tempus/2)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other",
+          "version": "Noise_pqIK_MLKEM1024_AESGCM_SHA512",
+          "cryptoRefArray": [
+            "algo/ml-kem-1024",
+            "algo/aes-256-gcm",
+            "algo/sha-512"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/trust/bees_pq_link.silica.in",
+            "line": 68,
+            "additionalContext": "Noise_pqIK_MLKEM1024_AESGCM_SHA512"
+          },
+          {
+            "location": "src/trust/bees_pq_link.silica.in",
+            "line": 239,
+            "additionalContext": "tempus/2"
+          },
+          {
+            "location": "src/tempus/bees_tempus_link.part.in",
+            "line": 1,
+            "additionalContext": "ik: true"
+          },
+          {
+            "location": "pqc_encrypt:lib/noise/pqc_pqnoise.silica",
+            "line": 20,
+            "additionalContext": "pqIK"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "bees:used-in",
+          "value": "TEMPUS: transient node membership, admission and calls. One handshake of two messages, then sealed transport messages of at most 65535 bytes, each direction under its own AES-256-GCM key and counter; TEMPUS's own frames (at most 1 MiB) are cut from the stream"
+        },
+        {
+          "name": "bees:status",
+          "value": "used by every TRUST node, every TEMPUS node and every bridge (roadmap D60: SEMP's two modes have no TLS). Run on macOS and on Linux x86-64 by the trials of TRUST (trials/n6_trust_pq, n7_trust_mux_pq, examples/trust_mesh), of the link alone (p1_pq_link, p2_pq_tcp), of TEMPUS (t3 to t6, c2, c4, c7_tempus_node_python, c20) and of the bridges (c3, c19); development-plan/semp-pqnoise.md 14.12 says which are recorded on which platform"
+        },
+        {
+          "name": "bees:options",
+          "value": "Message 1 carries the initiator's long-term key, encrypted to the responder's, and as its payload the initiator's producer token (public, short-lived); message 2's payload is empty. No fingerprint goes in the clear. The responder treats the initiator as authenticated only when the first transport message opens, and tells TEMPUS nothing of the connection before that. The handshake, up to that message, is bounded by the connection's one time bound (pq_handshake_timeout in the audit)."
+        },
+        {
+          "name": "bees:peer-trust",
+          "value": "The initiator must know the responder's ML-KEM-1024 public key before it dials: a sentinel's key is in the node's configuration, every other peer's in its gossiped descriptor (`pub`). The responder learns the initiator's key in the handshake and cannot know it in advance (an edge is not known in advance): admission then decides, on the peer's advert, whose `pub` must be the key of the handshake (the channel binding), its producer token (ML-DSA-87), and for a bridge or a sentinel the tempus whitelist of peer ids."
+        },
+        {
+          "name": "bees:exposure",
+          "value": "network, any peer that knows a node's public key; a session exists only with the holder of the key dialed"
+        },
+        {
+          "name": "bees:data-lifetime",
+          "value": "descriptors public; calls application-defined"
+        },
+        {
+          "name": "bees:hndl",
+          "value": "protected: ML-KEM-1024 only, no classical key exchange"
+        },
+        {
+          "name": "bees:other-implementation",
+          "value": "example_tempus_clients/python/lib/bees_tempus_pqnoise.py is a second implementation of this handshake and session, written from the Noise and PQNoise documents over the `cryptography` package (OpenSSL's ML-KEM-1024 and AES-256-GCM); the trials run it against PQC_encrypt's in both positions"
+        },
+        {
+          "name": "bees:other-implementation",
+          "value": "example_tempus_clients/swift/lib/TempusClient/PQNoise.swift is another implementation of this handshake and session, over the installed OpenSSL's libcrypto alone (3.5 or later; its module map links crypto only, and CryptoKit is not used); its trials (c5, c8, c10) run it against PQC_encrypt's on macOS on Apple Silicon only"
+        },
+        {
+          "name": "bees:other-implementation",
+          "value": "example_tempus_clients/kotlin/lib/PqNoise.kt is another implementation of this handshake and session, over the JDK (release 27: its ML-KEM-1024, AES-256-GCM, SHA-512 and HMAC). The Kotlin extension also calls the installed OpenSSL's libcrypto (3.5 or later) to verify ML-DSA-87 tokens and to derive the public key of a key read from a file; its trials (c6, c9, c11) run it against PQC_encrypt's on macOS on Apple Silicon only"
+        },
+        {
+          "name": "bees:other-implementation",
+          "value": "example_tempus_clients/csharp/lib/PqNoise.cs is another implementation of this handshake and session, over the installed OpenSSL's libcrypto (4.1.0 or later: ML-KEM-1024, and ML-DSA-87 verification for tokens) and .NET 11 (AES-256-GCM, SHA-512, HMAC); its trials (c12, c13, c16) run it against PQC_encrypt's on macOS on Apple Silicon only"
+        },
+        {
+          "name": "bees:other-implementation",
+          "value": "example_tempus_clients/rust/lib/tempus/src/pqnoise.rs is another implementation of this handshake and session, over the installed OpenSSL's libcrypto alone (3.5 or later; libssl is not linked); its trials (c14, c15, c17) run it against PQC_encrypt's on macOS on Apple Silicon only"
         }
       ]
     },
@@ -1142,7 +1095,7 @@
     {
       "type": "cryptographic-asset",
       "bom-ref": "material/trust-peer-fingerprint",
-      "name": "TRUST peer identity (certificate fingerprint)",
+      "name": "TRUST peer fingerprint (SHA-512 of the peer's ML-KEM-1024 public key)",
       "cryptoProperties": {
         "assetType": "related-crypto-material",
         "relatedCryptoMaterialProperties": {
@@ -1154,15 +1107,16 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 365
+            "location": "src/shim/bees_trust_link_pq.part.in",
+            "line": 161,
+            "additionalContext": "SHA-512"
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "Whitelist key and client-side pin"
+          "value": "Whitelist key and client-side pin: a node's configuration gives each peer's public key with its fingerprint, and the node checks every fingerprint against the SHA-512 of its key before it starts"
         }
       ]
     },
@@ -1180,22 +1134,17 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "trials/p2_pq_tcp/dangerous_main.silica.in",
-            "line": 324,
-            "additionalContext": "pqc_session_new_identity"
-          },
-          {
             "location": "pqc_encrypt:lib/actors/pqc_session.silica",
             "line": 27
           },
           {
             "location": "src/shim/bees_trust_link_pq.part.in",
-            "line": 429,
+            "line": 367,
             "additionalContext": "pqc_session_new_identity"
           },
           {
             "location": "src/shim/bees_trust_link_pq.part.in",
-            "line": 289,
+            "line": 271,
             "additionalContext": "pqc_session_identity"
           },
           {
@@ -1212,7 +1161,7 @@
         },
         {
           "name": "bees:status",
-          "value": "made in PQC_encrypt's :pqc_session and held only there, by handle; kept by PQC_encrypt's key store, which writes it to the file pqc_keys.sildat in the program's working directory, wrapped with AES-256-GCM under a key held in the login Keychain (macOS) or in a TPM 2.0 (Linux) (material/pq-key-store-kek; ext/PQC_encrypt/docs/key-store.md). After a restart a node finds its identity again by its handle (:pqc_session_identity, which answers the public key), and checks that the fingerprint its configuration gives is the SHA-512 of that key before it starts. A TRUST node's identity is made by a provisioning run of the node's own program (trust_new_identity), and the node's configuration names it by its handle and its fingerprint; trials/n6_trust_pq and trials/p2_pq_tcp use only identities that an earlier run made. used by a TRUST node whose root unit is generated with the PQNoise link part (tools/bees_trust_gen.py edge --link pq; src/shim/bees_trust_link_pq.part), beside the TLS link, which every other TRUST node, TEMPUS bridge and example still uses. Run by trials/n6_trust_pq (TRUST nodes), trials/p2_pq_tcp and trials/p1_pq_link (the link alone), on macOS; on Linux x86-64 and AArch64 the link trials were run by hand under a software TPM and no golden is recorded there yet (development-plan/semp-pqnoise.md, 14.5 to 14.8)"
+          "value": "made in PQC_encrypt's :pqc_session and held only there, by handle; kept by PQC_encrypt's key store, which writes it to the file pqc_keys.sildat in the program's working directory, wrapped with AES-256-GCM under a key held in the login Keychain (macOS) or in a TPM 2.0 (Linux) (material/pq-key-store-kek; ext/PQC_encrypt/docs/key-store.md). After a restart a node finds its identity again by its handle (:pqc_session_identity, which answers the public key), and checks that the fingerprint its configuration gives is the SHA-512 of that key before it starts. A TRUST node's identity is made by a provisioning run of the node's own program (trust_new_identity), and the node's configuration names it by its handle and its fingerprint; every trial uses only identities that an earlier run of the node's own program made. used by every TRUST node, every TEMPUS node and every bridge (roadmap D60: SEMP's two modes have no TLS). Run on macOS and on Linux x86-64 by the trials of TRUST (trials/n6_trust_pq, n7_trust_mux_pq, examples/trust_mesh), of the link alone (p1_pq_link, p2_pq_tcp), of TEMPUS (t3 to t6, c2, c4, c7_tempus_node_python, c20) and of the bridges (c3, c19); development-plan/semp-pqnoise.md 14.12 says which are recorded on which platform"
         },
         {
           "name": "bees:exposure",
@@ -1248,12 +1197,12 @@
           },
           {
             "location": "pqc_encrypt:platforms/macos-applesilicon/dangerous_exposure_source/platform_key/silica_pqc_platform_key.c",
-            "line": 73,
+            "line": 74,
             "additionalContext": "SecRandomCopyBytes"
           },
           {
             "location": "pqc_encrypt:platforms/linux/dangerous_exposure_source/platform_key/silica_pqc_platform_key.c",
-            "line": 207,
+            "line": 213,
             "additionalContext": "getrandom"
           }
         ]
@@ -1284,39 +1233,39 @@
     {
       "type": "cryptographic-asset",
       "bom-ref": "material/tempus-identity-key",
-      "name": "TEMPUS node identity key pair",
+      "name": "TEMPUS node identity (ML-KEM-1024 key pair and SEEC key)",
       "cryptoProperties": {
         "assetType": "related-crypto-material",
         "relatedCryptoMaterialProperties": {
           "type": "private-key",
-          "algorithmRef": "algo/ed25519",
-          "size": 256
+          "algorithmRef": "algo/ml-kem-1024"
         }
       },
       "evidence": {
         "occurrences": [
           {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 41
+            "location": "src/tempus/bees_tempus_link.part.in",
+            "line": 227,
+            "additionalContext": "pqc_session_new_identity"
           },
           {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 58
-          },
-          {
-            "location": "development-plan/tempus-design.md",
-            "line": 252
+            "location": "pqc_encrypt:lib/actors/pqc_session.silica",
+            "line": 27
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "Per-install identity made on first run; also the key of the node's self-signed TEMPUS certificate"
+          "value": "A TEMPUS node's long-term key for pqIK. Made by a provisioning run of the node's own program (tempus_new_identity) in PQC_encrypt's :pqc_session and held only there, by handle; kept by PQC_encrypt's key store as a TRUST node's is (material/trust-pq-identity, material/pq-key-store-kek). A bridge holds two identities in one key store, one for TRUST and one for TEMPUS"
+        },
+        {
+          "name": "bees:note",
+          "value": "The example clients in other languages keep their identity key themselves: the Python, Swift, Kotlin, C# and Rust extensions each read an ML-KEM-1024 key from a PKCS#8 file (none has a key store); that is the client's, not BEES's"
         },
         {
           "name": "bees:exposure",
-          "value": "public key gossiped"
+          "value": "public key gossiped in every descriptor (`pub`, 1568 bytes); the private key never leaves PQC_encrypt"
         },
         {
           "name": "bees:data-lifetime",
@@ -1324,7 +1273,7 @@
         },
         {
           "name": "bees:hndl",
-          "value": "not a secrecy risk; quantum forgery of a long-lived key"
+          "value": "the key is a KEM key: what is recorded today can be opened later only by one who breaks ML-KEM-1024"
         }
       ]
     },
@@ -1343,19 +1292,16 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 70
-          },
-          {
-            "location": "development-plan/tempus-design.md",
-            "line": 260
+            "location": "src/tempus/bees_tempus_pq.silica",
+            "line": 43,
+            "additionalContext": "pqc_sha512"
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "Node identifier: SHA-512 of the 32-byte public key (OQ-8)"
+          "value": "Node identifier: the SHA-512 of the node's 1568-byte ML-KEM-1024 public key (OQ-8); the tempus whitelist is a list of peer ids"
         }
       ]
     },
@@ -1367,25 +1313,27 @@
         "assetType": "related-crypto-material",
         "relatedCryptoMaterialProperties": {
           "type": "token",
-          "algorithmRef": "algo/ed25519"
+          "algorithmRef": "algo/ml-dsa-87"
         }
       },
       "evidence": {
         "occurrences": [
           {
-            "location": "native/tempus/silica_bees_tempus.c",
-            "line": 26
+            "location": "src/tempus/bees_tempus_pq.silica",
+            "line": 46,
+            "additionalContext": "pqc_mldsa_verify"
           },
           {
-            "location": "development-plan/tempus-design.md",
-            "line": 268
+            "location": "src/tempus/bees_tempus_frame.silica",
+            "line": 1,
+            "additionalContext": "4627"
           }
         ]
       },
       "properties": [
         {
           "name": "bees:used-in",
-          "value": "Admission credential: an ETF map of five fields signed by the producer's key, pinned by kid, rotated by configuration (key_rotated)"
+          "value": "Admission credential: the producer's ML-DSA-87 signature (4627 bytes, context \"tempus/2 token\") and then the ETF map of five fields it signs; pinned by kid, rotated by configuration (key_rotated). It is also the payload of the handshake's first message"
         },
         {
           "name": "bees:note",
@@ -1402,33 +1350,6 @@
         {
           "name": "bees:hndl",
           "value": "not applicable: public, authenticity only"
-        }
-      ]
-    },
-    {
-      "type": "cryptographic-asset",
-      "bom-ref": "material/tempus-pop-nonce",
-      "name": "TEMPUS proof-of-possession challenge",
-      "cryptoProperties": {
-        "assetType": "related-crypto-material",
-        "relatedCryptoMaterialProperties": {
-          "type": "nonce",
-          "algorithmRef": "algo/platform-csprng",
-          "size": 256
-        }
-      },
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "development-plan/tempus-design.md",
-            "line": 293
-          }
-        ]
-      },
-      "properties": [
-        {
-          "name": "bees:used-in",
-          "value": "32-byte nonce in both directions on every connection; answered by an Ed25519 signature over nonce || token"
         }
       ]
     },
@@ -1473,64 +1394,6 @@
     },
     {
       "type": "cryptographic-asset",
-      "bom-ref": "cert/trust-node",
-      "name": "TRUST node certificate",
-      "cryptoProperties": {
-        "assetType": "certificate",
-        "certificateProperties": {
-          "certificateFormat": "X.509"
-        }
-      },
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 147,
-            "additionalContext": "SSL_CTX_set1_sigalgs_list"
-          }
-        ]
-      },
-      "properties": [
-        {
-          "name": "bees:used-in",
-          "value": "Each TRUST node's identity (certfile, keyfile; cacertfile optional)"
-        },
-        {
-          "name": "bees:note",
-          "value": "Provided by the deployment, not by BEES. Accepted key types: Ed25519 or ECDSA P-256."
-        }
-      ]
-    },
-    {
-      "type": "cryptographic-asset",
-      "bom-ref": "cert/tempus-node",
-      "name": "TEMPUS node certificate (self-signed)",
-      "cryptoProperties": {
-        "assetType": "certificate",
-        "certificateProperties": {
-          "certificateFormat": "X.509",
-          "signatureAlgorithmRef": "algo/ed25519",
-          "subjectPublicKeyRef": "material/tempus-identity-key"
-        }
-      },
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "native/tls/silica_bees_tls.c",
-            "line": 383,
-            "additionalContext": "bees_tls_peer_key: the peer certificate key"
-          }
-        ]
-      },
-      "properties": [
-        {
-          "name": "bees:used-in",
-          "value": "Each TEMPUS node: self-signed over its identity key (identity_certfile)"
-        }
-      ]
-    },
-    {
-      "type": "cryptographic-asset",
       "bom-ref": "cert/beam-node",
       "name": "BEAM-mode node certificate and CA",
       "cryptoProperties": {
@@ -1543,7 +1406,7 @@
         "occurrences": [
           {
             "location": "native/tls/silica_bees_tls.c",
-            "line": 147,
+            "line": 98,
             "additionalContext": "SSL_CTX_set1_sigalgs_list"
           }
         ]
@@ -1583,8 +1446,6 @@
         "algo/ed25519",
         "algo/ecdsa-p256-sha256",
         "algo/rsa-pss",
-        "proto/tls13-trust",
-        "proto/tls13-tempus",
         "proto/tls13-beam",
         "algo/md5"
       ]
@@ -1600,9 +1461,11 @@
       "ref": "lib/pqc-encrypt",
       "provides": [
         "algo/ml-kem-1024",
+        "algo/ml-dsa-87",
         "algo/aes-256-gcm",
         "algo/sha-512",
-        "proto/pqnoise-pqkk-trust"
+        "proto/pqnoise-pqkk-trust",
+        "proto/pqnoise-pqik-tempus"
       ]
     }
   ]

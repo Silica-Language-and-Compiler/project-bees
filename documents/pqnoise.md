@@ -1,8 +1,8 @@
 # PQNoise, pqKK and pqIK
 
-This page explains, without assuming any knowledge of cryptography, how SEMP's two parts, TRUST and TEMPUS, will protect their connections against attackers who have quantum computers. It covers three names you will see in BEES's documents: **PQNoise**, **pqKK** and **pqIK**.
+This page explains, without assuming any knowledge of cryptography, how SEMP's two parts, TRUST and TEMPUS, protect their connections against attackers who have quantum computers. It covers three names you will see in BEES's documents: **PQNoise**, **pqKK** and **pqIK**.
 
-Status: this is the planned design (decision D58, December 2026). TRUST and TEMPUS use TLS 1.3 today. BEAM mode, which talks to standard Erlang nodes, keeps TLS and is not affected.
+Status: built (decision D58, and decision D60 of 2026-12-22, which took TLS out of SEMP). TRUST runs over pqKK and TEMPUS over pqIK, and neither uses TLS. BEAM mode, which talks to standard Erlang nodes, keeps TCP or TLS 1.3 and uses none of this.
 
 ## Why now: the NSA's post-quantum advisory
 
@@ -26,9 +26,11 @@ The algorithms it points to are **CNSA 2.0**, the post-quantum suite approved fo
 | Scrambling the messages | AES-256-GCM | Fast encryption that also detects tampering |
 | Fingerprints | SHA-512 | A short, unique summary of any data |
 
-All of these are implemented in Silica, in the PQC_encrypt extension, so they run the same way on servers, laptops and small boards.
+All of these are implemented in Silica, in the PQC_encrypt extension, so they run the same way on every platform that runs SEMP: macOS on Apple Silicon, Linux x86-64 and Linux AArch64. Boards too small for PQC_encrypt (the ESP32-S3 and the NUCLEO-L476RG) run no TRUST or TEMPUS node. They reach the network through a bridge node on a larger board or a host.
 
-SEMP goes further than the advisory's interim steps. Rather than tuning TLS, TRUST and TEMPUS will use a handshake built only from CNSA 2.0 algorithms, with no older fallback to leave in place. The rest of this page explains how.
+**A forward-looking choice, on purpose.** Taking PQC_encrypt's implementation of CNSA 2.0 (ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-512) as the only cryptography of SEMP is a choice that looks forward and, on purpose, does not look backward. SEMP offers no classical algorithm, no hybrid of old and new, no negotiation and no fallback for a peer or a machine that cannot run these algorithms. BEES will not add one. A system that cannot run them is not given a weaker link: it reaches the network through a bridge node on a machine that can.
+
+SEMP goes further than the advisory's interim steps. Rather than tuning TLS, TRUST and TEMPUS use a handshake built only from CNSA 2.0 algorithms, with no older fallback to leave in place. The rest of this page explains how.
 
 ## Encapsulation and decapsulation: the locked box
 
@@ -110,7 +112,7 @@ pqIK is like pqKK with one difference. In the first message the caller also send
 What this adds:
 
 - **Callers stay private.** Someone watching the network cannot tell which device is calling. With pqKK the caller has to name itself in the clear, because the receiver needs to know which key to use. (The privacy has one limit: if a receiver's long-term key is stolen later, an attacker who recorded earlier connections could learn which devices called that receiver. The conversations themselves stay secret.)
-- **No separate proof step.** Today TEMPUS asks each side to sign a random challenge to prove it holds its key. In pqIK the handshake itself proves it, because only the holder of the private key can open the boxes locked for it.
+- **No separate proof step.** The first version of TEMPUS (`tempus/1`, now gone) asked each side to sign a random challenge to prove it held its key. In pqIK the handshake itself proves it, because only the holder of the private key can open the boxes locked for it.
 
 The same guarantees as pqKK still hold: only the right receiver can answer, the caller is trusted only once proven, old traffic stays secret, and tampering is detected.
 
@@ -134,12 +136,13 @@ A few further details make the design harder to misuse:
 
 - It does not hide that two machines are talking, how much they send or when. It hides what they say and, with pqIK, which TEMPUS device is calling.
 - It does not protect a machine that has already been broken into. An attacker who controls a node can act as that node.
-- It does not decide who is allowed to do what. TRUST's whitelist and TEMPUS's tokens still do that, as they do today.
+- It does not decide who is allowed to do what. TRUST's whitelist and TEMPUS's tokens do that.
 
 ## Further reading
 
 - NSA, *Immediate Actions to Push Toward Post-Quantum*, Cybersecurity Advisory PP-26-4956, December 2026.
 - [semp.md](semp.md), [trust.md](trust.md) and [tempus.md](tempus.md): what TRUST and TEMPUS are.
-- [development-plan/semp-pqnoise.md](../development-plan/semp-pqnoise.md): the technical design and plan.
+- [contract/bees-specification.md](../contract/bees-specification.md), sections 5.5, 6.2, 8.3 and 8.4: what is built.
+- [development-plan/semp-pqnoise.md](../development-plan/semp-pqnoise.md): the technical design and its record.
 - *Post Quantum Noise*, Angel, Dowling, Hülsing, Schwabe and Weber, ACM CCS 2022 (IACR ePrint 2022/539).
 - The Noise Protocol Framework: noiseprotocol.org.

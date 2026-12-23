@@ -18,27 +18,27 @@ hands them to the extension, and prints what the extension reports, one line eac
   read-hex HEX SHUFFLE_LENGTH         read one frame body given as hex digits and print what it is
 
   OPTIONS, all required unless marked:
-      --cert FILE              this peer's certificate, PEM, self-signed over its Ed25519 key
-      --key FILE               its private key, PEM (PKCS#8, not encrypted)
+      --key FILE               this peer's identity key: ML-KEM-1024, PEM (PKCS#8, not encrypted)
       --token FILE             its token from the producer, as hex digits in a file
       --addr HOST:PORT         the address this peer advertises (gossip: it also listens there)
-      --producer-pub HEX       the producer's current public key, 64 hex digits
+      --producer-pub FILE      the producer's current public key (ML-DSA-87, 2592 bytes) as 5184 hex digits in a file
       --kid TEXT               the identifier of that key
       --skew SECONDS           the clock difference this peer allows
       --timeout-ms MS          the time bound of a whole connection
-      --whitelist-cert FILE    optional, may be repeated: the certificate (PEM) of a bridge or sentinel this peer accepts.
-                               gossip with a --sentinel needs at least one.
+      --whitelist-key FILE     optional, may be repeated: the public key of a bridge or sentinel this peer accepts
+                               (ML-KEM-1024, 1568 bytes, as 3136 hex digits in a file: the form a node's
+                               provisioning run prints). A sentinel named with --sentinel is accepted without it.
       --now SECONDS            optional: the time for token checks, in seconds since 1970 UTC, in place of the system clock
     dial only:
+      --peer-key FILE          the public key of the peer dialed, in a file as above: a connection is dialed to a key
       --shuffle-length N       the shuffle length of the network
     gossip only:
       --store-edge CAP:LEN:TICK_MS      capacity, shuffle length and tick of the edge store
       --store-bridge CAP:LEN:TICK_MS    the same of the bridge store
       --store-sentinel CAP:LEN:TICK_MS  the same of the sentinel store
       --join-retry-ms FIRST:MAX         the join's first and greatest retry delay
-      --sentinel HOST:PORT     may be repeated; none for a first sentinel
-      --trusted-cert FILE      optional, may be repeated, and not used: the node accepts a certificate it has never
-                               seen, as TEMPUS requires. The option is still read so that older command lines work.
+      --sentinel HOST:PORT=KEYFILE   may be repeated; none for a first sentinel. A sentinel is an address AND its
+                               public key (a file as for --whitelist-key): a connection is dialed to a key
       --run-ms MS              optional: stop after that long
   STORE is tempus_edge, tempus_bridge or tempus_sentinel.
 
@@ -75,20 +75,32 @@ def _read(path):
 
 
 def _common(ap, gossip):
-    for name in ("--cert", "--key", "--token", "--addr", "--producer-pub", "--kid"):
+    for name in ("--key", "--token", "--addr", "--producer-pub", "--kid"):
         ap.add_argument(name, required=True)
     ap.add_argument("--skew", required=True, type=int)
     ap.add_argument("--timeout-ms", required=True, type=int)
-    ap.add_argument("--whitelist-cert", action="append", default=[])
+    ap.add_argument("--whitelist-key", action="append", default=[])
     ap.add_argument("--now", type=int)
     if gossip:
         for name in ("--store-edge", "--store-bridge", "--store-sentinel", "--join-retry-ms"):
             ap.add_argument(name, required=True)
         ap.add_argument("--sentinel", action="append", default=[])
-        ap.add_argument("--trusted-cert", action="append", default=[])
         ap.add_argument("--run-ms", type=int)
     else:
+        ap.add_argument("--peer-key", required=True)
         ap.add_argument("--shuffle-length", required=True, type=int)
+
+
+def _hex_file(path, size, what):
+    """the `size` bytes a file holds as hex digits (white space is ignored)"""
+    text = b"".join(_read(path).split())
+    if len(text) != 2 * size:
+        raise SystemExit("%s: %s is not %d bytes as %d hex digits" % (path, what, size, 2 * size))
+    return bytes.fromhex(text.decode("ascii"))
+
+
+def _public_key(path):
+    return _hex_file(path, 1568, "a public key")
 
 
 def _token(o):
@@ -106,11 +118,11 @@ def _dial(argv):
     _common(ap, False)
     ap.add_argument("request", nargs="+")
     o = ap.parse_args(argv)
-    me = bees_tempus_peer.Identity(o.cert, o.key, _token(o), o.addr)
+    me = bees_tempus_peer.Identity(o.key, _token(o), o.addr)
     now = o.now if o.now is not None else (lambda: int(time.time()))
-    # with no --whitelist-cert the whitelist rule is not applied: a single dial, to a peer of any type
-    listed = [admission.fingerprint(admission.certificate_der(_read(p))) for p in o.whitelist_cert]
-    verifier = admission.Verifier(bytes.fromhex(o.producer_pub), o.kid, now, o.skew, listed or None)
+    # with no --whitelist-key the whitelist rule is not applied: a single dial, to a peer of any type
+    listed = [codec.peer_id(_public_key(p)) for p in o.whitelist_key]
+    verifier = admission.Verifier(_hex_file(o.producer_pub, 2592, "the producer's key"), o.kid, now, o.skew, listed or None)
     r = o.request
     if r[0] == "sample" and len(r) == 3:
         body = codec.sample(r[1], int(r[2]))
@@ -118,7 +130,8 @@ def _dial(argv):
         body = codec.shuffle(r[1], [me.entry(0)])
     else:
         ap.error("the request is: sample STORE N | shuffle STORE")
-    _say(bees_tempus_peer.dial(o.peer, me, verifier, body, timeout=o.timeout_ms / 1000.0, shuffle_length=o.shuffle_length).line())
+    _say(bees_tempus_peer.dial(o.peer, _public_key(o.peer_key), me, verifier, body, timeout=o.timeout_ms / 1000.0,
+                               shuffle_length=o.shuffle_length).line())
     return 0
 
 
@@ -141,20 +154,24 @@ def _gossip(argv):
     ap = argparse.ArgumentParser(prog="tempus_peer.py gossip")
     _common(ap, True)
     o = ap.parse_args(argv)
-    if o.sentinel and not o.whitelist_cert:
-        ap.error("a --sentinel needs a --whitelist-cert: a node accepts a sentinel only under a certificate of its whitelist")
+    sentinels = []
+    for text in o.sentinel:
+        where, eq, keyfile = text.partition("=")
+        if not eq or ":" not in where:
+            ap.error("a --sentinel is HOST:PORT=KEYFILE: a sentinel is an address and its public key")
+        sentinels.append((where, keyfile))
     token = _token(o)
     host, _, port = o.addr.rpartition(":")
     first, most = (int(x) for x in o.join_retry_ms.split(":"))
-    # The node's configuration takes its whitelist as a directory of certificates and names one of them for each
-    # sentinel. This command line gives certificate files and sentinel addresses, so the driver copies the files into
-    # a directory of its own for the run and names the first for every sentinel. The node uses that name only to
-    # check that it is in the whitelist; which certificate a sentinel really presents is judged on each connection.
+    # The node's configuration takes its whitelist as a directory of public key files and names one of them for each
+    # sentinel. This command line gives key files, so the driver copies them into a directory of its own for the run:
+    # first each sentinel's (a sentinel named is accepted), then those of --whitelist-key.
     listed = tempfile.mkdtemp(prefix="tempus-whitelist-")
     try:
         names = []
-        for k, path in enumerate(o.whitelist_cert):
-            names.append("%03d.pem" % k)
+        for k, path in enumerate([keyfile for _where, keyfile in sentinels] + o.whitelist_key):
+            _public_key(path)                        # a file that is no public key is said here, by its own name
+            names.append("%03d.pub" % k)
             shutil.copyfile(path, os.path.join(listed, names[-1]))
         values = dict(GOSSIP_CHOICES)
         values.update({
@@ -162,12 +179,13 @@ def _gossip(argv):
             "listen_address": host, "port": int(port),
             "edge": _store(o.store_edge), "bridge": _store(o.store_bridge), "sentinel": _store(o.store_sentinel),
             "producer_key": (o.kid, o.producer_pub),
-            "identity_keyfile": o.key, "identity_certfile": o.cert, "whitelist_cert_dir": listed,
+            "identity_keyfile": o.key, "whitelist_key_dir": listed,
             "shuffle_timeout_ms": o.timeout_ms, "clock_skew_ms": o.skew * 1000,
             "join_retry_initial_ms": first, "join_retry_max_ms": most,
         })
-        if o.sentinel:
-            values["sentinels"] = [(s.rpartition(":")[0], int(s.rpartition(":")[2]), names[0]) for s in o.sentinel]
+        if sentinels:
+            values["sentinels"] = [(where.rpartition(":")[0], int(where.rpartition(":")[2]), names[k])
+                                   for k, (where, _keyfile) in enumerate(sentinels)]
         known = {t: set() for t in codec.TYPES}
         lock = threading.Lock()
 

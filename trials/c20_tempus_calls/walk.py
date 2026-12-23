@@ -13,9 +13,11 @@ every one a test program (its clock is the test unit's, 1500):
          (tempus_node_call). term_depth_max 12.
   N  +3  a tempus node started without a call table. term_depth_max 6 (no such key in its configuration).
 The driver is the Python extension's test support (example_tempus_clients/python, imported as bees_tempus_client): one
-dialed connection with one request for each step, as identity "other" with an edge token (P, a tempus node on the
-wire; it advertises +4, nothing listens there), as "x4" with a bridge token and as "x3" with a sentinel token (both
-whitelisted at B; they advertise +5).
+dialed connection with one request for each step, as an identity with an edge token (P, a tempus node on the wire; it
+advertises +4, nothing listens there), as one with a bridge token (X) and as one with a sentinel token (Z) (the peer
+ids of both are in B's whitelist; they advertise +5). These three keys are made from fixed seeds. A node's identity is
+made by a provisioning run in its own directory and is new in every run: its peer id is written <s>, <b>, <a> or <n>
+in every output, and a connection to it is dialed to its key (tempus/2).
 
 Steps, each written to the transcript (walk.sout) as one line and checked here (a failed check fails the trial):
   G1        P shuffles node B's entry into node A's tempus store, and a sample shows it there.
@@ -25,19 +27,20 @@ Steps, each written to the transcript (walk.sout) as one line and checked here (
   N1 to N3  a node that serves no call: N (a call, a cast) and S (a call): permission_denied with the m:f/arity text.
   X1, X2    a peer admitted as a bridge and one admitted as a sentinel call B: the spec refuses them (NQ-26).
   D1 to D5  the nesting limit (NQ-28): a call nested to depth 7 and to depth 12 passes B's walk (the table's type check
-            then refuses the arguments); depth 13 does not; a sample nested to depth 7 is refused by B (a tempus/1
-            frame keeps 6); a call nested to depth 7 is refused by N (its limit is 6).
+            then refuses the arguments); depth 13 does not; a sample nested to depth 7 is refused by B (a frame of
+            tempus/2 keeps 6); a call nested to depth 7 is refused by N (its limit is 6).
   L1 to L3  node B is stopped. A's call finds it gone: closed, and B's entry is removed from A's tempus store (NQ-24);
             a sample of A's tempus store no longer shows it; the next relay finds no tempus node.
-  W1 to W3  the callee is checked before the request is sent (the design "check the callee before sending" of
-            2026-12-04). P shuffles into A's tempus store node B's descriptor with node N's address: a stale descriptor,
-            whose address another tempus node now serves. A's call dials that address, node N is admitted, and it is
-            not the callee: A's node closes with the request not sent, writes one line that names both ids and the
-            usual removal line, removes the callee from its tempus store and tells its application closed. Node N is handed no request (it would
-            write permission_denied for a call: it writes none). A sample of A's tempus store no longer shows it.
+  W1 to W3  a call reaches the callee or nobody: it is dialed to the callee's KEY. P shuffles into A's tempus store
+            node B's descriptor with node N's address: a stale descriptor, whose address another tempus node now
+            serves. A's call dials that address with node B's key; node N does not hold that key, so the handshake
+            fails: no session, no advert, no request. A's node writes the failed dial and the usual removal line,
+            removes the callee from its tempus store and tells its application closed. Node N writes that it refused a
+            handshake and is handed no request (it would write permission_denied for a call: it writes none). A
+            sample of A's tempus store no longer shows the callee.
 What the driver sees of every refusal is the connection closed with no reply (no error body). What a node decided is
-read from its output, one line at a time, and written beside the step. Nothing of the wall clock is printed. Keys,
-certificates and tokens are TEST ONLY.
+read from its output, one line at a time, and written beside the step. Nothing of the wall clock is printed. Keys
+and tokens are TEST ONLY.
 """
 import os
 import sys
@@ -82,22 +85,26 @@ class Walk:
     def __init__(self, leaf):
         self.leaf, self.nodes = leaf, {}
         self.peer = T.Peer()
-        self.p = c.fixture_identity(64, "tempus_edge", 1000, 3000, addr=P_ADDR)            # "other"
-        self.x = self.listed(224, "tempus_bridge", "x4")
-        self.z = self.listed(208, "tempus_sentinel", "x3")
-        self.b_entry = c.fixture_identity(32, "tempus_edge", 1000, 3000, addr=B_ADDR).entry(0)   # node B ("node")
+        self.p = c.fixture_identity(64, "tempus_edge", 1000, 3000, addr=P_ADDR)
+        self.x = c.fixture_identity(224, "tempus_bridge", 1000, 3000, addr=X_ADDR)
+        self.z = c.fixture_identity(208, "tempus_sentinel", 1000, 3000, addr=X_ADDR)
+        self.net = net = T.Net(leaf, {n: "nodes/%s/dangerous_%s" % (n, n) for n in ("s", "b", "a", "n")})
+        self.keys = {S_ADDR: net.key("s"), B_ADDR: net.key("b"), A_ADDR: net.key("a"), N_ADDR: net.key("n")}
+        self.b_token = net.token("b", "tempus_edge", 1000, 3000)
+        self.b_entry = (0, c.descriptor(net.id("b"), net.key("b"), B_ADDR, self.b_token))                # node B
         # node B's descriptor with node N's address: its id, key and token are node B's (an address is no part of a token)
-        self.b_moved = c.fixture_identity(32, "tempus_edge", 1000, 3000, addr=N_ADDR).entry(0)
-
-    @staticmethod
-    def listed(first, typ, certname):
-        """an identity whose certificate node B's tempus whitelist holds"""
-        i = c.fixture_identity(first, typ, 1000, 3000, addr=X_ADDR)
-        return c.Identity(i.seed, i.token, X_ADDR, cert_pem=T.cert(certname))
+        self.b_moved = (0, c.descriptor(net.id("b"), net.key("b"), N_ADDR, self.b_token))
 
     def start(self):
+        """S a sentinel; B, A and N tempus nodes. B's whitelist holds X and Z (who may call nothing there: NQ-26); the
+        others' holds S. A is also told its own key, by name: its application asks its own node for a sample."""
+        net = self.net
+        args = {"s": net.args("s", net.token("s", "tempus_sentinel", 1000, 3000), [net.id("s")]),
+                "b": net.args("b", self.b_token, [self.z.peer_id, self.x.peer_id]),
+                "a": net.args("a", net.token("a", "tempus_edge", 1000, 3000), [net.id("s")]) + ["own.pub", net.ids["a"]["key"]],
+                "n": net.args("n", net.token("n", "tempus_edge", 1000, 3000), [net.id("s")])}
         for name in ("s", "b", "a", "n"):
-            node = self.nodes[name] = T.Node(os.path.join(self.leaf, "nodes", name), "dangerous_" + name)
+            node = self.nodes[name] = net.node(name, args[name])
             node.wait(r"^join: no sentinel is configured$")
         T.quiet()
 
@@ -105,9 +112,10 @@ class Walk:
         for name in ("a", "b", "n", "s"):
             if name in self.nodes:
                 self.nodes.pop(name).stop()
+        self.net.forget()
 
     def ask(self, addr, body, who=None):
-        return c.dial(addr, who or self.p, self.peer.verifier, body)
+        return c.dial(addr, self.keys[addr], who or self.p, self.peer.verifier, body)
 
     def result(self, k, addr, body, value):
         out = self.ask(addr, body)
@@ -205,7 +213,7 @@ class Walk:
         say("D3 the integer at depth 13: beyond term_depth_max -> "
             + self.refused("d3", "b", B_ADDR, c.call_frame_terms("d3", "demo", "scale", [nest(7, 11)]), "protocol_error", r"not a request: \S+"))
         deep_sample = c.etf_encode({A("t"): A("sample"), A("store"): A("tempus_edge"), A("n"): nest(2, 6)}, profile=c.TERM)
-        say("D4 a sample whose n is an integer at depth 7 of the frame, at node B: a frame of tempus/1 keeps the limit 6 -> "
+        say("D4 a sample whose n is an integer at depth 7 of the frame, at node B: a frame of tempus/2 keeps the limit 6 -> "
             + self.refused("d4", "b", B_ADDR, deep_sample, "protocol_error", r"not a request: \S+"))
         say("D5 call erlang:ok at node N (term_depth_max 6), the integer at depth 7 -> "
             + self.refused("d5", "n", N_ADDR, c.call_frame_terms("d5", "erlang", "ok", [nest(7, 5)]), "protocol_error", r"not a request: \S+", scored=False))
@@ -234,8 +242,8 @@ class Walk:
         say("L3 call demo:relay again at node A: nothing is repeated, and its tempus store holds no tempus node -> %s; node A: %s"
             % (text, " | ".join(seen_a)))
         T.quiet(1.0)
-        # ---- W: the callee is checked before the request is sent. Node B is stopped and out of A's tempus store; node N
-        # listens at its own address under its own identity.
+        # ---- W: a call reaches the callee or nobody. Node B is stopped and out of A's tempus store; node N listens at
+        # its own address with its own key.
         n = self.nodes["n"]
         out = self.ask(A_ADDR, c.shuffle("tempus_edge", [self.b_moved]))
         T.check(out.what == "reply" and out.kind == "shuffle_reply", "w1: wanted a shuffle_reply, got: %s" % out.line())
@@ -252,19 +260,20 @@ class Walk:
         seen_a = [audit(a, "bridge_admitted", r"call demo:relay/1")]
         m = a.wait(r"^call: to (\S+) at (\S+) d\d+$")
         callee, where = m.group(1), m.group(2)
-        m = a.wait(r"^call: to (\S+) at (\S+) d\d+: not the expected peer \(answered by (\S+)\)$")
-        T.check(m.group(1) == callee and m.group(2) == where == N_ADDR and m.group(3) != callee,
-                "w2: node A's line does not name the callee, node N's address and another peer: %s" % m.group(0))
+        T.check(where == N_ADDR, "w2: node A did not dial node N's address: %s" % m.group(0))
+        m = a.wait(r"^call: (\S+) closed, (\S+) d\d+$")
+        T.check(m.group(1) == callee and m.group(2) == "connect_failed", "w2: node A's call did not fail in the dial: %s" % m.group(0))
         line(a, r"^call: %s is removed from the tempus_edge store$" % callee)
-        seen_a += ["the node's call to B at node N's address: not the expected peer, answered by another peer",
+        seen_a += ["the node's call to B at node N's address: closed, connect_failed",
                    "B is removed from the tempus_edge store",
                    line(a, r"^application: closed: .*$"), audit(a, "user_code_error")]
         T.quiet(1.0)
         got_n = n.text()[before:]
-        T.check("permission_denied" not in got_n and "protocol_error" not in got_n and "bridge_" not in got_n,
-                "w2: node N was handed a request:\n%s" % got_n)
+        T.check("permission_denied" not in got_n and "protocol_error" not in got_n and "bridge_" not in got_n and "admitted" not in got_n,
+                "w2: node N admitted the caller or was handed a request:\n%s" % got_n)
+        T.check("[tempus audit] pq_refused peer=- " in got_n, "w2: node N did not write that it refused a handshake:\n%s" % got_n)
         say("W2 call demo:relay([(pt,1.5,3)]) at node A, whose tempus store names node B at the address node N serves -> %s; "
-            "node A: %s; node N: admitted the caller and was handed no request" % (text, " | ".join(seen_a)))
+            "node A: %s; node N: refused the handshake (it does not hold node B's key) and was handed no request" % (text, " | ".join(seen_a)))
         smp = self.ask(A_ADDR, c.sample("tempus_edge", 2))
         T.check(smp.what in ("reply", "closed"), "w3: a sample of node A's tempus store: %s" % smp.line())
         addrs = [e[1][A("addr")].decode() for e in smp.fields["entries"]] if smp.what == "reply" else []
@@ -290,7 +299,7 @@ def main(argv):
     finally:
         walk.close()
     with open(os.path.join(walk.leaf, "walk.sout"), "w") as f:
-        f.write("".join(ln + "\n" for ln in SAID))
+        f.write(walk.net.rename("".join(ln + "\n" for ln in SAID)))
         f.write("exit=%d\n" % rc)
     if rc == 0:
         print("[%s] the walk ended: %d lines" % (NAME, len(SAID)))

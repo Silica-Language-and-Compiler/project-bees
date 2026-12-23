@@ -14,7 +14,7 @@ use bees_peers;
 use bees_reporter;
 use bees_codec_kinds;
 use wireframe;
-use carrier;
+use Carrier;
 
 // ---- the node's run-time frame check (D47; development-plan/config-passed-in.md 5g). The decode literals of bees_msgs are the
 // one ceiling (4294967295), whatever bees.config says, so the configured cap (beam.frame_size_max, bees_peers@frame_max()) is

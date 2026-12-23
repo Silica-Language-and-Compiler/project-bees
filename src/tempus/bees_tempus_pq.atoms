@@ -1,0 +1,13 @@
+# src/tempus/bees_tempus_pq.silica: the names of PQC_encrypt's actors and requests it writes, and its own first message
+pqc_hasher
+pqc_sha512
+pqc_signer
+pqc_mldsa_verify
+pqc_mldsa_valid
+pqc_mldsa_invalid
+pqc_request
+pqc_done
+pqc_not_ready
+pqc_key_store_not_ready
+none
+bees_tempus_ask

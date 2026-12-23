@@ -1,7 +1,8 @@
-// C9: a mixed network of Silica nodes and nodes of the Kotlin extension (example_tempus_clients/kotlin) on 127.0.0.1.
-// TEST CODE of this trial; it is not part of the extension. It starts nodes of the extension as an application would
-// (TempusNode.start), with the TEST ONLY identities of tools/bees_tempus_certs.py, checks every step and prints one
-// line per step. Nothing printed depends on the time of day.
+// C9: a mixed network of Silica nodes and nodes of the Kotlin extension (example_tempus_clients/kotlin) on 127.0.0.1,
+// over tempus/2 (PQNoise sessions). TEST CODE of this trial; it is not part of the extension. It starts nodes of the
+// extension as an application would (TempusNode.start), with TEST ONLY identities from fixed seeds (the extension's
+// test/Fixtures.kt), checks every step and prints one line per step. Nothing printed depends on the time of day; a
+// Silica node's peer id, which is new in every run, is written <s>, <a> or <q> by the trial tool.
 //
 // The Kotlin nodes KE, KS, KH and KC are test nodes: each is given a clock the scenario sets, timers the scenario
 // runs and literal draws, through NodeEnvironment, the extension's ordinary construction interface. No frame reaches
@@ -10,16 +11,17 @@
 // application is told) are written to NAME.sout.
 //
 // What this program cannot do is asked of the trial tool (walk.py beside this file), one line `@request` on the
-// standard output answered by one line on the standard input: starting and stopping a Silica node process, waiting
-// for a line of its output, sending a Silica test node the test-only tick frame, and playing a peer that misbehaves.
+// standard output answered by one line on the standard input: a Silica node's public key (its identity is made when
+// the trial runs), starting and stopping a Silica node process, waiting for a line of its output, sending a Silica test
+// node the test-only tick frame, and playing a peer that misbehaves.
 package bees.tempus.trial
 
 import bees.tempus.*
-import bees.tempus.test.Certs
+import bees.tempus.test.Ids
 import bees.tempus.test.Lines
 import bees.tempus.test.ManualTimers
 import bees.tempus.test.TestClock
-import bees.tempus.test.constant
+import bees.tempus.test.fixtureKey
 import bees.tempus.test.testEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
@@ -98,7 +100,7 @@ private class Hosted(val name: String, val lines: Lines, val clock: TestClock?, 
         val all = lines.snapshot().filter { it.startsWith("[tempus audit] ") }
         val new = all.drop(mark)
         mark = all.size
-        return new.filter { !it.contains(" tls_established ") }.joinToString(" / ") { normal(it.replace(Regex(" [ad]\\d+$"), "")) }
+        return new.filter { !it.contains(" pq_established ") }.joinToString(" / ") { normal(it.replace(Regex(" [ad]\\d+$"), "")) }
     }
 
     fun write(leaf: Path) {
@@ -126,12 +128,18 @@ private fun net(argv: Array<String>) {
     val root = Path.of(argv[0])
     val base = argv[1].toInt()
     val leaf = Path.of(argv[2])
-    val certs = Certs(root)
-    val producerPub = unhex(constant(String(Files.readAllBytes(leaf.resolve("lib/tempus_ids.silica"))), "producer_pub_hex"))
+    OpenSsl.missing().let { if (it.isNotEmpty()) die(it) }
+    val certs = Ids()
+    val producerPub = fixtureKey(0).pub
     fun addr(k: Int) = "127.0.0.1:${base + k}"
     val sAddr = addr(0); val aAddr = addr(1); val keAddr = addr(2); val ksAddr = addr(3); val kpAddr = addr(4); val qAddr = addr(5); val pAddr = addr(6)
     val dead = addr(7)
-    val whitelist = mapOf("s" to certs.cert("sentinel"), "ks" to certs.cert("bridge"), "kp" to certs.cert("x1"))
+    // a tempus/2 connection is dialed to a key: the Silica nodes' keys were made when the trial began
+    val sKey = unhex(tool("key s")); val aKey = unhex(tool("key a")); val qKey = unhex(tool("key q"))
+    val keyAt = mapOf(sAddr to sKey, aAddr to aKey, qAddr to qKey, keAddr to certs.pub("other"), ksAddr to certs.pub("bridge"), kpAddr to certs.pub("x1"))
+    // the tempus whitelist of every node, in the order the audit lines number it: S, the Kotlin sentinels KS and KS2
+    // (`bridge`), the Kotlin sentinel KP (`x1`)
+    val whitelist = linkedMapOf("s" to sKey, "ks" to certs.pub("bridge"), "kp" to certs.pub("x1"))
     val hosted = ArrayList<Hosted>()
 
     fun config(role: String, port: Int, sentinels: List<SentinelAddress>, back: String, limit: Long?, fail: String, edgeTick: Long = 1000) =
@@ -150,13 +158,13 @@ private fun net(argv: Array<String>) {
         return h
     }
 
-    // the trial's own peer: the extension's client half, as an edge whose certificate no node lists
+    // the trial's own peer: the extension's client half, as an edge whose key no node lists
     val settings = Settings(5000, 3)
-    val verifier = Verifier(producerPub, "k1".toByteArray(), { 1500 }, 10, whitelist.values.map { fingerprint(it) }.toSet())
+    val verifier = Verifier(producerPub, "k1".toByteArray(), { 1500 }, 10, whitelist.values.map { peerId(it) })
     val x3 = certs.identity("x3", "tempus_edge", 1000, 3000, pAddr)
     val x2 = certs.identity("x2", "tempus_edge", 1000, 3000, dead)
     fun ask(to: String, request: Request, s: Settings = settings): Outcome {
-        val out = dial(to, x3, verifier, request, s)
+        val out = dial(to, keyAt.getValue(to), x3, verifier, request, s)
         must(out.what == "reply", "a request to $to was not answered: ${out.line()}")
         quiet()
         return out
@@ -164,10 +172,9 @@ private fun net(argv: Array<String>) {
     fun sampled(to: String, store: String) = shown(ask(to, Request.Sample(store, if (store == "tempus_edge") 3 else 2)))
     fun step(label: String, text: String) = println("$label: $text")
 
-    val sId = hex(peerId(certificateKey(certs.cert("sentinel")))).take(8)
-    val aId = hex(peerId(certificateKey(certs.cert("node")))).take(8)
-    val keId = hex(peerId(certificateKey(certs.cert("other")))).take(8)
-    val ksId = hex(peerId(certificateKey(certs.cert("bridge")))).take(8)
+    val sId = hex(peerId(sKey)).take(8)
+    val aId = hex(peerId(aKey)).take(8)
+    val keId = hex(peerId(certs.pub("other"))).take(8)
     val x2Id = hex(x2.peerId).take(8)
     val sentinelS = listOf(SentinelAddress("127.0.0.1", base, "s"))
     val sentinelKs = listOf(SentinelAddress("127.0.0.1", base + 3, "ks"))
@@ -252,12 +259,16 @@ private fun net(argv: Array<String>) {
     both("old-kid", "a token under an old kid")
     both("forged", "a token another key signed")
     both("other-sub", "a token issued for another key")
-    both("sentinel-token", "a sentinel token under a certificate that is not in the whitelist")
-    both("listed-edge", "a certificate of the whitelist with an edge token")
-    both("binding", "an advert for another key than the certificate's")
-    both("proof-other-key", "a proof made with another key")
-    both("no-proof", "no proof")
-    both("wrong-frame", "a sample where the challenge is due")
+    both("sentinel-token", "a sentinel token with a peer id that is not in the whitelist")
+    both("listed-edge", "a peer id of the whitelist with an edge token")
+    both("binding", "an advert for another key than the handshake's")
+    both("other-key", "the node's address dialed with another peer's key: no session")
+    both("prologue", "a handshake under another prologue (tempus/1): no session")
+    both("no-message-1", "bytes that are no message 1: no session")
+    both("zeros-message-1", "a message 1 of the right size, all zeros: no session")
+    both("tampered", "a first sealed message with one bit changed: the key of message 1 stays a claim")
+    both("wrong-frame", "a sample where the advert is due")
+    both("ver-1", "an advert of tempus/1 (ver 1)")
     both("oversize-advert", "an advert above the frame ceiling")
     both("oversize-request", "a request above the frame ceiling")
     both("closes", "a peer that closes after its advert")
@@ -278,16 +289,11 @@ private fun net(argv: Array<String>) {
     must(linesA == linesK && heldA == heldK, "D$k inflight_max: the Silica node `$heldA` `$linesA`, the Kotlin node `$heldK` `$linesK`")
     must(linesK.contains("inflight_refused peer=- more accepted connections than inflight_max: closed at once"), "D$k no inflight_refused line: $linesK")
     step("D$k two connections held open and a third (inflight_max is 2)", "$heldK; both nodes: ${linesK.removePrefix("[tempus audit] ")}")
-    both("tls12", "a peer that offers TLS 1.2 only")
-    both("alpn", "a peer that offers another ALPN protocol")
-    both("p256", "a peer whose certificate has a P-256 key", same = false)
-    both("no-cert", "a peer that presents no certificate")
     step("D the stores after all of it; A's edge store", sampled(aAddr, "tempus_edge"))
     step("D KE's edge store", sampled(keAddr, "tempus_edge"))
-    // Placed after the samples so that no earlier line of a recorded output moves. Every atom of this frame is one a
-    // Silica TEMPUS program holds (erlang and ok are in src/trust/bees_trust.atoms), so it is read as a call, and a node
-    // that serves no call refuses it: permission_denied erlang:ok/0; the call of D25 names demo and add, which no node
-    // holds, and is refused by the walk.
+    // Every atom of this frame is one a Silica TEMPUS program holds (erlang and ok are in src/trust/bees_trust.atoms),
+    // so it is read as a call, and a node that serves no call refuses it: permission_denied erlang:ok/0; the call
+    // above names demo and add, which no node holds, and is refused by the walk.
     tool("audit a"); ke.audit()                     // the lines of the two samples above are not this step's
     both("call-erlang", "a call whose every atom a node holds (erlang:ok/0); a node that serves no call refuses it: permission_denied")
     ke.node.close(); ks.node.close()
@@ -329,9 +335,9 @@ private fun net(argv: Array<String>) {
     step("E7 its application passes a new token and it ticks again", kh.await("^tick tempus_sentinel: shuffle merged$"))
     must(kh.lines.snapshot().count { it.startsWith("own token: ") } == 1, "E7 the stop for the node's own token was said more than once")
     // key_rotated: KH dials a peer whose verifier names another kid
-    val late = Verifier(producerPub, "k1".toByteArray(), { 2600 }, 10, emptySet())
+    val late = Verifier(producerPub, "k1".toByteArray(), { 2600 }, 10, emptyList())
     val x3late = certs.identity("x3", "tempus_edge", 1000, 4000, pAddr)
-    must(dial(keAddr, x3late, late, Request.Shuffle("tempus_edge", listOf(x3late.entry(9))), settings).what == "reply", "E8 the shuffle into KH was not answered")
+    must(dial(keAddr, keyAt.getValue(keAddr), x3late, late, Request.Shuffle("tempus_edge", listOf(x3late.entry(9))), settings).what == "reply", "E8 the shuffle into KH was not answered")
     quiet()
     tool("peer names-k9")
     kh.fire("tick tempus_edge")
@@ -349,7 +355,7 @@ private fun net(argv: Array<String>) {
     kc.await("^application: told \\(86\\)")
     kc.audit()
     val shut = tool("pydial kc good")
-    must(shut == "closed" || shut == "tls_failed", "E10 a connection to the waiting node was not closed: $shut")
+    must(shut == "closed" || shut == "handshake_failed", "E10 a connection to the waiting node was not closed: $shut")
     step("E10 an accepted connection is closed at once", kc.audit().removePrefix("[tempus audit] "))
     kc.fire("join tempus_edge")
     step("E11 the join's retry falls due", kc.await("^join: the request for tempus_edge waits until the system clock is read again$").removePrefix("join: "))
@@ -370,12 +376,12 @@ private fun net(argv: Array<String>) {
     kc.await("^application: told \\(87\\)")
     kc.audit()
     val shut2 = tool("pydial kc good")
-    must(shut2 == "closed" || shut2 == "tls_failed", "E15 a connection to the stopped node was not closed: $shut2")
+    must(shut2 == "closed" || shut2 == "handshake_failed", "E15 a connection to the stopped node was not closed: $shut2")
     step("E15 an accepted connection is closed at once", kc.audit().removePrefix("[tempus audit] "))
     kc.reading(2000)
     kc.fire("tick tempus_edge")
     val shut3 = tool("pydial kc good")
-    must(shut3 == "closed" || shut3 == "tls_failed", "E16 the stopped node served a connection after a later good reading: $shut3")
+    must(shut3 == "closed" || shut3 == "handshake_failed", "E16 the stopped node served a connection after a later good reading: $shut3")
     step("E16 a later good reading changes nothing: no line, no tick, and a connection", kc.audit().removePrefix("[tempus audit] "))
     must(kc.lines.snapshot().count { it.startsWith("clock: ") } == 5 && kc.lines.snapshot().none { it.startsWith("tick ") }, "E16 the stopped node wrote a clock line or ticked")
     kc.node.close(); ks2.node.close()
@@ -390,7 +396,7 @@ private fun net(argv: Array<String>) {
     hosted.add(kp)
     kp.await("^join: no sentinel is configured$")
     tool("start q")
-    val qId = hex(peerId(certificateKey(certs.cert("x2")))).take(8)
+    val qId = hex(peerId(qKey)).take(8)
     kp.await("^view tempus_edge: $qId@0$")
     quiet()
     step("F1 the Silica node Q, not a test node either, joined through KP by the machine's clock on both sides", "yes")
@@ -402,15 +408,15 @@ private fun net(argv: Array<String>) {
         // atom table also serves the two test programs, so Q holds the atoms `tick` and `clock` and says "unknown kind";
         // a Silica program built without the test unit (node P of trials/t6_tempus_clock) does not hold them and says
         // "unknown_atom", as the Kotlin node does.
-        val head = Regex("^\\[tempus audit\\] admitted peer=\\S+ tempus_edge, token and proof of possession / \\[tempus audit\\] protocol_error peer=\\S+ not a request: ")
+        val head = Regex("^\\[tempus audit\\] admitted peer=\\S+ tempus_edge, token and handshake / \\[tempus audit\\] protocol_error peer=\\S+ not a request: ")
         must(saw == saw2 && head.containsMatchIn(silica) && head.containsMatchIn(kotlin), "F2 $what: the Silica node wrote `$silica` ($saw), the Kotlin node `$kotlin` ($saw2)")
         step("F2 $what", "the peer sees: $saw; Q: ${silica.substringAfterLast("] ")}; KP: ${kotlin.substringAfterLast("] ")}")
     }
     kp.await("^tick tempus_edge: shuffle merged$", 45000)
     step("F3 KP's own timer ticked its edge store: it shuffled with Q", "merged")
-    val real = Verifier(producerPub, "k1".toByteArray(), { System.currentTimeMillis() / 1000 }, 10, whitelist.values.map { fingerprint(it) }.toSet())
+    val real = Verifier(producerPub, "k1".toByteArray(), { System.currentTimeMillis() / 1000 }, 10, whitelist.values.map { peerId(it) })
     val x3far = certs.identity("x3", "tempus_edge", 1000, far, pAddr)
-    val out = dial(qAddr, x3far, real, Request.Sample("tempus_sentinel", 2), settings)
+    val out = dial(qAddr, qKey, x3far, real, Request.Sample("tempus_sentinel", 2), settings)
     must(out.what == "reply", "F4 Q did not answer: ${out.line()}")
     step("F4 Q keeps KP in its sentinel store", shown(out))
     quiet()

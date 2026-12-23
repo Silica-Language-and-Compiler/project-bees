@@ -35,7 +35,12 @@ Parts, each written to the transcript (walk.sout) as it goes, each step checked 
      tick and clock frames refused by both in the same words.
   5  the clock's choices on Python nodes, with the test clock.
 The outputs: dangerous_q.sout, dangerous_a.sout, dangerous_w.sout (the Silica nodes), py_p.sout, py_s.sout, py_r.sout,
-py_h.sout, py_t.sout, py_v.sout (the Python nodes) and walk.sout. Keys, certificates and tokens are TEST ONLY.
+py_h.sout, py_t.sout, py_v.sout (the Python nodes) and walk.sout. Keys and tokens are TEST ONLY.
+
+tempus/2 (development-plan/semp-pqnoise.md 14.12). A Silica node's identity is made by a provisioning run in its own
+directory (its key store is there) and is new in every run: its peer id is written <q>, <a> or <w> in every output.
+A Python node's identity key is a file this tool writes from a fixed seed (keys/NAME-key.pem). A connection is dialed
+to a key: this tool keeps, for every address, the key of the peer that listens there (KEYS).
 """
 import json
 import os
@@ -48,7 +53,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import bees_tempus_certs as certs  # noqa: E402
 import bees_tempus_trial as T  # noqa: E402
 import trial_ports  # noqa: E402
 
@@ -63,12 +67,30 @@ import bees_tempus_peer  # noqa: E402
 A_ = c.Atom
 BASE = trial_ports.TABLE["c7_tempus_node_python"][0]
 Q, A, P, S, R, W, H, TT, V, DEAD, XL, HOSTILE = ("127.0.0.1:%d" % (BASE + k) for k in range(12))
-CERTS = os.path.join(ROOT, "trials", "t5_tempus_tls", "certs")
 PROD, OLD = c.fixture_key(0), c.fixture_key(96)
-PROD_PUB = c._raw_public(PROD)
-# the tempus whitelist of every node of this trial, in the order the Silica nodes number it (roles/node.role)
-WHITELIST = ("sentinel", "bridge", "x4")
+PROD_PUB = c.producer_pub(PROD)
+# TEST ONLY identities by name: the first byte of each one's seed (bees_tempus_testing.seed_of)
+SEEDS = {"node": 32, "other": 64, "sentinel": 128, "bridge": 160, "x1": 176, "x2": 192, "x3": 208, "x4": 224}
+# The tempus whitelist of every node of this trial, in the order every node numbers it: the Silica sentinel Q (its key
+# is made when the trial runs), then the identities `bridge` (the Python sentinels S and V), `x4` (the Python sentinel R)
+# and `sentinel` (the Python sentinel H).
+WHITELIST = ("q", "bridge", "x4", "sentinel")
+KEYS = {}            # address -> the public key of the peer that listens there
+NET = [None]         # the Silica nodes (tools/bees_tempus_trial.py Net), once they have their identities
 SAID = []
+
+
+def pub(name):
+    return NET[0].key("q") if name == "q" else c.Identity(c.seed_of(SEEDS[name]), b"").pub
+
+
+def keyfile(leaf, name):
+    return os.path.join(leaf, "keys", name + "-key.pem")
+
+
+def dial(addr, who, verifier, body, **kw):
+    """the test support's dial, to the key of the peer that listens at addr"""
+    return c.dial(addr, kw.pop("key", None) or KEYS[addr], who, verifier, body, **kw)
 
 
 def say(text):
@@ -76,17 +98,22 @@ def say(text):
 
 
 def token(name, typ, exp=2000, **kw):
-    return c.make_token(kw.get("signer", PROD), kw.get("kid", "k1"), certs.public_bytes(name), typ, kw.get("nbf", 1000), exp)
+    return c.make_token(kw.get("signer", PROD), kw.get("kid", "k1"), pub(name), typ, kw.get("nbf", 1000), exp)
 
 
-def whitelist_dir(leaf):
-    """the whitelist as a directory of certificates, named so that their order is the Silica nodes' order"""
-    path = os.path.join(leaf, "whitelist")
-    shutil.rmtree(path, ignore_errors=True)
-    os.makedirs(path)
+def key_files(leaf):
+    """what the Python nodes' configurations name: each identity's key file (keys/), the producer's public key, and
+    the whitelist as a directory of public key files, named so that their order is WHITELIST's"""
+    for d in ("keys", "whitelist"):
+        shutil.rmtree(os.path.join(leaf, d), ignore_errors=True)
+        os.makedirs(os.path.join(leaf, d))
+    for name, first in SEEDS.items():
+        os.rename(c.Identity(c.seed_of(first), b"").write_pem(os.path.join(leaf, "keys")), keyfile(leaf, name))
+    with open(os.path.join(leaf, "keys", "producer.pub"), "w") as f:
+        f.write(PROD_PUB.hex() + "\n")
     for k, name in enumerate(WHITELIST):
-        shutil.copy(os.path.join(CERTS, name + ".pem"), os.path.join(path, "%d-%s.pem" % (k, name)))
-    return path
+        with open(os.path.join(leaf, "whitelist", "%d-%s.pub" % (k, name)), "w") as f:
+            f.write(pub(name).hex() + "\n")
 
 
 def values(leaf, role, name, addr, sentinels, **kw):
@@ -95,14 +122,14 @@ def values(leaf, role, name, addr, sentinels, **kw):
          "edge": {"capacity": 4, "shuffle_length": 3, "tick_ms": 1000},
          "bridge": {"capacity": 4, "shuffle_length": 2, "tick_ms": 1000},
          "sentinel": {"capacity": 4, "shuffle_length": 2, "tick_ms": 1000},
-         "producer_key": ["k1", PROD_PUB.hex()],
-         "identity_keyfile": os.path.join(CERTS, name + "-key.pem"), "identity_certfile": os.path.join(CERTS, name + ".pem"),
-         "whitelist_cert_dir": os.path.join(leaf, "whitelist"),
+         "producer_key": ["k1", os.path.join(leaf, "keys", "producer.pub")],
+         "identity_keyfile": keyfile(leaf, name),
+         "whitelist_key_dir": os.path.join(leaf, "whitelist"),
          "shuffle_timeout_ms": 2000, "inflight_max": 2, "clock_skew_ms": 10000,
          "clock_back": "follow", "clock_fail": "pause", "clock_read_ms": 1000,
          "join_retry_initial_ms": 200, "join_retry_max_ms": 800}
     if sentinels:
-        v["sentinels"] = [[s.rpartition(":")[0], int(s.rpartition(":")[2]), "%d-%s.pem" % (WHITELIST.index(n), n)] for s, n in sentinels]
+        v["sentinels"] = [[s.rpartition(":")[0], int(s.rpartition(":")[2]), "%d-%s.pub" % (WHITELIST.index(n), n)] for s, n in sentinels]
     v.update(kw)
     return v
 
@@ -115,7 +142,10 @@ class PyNode:
         self.tag, self.leaf = tag, leaf
         self.lines, self.seen, self.lock = [], 0, threading.Condition()
         self.clock, self.timers = c.TestClock(clock), c.TestTimers()
-        conf = bees_tempus_config.node_config(values(leaf, role, name, addr, sentinels, **kw))
+        v = values(leaf, role, name, addr, sentinels, **kw)
+        v["producer_key"] = tuple(v["producer_key"])
+        conf = bees_tempus_config.node_config(v)
+        KEYS[addr] = pub(name)
         self.node = bees_tempus_node.Node(conf, token=token(name, typ, exp), address=addr, on_event=self.told,
                                           log=self.line, clock=self.clock, timers=self.timers, random=c.TestRandom())
         self.id8 = bees_tempus_node.peer8(self.node.identity.peer_id)
@@ -173,28 +203,28 @@ class PyNode:
     def stop(self):
         self.node.stop()
         with open(os.path.join(self.leaf, "py_%s.sout" % self.tag), "w") as f:
-            f.write(self.text())
+            f.write(NET[0].rename(self.text()))
 
 
 def line(out):
-    """What this tool's peer saw of a connection, as one line. The text of a failed handshake is the TLS library's own;
-    and the step at which a peer finds its connection closed depends on which of two frames in flight came first, so
-    of a close only the fact is kept (and that it was made on purpose, where it was)."""
-    if out.what == "tls_failed":
-        return "tls_failed"
+    """What this tool's peer saw of a connection, as one line. Of a handshake that failed only the fact is kept; and
+    the step at which a peer finds its connection closed depends on which of two frames in flight came first, so of a
+    close only the fact is kept (and that it was made on purpose, where it was)."""
+    if out.what == "handshake_failed":
+        return "no session"
     if out.what == "closed":
         return "closed, on purpose" if out.reason == c.ON_PURPOSE else "closed"
     return re.sub(r" peer=[0-9a-f]+", "", out.line())     # the peer is the node asked: Q or S
 
 
-AUDIT = re.compile(r"^\[tempus audit\] (?!tls_established)")
+AUDIT = re.compile(r"^\[tempus audit\] (?!pq_established)")
 CID = re.compile(r" [ad]\d+$")
 CLOSED = re.compile(r"^(\[tempus audit\] closed_by_peer) peer=\S+ stage [a-z_]+")
 
 
 def audit_since(text, mark):
-    """the audit lines a node wrote after `mark` characters of its output, without the lines that only say a TLS
-    connection was made, and with the connection's number written N (the two nodes count their own connections)"""
+    """the audit lines a node wrote after `mark` characters of its output, without the lines that only say a
+    session was made, and with the connection's number written N (the two nodes count their own connections)"""
     out = []
     for ln in text[mark:].split("\n"):
         if AUDIT.match(ln):
@@ -206,6 +236,10 @@ class Walk:
     def __init__(self, leaf):
         self.leaf = leaf
         self.silica, self.py = {}, {}
+        self.net = NET[0] = T.Net(leaf, {n: "nodes/%s/dangerous_%s" % (n, n) for n in ("q", "a", "w")})
+        KEYS.update({Q: self.net.key("q"), A: self.net.key("a"), W: self.net.key("w")})
+        key_files(leaf)
+        self.wl = [c.peer_id(pub(n)) for n in WHITELIST]
         self.peer = T.Peer()                                               # the producer key, kid k1, the clock 1500, skew 10
         self.v = self.peer.verifier
         self.d = c.fixture_identity(112, "tempus_edge", 1000, 3000, addr=DEAD)   # this tool's own peer
@@ -213,7 +247,13 @@ class Walk:
 
     # ---- processes
     def start(self, name, ready):
-        n = self.silica[name] = T.Node(os.path.join(self.leaf, "nodes", name), "dangerous_" + name)
+        """a Silica node with its values (roles/node.role): Q the first sentinel; A joins through the Python sentinel S
+        (identity `bridge`); W through the Python sentinel R (identity `x4`), with a token valid by any present clock"""
+        net = self.net
+        token_of = {"q": net.token("q", "tempus_sentinel"), "a": net.token("a", "tempus_edge"),
+                    "w": net.token("w", "tempus_edge", 1000, 4000000000)}[name]
+        sents = {"q": [], "a": [(S, pub("bridge"))], "w": [(R, pub("x4"))]}[name]
+        n = self.silica[name] = net.node(name, net.args(name, token_of, self.wl, sents))
         n.wait(ready)
         T.quiet()
         return n
@@ -229,7 +269,7 @@ class Walk:
 
     def tick(self, addr, store, who=None):
         """the test-only tick frame, to a Silica test node; its answer comes when the tick has ended"""
-        out = c.dial(addr, who or self.d, self.v, c.tick(store), timeout=8.0)
+        out = dial(addr, who or self.d, self.v, c.tick(store), timeout=8.0)
         T.check(out.what == "reply" and out.kind == "done", "a tick to %s: %s" % (addr, out.line()))
         T.quiet()
 
@@ -238,26 +278,28 @@ class Walk:
             n.stop()
         for name in list(self.silica):
             self.silica.pop(name).stop()
+        self.net.forget()
 
     # ---- part 1
     def part1(self):
         say("part 1: a mixed network of Silica nodes (Q a sentinel, A an edge) and Python nodes (S a sentinel, P an edge)")
         q = self.start("q", r"^join: no sentinel is configured$")
-        s = self.python("s", "sentinel", "bridge", "tempus_sentinel", S, [(Q, "sentinel")])
+        s = self.python("s", "sentinel", "bridge", "tempus_sentinel", S, [(Q, "q")])
         s.wait(r"^join: done$")
         q.wait(r"^view tempus_sentinel: %s@0$" % s.id8)
         T.quiet()
         say("S, a Python sentinel, joined through the Silica sentinel Q; S holds: %s" % s.views())
-        T.check(s.view("tempus_sentinel") == "9e1113ab@0", "S did not keep the sentinel it joined through")
+        q8, a8 = self.net.ids["q"]["id"][:8], self.net.ids["a"]["id"][:8]
+        T.check(s.view("tempus_sentinel") == q8 + "@0", "S did not keep the sentinel it joined through")
         a = self.start("a", r"^join: done$")
-        s.wait(r"^view tempus_edge: b19edad2@0$")
+        s.wait(r"^view tempus_edge: %s@0$" % a8)
         say("A, a Silica edge, joined through the Python sentinel S; S holds: %s" % s.views())
         p = self.python("p", "edge", "other", "tempus_edge", P, [(S, "bridge")])
         p.wait(r"^join: done$")
         T.quiet()
         say("P, a Python edge, joined through S; P holds: %s" % p.views())
         say("S holds: %s" % s.views())
-        T.check(p.view("tempus_edge") == "b19edad2@0", "P was not told of A by its sentinel")
+        T.check(p.view("tempus_edge") == a8 + "@0", "P was not told of A by its sentinel")
         # shuffles of the edge store, started by each side
         p.fire("tick tempus_edge")
         p.wait(r"^tick tempus_edge: shuffle merged$")
@@ -267,7 +309,7 @@ class Walk:
         self.tick(A, "tempus_edge")
         a.wait(r"^tick tempus_edge: shuffle merged$")
         say("A ticked its edge store and shuffled with the Python edge P; P holds: %s" % p.views())
-        T.check(p.view("tempus_edge") == "b19edad2@0", "P does not hold A after A's shuffle")
+        T.check(p.view("tempus_edge") == a8 + "@0", "P does not hold A after A's shuffle")
         # shuffles of the sentinel store between the two sentinels, started by each side
         s.fire("tick tempus_sentinel")
         s.wait(r"^tick tempus_sentinel: shuffle merged$")
@@ -318,15 +360,15 @@ class Walk:
         T.check(lines_q == lines_s and lines_q, "case `%s`: the Silica node wrote %s and the Python node wrote %s" % (name, lines_q, lines_s))
 
     def dialer(self, who, body, **kw):
-        return lambda addr: line(c.dial(addr, who, self.v, body, timeout=6.0, **kw))
+        return lambda addr: line(dial(addr, who, self.v, body, timeout=6.0, **kw))
 
-    def no_tls(self, who, body, **kw):
-        """A dial that must end with no tempus/1 connection. How a peer learns of that differs between the two TLS
-        libraries (an alert during the handshake, or a close after it), so only the fact is kept."""
+    def no_session(self, who, body, **kw):
+        """A dial that must end with no tempus/2 session: the node refuses the handshake or the first sealed message.
+        Only the fact is kept."""
         def act(addr):
-            out = c.dial(addr, who, self.v, body, timeout=6.0, **kw)
-            T.check(out.what in ("tls_failed", "closed") and out.advert is None, "a dial to %s that must fail in TLS: %s" % (addr, out.line()))
-            return "no tempus/1 connection"
+            out = dial(addr, who, self.v, body, timeout=6.0, **kw)
+            T.check(out.what in ("handshake_failed", "closed") and out.advert is None, "a dial to %s that must fail in the handshake: %s" % (addr, out.line()))
+            return "no tempus/2 session"
         return act
 
     def part2(self):
@@ -346,26 +388,26 @@ class Walk:
         self.same("a token whose sub is another key", self.dialer(d.with_token(tok(sub=x1.pub)), smp))
         self.same("a token that is not a token", self.dialer(d.with_token(tok()[:-1]), smp))
         # ---- the advert
-        self.same("an advert whose pub is not the key of the TLS certificate (the binding)", self.dialer(d, smp, misbehaviour=c.wrong_advert(x2.advert())))
+        self.same("an advert whose pub is not the key of the handshake (the binding)", self.dialer(d, smp, misbehaviour=c.wrong_advert(x2.advert())))
         wrong_id = c.advert(c.descriptor(c.peer_id(x1.pub), d.pub, DEAD, d.token))
         self.same("an advert whose id is not the hash of its pub", self.dialer(d, smp, misbehaviour=c.wrong_advert(wrong_id)))
-        short_id = c.etf_encode({A_("t"): A_("advert"), A_("ver"): 1, A_("d"): {A_("id"): bytes(63), A_("pub"): d.pub, A_("addr"): b"127.0.0.1:1", A_("token"): d.token}})
+        short_id = c.etf_encode({A_("t"): A_("advert"), A_("ver"): 2, A_("d"): {A_("id"): bytes(63), A_("pub"): d.pub, A_("addr"): b"127.0.0.1:1", A_("token"): d.token}})
         self.same("an advert whose id is 63 bytes", self.dialer(d, smp, misbehaviour=c.wrong_advert(short_id)))
-        ver2 = c.etf_encode({A_("t"): A_("advert"), A_("ver"): 2, A_("d"): d.descriptor()})
-        self.same("an advert of version 2", self.dialer(d, smp, misbehaviour=c.wrong_advert(ver2)))
+        ver1 = c.etf_encode({A_("t"): A_("advert"), A_("ver"): 1, A_("d"): d.descriptor()})
+        self.same("an advert of version 1 (tempus/1's)", self.dialer(d, smp, misbehaviour=c.wrong_advert(ver1)))
         self.same("a sample where the advert is due", self.dialer(d, smp, misbehaviour=c.wrong_advert(smp)))
         self.same("a frame above the ceiling where the advert is due", self.dialer(d, smp, misbehaviour=c.oversize_frame_at("advert")))
         # ---- the tempus whitelist, both ways
-        self.same("a tempus_sentinel token under a certificate that is not in the whitelist", self.dialer(d.with_token(tok(typ="tempus_sentinel")), smp))
-        self.same("a tempus_bridge token under a certificate that is not in the whitelist", self.dialer(d.with_token(tok(typ="tempus_bridge")), smp))
-        listed = c.Identity(bytes(range(224, 256)), token("x4", "tempus_edge", 3000), DEAD, cert_pem=T.cert("x4"))
-        self.same("a tempus_edge token under a certificate of the whitelist", self.dialer(listed, smp))
-        # ---- the proof of possession
-        self.same("a proof over another nonce", self.dialer(d, smp, misbehaviour=c.wrong_proof_other_nonce()))
-        self.same("a proof by another key", self.dialer(d, smp, misbehaviour=c.wrong_proof_other_key(c.fixture_key(224))))
-        self.same("a proof of 63 bytes", self.dialer(d, smp, misbehaviour=c.wrong_proof_bytes(bytes(63))))
-        self.same("no proof: the request where the response is due", self.dialer(d, smp, misbehaviour=c.no_proof()))
-        self.same("a sample where the challenge is due", self.dialer(d, smp, misbehaviour=c.wrong_frame_at("challenge", smp)))
+        self.same("a tempus_sentinel token with a peer id that is not in the whitelist", self.dialer(d.with_token(tok(typ="tempus_sentinel")), smp))
+        self.same("a tempus_bridge token with a peer id that is not in the whitelist", self.dialer(d.with_token(tok(typ="tempus_bridge")), smp))
+        listed = c.fixture_identity(SEEDS["x4"], "tempus_edge", 1000, 3000, addr=DEAD)
+        self.same("a tempus_edge token with a peer id of the whitelist", self.dialer(listed, smp))
+        # ---- the session: tempus/2 has no proof of possession of its own, the handshake is the proof
+        self.same("the node's address dialed with another peer's key", self.no_session(d, smp, key=x1.pub))
+        self.same("a first sealed message with one bit changed", self.no_session(d, smp, **c.tampered_session()))
+        self.same("another prologue (tempus/1)", self.no_session(d, smp, **c.other_prologue()))
+        self.same("bytes that are no handshake message", self.no_session(d, smp, **c.raw_handshake(b"hello" * 8)))
+        self.same("a first message of the right length, all zeros", self.no_session(d, smp, **c.raw_handshake(bytes(10000))))
         # ---- the request and its bounds
         self.same("a sample of 9 from a store whose shuffle length is 3", self.dialer(d, c.sample("tempus_edge", 9)))
         self.same("a sample of 3 from a store whose shuffle length is 2", self.dialer(d, c.sample("tempus_bridge", 3)))
@@ -390,12 +432,8 @@ class Walk:
         self.same("a frame above the ceiling where the request is due", self.dialer(d, smp, misbehaviour=c.oversize_frame_at("request")))
         # ---- closes and silence
         self.same("the peer closes after its advert", self.dialer(d, smp, misbehaviour=c.close_after_advert()))
-        self.same("the peer is silent where its challenge is due, past the connection's one bound", self.dialer(d, smp, misbehaviour=c.silent_at("challenge", 3.0)))
-        # ---- TLS
-        self.same("TLS 1.2", self.no_tls(d, smp, **c.tls12_only()))
-        self.same("another ALPN name", self.no_tls(d, smp, **c.other_alpn()))
-        self.same("no certificate", self.no_tls(d, smp, **c.no_certificate()))
-        self.same("a certificate whose key is not Ed25519", self.no_tls(d, smp, **c.p256_cert()))
+        self.same("the peer is silent where its request is due, past the connection's one bound", self.dialer(d, smp, misbehaviour=c.silent_at("request", 3.0)))
+        self.same("the peer finishes the handshake and seals nothing, past the connection's one bound", self.dialer(d, smp, misbehaviour=c.silent_at("advert", 3.0)))
         # ---- the limit of accepted connections served at once (inflight_max 2)
         self.same("a third connection while two are served", self.three)
 
@@ -403,12 +441,12 @@ class Walk:
         seen = []
 
         def hold():
-            seen.append(line(c.dial(addr, self.d, self.v, c.sample("tempus_edge", 2), timeout=6.0, misbehaviour=c.silent_at("challenge", 1.6))))
+            seen.append(line(dial(addr, self.d, self.v, c.sample("tempus_edge", 2), timeout=6.0, misbehaviour=c.silent_at("request", 1.6))))
         held = [threading.Thread(target=hold) for _ in range(2)]
         for t in held:
             t.start()
             time.sleep(0.4)
-        third = line(c.dial(addr, self.d, self.v, c.sample("tempus_edge", 2), timeout=6.0))
+        third = line(dial(addr, self.d, self.v, c.sample("tempus_edge", 2), timeout=6.0))
         for t in held:
             t.join()
         return "%s; the two that were served: %s" % (third, ", ".join(sorted(seen)))
@@ -417,13 +455,13 @@ class Walk:
     def part3(self):
         say("part 3: the extension as a peer that is not a node (bees_tempus_peer.dial and Listener)")
         px, cd = bees_tempus_peer, bees_tempus_codec
-        fps = [bees_tempus_admission.fingerprint(bees_tempus_admission.certificate_der(T.cert(n))) for n in WHITELIST]
-        v = bees_tempus_admission.Verifier(PROD_PUB, "k1", 1500, 10, fps)
-        me = px.Identity(os.path.join(CERTS, "x3.pem"), os.path.join(CERTS, "x3-key.pem"), token("x3", "tempus_edge", 3000), XL)
+        v = bees_tempus_admission.Verifier(PROD_PUB, "k1", 1500, 10, self.wl)
+        me = px.Identity(keyfile(self.leaf, "x3"), token("x3", "tempus_edge", 3000), XL)
+        KEYS[XL] = me.pub
         show = lambda out: re.sub(r" peer=[0-9a-f]+", "", out.line())  # noqa: E731
-        dial = lambda addr, body: px.dial(addr, me, v, body, timeout=4.0, shuffle_length=3)  # noqa: E731
+        dial = lambda addr, body: px.dial(addr, KEYS[addr], me, v, body, timeout=4.0, shuffle_length=3)  # noqa: E731
         q = self.silica["q"]
-        # against a Silica node: the whitelist rule passes (Q's certificate is entry 0), the reply is the reply of the
+        # against a Silica node: the whitelist rule passes (Q's peer id is entry 0), the reply is the reply of the
         # request and its entries verify
         out = dial(Q, cd.sample("tempus_edge", 3))
         T.check(out.what == "reply" and out.kind == "sample_reply" and out.typ == "tempus_sentinel", "the extension's sample of Q: " + out.line())
@@ -439,7 +477,7 @@ class Walk:
         say("a call to Q, which serves no call: %s" % show(out))
         T.quiet()
         # listening: Q holds this peer in its edge store (the samples above put it there) and dials it at its next tick.
-        # The listener was given no certificate of Q in advance.
+        # The listener was given no key of Q in advance: a listener learns its dialer's key in the handshake.
         asked = []
 
         def serve(rq):
@@ -452,7 +490,8 @@ class Walk:
         T.check(len(outs) == 1 and outs[0].what == "served" and outs[0].typ == "tempus_sentinel", "the extension's listener, dialed by Q: %s" % outs)
         say("the extension's listener, dialed by Q at Q's tick: %s; it was asked: %s" % (show(outs[0]), asked[0]))
         # against a peer that answers wrongly: every reply that is not the reply of its request is refused
-        x1 = c.Identity(bytes(range(176, 208)), token("x1", "tempus_edge", 3000), HOSTILE, cert_pem=T.cert("x1"))
+        x1 = c.fixture_identity(SEEDS["x1"], "tempus_edge", 1000, 3000, addr=HOSTILE)
+        KEYS[HOSTILE] = x1.pub
         x2 = c.fixture_identity(192, "tempus_edge", 1000, 3000, addr=DEAD)
         x4 = c.fixture_identity(64, "tempus_edge", 1000, 3000, addr=DEAD)
         forged = c.fixture_identity(192, "tempus_edge", 1000, 3000, addr=DEAD, producer=OLD)
@@ -469,20 +508,20 @@ class Walk:
             ("a reply with an entry whose token another key signed", smp, lambda rq: c.sample_reply("tempus_edge", [x2.entry(1), forged.entry(0)]), {}, x1),
             ("the test unit's done frame", smp, lambda rq: c.done(), {}, x1),
             ("a reply whose atom is not UTF-8", smp, lambda rq: c.send_raw(bad_atom), {}, x1),
-            ("a frame above the ceiling", smp, lambda rq: c.send_raw(b"\x00\x02\x00\x01"), {}, x1),
+            ("a frame above the ceiling", smp, lambda rq: c.send_raw(b"\x00\x10\x00\x01"), {}, x1),
             ("a result with the call's req_id", cd.call_frame("r1", "erlang", "ok", [1]), lambda rq: result(b"r1"), {}, x1),
             ("a result with another req_id", cd.call_frame("r1", "erlang", "ok", [1]), lambda rq: result(b"zz"), {}, x1),
             ("a result to a cast", cd.call_frame("r1", "erlang", "ok", [1], kind="cast"), lambda rq: result(b"r1"), {}, x1),
             ("no reply", smp, lambda rq: c.CLOSE, {}, x1),
-            ("an advert under another certificate (the binding), with an expired token", smp, good,
+            ("an advert of another peer's key (the binding), with an expired token", smp, good,
              {"misbehaviour": c.wrong_advert(c.fixture_identity(192, "tempus_edge", 1000, 1400, addr=DEAD).advert())}, x1),
-            ("an advert with a tempus_sentinel token under a certificate that is not in the whitelist", smp, good, {},
+            ("an advert with a tempus_sentinel token and a peer id that is not in the whitelist", smp, good, {},
              x1.with_token(token("x1", "tempus_sentinel", 3000))),
             ("an advert with a token under another kid", smp, good, {}, x1.with_token(token("x1", "tempus_edge", 3000, signer=OLD, kid="k0"))),
-            ("a wrong proof", smp, good, {"misbehaviour": c.wrong_proof_other_nonce()}, x1),
+            ("a handshake with another prologue (tempus/1)", smp, good, {"prologue": b"tempus/1"}, x1),
         )
         for name, request, answer, switches, who in cases:
-            with c.Listener(who, self.v, answer, [T.cert("x3")], port=BASE + 11, timeout=4.0, **switches):
+            with c.Listener(who, self.v, answer, port=BASE + 11, timeout=4.0, **switches):
                 out = dial(HOSTILE, request)
             say("against a peer that sends %s: %s" % (name, show(out)))
             T.check((out.what == "reply") == name.startswith(("a good", "a result with the call")), "the extension's dial, `%s`: %s" % (name, out.line()))
@@ -501,16 +540,16 @@ class Walk:
             f.write(token("x4", "tempus_sentinel", 4000000000).hex() + "\n")
         with open(os.path.join(leaf, "r_app.json"), "w") as f:
             json.dump(v, f, indent=1)
-        r = T.Node(leaf, "r_app.py")
+        KEYS[R] = pub("x4")
+        r = T.Node(leaf, "r_app.py", rename=self.net.rename)
         self.silica["r_app"] = r                       # stopped like a Silica node on a failure
         r.wait(r"^join: no sentinel is configured$")
-        w = self.silica["w"] = T.Node(os.path.join(leaf, "nodes", "w"), "dangerous_w")
-        w.wait(r"^join: done$")
+        w = self.start("w", r"^join: done$")
         say("W, a Silica edge, joined through the Python sentinel R")
         far = self.far
 
         def frames(addr):
-            return "; ".join("%s: %s" % (name, line(c.dial(addr, far, self.v, body, timeout=6.0))) for name, body in (
+            return "; ".join("%s: %s" % (name, line(dial(addr, far, self.v, body, timeout=6.0))) for name, body in (
                 ("tick", c.tick("tempus_edge")), ("clock", c.clock(1500000)), ("clock with a later reading", c.clock(1500000, 100, 1600000))))
         mr, mw = len(r.text()), len(w.text())
         seen_w = frames(W)
@@ -534,12 +573,12 @@ class Walk:
 
     # ---- part 5
     def shut(self, addr):
-        out = c.dial(addr, self.d, self.v, c.sample("tempus_edge", 2), timeout=4.0)
-        T.check(out.what in ("closed", "tls_failed"), "a connection to %s was not closed at once: %s" % (addr, out.line()))
+        out = dial(addr, self.d, self.v, c.sample("tempus_edge", 2), timeout=4.0)
+        T.check(out.what in ("closed", "handshake_failed"), "a connection to %s was not closed at once: %s" % (addr, out.line()))
         return "closed"
 
     def ask(self, addr, who=None, verifier=None):
-        return line(c.dial(addr, who or self.d, verifier or self.v, c.sample("tempus_edge", 2), timeout=4.0))
+        return line(dial(addr, who or self.d, verifier or self.v, c.sample("tempus_edge", 2), timeout=4.0))
 
     def part5(self):
         say("part 5: the clock's choices on Python nodes; the readings are the test clock's")
@@ -585,7 +624,7 @@ class Walk:
         say("H was given a new token: it ticks again, and the same peer: %s" % self.ask(H, d, late))
         # the producer's key changes: the application gives the node the new one
         new = c.fixture_key(160)
-        h.node.set_producer_key("k9", c._raw_public(new))
+        h.node.set_producer_key("k9", c.producer_pub(new))
         h.wait(r"^producer key replaced, kid k9$")
         say("H was given the producer's new key, kid k9; a peer with a token under k1: %s" % self.ask(H))
         h.wait(r"key_rotated peer=\S+ the peer's token is under another kid; it was told the current one")
@@ -632,7 +671,6 @@ def main(argv):
         print(__doc__)
         return 2
     leaf = os.path.abspath(argv[1])
-    whitelist_dir(leaf)
     walk = Walk(leaf)
     rc = 0
     try:
@@ -653,7 +691,7 @@ def main(argv):
     finally:
         walk.close()
     with open(os.path.join(leaf, "walk.sout"), "w") as f:
-        f.write("".join(ln + "\n" for ln in SAID))
+        f.write(walk.net.rename("".join(ln + "\n" for ln in SAID)))
         f.write("exit=%d\n" % rc)
     if rc == 0:
         print("[c7_tempus_node_python] the walk ended: %d lines" % len(SAID))

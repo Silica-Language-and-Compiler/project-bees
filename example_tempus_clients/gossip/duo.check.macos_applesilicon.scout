@@ -1,0 +1,14 @@
+TEMPUS gossip example `duo`: 4 instances on 127.0.0.1, one network; every edge was given the sentinel's address and public key only
+  s   tempus_sentinel  silica driver  identity sentinel  (made for this run)  127.0.0.1:24800
+  e1  tempus_edge      silica driver  identity node      (made for this run)  127.0.0.1:24801
+  e2  tempus_edge      python driver  identity other     61b827134497970c     127.0.0.1:24802
+  e3  tempus_edge      python driver  identity x1        1cf1426431d94421     127.0.0.1:24803
+s learned of, in its edge store: e1 e2 e3
+e1 learned of, in its edge store: e2 e3; in its sentinel store: s
+e2 learned of, in its edge store: e1 e3; in its sentinel store: s
+e3 learned of, in its edge store: e1 e2; in its sentinel store: s
+every instance learned of every edge: yes
+every edge learned of the sentinel: yes
+every instance merged a shuffle of its edge store that it started: yes
+no shuffle failed while all instances ran: yes
+every instance ran until it was stopped: yes

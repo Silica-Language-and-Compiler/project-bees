@@ -1,0 +1,11 @@
+TEST ONLY: tick and clock frames are accepted
+clock: the system clock is read
+tempus_sentinel node <s> listening on 127.0.0.1:26300
+store tempus_edge: capacity 4, shuffle length 3
+store tempus_bridge: capacity 4, shuffle length 2
+store tempus_sentinel: capacity 4, shuffle length 2
+join: no sentinel is configured
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a1
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a1
+[tempus audit] permission_denied peer=61b827134497970c erlang:ok/1 a1
+exit=0

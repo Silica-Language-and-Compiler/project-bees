@@ -1,6 +1,6 @@
 # The BEES Specification
 
-**Status: first complete draft, written 2026-12-12 from the working tree of branch `pqc-encrypt-pin-and-boms`.**
+**Status: first complete draft, written 2026-12-12 from the working tree of branch `pqc-encrypt-pin-and-boms`. Brought in line with roadmap D60 (no TLS in SEMP mode) on 2026-12-22, from the working tree of branch `pqc-encrypt-0.2.0-minimal`.**
 BEES is not released. Everything here is version 0 and may change. Each section says whether its subject is built or only designed.
 
 ## Related Documents
@@ -11,14 +11,14 @@ BEES is not released. Everything here is version 0 and may change. Each section 
 | [so-you-want-to-write-a-compiler.md](so-you-want-to-write-a-compiler.md) | The target contract: what a language-to-Silica compiler must do and what BEES provides (§11) |
 | [conformance/README.md](conformance/README.md), [conformance/lowering-choices.md](conformance/lowering-choices.md) | The conformance kit: eight reference programs and the lowering-choices file (§11.3) |
 | [wire-v1.md](wire-v1.md) | The BEAM-mode wire profile: Erlang distribution, handshake version 6, typed ETF payloads (§8.1) |
-| [what-is-required-to-use.md](what-is-required-to-use.md) | What a programmer installs: the TLS engine, versions, known limits (§1.5) |
+| [what-is-required-to-use.md](what-is-required-to-use.md) | What a programmer installs: the TLS engine of BEAM mode, PQC_encrypt, versions, known limits (§1.5) |
 | [cryptography.md](cryptography.md) | Every algorithm, protocol, key, token and certificate BEES uses (§10.6) |
 | [cbom.cdx.json](cbom.cdx.json), [bom.cdx.json](bom.cdx.json) | The cryptographic bill of materials and the bill of materials, CycloneDX |
 | [../documents/semp.md](../documents/semp.md), [../documents/trust.md](../documents/trust.md), [../documents/tempus.md](../documents/tempus.md), [../documents/pqnoise.md](../documents/pqnoise.md) | SEMP, TRUST, TEMPUS and PQNoise in plain words |
 | [../development-plan/inter-nodal-modes.md](../development-plan/inter-nodal-modes.md) | The design of the two inter-nodal modes |
 | [../development-plan/config-passed-in.md](../development-plan/config-passed-in.md) | The configuration records an application passes to BEES |
 | [../development-plan/bees-config-file.md](../development-plan/bees-config-file.md) | The `bees.config` file and every option of it |
-| [../development-plan/semp-pqnoise.md](../development-plan/semp-pqnoise.md) | TRUST and TEMPUS over PQNoise: design, and what is built (sections 14.5 to 14.8) |
+| [../development-plan/semp-pqnoise.md](../development-plan/semp-pqnoise.md) | TRUST and TEMPUS over PQNoise: design, and what is built (sections 14.5 to 14.12; section 14.12 is the record of roadmap D60) |
 | [../development-plan/tempus-design.md](../development-plan/tempus-design.md), [../development-plan/tempus-progress.md](../development-plan/tempus-progress.md) | The TEMPUS design and its progress log |
 | [../development-plan/silica-defects.md](../development-plan/silica-defects.md), [../development-plan/gap-ledger.md](../development-plan/gap-ledger.md) | Known Silica defects (SD-n) and the ledger of what is not built (§12) |
 | [../tools/README.md](../tools/README.md), [../src/README.md](../src/README.md) | The build tools and the source layout |
@@ -62,23 +62,28 @@ A node runs in exactly one mode. No node is both a BEAM-mode node and a SEMP nod
 |---|---|---|
 | What it is | TRUST, TEMPUS, or both in one program (a bridge) | Standard Erlang distribution |
 | Default | Yes. It is the mode a program gets unless it asks for another | No. It is an explicit downgrade, for interoperating with Erlang/OTP nodes |
-| Peer identity | TRUST: the SHA-512 of the peer's certificate (TLS link) or of its ML-KEM-1024 public key (PQNoise link). TEMPUS: the SHA-512 of the peer's Ed25519 public key | A node name and a shared cookie |
-| Discovery | None. A caller dials an explicit host and port. TEMPUS adds gossip sampling among admitted nodes | EPMD (optional) or fixed ports |
+| Peer identity | The SHA-512 of the peer's ML-KEM-1024 public key (1568 bytes). TRUST calls it the fingerprint, TEMPUS the peer id | A node name and a shared cookie |
+| Discovery | None. A caller dials an explicit host and port, and the peer's public key must be known before the dial. TEMPUS adds gossip sampling among admitted nodes | EPMD (optional) or fixed ports |
 | Authority | Nothing is allowed unless granted: a whitelist entry per peer, with a permission spec | Any connected node may send to any name the node serves |
 | Connection shape | TRUST: one request per connection, or a multiplexed session (§5.4). TEMPUS: one request per connection | One long-lived link per peer |
 | A refused peer | Is told nothing. The connection closes with no error body. The refusal is written to the local log | See `wire-v1.md` sections 7 and 8 |
-| Transport | TRUST: mutual TLS 1.3, or a PQNoise pqKK session (chosen when the program is built, §5.5). TEMPUS: mutual TLS 1.3 | TCP, or TLS 1.3 compatible with Erlang's `inet_tls_dist` |
+| Transport | PQNoise sessions through PQC_encrypt, and nothing else. TRUST: `Noise_pqKK_MLKEM1024_AESGCM_SHA512` (§5.5, §8.3). TEMPUS: `Noise_pqIK_MLKEM1024_AESGCM_SHA512` (§6.2, §8.4). No TLS (roadmap D60) | TCP, or TLS 1.3 compatible with Erlang's `inet_tls_dist` |
 | Status | TRUST: Built. TEMPUS: Built in most parts (§6) | Built, tested against stock Erlang/OTP 27 and 28 |
 
-Within SEMP mode a program is a TRUST node, a TEMPUS node, or a bridge that is both. A bridge has two identities and two keys (§6.5).
+Within SEMP mode a program is a TRUST node, a TEMPUS node, or a bridge that is both. A bridge has two identities, both kept in one key store of PQC_encrypt (§6.5).
 
-Status of the move to PQNoise (decision D58):
+**SEMP mode has no TLS (roadmap D60, 2026-12-22).** PQNoise is the Noise Protocol Framework with post-quantum key encapsulation in place of Diffie-Hellman. PQC_encrypt is the Silica extension that provides it (§1.5). Until D60, TRUST ran over mutual TLS 1.3 with a PQNoise link beside it as a build option, and TEMPUS ran over mutual TLS 1.3 with Ed25519 identities (`tempus/1`). Both are gone from the sources. The record of the change is `development-plan/semp-pqnoise.md` section 14.12.
 
-| Part | Present transport | PQNoise |
+**A forward-looking choice, on purpose.** Taking PQC_encrypt's implementation of CNSA 2.0 (ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-512) as the only cryptography of SEMP is a choice that looks forward and, on purpose, does not look backward. SEMP offers no classical algorithm, no hybrid of old and new, no negotiation and no fallback for a peer or a machine that cannot run these algorithms. BEES will not add one. A system that cannot run them is not given a weaker link: it reaches the network through a bridge node on a machine that can.
+
+| Part | Transport | Status |
 |---|---|---|
-| TRUST | TLS 1.3 is the default and is what every existing node, bridge and example uses | pqKK session link: Built, beside the TLS link. Trials `p1_pq_link`, `p2_pq_tcp`, `n6_trust_pq`, `n7_trust_mux_pq` (§5.5) |
-| TEMPUS | TLS 1.3 with Ed25519 | pqIK with ML-DSA-87 tokens: Designed, not built (`semp-pqnoise.md` sections 3.3, 12.3, 12.5, 13) |
-| BEAM mode | TCP or TLS 1.3 | Stays on TLS. No PQNoise is planned |
+| TRUST | PQNoise pqKK, prologue `trust/2`. The frames inside the session are still the `trust/1` frames of §8.2 | Built. Trials `p1_pq_link`, `p2_pq_tcp`, `n6_trust_pq`, `n7_trust_mux_pq`, with recorded results on macOS, Linux x86-64 and Linux AArch64, and `examples/trust_mesh` (run by `trials/n5_trust_mesh`), with recorded results on macOS and Linux x86-64; its Linux AArch64 result is still the one recorded over TLS |
+| TEMPUS | PQNoise pqIK, prologue `tempus/2`, with producer tokens signed with ML-DSA-87 | Built. Recorded results for every converted trial (§6) on macOS, Linux x86-64 and Linux AArch64, the same on the three |
+| The bridge | TRUST over pqKK and TEMPUS over pqIK in one program | Built. Trials `c3_tempus_bridge`, `c19_tempus_bridge_terms`: macOS, Linux x86-64 and Linux AArch64 with the same recorded outputs |
+| BEAM mode | TCP or TLS 1.3 | Stays on TLS. It uses nothing of PQC_encrypt |
+
+Converted on 2026-12-22 as well: the example clients in Swift, Kotlin, C# and Rust and their twelve trials, which were run on macOS on Apple Silicon only (§6). Also converted the same day: the Mac-to-Linux TRUST interchange `trials/x2_interchange_trust` runs over PQNoise pqKK (converted 2026-12-22: 6 scenarios, 12 recorded outputs, macOS on Apple Silicon with Linux x86-64, each direction; identities made on each machine, public keys carried across).
 
 ### 1.4 Platforms
 
@@ -87,10 +92,10 @@ Status of the move to PQNoise (decision D58):
 | macOS, Apple Silicon | `macos` | `macos_applesilicon` | Built. The trial tree runs here with recorded results |
 | Linux x86_64 | `linux` | `linux_x86_64` | Built. Recorded results since 2026-11-18 |
 | Linux AArch64 | `linux` | `linux_aarch64` | Built. Recorded results since 2026-11-21 |
-| ESP32-S3, bare metal | `esp32s3` | not established from the source | A balancing program is written (`examples/esp32s3_balance`). TRUST and TEMPUS do not run there and are not going to (see below) |
-| NUCLEO-L476RG, bare metal | `nucleo` | not established from the source | Not built; TRUST and TEMPUS are not going to run there (see below) |
+| ESP32-S3, bare metal | `esp32s3` | not established from the source | A balancing program is written (`examples/esp32s3_balance`). TRUST and TEMPUS do not run there today; support for the ESP32-S3 is a future enhancement (see below) |
+| NUCLEO-L476RG, bare metal | `nucleo` | not established from the source | Not built; TRUST and TEMPUS do not run there today; support for the NUCLEO-L476RG is a future enhancement (see below) |
 
-**Small boards.** A board too small for PQC_encrypt (the NUCLEO-L476RG and the ESP32-S3 are; PQC_encrypt suggests 16 MB of free memory as the least) is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. Use a bridge node on a larger board or a host (owner's decision, 2026-12-19).
+**Small boards.** A board too small for PQC_encrypt (the NUCLEO-L476RG and the ESP32-S3 are; PQC_encrypt suggests 16 MB of free memory as the least) is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. Use a bridge node on a larger board or a host (owner's decision, 2026-12-19). Support for the ESP32-S3 and the NUCLEO-L476RG, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
 Both variables default from `uname -s` and `uname -m` (`tools/platform.mk`, `tools/platform_id.py`). A trial's recorded output carries the platform identifier in its name, for example `scenario.a.macos_applesilicon.scout`. A run is compared only with the recorded output of its own platform.
 
@@ -98,19 +103,33 @@ Both variables default from `uname -s` and `uname -m` (`tools/platform.mk`, `too
 
 | Dependency | Used by | How it is obtained | Version rule |
 |---|---|---|---|
-| The Silica compiler and its standard library | Everything | The silica command line installs the latest release: `~/.silica/bin/silica-compiler`, with the standard library sources of the same release in `~/.silica/stdlib` (`make compilers` runs `silica update`). A machine without the command line falls back to a Silica checkout beside this repository (`../silica`). Override: `make SILICA_COMPILER=/path` | See §1.6 |
-| OpenSSL | TRUST over TLS, TEMPUS, BEAM mode with `transport tls` | The programmer installs it. BEES neither downloads, vendors nor builds it | 4.1.0 or later. An older one is refused at compile time (`native/tls/silica_bees_tls.c`), at build time (`native/Makefile`) and at run time (the TRUST TLS link) |
-| PQC_encrypt | A TRUST node built with the PQNoise link part (§5.5) | `make ext` moves to the latest release, into `ext/PQC_encrypt`, with the silica command line, which checks the release against its published SHA-256 and refuses a package without a cryptographic bill of materials. `ext/` is not in git. **For now `ext/PQC_encrypt` is a symbolic link to a checkout of PQC_encrypt (`../PQC_encrypt`), used as it stands**, because no release has what BEES now uses; `make ext` installs nothing while the link is there | See §1.6 |
+| The Silica compiler and its standard library | Everything | The silica command line installs the latest release: `~/.silica/bin/silica-compiler`, with the standard library sources of the same release in `~/.silica/stdlib` (`make compilers` runs `silica update`). A machine without the command line falls back to a Silica checkout beside this repository (`../silica`). Override: `make SILICA_COMPILER=/path`. The trials reach the standard library's units through `build/silica_stdlib`, a link `tools/silica.mk` makes to the standard library of the compiler in use (2026-12-20; before that 775 links in git named `../silica/compiler/stdlib`, so a machine whose checkout was older than its compiler could not build) | See §1.6 |
+| OpenSSL | BEAM mode with `transport tls`, and nothing else. A TRUST node, a TEMPUS node or a bridge does not need it (roadmap D60) | The programmer installs it. BEES neither downloads, vendors nor builds it | 4.1.0 or later. An older one is refused at compile time (`native/tls/silica_bees_tls.c`), at build time (`native/Makefile`) and at run time (the BEAM TLS link) |
+| PQC_encrypt | Every TRUST node, every TEMPUS node and every bridge (§5.5, §6.2) | `make ext` moves to the latest release, into `ext/PQC_encrypt`, with the silica command line, which checks the release against its published SHA-256 and refuses a package without a cryptographic bill of materials. `ext/` is not in git. BEES compiles only the actors it uses (see below) | See §1.6 |
 | Erlang/OTP | Only the trials that test BEAM mode against a stock node | The programmer installs it | 27 or 28 |
 | python3, make, clang | The build tools and trial harness | The programmer installs them | not established from the source |
 
-PQC_encrypt keeps a node's identity in its key store. On macOS the key store's key-encryption keys are in the login Keychain. A Keychain item belongs to the program that made it, so a program must be signed with a stable identity for a new build of it to open the key store an older build wrote. On Linux the key-encryption keys are in a TPM 2.0, reached through tpm2-tss (`libtss2-dev` to build); a machine without a TPM runs a software one (`swtpm`), named in `PQC_TPM_TCTI`. Any process that may open the TPM can read those keys. A trial on Linux is given a software TPM of its own (`tools/pqc_trial.mk`).
+PQC_encrypt keeps a node's identity in its key store. On macOS the key store's key-encryption keys are in the login Keychain. A Keychain item belongs to the program that made it, so a program must be signed with a stable identity for a new build of it to open the key store an older build wrote. On Linux the key-encryption keys are in a TPM 2.0, reached through tpm2-tss (`libtss2-dev` to build); a machine without a TPM runs a software one (`swtpm`), named in `PQC_TPM_TCTI`. A program reads that variable only when the key store's C was compiled with `-DPQC_TPM_TCTI_FROM_ENV` (PQC_encrypt v0.2.0 and later); a program for use is built without it and uses the machine's TPM whatever its environment says. Any process that may open the TPM can read those keys. A trial on Linux is built with the flag and given a software TPM of its own (`tools/pqc_trial.mk`).
+
+**What BEES takes from PQC_encrypt, and what it does not** (analysis of 2026-12-20, `development-plan/semp-pqnoise.md` section 14.10). BEES does not compile the release's ready-made package, which has every actor. `tools/bees_pqc.py` has the release's own `tools/package.py` make a package with the actors a program names, into `build/pqc_encrypt/package/` (not in git).
+
+| Actor of PQC_encrypt | Used by | For |
+|---|---|---|
+| `session` (`:pqc_session`) | TRUST and TEMPUS, built | PQNoise pqKK (TRUST) and pqIK (TEMPUS), the sessions, a node's identity and the key store that keeps it |
+| `hasher` (`:pqc_hasher`) | TRUST and TEMPUS, built | SHA-512: TRUST's fingerprints and TEMPUS's peer ids (`src/tempus/bees_tempus_pq.silica`) |
+| `signer` (`:pqc_signer`) | TEMPUS, built | ML-DSA-87: a node verifies the producer's signature on a token (`:pqc_mldsa_verify`, context string `tempus/2 token`). BEES only verifies; no BEES program signs a token |
+| `cipher`, `kem`, `key_deriver` | Nothing | They are for a protocol a program builds itself. BEES builds none: everything it seals goes through a session |
+| `partner`, `controller`, PQC_encrypt's TCP link | Nothing | They are PQC_encrypt's own trust model and frames. BEES has its own whitelist, pins, tokens and wire |
+
+A leaf names its actors in `PQC_ACTORS` (`tools/pqc_trial.mk`; the default is `session hasher`, which is what a TRUST node needs; a TEMPUS node or a bridge names `session hasher signer`). `tools/bees_pqc.py` refuses any actor other than the first three. **BEAM mode uses nothing of PQC_encrypt** and keeps OpenSSL TLS; `tools/test_bees_pqc.py` fails if a BEAM-mode source or trial names it.
+
+**SEMP's only encryption is PQC_encrypt** (owner's decision, 2026-12-20; roadmap D60, in the working tree since 2026-12-22). TRUST, TEMPUS and the bridges have no TLS link, no certificate and no call into OpenSSL. The TLS engine (`native/tls/silica_bees_tls.c`) has one profile left, 16, which is BEAM mode's (§4.3, §10.6). What is not yet built or not yet run is listed in §12.2.
 
 ### 1.6 Version policy (owner decisions)
 
-- **BEES does not pin PQC_encrypt.** It floats to the latest release (decided 2026-12-12). `make ext` asks the silica command line for the latest release. The command line writes the release it installed into `silica.bom`. That line records the release BEES was last built and run with. It is not a choice of version, and nobody edits it by hand. At the time of writing the line reads `PQC_encrypt = "Silica-Language-and-Compiler/PQC_encrypt@v0.1.1"`.
-- **BEES does not pin Silica compiler versions.** It floats to the latest release on every platform (decided 2026-12-12). `tools/silica.mk` takes the compiler the silica command line installed, and `tools/silica.generation` records, one line per platform, the generation the trials were last run with. Nothing is refused for differing from it; `make check-compiler` prints the compiler in use and what is recorded. At the time of writing the file reads `silica-999888-macos-applesilicon`, `silica-999934-linux-x86_64`, `silica-999926-linux-aarch64`. Until the change is committed, earlier documents may still call that file a pin.
-- **What has and has not been run under this policy** (2026-12-12): the generations recorded in `tools/silica.generation` are still the ones the trials were last run with (999888 on macOS, 999934 and 999926 on Linux). The latest releases are 999887, 999922 and 999919. No trial has yet been run to the end with them; `development-plan/semp-pqnoise.md` section 14.8 lists what was checked and with which compiler.
+- **BEES does not pin PQC_encrypt.** It floats to the latest release (decided 2026-12-12). `make ext` asks the silica command line for the latest release. The command line writes the release it installed into `silica.bom`. That line records the release BEES was last built and run with. It is not a choice of version, and nobody edits it by hand. At the time of writing the line reads `PQC_encrypt = "Silica-Language-and-Compiler/PQC_encrypt@v0.2.1"` (installed 2026-12-20; the four PQNoise trials were built and run against it on macOS, Linux x86-64 and Linux AArch64 that day: `development-plan/semp-pqnoise.md` section 14.11). PQC_encrypt v0.2.1 needs Silica v0.1.7 or later.
+- **BEES does not pin Silica compiler versions.** It floats to the latest release on every platform (decided 2026-12-12). `tools/silica.mk` takes the compiler the silica command line installed, and `tools/silica.generation` records, one line per platform, the generation the trials were last run with. Nothing is refused for differing from it; `make check-compiler` prints the compiler in use and what is recorded. At the time of writing the file reads `silica-999879-macos-applesilicon`, `silica-999912-linux-x86_64`, `silica-999912-linux-aarch64` (Silica v0.1.7). Until the change is committed, earlier documents may still call that file a pin.
+- **What has been run under this policy** (2026-12-21): every machine is on Silica v0.1.9 (`silica-999877-macos-applesilicon`, `silica-999910-linux-x86_64`, `silica-999910-linux-aarch64`) and PQC_encrypt v0.2.1. The whole suite was run on all three. macOS: 116 of 117 trials passed in the run; `n2_mesh` failed its redial case there and passed 9 of 9 three times when run alone afterwards. Linux x86-64 and Linux AArch64: 94 of 100 passed in the run; the other six (`c1_codec_map`, `r01_harness`, `s03_actor_ceiling`, `silica_defects`, `m3_actor_shapes`, `m2_ffi_shapes`) compared against goldens recorded with older compilers, were recorded again, and pass. The new Linux goldens are the same as the macOS ones, but for `dangerous_sd15_same_unit_adapter` (SD-15). `development-plan/semp-pqnoise.md` section 14.11 and `development-plan/silica-defects.md` (the section of 2026-12-20) have the details.
 - Silica and BEES have no common version numbers. Each has its own release schedule.
 
 ### 1.7 Status words
@@ -138,14 +157,14 @@ Silica has no type aliases (Silica §1.3.8). A program writes every record type 
 |---|---|---|
 | `TRUST_CFG` | The TRUST configuration record | §7.2 |
 | `TRUST_NAMES` | The registered names an application gives TRUST's actors | §7.3 |
-| `TRUST_KEYS` | The keys of a TRUST node over PQNoise | §7.4 |
+| `TRUST_KEYS` | Gone since roadmap D60. The keys are fields of `TRUST_CFG` (`identity`, a peer's `key`, a pin's `key`) | §7.4 |
 | `TRUST_VALUES` | The values BEES derives from `TRUST_CFG` | §7.5 |
 | `BEAM_CFG` | The BEAM-mode configuration record | §7.1 |
 | `BEAM_VALUES` | The values BEES derives from `BEAM_CFG` | §7.1.3 |
 | `TEMPUS_ID`, `TEMPUS_NET`, `TEMPUS_SIZES`, `TEMPUS_DRIVE`, `TEMPUS_LIMITS`, `TEMPUS_CONN_CFG` | The TEMPUS records | §7.6 |
 | `TERM` | A `bees_term` cell reference | §3.3 |
 | `HEAP` | `{ r: region(L, normal) }` | §3.3 |
-| `LINK_REF` | `dangerous_actor_ref` in a program built with the TLS link, `actor_ref` in a program built with the PQNoise link. The source writes `BEES_LINK_REF` and the generator replaces it | §2.3 |
+| `LINK_REF` | `actor_ref`: the reference of a TRUST connection's session link. Until roadmap D60 it stood for one of two types, chosen by the link a program was built with; the source now writes `actor_ref` | §2.3 |
 
 Other conventions:
 
@@ -168,11 +187,11 @@ A BEES program is a set of Silica units compiled together. BEES's own units are 
 |---|---|
 | `src/shim/` | The on-node shim units (`bees_*.silica`) and the `.part` files of BEAM mode and TRUST (§2.3) |
 | `src/inter_nodal/` | BEAM mode: the node actors, the handshake and frame layouts, the codecs |
-| `src/trust/` | TRUST: frames, the forbidden guard, the request worker, the node actors, the TLS link, the PQNoise session link. `src/trust/pq/` holds two generated units in the form a program with PQNoise links needs |
-| `src/tempus/` | TEMPUS: frames, the view and store, admission, the node, the bridge, the TLS link, and its `.part` files |
+| `src/trust/` | TRUST: frames, the forbidden guard, the request worker, the node actors, and the PQNoise session link (`bees_pq_link`, `dangerous_bees_pq_net`), which TEMPUS uses too. `dangerous_bees_tls_native.silica` is also here for a historical reason: it is the Silica face of the TLS engine, and only BEAM mode uses it. `src/trust/pq/` and `dangerous_bees_tls.silica` are gone (roadmap D60) |
+| `src/tempus/` | TEMPUS: frames, the view and store, admission, the questions to PQC_encrypt (`bees_tempus_pq`), the connection actor, the node, the bridge, and its `.part` files |
 | `src/tempus_test/` | A unit only a test program lists (the test-only tick and clock frames) |
 | `src/config/` | The checks of the configuration records an application passes, and the units that derive a node's run-time values from them |
-| `native/` | BEES's own C: a thin shim over OpenSSL, the cookie digest, random bytes and a constant-time compare, the host-name resolver, the TEMPUS clock and Ed25519 calls. Common code plus one directory per platform |
+| `native/` | BEES's own C: a thin shim over OpenSSL for BEAM mode's TLS (`native/tls`), the cookie digest, random bytes and a constant-time compare, the host-name resolver. Common code plus one directory per platform. `native/tempus` (Ed25519, SHA-512 and the clock of `tempus/1`) is gone (roadmap D60) |
 
 Rules for units:
 
@@ -210,26 +229,28 @@ A `.part` file is not a unit. It is Silica text with no `module` line. Its funct
 | `src/shim/beam_tls_none.part` | `bees_edge_gen.py` without that option | `beam_tls_built` (false), and the same two names as pass-throughs | BEAM mode built without the TLS link |
 | `src/shim/bees_resolve_edge.part` | `bees_edge_gen.py --resolve` | `net_resolve` and the lookup owner `rdial` | A node whose link dials a host name |
 | `src/shim/bees_resolve_none.part` | `bees_edge_gen.py` without `--resolve` | `net_resolve`, which refuses | Every other node program |
-| `src/shim/bees_trust_link_tls.part` | `bees_trust_gen.py edge` (`--link tls`, the default) | `trust_link_new`, `trust_link`, `trust_listen_link`, `trust_dial_address`, `trust_record_check`, `trust_transport_text`, `trust_summary_text` | A TRUST node over mutual TLS 1.3 |
-| `src/shim/bees_trust_link_pq.part` | `bees_trust_gen.py edge --link pq` | The same seven names, and `trust_pq_boot`, `trust_pq_start`, `trust_new_identity` | A TRUST node over PQNoise (§5.5). Generated from `bees_trust_link_pq.part.in` by `bees_pq_gen.py` |
+| `src/shim/bees_trust_link_pq.part` | `bees_trust_gen.py edge` | `trust_link_new`, `trust_link`, `trust_listen_link`, `trust_dial_address`, `trust_record_check`, `trust_transport_text`, `trust_summary_text`, `trust_link_start`, and `trust_new_identity` | Every TRUST node: the PQNoise link, TRUST's only link (§5.5). Generated from `bees_trust_link_pq.part.in` by `bees_pq_gen.py`. The TLS link part, `bees_trust_link_tls.part`, is gone (roadmap D60) |
 | `src/shim/bees_trust_node.part` | `bees_trust_gen.py edge` | `trust_boot`, `trust_start`, `trpc_call`, `trpc_cast`, `trust_reset`, the `trust_raw_*` test helpers | Every TRUST node (§5) |
 | `src/shim/bees_trust_mux.part` | `bees_trust_gen.py edge`, when the session units are in `lib/` | `trust_start`, `trpc_call`, `trpc_cast` (same names), and `trpc_close`, `trust_shutdown`, `trust_metrics_dump` | A TRUST program built with the session code (§5.4) |
-| `src/tempus/bees_tempus_link.part` | `bees_tempus_gen.py` | `tempus_spec`, `tempus_listen`, `tempus_accept`, `tempus_dial`, `tempus_dial_to`, `tempus_signer` | Every program that speaks `tempus/1` (§6) |
+| `src/tempus/bees_tempus_link.part` | `bees_tempus_gen.py` | `tempus_engine`, `tempus_keeper_size`, `tempus_listen`, `tempus_accept`, `tempus_dial`, `tempus_dial_to`, `tempus_new_identity` | Every program that speaks `tempus/2` (§6). Generated from `bees_tempus_link.part.in` by `bees_pq_gen.py` |
 | `src/tempus/bees_tempus_node.part` | `bees_tempus_gen.py --part` | `tempus_node_boot`, `tempus_node_start`, `tempus_node_start_serving`, `tempus_node_call` | A TEMPUS node |
 | `src/tempus/bees_tempus_serve.part` | `bees_tempus_gen.py --part` | `tempus_node_serve` | A TEMPUS node that serves calls |
 | `src/tempus/bees_tempus_bridge.part` | `bees_tempus_gen.py bridge` | `tempus_bridge_start`, `tempus_bridge_onward` | A bridge |
 
-The node part asks its link part for seven things. This is the whole interface between them:
+The node part asks its link part for eight things. This is the whole interface between them:
 
 ```silica
-fn trust_link_new(c: dangerous_actor_ref, srv: int64, h: actor_ref, tm: int64) -> LINK_REF
-fn trust_link(c: dangerous_actor_ref, addr: string) -> LINK_REF
-fn trust_listen_link(c: dangerous_actor_ref, l: actor_ref, spec: string, h: actor_ref, tm: int64) -> boolean
+fn trust_link_new(c: dangerous_actor_ref, srv: int64, h: actor_ref, tm: uint64) -> actor_ref
+fn trust_link(c: dangerous_actor_ref, addr: string) -> actor_ref
+fn trust_listen_link(c: dangerous_actor_ref, l: actor_ref, spec: string, h: actor_ref, tm: uint64) -> boolean
 fn trust_dial_address(addr: string) -> string
 fn trust_record_check(cfg: TRUST_CFG) -> (:ok, TRUST_CFG) | (:error, { field: string, text: string })
 fn trust_transport_text() -> string
 fn trust_summary_text(s: string) -> string
+fn trust_link_start(cfg: TRUST_CFG) -> string
 ```
+
+`trust_link_start(cfg)` is asked by `trust_start` before anything of the node is started. It starts PQC_encrypt's actors, the node's keeper and the holder of the keys, checks the keys (§5.5), and answers `""` when all is well or the reason for a refusal.
 
 ### 2.4 The generators
 
@@ -245,30 +266,29 @@ fn trust_summary_text(s: string) -> string
 | `bees_dist_gen.py` | not run directly | `bees_msgs.silica`, `bees_peers.silica` from the node lines of a `.wire` manifest (§4.5) |
 | `bees_config_beam.py` | `generate --config FILE [--beam FILE.beam] -o OUT_DIR MANIFEST.wire...` | `beam_conf.silica` (the trials' application-side values) and `beam_peers.silica` (BEAM mode's proxies and gen_server support) |
 | `bees_edge_gen.py` | `NAME OUT_FILE [--use UNIT]... [--resolve \| --resolve-stub] ROLE_FILE...` | The root unit of a BEAM-mode or auth-none node program |
-| `bees_trust_gen.py` | `mfa -o OUT_DIR [--depth N] [--sessions ROWS] [--link pq] MANIFEST.trust...` | `bees_trust_mfa.silica`, the table of functions a peer may name (§5.6). With `--sessions`, also the session units |
-| | `edge [--link tls\|pq] [--use UNIT]... NAME OUT_FILE ROLE_FILE...` | The root unit of a TRUST node |
+| `bees_trust_gen.py` | `mfa -o OUT_DIR [--depth N] [--sessions ROWS] MANIFEST.trust...` | `bees_trust_mfa.silica`, the table of functions a peer may name (§5.6). With `--sessions`, also the session units |
+| | `edge [--use UNIT]... NAME OUT_FILE ROLE_FILE...` | The root unit of a TRUST node. The option `--link` is gone (roadmap D60): there is one link |
 | `bees_trust_mux_gen.py` | `OUT_DIR ROWS` | The session units: `bees_trust_slots.silica`, `dangerous_bees_trust_mux.silica`, links to `bees_trust_mux_frame.silica` and `bees_trust_mux.atoms` |
-| `bees_pq_gen.py` | no argument, or `--check` | `src/trust/bees_pq_link.silica`, `src/shim/bees_trust_link_pq.part`, `src/trust/dangerous_bees_pq_net.silica`, and `src/trust/pq/` from their `.in` files. `--check` exits 1 when a written file is stale; `make kit` runs it |
-| `bees_tempus_gen.py` | `edge NAME OUT_FILE [--use UNIT]... [--part PART]... ROLE_FILE...` | The root unit of a program that speaks `tempus/1` |
-| | `bridge NAME OUT_FILE TRUST_ROOT [--use UNIT]... [--part PART]... ROLE_FILE...` | A bridge's root unit |
+| `bees_pq_gen.py` | no argument, or `--check` | `src/trust/bees_pq_link.silica`, `src/trust/dangerous_bees_pq_net.silica`, `src/shim/bees_trust_link_pq.part`, `src/tempus/bees_tempus_link.part`, and the generated sources of `trials/p1_pq_link` and `trials/p2_pq_tcp`, from their `.in` files. `--check` exits 1 when a written file is stale; `make kit` runs it |
+| `bees_tempus_gen.py` | `edge NAME OUT_FILE [--use UNIT]... [--part PART]... ROLE_FILE...` | The root unit of a program that speaks `tempus/2` |
+| | `bridge NAME OUT_FILE TRUST_ROOT [--use UNIT]... [--part PART]... ROLE_FILE...` | A bridge's root unit. `TRUST_ROOT` is the root unit `bees_trust_gen.py edge` wrote for `NAME` |
 | | `spec [--tempus-node] SPEC_FILE OUT_FILE` | `bees_tempus_spec`, the per-type permission specs of a node that serves calls |
 | | `unit IN_FILE OUT_FILE` | A library unit from a `*.silica.in` file |
 | `gen_bees_term.py` | not established from the source | `src/shim/bees_term.silica` and `src/shim/bees_recv.silica` |
 | `bees_pqc.py` | `check`, `install`, `prepare LEAF`, `forget STORE...`, `selftest [TEST...]` | PQC_encrypt as `silica.bom` records it (§1.5) |
 | `bees_conf.py` | `check BEES_CONFIG [MANIFEST.wire...]`, `defaults` | Nothing. It is the one reader of `bees.config` (§7.7) |
-| `bees_config_trust.py` | `conf -o OUT_DIR BEES_CONFIG`, `check BEES_CONFIG` | `bees_trust_conf.silica`: the trials' application-side unit with `cfg()`, `names()`, `mux()`. BEES reads none of it |
+| `bees_config_trust.py` | `conf -o OUT_DIR BEES_CONFIG`, `check BEES_CONFIG` | `bees_trust_conf.silica`: the trials' application-side unit with `cfg()`, `names()`, `mux()`. Each public key is written as a function that builds its bytes. BEES reads none of it |
 | `bees_pack.py` | `pack --config bees.config --capacity BYTES -o node.sildat [MANIFEST.wire ...]`, `show FILE` | A configuration packed as ETF records in the layout of Silica's `(:store)` carrier |
 
 There is no `tools/bees_gen.py`. "bees_gen" in the source is the name of the gen_server call and cast support of BEAM mode (§4.7), not of a tool.
 
-Silica has no type names, so three generators expand shorthands in the text they read:
+Silica has no type names, so three generators expand shorthands in the text they read. (A fourth shorthand, `BEES_LINK_REF` of `bees_trust_gen.py edge`, is gone since roadmap D60: a link's reference is always an `actor_ref`.)
 
 | Generator | Shorthand in the source text | Meaning |
 |---|---|---|
 | `bees_tempus_gen.py` | `$NAME$` | A long record type of the TEMPUS units. A role file may add its own with a line `//$ NAME = text` |
 | `bees_pq_gen.py` | `§NAME`, `§ST(...)`, `§NEW(...)` | The session link's message and state types. A `.in` file may add its own with `//§ NAME = text` |
 | `bees_trust_mux_gen.py` | `@{NAME}`, `@{NAME x \| f: e}` | A record type, and a record rebuilt from `x` with some fields replaced |
-| `bees_trust_gen.py edge` | `BEES_LINK_REF` | `dangerous_actor_ref` with `--link tls`, `actor_ref` with `--link pq` |
 
 ### 2.5 Manifests
 
@@ -328,7 +348,8 @@ The atom manifests BEES ships:
 | `src/trust/bees_trust_mux.atoms` | The `goaway` keys and reasons, `bees_trust_listener`, `bees_trust_metrics` |
 | `src/trust/bees_trust_local.atoms` | `bees_trust_holder`. Local to a program, never on the wire |
 | `src/trust/bees_pq_link.atoms`, `src/trust/dangerous_bees_pq_net.atoms` | The session link's own messages and PQC_encrypt's request atoms. None is on TRUST's wire |
-| `src/tempus/bees_tempus.atoms` | The keys and kinds of `tempus/1` |
+| `src/tempus/bees_tempus.atoms` | The keys and kinds of `tempus/2` |
+| `src/tempus/bees_tempus_pq.atoms` | The atoms of the questions TEMPUS asks PQC_encrypt. None is on TEMPUS's wire |
 | `src/inter_nodal/bees_wire.atoms`, `src/shim/bees_tcp.atoms`, `src/shim/bees_exit.atoms` | The codec's, the carrier edge's and the exit hub's |
 
 ### 2.7 Trial leaves and `silica.config`
@@ -369,7 +390,7 @@ Ports: `tools/trial_ports.py` is the one table of trial name to base port. Each 
 
 Every program follows this order in `main`. The Silica compiler enforces step 2 (E2236).
 
-1. The boot check of the mode, if the mode has one (`trust_boot`, `trust_pq_boot`, `beam_boot`, `tempus_node_boot`). A boot check starts no actor.
+1. The boot check of the mode, if the mode has one (`trust_boot`, `beam_boot`, `tempus_node_boot`). A boot check starts no actor.
 2. Register a failure reporter (`bees_reporter@start()`, `bees_exit@start()`, or the program's own) before anything is spawned, on every path.
 3. Start the node (`trust_start`, `beam_start`, and so on).
 4. `wait_for_exit()`, whose result is the exit status.
@@ -615,15 +636,15 @@ TRUST does not use the resolver edge: a TRUST call to a host that is not an IPv4
 
 This is the BEAM's load balancing (`check_balance` of `erl_process.c`), done with Silica's `migrate_actor`. On a hosted platform a "core" is one of the runtime's carrier threads, and exclusive placement is never guaranteed. On a raw board it is a chip core. The code is the same.
 
-Silica's runtime reports no load, so the processes report it. A balanced process keeps two values in its state: the run-queue actor (`rq`) of its core, and an `int64` named `pl`. It calls `turn` once in each dispatch. A process that never calls `turn` is never moved.
+Silica's runtime reports no load, so the processes report it. A balanced process keeps two values in its state: the run-queue actor (`rq`) of its core, and a `uint64` named `pl`. It calls `turn` once in each dispatch. A process that never calls `turn` is never moved.
 
 ```silica
-fn start(cores: int64, check_every: int64) -> actor_ref
-fn first(core: int64, quantum: int64) -> int64
-fn child(pl: int64) -> int64
-fn place(process: actor_ref, pl: int64) -> atom
-fn core_of(pl: int64) -> int64
-fn turn(rq: actor_ref, pl: int64) -> { rq: actor_ref, pl: int64 }
+fn start(cores: uint64, check_every: uint64) -> actor_ref
+fn first(core: uint64, quantum: uint64) -> uint64
+fn child(pl: uint64) -> uint64
+fn place(process: actor_ref, pl: uint64) -> atom
+fn core_of(pl: uint64) -> uint64
+fn turn(rq: actor_ref, pl: uint64) -> { rq: actor_ref, pl: uint64 }
 fn check_balance(lens: List[int64, mem(normal)]) -> List[int64, mem(normal)]
 fn limit_of(lens: List[int64, mem(normal)]) -> int64
 fn plan_to(entry: int64) -> int64
@@ -641,6 +662,8 @@ fn plan_quota(entry: int64) -> int64
 | `check_balance(lens)` | The pure balance check. `lens` is the run-queue lengths in core order. Returns one plan entry per core, in core order |
 | `limit_of(lens)` | The migration limit: the average length, rounded up. 0 for an empty list |
 | `plan_to(entry)`, `plan_quota(entry)` | The target core and the quota of a plan entry. An entry is `quota * 65536 + target core`. 0 means the core sends nothing |
+
+A core id is a `uint64`, the type `migrate_actor` takes, and Silica has no data type conversions. So `pl`, a core, the quantum and `check_every` are `uint64` from their source. In a plan entry the target core is its place in `lens`, an `int64` count.
 
 The layout of `pl`:
 
@@ -788,6 +811,8 @@ Source: `src/shim/beam_tls_edge.part`, `src/shim/beam_tls_none.part`, `src/inter
 
 Whether TLS code is in the program is a build choice (`bees_edge_gen.py --use dangerous_beam_tls`). Whether a node uses TLS is its configuration's choice at run time (`auth.transport`).
 
+BEAM mode is the only user of TLS in BEES. The TLS engine (`native/tls/silica_bees_tls.c`, reached through `src/trust/dangerous_bees_tls_native.silica`) has one profile, number 16, which is this link's. The profiles it had for TRUST (0) and TEMPUS (1) are gone since roadmap D60 (2026-12-22), and the engine refuses every profile number but 16.
+
 ```silica
 fn beam_tls_built() -> boolean
 fn beam_tls_link(c: dangerous_actor_ref, peer: int64, tls: boolean, kh: actor_ref, ms: int64) -> dangerous_actor_ref
@@ -899,7 +924,7 @@ Not built: remote spawn (`spawn` and `spawn_allowlist` are validated and take no
 
 ## 5. TRUST
 
-**Status: Built**, over mutual TLS 1.3. Evidence: `trials/n3_trust`, `n3_trust_frames`, `n4_trust_tls`, `n5_trust_mesh`, `x2_interchange_trust`, `examples/trust_mesh`. Sessions: `trials/n5_trust_mux`, `n5_trust_mux_tls`. Over PQNoise: §5.5.
+**Status: Built**, over PQNoise pqKK sessions through PQC_encrypt, TRUST's only link (§5.5). Evidence: `trials/n3_trust_frames` (the frames), `trials/n6_trust_pq` (nodes), `trials/n7_trust_mux_pq` (sessions), each with recorded results on macOS, Linux x86-64 and Linux AArch64; and `examples/trust_mesh` (five nodes, run by `trials/n5_trust_mesh`), with recorded results on the same three platforms (`n6_trust_pq`, `n7_trust_mux_pq` and `n5_trust_mesh` were run again on the three on 2026-12-22). The TLS link of TRUST, its trials `n4_trust_tls` and `n5_trust_mux_tls`, and every certificate of TRUST are gone since roadmap D60 (2026-12-22). `trials/x2_interchange_trust` (a Mac and a Linux machine) runs over pqKK (§12.2).
 
 TRUST lets one node call a function on another node, and nothing more.
 
@@ -907,9 +932,11 @@ TRUST lets one node call a function on another node, and nothing more.
 
 | Term | Meaning |
 |---|---|
-| Whitelist | The peers this node accepts requests from. One entry per peer: its fingerprint and its permission spec. A node with an empty whitelist opens no listener |
-| Pin | A server this node may call: its address `"host:port"` and its fingerprint. A call to an address that is not pinned ends in `server_not_pinned` |
-| Fingerprint | The SHA-512 of the peer's certificate in DER form (TLS link) or of its ML-KEM-1024 public key (PQNoise link). 64 bytes; written as 128 lowercase hex digits |
+| Whitelist | The peers this node accepts requests from. One entry per peer: its fingerprint, its public key and its permission spec. A node with an empty whitelist opens no listener |
+| Pin | A server this node may call: its address `"host:port"`, its fingerprint and its public key. A call to an address that is not pinned ends in `server_not_pinned` |
+| Public key | A node's ML-KEM-1024 encapsulation key, 1568 bytes. A node is known by it. Its secret part is made and kept in PQC_encrypt's key store and never leaves it |
+| Identity | A node's own key pair in PQC_encrypt's key store, named by its handle, an integer of 1 or more. It is made by a provisioning run (`trust_new_identity`, §5.5) |
+| Fingerprint | The SHA-512 of a node's public key. 64 bytes; written as 128 lowercase hex digits |
 | Spec | What a whitelist entry may call: `none`, `any`, or a list of modules and functions (§7.2) |
 | MFA table | The functions a peer may name at all. It is compiled into the program from `.trust` manifests (§5.6). A function not in it does not exist |
 | Forbidden guard | A fixed deny list applied before the spec (§10.2) |
@@ -918,7 +945,7 @@ TRUST lets one node call a function on another node, and nothing more.
 
 The order of checks on a server, for each connection:
 
-1. The transport's handshake and its own checks (§10.1).
+1. The link's handshake and its own checks (§8.3, §10.1). The link closes a connection whose fingerprint is not in the whitelist before any key work, and tells TRUST of a connection only when the initiator's first sealed message has opened.
 2. The whitelist gate: the fingerprint is listed and not quarantined.
 3. The first frame: `hello` or `token_present`.
 4. The request frame: structure, limits and atom policy (`bees_trust_frame@check`).
@@ -942,8 +969,10 @@ fn trust_start(cfg: TRUST_CFG, names: TRUST_NAMES, mux: boolean) -> atom
 Written in full, as the source has it:
 
 ```silica
-fn trust_boot(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> int64
+fn trust_boot(cfg: { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }, names: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] }, mux: boolean) -> int64
 ```
+
+These two are the only boot and start functions of a TRUST node. `trust_pq_boot` and `trust_pq_start`, and the keys record that was passed beside the configuration, are gone since roadmap D60 (§5.5, §7.4).
 
 | Argument | Meaning |
 |---|---|
@@ -959,7 +988,8 @@ fn trust_boot(cfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, 
 | Returns | 0 to go on. 1 when a value is refused |
 | Prints, on 0 | The transport line and the summary line (§9.2) |
 | Prints, on 1 | `[trust] boot refused: FIELD: TEXT`, then `[trust] no actor was started` |
-| Checks, in order | The record (`bees_check_trust@check`, or `check_pq` with the PQNoise link; §7.2.2). The names (`bees_trust_values@names_why`; §7.3). The rules of the program (below) |
+| Checks, in order | The record (`bees_check_trust@check`, through the link part's `trust_record_check`; §7.2.2). The names (`bees_trust_values@names_why`; §7.3). The rules of the program (below) |
+| Does not check | That each fingerprint is the SHA-512 of the key beside it, that each key is one ML-KEM-1024 may use, and that the key store holds the identity. These need PQC_encrypt's actors, and `trust_start` makes them (§5.5) |
 
 The rules of the program:
 
@@ -974,8 +1004,8 @@ The rules of the program:
 
 | | |
 |---|---|
-| Does | Makes the same checks as `trust_boot`. Then starts: the holder of the node's values and an actor registered as `bees_trust_holder` that keeps the holder's reference; the edge worker (random bytes, constant-time compare); one actor per whitelist entry, registered under `names.peers`; one token cache per pinned server, registered under `names.servers`; and, when the whitelist is not empty, the listener on `cfg.net.port` |
-| Returns | `:ok` when the node is started. `:error` when a value is refused; the two refusal lines are printed and nothing is started |
+| Does, in order | 1. Makes the same checks as `trust_boot`. 2. Asks the link part (`trust_link_start(cfg)`) to start PQC_encrypt's actors, the keeper of the node's PQNoise connections and the holder of the keys, and to check the keys (§5.5). 3. When the keys are refused, prints the two refusal lines and starts nothing of the node. 4. Otherwise starts: the holder of the node's values and an actor registered as `bees_trust_holder` that keeps the holder's reference; the edge worker (random bytes, constant-time compare); one actor per whitelist entry, registered under `names.peers`; one token cache per pinned server, registered under `names.servers`; and, when the whitelist is not empty, the listener on `cfg.net.port` |
+| Returns | `:ok` when the node is started. `:error` when a value or a key is refused; the two refusal lines are printed. When the keys are refused (step 3), the actors of step 2 have been started and TRUST's own actors have not; the program must not go on as a node |
 | Prints | On `:ok`, when it listens: `[trust] listening on 127.0.0.1:PORT` or `[trust] listening on 0.0.0.0:PORT`. It does not print the transport and summary lines; `trust_boot` does |
 
 ### 5.3 Calls and casts
@@ -1006,9 +1036,9 @@ Both may be called only after `trust_start` answered `:ok`. Both return `:ok` at
 |---|---|---|---|
 | `ok` | The call's result | The result as an ETF span (no version byte). Read it with `bees_trust_frame@dec_int`, `dec_str`, `dec_atom`, or the language's `decode` | `{ok, Value}` |
 | `cast` | The cast was sent | `""` | `{ok, cast}` |
-| `server_not_pinned` | `addr` is not a pinned address, or the server's fingerprint is not the pinned one | `""` | `{error, server_not_pinned}` |
+| `server_not_pinned` | `addr` is not a pinned address. Nothing is sent | `""` | `{error, server_not_pinned}` |
 | `dns_error` | The host is not an IPv4 literal. Name resolution is not built for TRUST | `""` | `{error, dns_error}` |
-| `connect_failed` | The connection or the handshake failed, or the link was not up within `connect_timeout_ms` | `""` | `{error, connect_failed}` |
+| `connect_failed` | The connection or the handshake failed, or the link was not up within `connect_timeout_ms`. A server that does not hold the pinned key fails the handshake, so it ends here (`trials/n6_trust_pq`, output `wrongpin.b`), and so does a caller the server does not list (output `unlisted.b`) | `""` | `{error, connect_failed}` |
 | `closed` | The server closed the connection without a result. Every refusal looks like this | `""` | `{error, closed}` |
 | `timeout` | The link was up and no result came within `call_timeout_ms` | `""` | `{error, timeout}` |
 | `protocol_error` | The server sent something that is not a valid `trust/1` frame | `""` | `{error, protocol_error}` |
@@ -1041,7 +1071,7 @@ fn hex(s: string) -> string
 
 ### 5.4 Sessions (windowed multiplexing)
 
-**Status: Built.** Source: `src/shim/bees_trust_mux.part`, `src/trust/dangerous_bees_trust_mux.silica.in`, `src/trust/bees_trust_mux_frame.silica`. Evidence: `trials/n5_trust_mux`, `trials/n5_trust_mux_tls`, and over PQNoise `trials/n7_trust_mux_pq`. Design: `development-plan/spikes/N5-multiplexing.md`.
+**Status: Built.** Source: `src/shim/bees_trust_mux.part`, `src/trust/dangerous_bees_trust_mux.silica.in`, `src/trust/bees_trust_mux_frame.silica`. Evidence: `trials/n7_trust_mux_pq`, `examples/trust_mesh`. Design: `development-plan/spikes/N5-multiplexing.md`. Three cases of the removed trial `n5_trust_mux_tls` have no trial over PQNoise yet: a server killed while a connection is open, a session client against a server without the session code and the reverse, and the rate measurement (`semp-pqnoise.md` 14.12).
 
 A session is one connection that carries many requests, at most `session.max_inflight` in work at once.
 
@@ -1080,68 +1110,62 @@ Outcomes that are specific to sessions:
 
 ### 5.5 TRUST over PQNoise
 
-**Status: Built, macOS only, beside the TLS link.** Recorded results exist for macOS on Apple Silicon. On Linux the link's own trials (`trials/p1_pq_link`, `p2_pq_tcp`) were built and run by hand on x86-64 and AArch64 under a software TPM on 2026-12-12, and `n6_trust_pq` on AArch64; no Linux result is recorded yet, so the trials' `platforms` files list macOS only (`semp-pqnoise.md` 14.8). Source: `src/shim/bees_trust_link_pq.part.in`, `src/trust/bees_pq_link.silica.in`, `src/trust/dangerous_bees_pq_net.silica.in`, `src/trust/pq/`. Evidence: `trials/p1_pq_link` (the link alone), `trials/p2_pq_tcp` (two programs over the `(:tcp)` carrier), `trials/n6_trust_pq` (TRUST nodes), `trials/n7_trust_mux_pq` (sessions).
+**Status: Built.** It is TRUST's only link since roadmap D60 (2026-12-22); the TLS link that stood beside it is gone. Source: `src/shim/bees_trust_link_pq.part.in`, `src/trust/bees_pq_link.silica.in`, `src/trust/dangerous_bees_pq_net.silica.in`. Evidence, each with recorded results on macOS, Linux x86-64 and Linux AArch64: `trials/p1_pq_link` (the link alone), `trials/p2_pq_tcp` (two programs over the `(:tcp)` carrier), `trials/n6_trust_pq` (TRUST nodes), `trials/n7_trust_mux_pq` (sessions). With recorded results on macOS and Linux x86-64: `examples/trust_mesh` (five nodes with sessions). On Linux a trial runs under a software TPM (§1.5).
 
-A TRUST node's link is chosen when its root unit is generated:
+Every TRUST node has the same link. Nothing about it is chosen when the program is built:
 
 ```
-tools/bees_trust_gen.py edge --link tls NAME OUT ROLE...     the default; every existing node
-tools/bees_trust_gen.py edge --link pq  NAME OUT ROLE...     PQNoise session links
-tools/bees_trust_gen.py mfa  --link pq --sessions ROWS ...   the session unit of such a program
+tools/bees_trust_gen.py edge NAME OUT ROLE...            the root unit of a TRUST node
+tools/bees_trust_gen.py mfa  --sessions ROWS ...         the MFA table, and the session units of a program with sessions
 ```
 
-A program is built with one or the other. What differs for a program built with `--link pq`:
+| | The link |
+|---|---|
+| Protocol | `Noise_pqKK_MLKEM1024_AESGCM_SHA512`, prologue `trust/2`. The frames inside the session are the `trust/1` frames of §8.2, unchanged |
+| Engine | PQC_encrypt's `:pqc_session` actor, reached by message. No OpenSSL, no certificate, no C of BEES's in the link |
+| Peer identity | The fingerprint: the SHA-512 of the peer's ML-KEM-1024 public key (1568 bytes) |
+| Boot and start | `trust_boot`, `trust_start` (§5.2) |
+| The record | `TRUST_CFG` (§7.2), checked by `bees_check_trust@check`. It holds the node's own identity (`identity`), and the public key of each whitelist entry and of each pinned server |
+| A link's reference | `actor_ref` |
+| Connections at once | At most 16 PQNoise connections per node (§10.5), and `session_slots_max` when set |
 
-| | TLS link | PQNoise link |
-|---|---|---|
-| Protocol | Mutual TLS 1.3, ALPN `trust/1` | `Noise_pqKK_MLKEM1024_AESGCM_SHA512`, prologue `trust/2` |
-| Engine | The programmer-installed OpenSSL | PQC_encrypt's `:pqc_session` actor. No OpenSSL, no certificate, no C of BEES's in the link |
-| Peer identity | SHA-512 of the certificate's DER | SHA-512 of the ML-KEM-1024 public key (1568 bytes) |
-| Boot and start | `trust_boot`, `trust_start` | `trust_pq_boot`, `trust_pq_start` |
-| The record | `TRUST_CFG`, checked by `bees_check_trust@check` | The same `TRUST_CFG`, checked by `bees_check_trust@check_pq`: `tls` is not read; a peer's and a pin's `cert` is a label; `fp` is the SHA-512 of the public key |
-| Beside the record | nothing | `TRUST_KEYS` (§7.4) |
-| `LINK_REF` | `dangerous_actor_ref` | `actor_ref` |
-| Units linked | `src/trust/dangerous_bees_trust.silica`, `src/trust/bees_trust_frame.silica` | `src/trust/pq/dangerous_bees_trust.silica`, `src/trust/pq/bees_trust_frame.silica` (the same code; the carrier module is named `Carrier`, as PQC_encrypt names it) |
-| Connections at once | Bounded by `session_slots_max` when set | At most 16 PQNoise connections per node (§10.5) |
+What roadmap D60 removed, for a reader of older documents:
 
-`trpc_call`, `trpc_cast`, `trust_reset`, `trpc_close`, `trust_shutdown` and `trust_metrics_dump` are the same.
+| Until D60 | Now |
+|---|---|
+| A TLS link (`bees_trust_link_tls.part`, `src/trust/dangerous_bees_tls.silica`), chosen with `bees_trust_gen.py edge --link tls`, the default | Gone. The option `--link` is gone |
+| `trust_pq_boot(cfg, names, mux, k)` and `trust_pq_start(cfg, names, mux, k)` for a node over PQNoise | Gone. `trust_boot` and `trust_start` do their work |
+| `TRUST_KEYS`, a record passed beside the configuration | Gone. Its fields are `cfg.identity`, a peer's `key` and a pin's `key` (§7.4) |
+| `bees_check_trust@check_pq` | Gone. `bees_check_trust@check` is the one check |
+| `src/trust/pq/`, a second form of two units | Gone. Every unit names the language's carrier module `Carrier`, as PQC_encrypt does |
+| A peer's and a pin's `cert`, a peer's `classical`, the record's `tls` | Gone (§7.2) |
+
+`trpc_call`, `trpc_cast`, `trust_reset`, `trpc_close`, `trust_shutdown` and `trust_metrics_dump` are as §5.3, §5.4 and §5.7 describe them.
 
 ```silica
-fn trust_pq_boot(cfg: TRUST_CFG, names: TRUST_NAMES, mux: boolean, k: TRUST_KEYS) -> int64
-fn trust_pq_start(cfg: TRUST_CFG, names: TRUST_NAMES, mux: boolean, k: TRUST_KEYS) -> atom
+fn trust_link_start(cfg: TRUST_CFG) -> string
 fn trust_new_identity() -> atom
 ```
 
-where, in full:
-
-```silica
-TRUST_KEYS = { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }
-```
-
-**`trust_pq_boot(cfg, names, mux, k)`**: first in `main`.
+**`trust_link_start(cfg)`**: called by `trust_start` (§5.2), not by an application.
 
 | | |
 |---|---|
-| Does | The checks of `trust_boot` (with `check_pq`), then the checks of the keys (§7.4.2). Starts nothing |
-| Returns | 0 to go on. 1 when a value is refused |
-| Prints | As `trust_boot`. The transport and summary lines are the PQNoise ones (§9.2) |
+| Does, in order | 1. Starts PQC_encrypt's actors, unless the program already has (`:pqc_session` is registered). 2. Starts the node's keeper, which counts PQNoise connections (at most 16; §10.5). 3. Starts the holder of the keys, registered as `bees_trust_pq_keys`. 4. Checks the keys (below) and waits for the outcome |
+| Returns | `""` when every check passed. Otherwise the reason, which `trust_start` prints after `[trust] boot refused: ` |
 
-**`trust_pq_start(cfg, names, mux, k)`**
-
-| | |
-|---|---|
-| Does, in order | 1. The same checks. 2. Starts PQC_encrypt's actors, unless the program already has (`:pqc_session` is registered). 3. Starts the node's keeper, which counts PQNoise connections (at most 16; §10.5). 4. Starts the holder of the keys, registered as `bees_trust_pq_keys`. 5. Checks the fingerprints against the keys (below) and waits for the outcome. 6. `trust_start(cfg, names, mux)` |
-| Returns | `:ok` or `:error`. On `:error` the two refusal lines are printed |
-| Note | When step 5 refuses, the actors of steps 2 to 4 have been started; TRUST's own actors have not |
-
-The check of fingerprints against keys, at start (step 5): an actor asks PQC_encrypt for the public key of the node's identity by its handle (`:pqc_session_identity`; asked again while the key store answers `:pqc_key_store_not_ready`), then for the SHA-512 (`:pqc_sha512` of `:pqc_hasher`) of that key and of every key of the whitelist and the pins, one at a time. It compares each hash with the fingerprint given beside the key.
+The check of the keys: an actor asks PQC_encrypt for the public key of the node's identity by its handle (`:pqc_session_identity`; asked again while the key store answers `:pqc_key_store_not_ready`), then for the SHA-512 (`:pqc_sha512` of `:pqc_hasher`) of that key and of every key of the whitelist and the pins, one at a time. It compares each hash with the fingerprint given beside the key, and it asks PQC_encrypt of each peer's key whether ML-KEM-1024 may use it (`:pqc_session_check_peer_key`).
 
 | Refusal text (after `[trust] boot refused: `) | When |
 |---|---|
 | `keys.id: PQC_encrypt's key store holds no identity under this handle` | The handle names no identity |
+| `keys.id: PQC_encrypt's key store could not give its records back, so the identity cannot be had in this run; no new identity is to be made in its place` | PQC_encrypt answered `:pqc_key_store_unavailable`. Compiled; not run (no trial makes a key store unavailable) |
+| `keys: this public key is not one ML-KEM-1024 may use (the check of FIPS 203, section 7.2); its fingerprint: HEX` | A peer's key matched its fingerprint and then failed `:pqc_session_check_peer_key`. Evidence: `trials/n6_trust_pq`, output `badkey.a` |
 | `keys: this fingerprint is not the SHA-512 of the public key given with it: HEX` | A hash is not the fingerprint. `HEX` is the fingerprint, 128 hex digits. Evidence: `trials/n6_trust_pq`, output `wrongkey.b` |
 
-This check is for early diagnosis only. A wrong pair is not a way in: the handshake proves the holder of the key the fingerprint found, and fails for anyone else. The check is not made by `trust_pq_boot`, because a plain function cannot hash (PQC_encrypt's SHA-512 is an actor).
+The texts begin `keys` and not with a field of the record; they are from the time the keys were a record of their own. The checks of the record's own form (a fingerprint of 128 hex digits, a handle of 1 or more, a key of 1568 bytes) are made by `bees_check_trust@check` and reported under the field's name (§7.2.2).
+
+This check is for early diagnosis only. A wrong pair is not a way in: the handshake proves the holder of the key the fingerprint found, and fails for anyone else. The check is not made by `trust_boot`, because a plain function cannot hash (PQC_encrypt's SHA-512 is an actor).
 
 **`trust_new_identity()`**: a provisioning run.
 
@@ -1154,12 +1178,12 @@ This check is for early diagnosis only. A wrong pair is not a way in: the handsh
 
 Rules for identities:
 
-- The secret never leaves PQC_encrypt. BEES never holds it. No secret is in any configuration.
+- The secret never leaves PQC_encrypt. BEES never holds it. No secret is in any configuration, and no seed.
 - A node is a working directory. The key store is the file `pqc_keys.sildat` there.
-- On macOS the provisioning run must be the node's own program, because the key store's Keychain item belongs to the program that made it.
+- On macOS the provisioning run must be the node's own program, because the key store's Keychain item belongs to the program that made it. For the same reason a program cannot be built again with its identity compiled in: the trials tell each program its identity and its peers' keys as arguments when it starts.
 - A node needs its identity before it starts, and its peers need its public key before they start. The operator carries public keys from one node to the others.
 
-A worked example is `trials/n6_trust_pq/roles/` (`keys.role`, `server.role`, `client_common.role`) with its runner `tools/run_trust_pq.py`.
+A worked example is `trials/n6_trust_pq/roles/` (`keys.role`, `server.role`, `client_common.role`) with its runner `tools/run_trust_pq.py`. `examples/trust_mesh` is one program run five times, each node in a directory of its own with its key store; its runner `mesh_run.py` makes the five identities and carries each public key to the other four nodes.
 
 When the peer is known, and why it matters to an application:
 
@@ -1197,7 +1221,7 @@ fn <fn>(args: List[<ElemType>, mem(normal)]) -> (:ok, <ResultType>) | (:error, a
 - `(:ok, value)`: the value is encoded and sent as the result of a call.
 - `(:error, reason)`: the user code failed. The worker fails with `reason`. Nothing is sent to the peer. The server audits `user_code_error` and raises the peer's suspicion.
 
-Example (`trials/n4_trust_tls/roles/n3_demo.silica`, `trials/n6_trust_pq/demo.trust`):
+Example (`trials/n6_trust_pq/lib/n3_demo.silica`, `trials/n6_trust_pq/demo.trust`):
 
 ```
 export demo add 2 n3_demo@add args int64 result int64
@@ -1246,8 +1270,8 @@ Recovery from quarantine is only by this reset (D10). A node restart also clears
 **Status: Built, test use only.** For test programs that speak the wire directly (hostile peers).
 
 ```silica
-fn trust_link(c: dangerous_actor_ref, addr: string) -> LINK_REF
-fn trust_raw_writer(c: LINK_REF) -> actor_ref
+fn trust_link(c: dangerous_actor_ref, addr: string) -> actor_ref
+fn trust_raw_writer(c: actor_ref) -> actor_ref
 fn trust_raw_send(tx: actor_ref, bytes_out: string) -> boolean
 fn trust_raw_frame(tx: actor_ref, body: string) -> boolean
 fn trust_raw_close(tx: actor_ref) -> boolean
@@ -1256,7 +1280,7 @@ fn trust_raw_end(tx: actor_ref) -> boolean
 
 | Function | Does |
 |---|---|
-| `trust_link(c, addr)` | A link to the pinned server at `addr` over the unopened carrier `c`. The node must have been started. The test opens it with `(:open, owner, addr)` |
+| `trust_link(c, addr)` | A session link to the pinned server at `addr` over the unopened carrier `c`. The node must have been started. The test opens it with `(:open, owner, addr)`. What the test then sends goes through the PQNoise session, so these helpers break TRUST's frames, not the link's |
 | `trust_raw_writer(c)` | A send actor on a link the test owns |
 | `trust_raw_send(tx, bytes_out)` | Raw bytes |
 | `trust_raw_frame(tx, body)` | A frame of `body` as is |
@@ -1267,11 +1291,31 @@ fn trust_raw_end(tx: actor_ref) -> boolean
 
 ## 6. TEMPUS
 
-**Status: Built in most parts**, over mutual TLS 1.3 with Ed25519 identities: networked nodes, the TLS link, admission, gossip discovery, a bridge node, start-up checks, and calls between tempus nodes. Evidence: `trials/t0_tempus_view`, `t0_tempus_clock`, `t1_tempus_store`, `t2_tempus_frames`, `t3_tempus_nodes`, `t4_tempus_admission`, `t5_tempus_link`, `t5_tempus_tls`, `t6_tempus_clock`, `c2_tempus_clients`, `c3_tempus_bridge`, `c4_tempus_boot`, `c7_tempus_gossip`, `c19_tempus_bridge_terms`, `c20_tempus_calls`. What TEMPUS still lacks is listed in `development-plan/tempus-progress.md`. The move to PQNoise pqIK with ML-DSA-87 tokens is **Designed, not built**.
+**Status: Built in most parts**, as `tempus/2`: PQNoise pqIK sessions through PQC_encrypt, ML-KEM-1024 identities kept in PQC_encrypt's key store, and producer tokens signed with ML-DSA-87. Built: networked nodes, the session link, admission, gossip discovery, a bridge node, start-up checks, and calls between tempus nodes. `tempus/1` (mutual TLS 1.3 with Ed25519 identities, a proof of possession, and BEES's own C in `native/tempus`) is gone from the sources since roadmap D60 (2026-12-22); `development-plan/semp-pqnoise.md` section 14.12 has a table of `tempus/1` against `tempus/2`.
 
-The example clients (`example_tempus_clients/`: Python, Kotlin, Swift, Silica; C# and Rust in work) are for testing and illustration only, not production. The Swift and Kotlin client trials run on macOS only.
+Evidence, by platform of the recorded results:
 
-TEMPUS is a membership layer for nodes that come and go. A node holds a small view of its peers per store. Views are shuffled between neighbours on a timer (the Cyclon protocol). A node is admitted by a token signed by the producer, plus proof that it holds the key the token names.
+| Trials | Recorded results |
+|---|---|
+| `t2_tempus_frames`, `t3_tempus_nodes`, `t4_tempus_admission`, `t5_tempus_link`, `t6_tempus_clock`, `c2_tempus_clients`, `c4_tempus_boot` | macOS and Linux x86-64 |
+| `c3_tempus_bridge`, `c7_tempus_node_python`, `c19_tempus_bridge_terms`, `c20_tempus_calls` | macOS, Linux x86-64 and Linux AArch64, the same recorded outputs on the three |
+| `t0_tempus_view`, `t0_tempus_clock`, `t1_tempus_store` | These use no connection, and D60 did not change what they test |
+
+`trials/t5_tempus_tls` is gone with the TLS link. What TEMPUS still lacks is listed in `development-plan/tempus-progress.md` and §12.2.
+
+The example clients (`example_tempus_clients/`) are for testing and illustration only, not production.
+
+| Example client | State (2026-12-22) |
+|---|---|
+| Python | Speaks `tempus/2`. It has its own pqIK, written from the Noise and PQNoise documents over the `cryptography` package (`lib/bees_tempus_pqnoise.py`), and the trials run it against PQC_encrypt's in both positions (`trials/c2_tempus_clients`, `c7_tempus_node_python`) |
+| Silica (`example_tempus_clients/silica/lib`) | Speaks `tempus/2` (`trials/c2_tempus_clients`). `tempus_client_dial(cl, addr, key, req, cid)` dials the holder of the public key `key` (1568 bytes). `tempus_client_dial_to` and `bees_tempus_client@expect_text` are gone; `bees_tempus_client@dial_text`, `addr_of` and `pub_of` are new; `pick_bridge` and `pick_peer` give a descriptor, from which `addr_of` and `pub_of` read the address and the key |
+| Kotlin | Speaks `tempus/2`, with its own pqIK (`lib/PqNoise.kt`). ML-KEM-1024, AES-256-GCM, SHA-512 and HMAC are those of a JDK of release 27 (OpenJDK 27.0.1.1 was used). At run time it also calls the `libcrypto` of an installed OpenSSL, 3.5 or later (4.1.0 was used), through `java.lang.foreign`, for two things: to verify a token's ML-DSA-87 signature with its context string, which the JDK's ML-DSA does not take, and to derive the public key of an ML-KEM-1024 private key read from a key file. No jar is fetched. Trials `c6_tempus_kotlin`, `c9_tempus_node_kotlin`, `c11_tempus_bridge_kotlin`, recorded for macOS on Apple Silicon only; not run on Linux |
+| C# | Speaks `tempus/2`, with its own pqIK (`lib/PqNoise.cs`). It needs the .NET SDK 11 (11.0.101 was used) and OpenSSL 4.1.0 or later, whose `libcrypto` it calls through P/Invoke for ML-KEM-1024 and ML-DSA-87 verification (.NET's `MLKem` and `MLDsa` are not supported on macOS); AES-256-GCM, SHA-512 and HMAC are .NET's. No NuGet package. Trials `c12_tempus_csharp`, `c13_tempus_node_csharp`, `c16_tempus_bridge_csharp`, recorded for macOS on Apple Silicon only; not run on Linux |
+| Rust | Speaks `tempus/2`, with its own pqIK (`lib/tempus/src/pqnoise.rs`). It builds with cargo offline (Rust 1.92.0 was used) and no crate from outside its workspace; all its cryptography is the `libcrypto` of an installed OpenSSL, 3.5 or later (4.1.0 was used), through its own declarations. `libssl` is not linked. Trials `c14_tempus_rust`, `c15_tempus_node_rust`, `c17_tempus_bridge_rust`, recorded for macOS on Apple Silicon only; not run on Linux |
+| Swift | Speaks `tempus/2`, with its own pqIK (`lib/TempusClient/PQNoise.swift`). It builds with Apple's Command Line Tools (Swift 6.4.2 was used) and the Swift Package Manager, with no remote package. All its cryptography is the `libcrypto` of an installed OpenSSL, 3.5 or later (4.1.0 was used): ML-KEM-1024, ML-DSA-87 verification with the context string, SHA-512, HMAC and AES-256-GCM; its module map links `crypto` only, and CryptoKit is not used. Trials `c5_tempus_swift`, `c8_tempus_node_swift`, `c10_tempus_bridge_swift`, recorded for macOS on Apple Silicon only; not run on Linux |
+| The gossip example (`example_tempus_clients/gossip`, run by `trials/c7_tempus_gossip`) | Its `Makefile` runs nine networks over `tempus/2`: `python`, `silica`, `swift`, `kotlin`, `csharp` and `rust` (four instances of one driver each), `duo` (Silica and Python), `mixed` (a Silica sentinel and one tempus node of each of the six drivers) and `trio` (the five drivers other than Silica's). The check of each was recorded on macOS on Apple Silicon on 2026-12-22, when all nine were run over `tempus/2`, and repeated there. A check is a summary that names no transport. None is recorded for Linux |
+
+TEMPUS is a membership layer for nodes that come and go. A node holds a small view of its peers per store. Views are shuffled between neighbours on a timer (the Cyclon protocol). A node is admitted by a token signed by the producer, on a session whose handshake proves that the node holds the key the token names.
 
 ### 6.1 The model
 
@@ -1279,38 +1323,55 @@ TEMPUS is a membership layer for nodes that come and go. A node holds a small vi
 |---|---|
 | Peer type | 1 `tempus_edge` (a tempus node: short-lived), 2 `tempus_bridge` (connects to a TRUST network), 3 `tempus_sentinel` (guards admission). The three groups never mix |
 | Store | One view per peer type. A node has three stores, numbered as the types |
-| Peer id | The SHA-512 of the node's 32-byte Ed25519 public key. 64 bytes |
-| Descriptor | `{ addr, id, pub, token }`: where the peer listens, its id, its public key, its token |
-| Token | 64 signature bytes, then the payload, the ETF map `#{exp, kid, nbf, sub, typ}`. Signed by the producer. `sub` is the node's public key, `typ` its peer type, `kid` the producer key's id |
-| Producer key | The one current key that verifies tokens: `{Kid, PublicKey}` |
-| Tempus whitelist | The TEMPUS certificates of the bridges and sentinels this node accepts, by SHA-512 of the certificate's DER, 128 hex characters each, concatenated |
-| Admission | For every connection, both sides: the advert, the token check, a challenge, a signed response. A peer that fails is closed on with no reply |
+| Identity | A node's ML-KEM-1024 key pair in PQC_encrypt's key store, named by its handle, an integer of 1 or more. It is made by a provisioning run (`tempus_new_identity`, §6.2). Its secret never leaves PQC_encrypt |
+| Public key (`pub`) | The identity's ML-KEM-1024 encapsulation key, 1568 bytes |
+| Peer id | The SHA-512 of the node's public key. 64 bytes |
+| Descriptor | `{ addr, id, pub, token }`: where the peer listens, its id, its public key, its token. About 8.6 KB |
+| Token | 4627 signature bytes, then the payload, the ETF map `#{exp, kid, nbf, sub, typ}`. A token is 4628 to 6675 bytes. The signature is the producer's, ML-DSA-87 with the context string `tempus/2 token`. `sub` is the node's public key, `typ` its peer type, `kid` the producer key's id. BEES only verifies a token; no BEES program signs one |
+| Producer key | The one current key that verifies tokens: `{Kid, PublicKey}`. The public key is an ML-DSA-87 key of 2592 bytes |
+| Tempus whitelist | The peer ids of the bridges and sentinels this node accepts, as 128 hex characters each, concatenated |
+| Channel binding | The advert's `pub` must be the key of the handshake: for a listener the key message 1 carried, for a dialer the key it dialed |
+| Admission | For every connection, both sides: the peer's advert, the channel binding, the token rules, the tempus whitelist, the peer id (`id` is the SHA-512 of `pub`, asked of `:pqc_hasher`), and the producer's signature (asked of `:pqc_signer`). A peer that fails is closed on with no reply. There is no proof of possession beside the handshake: the frames `pop_challenge` and `pop_response` of `tempus/1` do not exist |
 
-A connection carries one request: TLS handshake; the two adverts; the two challenges; the two responses; one request and its reply; close. One bound, `shuffle_timeout_ms`, covers the whole connection from the dial (or the accept) to the close.
+A dial needs the address and the peer's public key, because a pqIK handshake completes only with the holder of the key dialed. A sentinel's key is in the configuration. Every other peer's key is in its gossiped descriptor.
+
+A connection carries one request: the pqIK handshake, whose first message carries the dialer's token as its payload; the dialer's advert, which is its first sealed message; the listener's advert; one request and its reply; close. A listener is told nothing of a connection until the dialer's first sealed message has opened. One bound, `shuffle_timeout_ms`, covers the whole connection from the dial (or the accept) to the close.
 
 ### 6.2 The link edge
 
-**Status: Built.** Source: `src/tempus/bees_tempus_link.part`. Evidence: `trials/t5_tempus_link`, `trials/t5_tempus_tls`.
+**Status: Built.** Source: `src/tempus/bees_tempus_link.part.in` (the part is generated from it), `src/trust/bees_pq_link.silica.in` (the session link, started with `ik: true`), `src/tempus/dangerous_bees_tempus_conn.silica`, `src/tempus/bees_tempus_pq.silica`. Evidence: `trials/t5_tempus_link`. The TLS link of TEMPUS (`dangerous_bees_tempus_tls.silica`), `dangerous_bees_tempus_edge.silica`, `dangerous_bees_tempus_native.silica`, `native/tempus` and the trial `t5_tempus_tls` are gone since roadmap D60 (2026-12-22).
+
+A TEMPUS connection is a PQNoise session: `Noise_pqIK_MLKEM1024_AESGCM_SHA512` with the prologue `tempus/2`, made by PQC_encrypt's `:pqc_session` through the same session link TRUST uses (§8.3).
 
 ```silica
-fn tempus_spec(certfile: string, keyfile: string) -> string
-fn tempus_listen(owner: actor_ref, listen: string, spec: string, hs_ms: uint64) -> boolean
-fn tempus_accept(cfg: TEMPUS_CONN_CFG, l: dangerous_actor_ref, cid: int64) -> boolean
-fn tempus_dial(cfg: TEMPUS_CONN_CFG, addr: string, req: string, cid: int64, spec: string, dial: string, hs_ms: uint64) -> boolean
-fn tempus_dial_to(cfg: TEMPUS_CONN_CFG, addr: string, req: string, cid: int64, spec: string, dial: string, hs_ms: uint64, want: string) -> boolean
-fn tempus_signer(e: dangerous_actor_ref, seed: string) -> actor_ref
+fn tempus_engine() -> atom
+fn tempus_keeper_size() -> int64
+fn tempus_listen(owner: actor_ref, listen: string, keeper: actor_ref, hid: int64, hs_ms: uint64) -> boolean
+fn tempus_accept(cfg: TEMPUS_CONN_CFG, l: actor_ref, cid: int64) -> boolean
+fn tempus_dial(cfg: TEMPUS_CONN_CFG, addr: string, pub: string, req: string, cid: int64, me: { keeper: actor_ref, hid: int64 }, hs_ms: uint64) -> boolean
+fn tempus_dial_to(cfg: TEMPUS_CONN_CFG, addr: string, pub: string, req: string, cid: int64, me: { keeper: actor_ref, hid: int64 }, hs_ms: uint64, want: string) -> boolean
+fn tempus_new_identity() -> atom
 ```
 
 | Function | Does |
 |---|---|
-| `tempus_spec(certfile, keyfile)` | The TLS engine's credential text for a TEMPUS identity. No CA: the certificate is self-signed over the node's identity key |
-| `tempus_listen(owner, listen, spec, hs_ms)` | A listening link on `listen` (`"listen:PORT"` or `"listen:any:PORT"`). `owner` gets `(:link_up, "port:N")` and, per connection, `(:accepted, link, _)`, which it hands to `tempus_accept`. `hs_ms` is `shuffle_timeout_ms` |
+| `tempus_engine()` | Starts PQC_encrypt's actors, unless the program already has (`:pqc_session` is registered; a bridge's TRUST side starts them) |
+| `tempus_keeper_size()` | The PQNoise connections a node may hold at one time, accepted and dialed together: 80. A program starts one keeper (`bees_pq_link@keeper`) of this size |
+| `tempus_listen(owner, listen, keeper, hid, hs_ms)` | A listening link on `listen` (`"listen:PORT"` or `"listen:any:PORT"`). `keeper` is the node's keeper and `hid` the handle of the node's identity. `owner` gets `(:link_up, "port:N")` and, per connection, `(:accepted, link, _)`, which it hands to `tempus_accept`. `hs_ms` is `shuffle_timeout_ms`, the bound of each accepted connection's handshake, up to the dialer's first sealed message |
 | `tempus_accept(cfg, l, cid)` | Starts the connection actor of an accepted link. `cid` is the connection's number |
-| `tempus_dial(cfg, addr, req, cid, spec, dial, hs_ms)` | One connection to `"a.b.c.d:port"`. `req` is the one request's frame body, or `""` to close after admission. `hs_ms` is `shuffle_timeout_ms`; `dial` is the same number as text, for the carrier's connect budget |
-| `tempus_dial_to(..., want)` | `tempus_dial` for a caller that names the peer it means. `want` is that peer's id (64 bytes). When the peer admitted at `addr` has another id, the connection closes after admission with the request not sent, and `cfg.node` is told `(:bees, 61, "unexpected_peer", the admitted peer's descriptor, cid, 0, conn)`. `want` `""` names nobody |
-| `tempus_signer(e, seed)` | The node's signer actor, the only holder of the private seed |
+| `tempus_dial(cfg, addr, pub, req, cid, me, hs_ms)` | One connection to `"a.b.c.d:port"`, whose node holds the public key `pub` (1568 bytes). `req` is the one request's frame body, or `""` to close after admission. `me` is `{ keeper, hid }`: this node's keeper and the handle of its identity. `hs_ms` is `shuffle_timeout_ms`: the carrier's connect budget and the handshake's bound are the same number. `cfg.mtok`, this node's token, is the payload of the handshake's first message |
+| `tempus_dial_to(..., want)` | `tempus_dial` for a caller that names the peer it means. `want` is that peer's id (64 bytes). When the peer admitted at `addr` has another id, the connection closes after admission with the request not sent, and `cfg.node` is told `(:bees, 61, "unexpected_peer", the admitted peer's descriptor, cid, 0, conn)`. `want` `""` names nobody. Over pqIK a dial reaches the holder of `pub` or nobody, so a dial whose `pub` and `want` come from one descriptor fails in the link (`connect_failed`) when another node holds the address; the check remains in the code |
+| `tempus_new_identity()` | A provisioning run: asks PQC_encrypt for one new identity, which its key store keeps, and for the SHA-512 of its public key. Returns `:ok` at once; `main` then waits with `wait_for_exit()`. Prints `[tempus] an identity was made and is kept in PQC_encrypt's key store; handle: N`, `[tempus] public key: HEX` (3136 hex digits), `[tempus] peer id: HEX` (128 hex digits), and ends the program with status 0. On a failure: `[tempus] no identity could be made: ANSWER` and status 3. Its actor is registered as `bees_tempus_pq_new` |
 
-An application that runs a node (§6.3) does not call these. They are for a program that speaks `tempus/1` itself, such as the Silica example client.
+`tempus_spec`, `tempus_signer` and the credential text argument `spec` of `tempus/1` are gone: there is no certificate, and no private key outside PQC_encrypt.
+
+What differs from TRUST's use of the link (§8.3): frame 1 is message 1 alone, with no fingerprint in the clear, because pqIK carries the dialer's key inside message 1, encrypted to the listener's key. A listener therefore cannot look a caller up before the key work; what bounds that work is the keeper's count of connections and the handshake's time bound. The link gives its owner the peer's public key first, in both roles. The payload of message 1 (the dialer's token) is not passed on to the listener's connection actor: an early filter on it is designed, not built, and admission does not rest on it.
+
+`key_rotated` (§8.4) is read where the peer's next frame is due: the reply for a dialer, the request for a listener.
+
+An application that runs a node (§6.3) does not call these. They are for a program that speaks `tempus/2` itself, such as the Silica example client.
+
+Test programs are told their values as arguments (`src/tempus_test/tempus_args.role`), because an identity is made by a provisioning run and exists only in the node's key store, so no value of it can be compiled in. A trial's runner makes the identities, has a test-only producer sign each token, and gives each program its values.
 
 ### 6.3 The node
 
@@ -1335,7 +1396,8 @@ The four records are in §7.6.
 
 | | |
 |---|---|
-| Does | Makes the same checks. Starts the node actor, its signer, its edge workers and its clock actor. The node listens, joins through its sentinels, serves admitted peers and ticks its three stores. It does not listen, join or tick before its first clock reading. A node started this way serves no call or cast |
+| Does | Makes the same checks, then checks the identity (next row). Starts PQC_encrypt's actors unless the program already has, the keeper of the node's PQNoise connections (at most 80 at one time, accepted and dialed; §6.2), the worker that gives random bytes, the node actor and its clock actor. The node listens, joins through its sentinels, serves admitted peers and ticks its three stores. It does not listen, join or tick before its first clock reading. A node started this way serves no call or cast |
+| Checks then | The identity, after the values (since 2026-12-22): it asks PQC_encrypt's key store for the public key of the identity under the handle `idn.hid` and the hasher for the SHA-512 of `idn.pub`. The key under the handle must be `idn.pub`, and `idn.id` must be that key's SHA-512. A refusal is one of the four texts at the end of §7.6.5. `tempus_node_boot` does not make this check: it judges values and starts nothing. Source: `tempus_identity_why`, `src/tempus/bees_tempus_link.part`. Evidence: `trials/t3_tempus_nodes`, output `refused` |
 | Returns | The node actor. On a refusal: `app` itself, after printing the refusal line and casting `app` `(:bees, 85, why, "", 0, 0, app)`. Nothing is started |
 
 The application's actor has the message type
@@ -1363,7 +1425,7 @@ What the application may cast to the node, as `(:bees, op, s1, s2, 0, 0, app)`:
 | `op` | Meaning |
 |---|---|
 | 70 | A new token (`s1`) |
-| 71 | A new producer key (`s1`: the kid, `s2`: the 32-byte key) |
+| 71 | A new producer key (`s1`: the kid, `s2`: the 2592-byte ML-DSA-87 public key) |
 
 **`tempus_node_call(node, app, st, pd, req, tag)`**: one call or cast to a peer.
 
@@ -1378,7 +1440,7 @@ What the application may cast to the node, as `(:bees, op, s1, s2, 0, 0, app)`:
 
 Returns whether the cast to the node was accepted. `app` is told once, with op 88 or 89. Rules:
 
-- The callee is checked before the request is sent. The node dials under its own identity and, after admission, compares the admitted peer's id with the id in `pd`. When they differ, nothing is sent, `app` is told `(:bees, 89, "closed", "not the expected peer", tag, 1, node)`, and the callee's entry is removed from the store.
+- The request goes to the callee or to no one. The node dials the address in `pd` to the public key in `pd` (`tempus_dial_to`), and a pqIK handshake completes only with the holder of that key. When another node holds the address, the dial fails in the link and `app` is told `(:bees, 89, "closed", "connect_failed", tag, 1, node)` (`trials/c20_tempus_calls`). The check of `tempus/1` is still in the code: after admission the node compares the admitted peer's id with the id in `pd`, and when they differ nothing is sent, `app` is told `(:bees, 89, "closed", "not the expected peer", tag, 1, node)`, and the callee's entry is removed from the store. No recorded result of a `tempus/2` trial shows that outcome.
 - No error body crosses. A refusal, a failed function and every cast (which has no reply) are `closed` with `m` 0.
 - A callee that could not be dialed, failed the handshake or admission, or timed out is removed from the store (`m` 1).
 - Nothing is repeated.
@@ -1390,7 +1452,7 @@ Returns whether the cast to the node was accepted. `app` is told once, with op 8
 
 ### 6.4 A tempus node that serves calls
 
-**Status: Built.** Source: `src/tempus/bees_tempus_serve.part`, `src/tempus/bees_tempus_bridge.silica`. Evidence: `trials/c20_tempus_calls`. (`documents/tempus.md` still says "written and has not yet been run"; `tempus-progress.md`, entry of 2026-12-01, says it was built and run. See §12.3.)
+**Status: Built.** Source: `src/tempus/bees_tempus_serve.part`, `src/tempus/bees_tempus_bridge.silica`. Evidence: `trials/c20_tempus_calls`.
 
 ```silica
 fn tempus_node_serve(app: actor_ref, idn: TEMPUS_ID, net: TEMPUS_NET, sz: TEMPUS_SIZES, tst: TEMPUS_DRIVE, lim: TEMPUS_LIMITS) -> actor_ref
@@ -1442,9 +1504,9 @@ The score follows TRUST's rule: +1 on a refusal, a failure or a timeout, -1 on s
 
 ### 6.5 The bridge
 
-**Status: Built.** Source: `src/tempus/bees_tempus_bridge.part`, `src/tempus/bees_tempus_bridge.silica`. Evidence: `trials/c3_tempus_bridge`, `trials/c19_tempus_bridge_terms`, and with the example clients `c10_tempus_bridge_swift`, `c11_tempus_bridge_kotlin`, `c16_tempus_bridge_csharp`, `c17_tempus_bridge_rust`.
+**Status: Built** (macOS, Linux x86-64 and Linux AArch64). Source: `src/tempus/bees_tempus_bridge.part`, `src/tempus/bees_tempus_bridge.silica`. Evidence: `trials/c3_tempus_bridge` (two bridges, a TRUST node and a client), `trials/c19_tempus_bridge_terms` (an edge's call goes on to a TRUST node and its result comes back). The bridge trials with the example clients in Swift, Kotlin, C# and Rust (`c10_tempus_bridge_swift`, `c11_tempus_bridge_kotlin`, `c16_tempus_bridge_csharp`, `c17_tempus_bridge_rust`) run over `tempus/2` and are recorded for macOS on Apple Silicon only.
 
-A bridge is the TRUST node and the TEMPUS node in one program, with two identities and two keys. Its TRUST side is configured and started as every TRUST node is (`trust_boot`, `trust_start`). Its TEMPUS side is started here. Its root unit is written by `bees_tempus_gen.py bridge`.
+A bridge is the TRUST node and the TEMPUS node in one program: TRUST over PQNoise pqKK and TEMPUS over PQNoise pqIK. It has two identities, one for each side, in one key store of PQC_encrypt, each named by its own handle. Neither side uses TLS (roadmap D60; the two sides were moved together, so no bridge has PQNoise on one side and TLS on the other). Its TRUST side is configured and started as every TRUST node is (`trust_boot`, `trust_start`). Its TEMPUS side is started here. Its root unit is written by `bees_tempus_gen.py bridge`. PQC_encrypt's actors are started once, by the side that starts first. Each side has its own keeper: at most 16 PQNoise connections on the TRUST side (§10.5) and 80 on the TEMPUS side (§6.2).
 
 ```silica
 fn tempus_bridge_start(app: actor_ref, idn: TEMPUS_ID, net: TEMPUS_NET, sz: TEMPUS_SIZES, tst: TEMPUS_DRIVE, lim: TEMPUS_LIMITS) -> actor_ref
@@ -1454,7 +1516,7 @@ fn tempus_bridge_onward(rq: actor_ref, addr: string, m: atom, f: atom, arity: in
 | Function | Does | Returns |
 |---|---|---|
 | `tempus_bridge_start(app, idn, net, sz, tst, lim)` | As `tempus_node_serve`, for a bridge. `idn.typ` must be 2 | The table actor. When `lim` is refused: `app` itself, after one boot line and `(:bees, 84, why, ...)` |
-| `tempus_bridge_onward(rq, addr, m, f, arity, args)` | A fourth answer to a request, on a bridge only: one TRUST call of the application's choosing, under the bridge's TRUST certificate. Its result becomes the edge's result. Any failure becomes the edge's close | not established beyond its type |
+| `tempus_bridge_onward(rq, addr, m, f, arity, args)` | A fourth answer to a request, on a bridge only: one TRUST call of the application's choosing (`trpc_call`), under the bridge's TRUST identity. Its result becomes the edge's result. Any failure becomes the edge's close | What `trpc_call` returns (§5.3) |
 
 Nothing an edge sends goes to a TRUST node unless the application's code builds that call.
 
@@ -1473,7 +1535,7 @@ On a bridge, op 91's type text is `"tempus_edge"`, `"tempus_bridge"` or `"tempus
 3. **Nothing is clamped, rounded or defaulted around a bad value.** A bad value is refused with one line naming the field.
 4. **The records carry effective values.** Defaults are applied by whoever reads the configuration, before the record is passed. The "Default" columns below are the defaults of the `bees.config` reader (§7.7), not of BEES's code. A record field has no default.
 5. **The first problem wins.** A check reports the first problem, in the order of the tables below.
-6. **Checks that need the file system are not built.** Whether a path names a readable file, and whether a key file's mode excludes group and others, are not checked by BEES's Silica code (`files_why` answers ok). OpenSSL and the cookie reader refuse what they cannot use.
+6. **Checks that need the file system are not built.** Whether a path names a readable file, and whether a key file's mode excludes group and others, are not checked by BEES's Silica code (`files_why` answers ok). OpenSSL and the cookie reader refuse what they cannot use. This concerns BEAM mode: the TRUST record names no file since roadmap D60.
 
 Every check returns:
 
@@ -1510,11 +1572,11 @@ Source: `src/config/bees_check_beam.silica`, `src/config/bees_beam_conf.silica`.
 
 ```silica
 BEAM_CFG =
-{ auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string },
+{ auth: { auth: string, cookie_file: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, tls_verify: string, transport: string },
   links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)],
   net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 },
   node: { creation: int64, name: string },
-  time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 },
+  time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 },
   tls: { ca_file: string, cert_file: string, key_file: string } }
 ```
 
@@ -1536,9 +1598,9 @@ In the order checked. "Reported as" is the `field` of a refusal.
 | `auth.auth` | string | `"cookie"` or `"none"` | `cookie` | `beam.auth` | `expected cookie or none` |
 | `net.epmd.mode` | string | `"external"` or `"none"` | `external` | `beam.epmd` | `expected external or none` |
 | `time.frame_max` | int64 | 512 to 4294967295 | 4294967295 | `beam.frame_size_max` | the integer texts |
-| `time.open_ms` | int64 | 1 to 60000 | the manifest's `open_ms` (10000) | `beam.open_timeout_ms` | the integer texts |
-| `time.io_ms` | int64 | 1 to 3600000 | from `net_ticktime_s` (60 s) | `beam.time.io_ms` | the integer texts |
-| `time.tick_ms` | int64 | 0 to `io_ms` (0: no net tick) | `net_ticktime_s / 4` | `beam.time.tick_ms` | `outside 0..io_ms (0: no net tick) (IO_MS)` |
+| `time.open_ms` | uint64 | 1 to 60000 | the manifest's `open_ms` (10000) | `beam.open_timeout_ms` | the integer texts |
+| `time.io_ms` | uint64 | 1 to 3600000 | from `net_ticktime_s` (60 s) | `beam.time.io_ms` | the integer texts |
+| `time.tick_ms` | uint64 | 0 to `io_ms` (0: no net tick) | `net_ticktime_s / 4` | `beam.time.tick_ms` | `outside 0..io_ms (0: no net tick) (IO_MS)` |
 | under `tls`: `auth.auth` | | `"cookie"` | | `beam.auth` | `none is the loopback test wire of M3 and is not built inside TLS: with transport tls use cookie` |
 | `auth.tls_verify` | string | `"verify_peer"` under `tls`, `""` under `tcp` | none: required under `tls` | `beam.tls_verify` | `required when transport is tls: verify_peer` |
 | `tls.ca_file`, `tls.cert_file`, `tls.key_file` | string | under `tls`: each a path of 1 to 4096 bytes. Under `tcp`: all `""` | none: required under `tls` | `beam.tls_opts.cacertfile`, `.certfile`, `.keyfile`; under `tcp`: `beam.tls_opts` | the path texts; under `tcp`: `transport is tcp, so there is no TLS to configure: no tls_verify and no TLS files` |
@@ -1573,7 +1635,7 @@ Field meanings not obvious from the table:
 
 ```silica
 BEAM_VALUES =
-{ auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }
+{ auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }
 ```
 
 `bees_beam_conf@derive(cfg)` computes it from an accepted record. An application does not build it. `summary` and `banner` are the boot lines of §9.1.
@@ -1586,23 +1648,24 @@ Source: `src/config/bees_check_trust.silica`.
 
 ```silica
 TRUST_CFG =
-{ limits: { frame_size_max: int64, suspicion_limit: int64 },
+{ identity: { fp: string, id: int64 },
+  limits: { frame_size_max: int64, suspicion_limit: int64 },
   net: { listen_address: string, port: int64 },
   node: { creation: int64, name: string },
-  peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)],
-  pins: List[{ addr: string, cert: string, fp: string }, mem(normal)],
-  session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } },
-  time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } },
-  tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string },
+  peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)],
+  pins: List[{ addr: string, fp: string, key: string }, mem(normal)],
+  session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } },
+  time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } },
   token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }
 ```
 
 ```silica
 fn check(c: TRUST_CFG) -> (:ok, TRUST_CFG) | (:error, { field: string, text: string })
-fn check_pq(c: TRUST_CFG) -> (:ok, TRUST_CFG) | (:error, { field: string, text: string })
 ```
 
-(`bees_check_trust@check` for a node over TLS; `bees_check_trust@check_pq` for a node over PQNoise. `check_pq` makes the same checks without the `tls` rows.)
+(`bees_check_trust@check`, the one check of the record. `check_pq` is gone.)
+
+What roadmap D60 (2026-12-22) changed in the record: `identity` is new and comes first; a peer was `{ cert, classical, fp, spec }` and is `{ fp, key, name, spec }`; a pin was `{ addr, cert, fp }` and is `{ addr, fp, key }`; the field `tls` (certificate, key and CA files of the server and of the client side) is gone. The record names no certificate, no file and no TLS option, and holds no secret.
 
 #### 7.2.2 The fields and their checks
 
@@ -1616,37 +1679,38 @@ In the order checked.
 | `net.port` | int64 | 1 to 65535 | 6469 | `trust.port` | the integer texts |
 | `limits.frame_size_max` | int64 | 512 to 4294967295 | 4294967295 | `trust.frame_size_max` | the integer texts |
 | `limits.suspicion_limit` | int64 | 0 to 1000 | 3 | `trust.suspicion_limit` | the integer texts |
-| `time.call_timeout_ms` | int64 | 1 to 600000 | 5000 | `trust.call_timeout_ms` | the integer texts |
-| `time.connect_stagger_ms` | int64 | 0 to 5000 | 250 | `trust.connect_stagger_ms` | the integer texts |
-| `time.connect_timeout_ms` | int64 | 100 to 60000 | 3000 | `trust.connect_timeout_ms` | the integer texts |
-| `time.more.client_handshake_timeout` | int64 (ms) | 1000 to 30000 | 5000 | `trust.client_handshake_timeout` | the integer texts |
-| `time.more.dns_ns_timeout_ms` | int64 | 100 to 30000, and at most `dns_total_timeout_ms` | 2000 | `trust.dns_ns_timeout_ms` | the integer texts, or `N is above dns_total_timeout_ms T` |
-| `time.more.dns_total_timeout_ms` | int64 | 100 to 60000 | 5000 | `trust.dns_total_timeout_ms` | the integer texts |
-| `time.more.first_frame_timeout_ms` | int64 | 100 to 10000 | 2000 | `trust.first_frame_timeout_ms` | the integer texts |
+| `time.call_timeout_ms` | uint64 | 1 to 600000 | 5000 | `trust.call_timeout_ms` | the integer texts |
+| `time.connect_stagger_ms` | uint64 | 0 to 5000 | 250 | `trust.connect_stagger_ms` | the integer texts |
+| `time.connect_timeout_ms` | uint64 | 100 to 60000 | 3000 | `trust.connect_timeout_ms` | the integer texts |
+| `time.more.client_handshake_timeout` | uint64 (ms) | 1000 to 30000 | 5000 | `trust.client_handshake_timeout` | the integer texts |
+| `time.more.dns_ns_timeout_ms` | uint64 | 100 to 30000, and at most `dns_total_timeout_ms` | 2000 | `trust.dns_ns_timeout_ms` | the integer texts, or `N is above dns_total_timeout_ms T` |
+| `time.more.dns_total_timeout_ms` | uint64 | 100 to 60000 | 5000 | `trust.dns_total_timeout_ms` | the integer texts |
+| `time.more.first_frame_timeout_ms` | uint64 | 100 to 10000 | 2000 | `trust.first_frame_timeout_ms` | the integer texts |
 | `token.token_bytes` | int64 | 32 to 64 | 48 | `trust.token_bytes` | the integer texts |
 | `token.token_ttl_sec` | int64 | 10 to 3600 | 300 | `trust.token_ttl_sec` | the integer texts |
 | `token.whitelist_default_spec` | string | `"none"` or `"any"` | `none` | `trust.whitelist_default_spec` | `expected none or any` |
 | `token.whitelist_autoload` | boolean | either | `false` | not checked | |
 | `session.max_inflight` | int64 | 1 to 64 | 8 | `trust.session.max_inflight` | the integer texts |
-| `session.max_age_ms` | int64 | 1000 to 3600000 | 60000 | `trust.session.max_age_ms` | the integer texts |
-| `session.idle_ms` | int64 | 100 to 600000, and at most `max_age_ms` | 5000 | `trust.session.idle_ms` | the integer texts, or `I is above max_age_ms M` |
+| `session.max_age_ms` | uint64 | 1000 to 3600000 | 60000 | `trust.session.max_age_ms` | the integer texts |
+| `session.idle_ms` | uint64 | 100 to 600000, and at most `max_age_ms` | 5000 | `trust.session.idle_ms` | the integer texts, or `I is above max_age_ms M` |
 | `session.more.max_calls` | int64 | 1 to 100000 | 100 | `trust.session.max_calls` | the integer texts |
-| `session.more.drain_ms` | int64 | 0 to 60000 | 1000 | `trust.session.drain_ms` | the integer texts |
+| `session.more.drain_ms` | uint64 | 0 to 60000 | 1000 | `trust.session.drain_ms` | the integer texts |
 | `session.more.slots_max` | int64 | 0 to 1000000 (0: no limit on open connections) | unset | `trust.session_slots_max` | the integer texts |
-| `tls.cert_file`, `tls.key_file` | string | a path (required). TLS link only | none | `trust.tls_opts.certfile`, `trust.tls_opts.keyfile` | the path texts |
-| `tls.ca_file` | string | `""` or a path. TLS link only | none | `trust.tls_opts.cacertfile` | the path texts |
-| `tls.client` | record | all three `""` (the same as the server's), or `cert_file` and `key_file` paths and `ca_file` `""` or a path. TLS link only | the value of `tls_opts` | `trust.client_tls_opts.certfile`, `.keyfile`, `.cacertfile` | the path texts |
+| `identity.fp` | string | 128 lowercase hex digits: this node's fingerprint | none: required (`identity_fingerprint`) | `trust.identity.fp` | `a fingerprint is the SHA-512 of the public key as 128 lowercase hex digits` |
+| `identity.id` | int64 | 1 or more: the handle of this node's identity in PQC_encrypt's key store | none: required (`identity_handle`) | `trust.identity.id` | `the handle of this node's identity in PQC_encrypt's key store is 1 or more` |
 | `peers` | list | at most 4096 entries | from `whitelist_file` | `trust.peers` | `more than 4096 whitelist entries` |
-| a peer's `cert` | string | a path. With the PQNoise link: a label, any text that passes as a path | | `trust.peers.N.cert` | the path texts |
-| a peer's `fp` | string | 128 lowercase hex digits, not the same as an earlier entry's | | `trust.peers.N.fp` | `a fingerprint is the SHA-512 of the certificate's DER as 128 lowercase hex digits`, or `the same fingerprint as an earlier entry (one certificate per node, 3.3)` |
-| a peer's `classical` | boolean | either | from `classical_allowed_certs` | not checked | |
+| a peer's `name` | string | 1 to 255 bytes: a label for the lines this node writes | the name of the peer's public key file | `trust.peers.N.name` | the length text |
+| a peer's `fp` | string | 128 lowercase hex digits, not the same as an earlier entry's | the SHA-512 of the key the reader read | `trust.peers.N.fp` | `a fingerprint is the SHA-512 of the public key as 128 lowercase hex digits`, or `the same fingerprint as an earlier entry (one key per node, 3.3)` |
+| a peer's `key` | string | exactly 1568 bytes: the peer's ML-KEM-1024 public key | read from a public key file in `whitelist_key_dir` | `trust.peers.N.key` | `a public key is an ML-KEM-1024 encapsulation key of 1568 bytes` |
 | a peer's `spec` | record | see below | from the whitelist file, else `whitelist_default_spec` | `trust.peers.N.spec` | see below |
 | `pins` | list | at most 1024 entries | from `server_pins_file` | `trust.pins` | `more than 1024 pinned servers` |
 | a pin's `addr` | string | `host:port` with one `:`; the port 1 to 65535 in 1 to 5 digits; the host one to dial; not pinned twice | | `trust.pins.N.addr` | `a pin's address is host:port`, the dial texts, `pinned twice` |
-| a pin's `cert` | string | a path, or a label with the PQNoise link | | `trust.pins.N.cert` | the path texts |
-| a pin's `fp` | string | 128 lowercase hex digits | | `trust.pins.N.fp` | the fingerprint text |
+| a pin's `fp` | string | 128 lowercase hex digits | the SHA-512 of the key the reader read | `trust.pins.N.fp` | the fingerprint text |
+| a pin's `key` | string | exactly 1568 bytes: the server's ML-KEM-1024 public key | read from a public key file in `whitelist_key_dir` | `trust.pins.N.key` | the public key text |
 
 `N` in a field path is the entry's index, from 0.
+
+Two checks need PQC_encrypt and are made when the node starts, not by `bees_check_trust@check`: each fingerprint is the SHA-512 of the key beside it, and each key is one ML-KEM-1024 may use (FIPS 203, section 7.2). §5.5 has them.
 
 The spec record `{ all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] }`:
 
@@ -1671,14 +1735,16 @@ Field meanings not obvious from the table:
 | Field | Meaning |
 |---|---|
 | `peers` | The whitelist. An empty whitelist means the node accepts no connection and opens no listener |
-| `classical` | Decision D44. The peer may negotiate classical X25519 in TLS (a board peer). Every other peer must negotiate X25519MLKEM768 |
 | `pins` | The servers this node may call. Empty means every call returns `server_not_pinned` |
-| `tls.ca_file` `""` | Decision D43. No chain is verified against any CA. The pin or the whitelist alone decides |
+| `identity` | The node's own identity. Its secret is in PQC_encrypt's key store and nowhere else; the record holds only the handle and the fingerprint. The fingerprint goes first in every connection this node opens (§8.3.1) |
+| a peer's `name` | A label only. Nothing is looked up by it |
 | `time.more.client_handshake_timeout` | Applied to both ends of the handshake, despite the name |
 | `session` | Read only when the node multiplexes. Whether it multiplexes is `mux`, not a field |
-| `whitelist_autoload` | Whether unknown certificates are whitelisted on sight with `whitelist_default_spec`. Whether BEES acts on it is not established from the source |
+| `whitelist_autoload` | Whether unknown peers are whitelisted on sight with `whitelist_default_spec`. Whether BEES acts on it is not established from the source. The link closes a connection whose fingerprint is not listed before any key work (§8.3.1), because it has no key for it |
 
-Not in the record: `args_len_max` and `term_depth_max` (the program's, §5.6); `acceptors` (`bees.config` accepts it; its effect is not established); `plaintext_test_only` (removed 2026-12-02: TRUST has no plaintext transport).
+Not in the record: `args_len_max` and `term_depth_max` (the program's, §5.6); `acceptors` (`bees.config` accepts it; its effect is not established); any certificate, key file or TLS option (roadmap D60); `plaintext_test_only` (removed 2026-12-02: TRUST has no plaintext transport).
+
+The `bees.config` options that give the new fields are `trust.identity_handle`, `trust.identity_fingerprint` and `trust.whitelist_key_dir` (default `"keys"`). A public key file is text: the key's 1568 bytes as 3136 hex digits, the form a provisioning run prints. The reader (`tools/bees_conf.py`) refuses five options by name, each with what took its place: `tls_opts`, `client_tls_opts`, `classical_allowed_certs`, `plaintext_test_only` and `whitelist_cert_dir`. `development-plan/bees-config-file.md` section 5.3 has the rows.
 
 ### 7.3 The TRUST names
 
@@ -1697,44 +1763,29 @@ The registered names of the actors BEES starts. They are atoms of the applicatio
 
 ### 7.4 The TRUST keys (PQNoise link)
 
-**Status: Built** (this form lasts until TLS leaves TRUST, when the record itself changes; `semp-pqnoise.md` 14.5, step 4).
+**Status: gone since roadmap D60 (2026-12-22).** This section is kept so that references to its number resolve.
 
-#### 7.4.1 The type
+Until D60 a node over PQNoise was passed a second record, `TRUST_KEYS = { fp, id, peers, pins }`, beside its configuration, and `trust_pq_boot` checked it. The record no longer exists. Its fields are fields of `TRUST_CFG` (§7.2):
 
-```silica
-TRUST_KEYS = { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] }
-```
+| Field of the old record | Where it is now | Checked by | Reported as |
+|---|---|---|---|
+| `fp` | `cfg.identity.fp` | `bees_check_trust@check` | `trust.identity.fp` |
+| `id` | `cfg.identity.id` | `bees_check_trust@check` | `trust.identity.id` |
+| `peers` (one key per whitelist entry) | `key` of each entry of `cfg.peers` | `bees_check_trust@check` | `trust.peers.N.key` |
+| `pins` (one key per pinned server) | `key` of each entry of `cfg.pins` | `bees_check_trust@check` | `trust.pins.N.key` |
 
-| Field | Type | Meaning |
-|---|---|---|
-| `id` | int64 | The handle of this node's identity in PQC_encrypt's key store. The identity was made by an earlier provisioning run |
-| `fp` | string | This node's fingerprint: the SHA-512 of its public key, 128 lowercase hex digits. It goes first in every connection this node opens |
-| `peers` | list of string | The ML-KEM-1024 public key (1568 raw bytes) of each whitelist entry, in the order of `cfg.peers`. An entry's `cfg` `fp` is the SHA-512 of its key |
-| `pins` | list of string | The public key of each pinned server, in the order of `cfg.pins` |
+A key now stands beside its fingerprint in one entry, so the two refusals for a count of keys that differs from the count of entries cannot arise and do not exist. The node's own public key is not passed: PQC_encrypt gives it by the handle.
 
-The node's own public key is not passed.
-
-#### 7.4.2 The checks of `trust_pq_boot`
-
-After the record, the names and the rules of the program. In order:
-
-| Refusal text (after `[trust] boot refused: `) | When |
-|---|---|
-| `keys.fp: this node's fingerprint is the SHA-512 of its public key as 128 lowercase hex digits` | `fp` is not 128 lowercase hex digits |
-| `keys.id: the handle of this node's identity in PQC_encrypt's key store is 1 or more` | `id` is below 1 |
-| `keys.peers: one public key for each entry of the whitelist, in the whitelist's order` | The counts differ |
-| `keys.pins: one public key for each pinned server, in the pins' order` | The counts differ |
-| `keys.peers: a public key is an ML-KEM-1024 encapsulation key of 1568 bytes` | A peer key is not 1568 bytes |
-| `keys.pins: a public key is an ML-KEM-1024 encapsulation key of 1568 bytes` | A pin key is not 1568 bytes |
-
-`trust_pq_start` adds the check of fingerprints against keys (§5.5).
+`trust_start` adds the check of fingerprints against keys (§5.5).
 
 ### 7.5 The derived TRUST values
 
 ```silica
 TRUST_VALUES =
-{ call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 }
+{ call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 }
 ```
+
+Since roadmap D60 it has no `tls_client_spec` and no `tls_server_spec`, and a peer has no `classical`. A peer's `name` here is the registered name of its actor (an atom of `names.peers`), not the label of the record. The keys are not in it: the holder of the keys (`bees_trust_pq_keys`) keeps them.
 
 `bees_trust_values@derive(cfg, names, mux)` computes it. An application does not build it. Facts an application may rely on:
 
@@ -1748,36 +1799,40 @@ TRUST_VALUES =
 
 ### 7.6 The TEMPUS records
 
-Source: `tools/bees_tempus_gen.py` (the `TYPES` table), `src/tempus/bees_tempus_node.silica.in` (`boot_why`), `src/tempus/bees_tempus_bridge.silica` (`lim_why`). Options of a `tempus` section of `bees.config`: `tempus-design.md` section 11.
+Source: `tools/bees_tempus_gen.py` (the `TYPES` table), `src/tempus/bees_tempus_node.silica.in` (`boot_why`), `src/tempus/bees_tempus_bridge.silica` (`lim_why`). Options of a `tempus` section of `bees.config`: the header of `tools/bees_tempus_conf.py`, which is the reader of that section. `tempus-design.md` section 11 lists the options too, but its rows for the identity and the whitelist still describe `tempus/1` (§12.3).
+
+These are the records of `tempus/2` (roadmap D60, 2026-12-22). What changed from `tempus/1`: the identity has a handle and no seed; the public key is 1568 bytes; the node's network record has the sentinels' keys where it had a TLS credential text; the producer key is 2592 bytes; the connection record has no signer and no edge workers.
 
 #### 7.6.1 `TEMPUS_ID`
 
 ```silica
-TEMPUS_ID = { id: string, pub: string, seed: string, addr: string, token: string, typ: int64 }
+TEMPUS_ID = { id: string, pub: string, hid: int64, addr: string, token: string, typ: int64 }
 ```
 
 | Field | Meaning | Allowed |
 |---|---|---|
-| `id` | The peer id | exactly 64 bytes |
-| `pub` | The Ed25519 public key | exactly 32 bytes |
-| `seed` | The private seed | exactly 32 bytes |
+| `id` | The peer id: the SHA-512 of `pub` | exactly 64 bytes |
+| `pub` | The node's ML-KEM-1024 public key | exactly 1568 bytes |
+| `hid` | The handle of the node's identity in PQC_encrypt's key store. `seed`, the private seed of `tempus/1`, is gone: no secret is in any record | 1 or more |
 | `addr` | The address other nodes dial | not checked at boot beyond the frame bounds (§8.4) |
 | `token` | The producer's token | It must read; its `typ` must be the node's; its `sub` must be `pub` |
 | `typ` | 1 edge, 2 bridge, 3 sentinel | 1 to 3 |
 
+`tempus_node_boot` does not hash and does not ask the key store. `tempus_node_start` checks that `pub` is the key of the identity `hid` names and that `id` is the SHA-512 of `pub` (§6.3). A peer checks the second on every connection too (§6.1).
+
 #### 7.6.2 `TEMPUS_NET`
 
 ```silica
-TEMPUS_NET = { listen: string, spec: string, sents: string, wl: string, kid: string, ppub: string, ms: uint64, mst: string, max: int64, skew: int64, j0: uint64, j1: uint64, back: int64, blim: int64, fail: int64, every: uint64, depth: int64 }
+TEMPUS_NET = { listen: string, skeys: string, sents: string, wl: string, kid: string, ppub: string, ms: uint64, mst: string, max: int64, skew: int64, j0: uint64, j1: uint64, back: int64, blim: int64, fail: int64, every: uint64, depth: int64 }
 ```
 
 | Field | Meaning | `bees.config` option | Allowed |
 |---|---|---|---|
 | `listen` | The carrier's listen text | `listen_address`, `port` | `listen:PORT` or `listen:any:PORT`, port 1 to 65535 |
-| `spec` | The TLS credential text | `identity_certfile`, `identity_keyfile` | made by `tempus_spec(certfile, keyfile)` |
-| `sents` | The sentinels, `"a.b.c.d:port,..."`; `""` for none | `sentinels` | `""`, or 1 to 16 addresses |
-| `wl` | The tempus whitelist | `whitelist_file` | a multiple of 128 hex characters |
-| `kid`, `ppub` | The current producer key | `producer_key` | `kid` 1 to 64 bytes; `ppub` 32 bytes |
+| `sents` | The sentinels' addresses, `"a.b.c.d:port,..."`; `""` for none | `sentinels`, a list of `{Host, Port, KeyName}` | `""`, or 1 to 16 addresses |
+| `skeys` | The sentinels' public keys, 1568 bytes each, one after another, in the order of `sents`. It took the place of `spec`, the TLS credential text of `tempus/1` | `sentinels`: `KeyName` names a public key file of `whitelist_key_dir` | exactly 1568 bytes for each address of `sents` |
+| `wl` | The tempus whitelist: peer ids as hex | `whitelist_key_dir` (a directory of public key files; every file whose name ends in `.pub` is one entry, in the order of the names), `whitelist_file` | a multiple of 128 hex characters |
+| `kid`, `ppub` | The current producer key | `producer_key`, `{Kid, KeyFile}`: the file holds the ML-DSA-87 public key as 5184 hex digits | `kid` 1 to 64 bytes; `ppub` 2592 bytes |
 | `ms`, `mst` | `shuffle_timeout_ms` as a number and as text | `shuffle_timeout_ms` | 100 to 60000; `mst` the same number |
 | `max` | Accepted connections at once | `inflight_max` | 1 to 64 |
 | `skew` | Clock skew, in seconds | `clock_skew_ms` | 0 to 300 |
@@ -1789,6 +1844,8 @@ TEMPUS_NET = { listen: string, spec: string, sents: string, wl: string, kid: str
 | `depth` | The nesting limit of a whole `call`, `cast` or `result` frame | `term_depth_max` | 1 to 128. A program whose configuration has no such key passes 6 |
 
 None of these has a default.
+
+The identity's options in a `tempus` section are `identity_handle` (1 or more) and `identity_public_key` (the file that holds the node's public key, as the provisioning run printed it). `tools/bees_tempus_conf.py` refuses three options by name, each with what took its place: `identity_keyfile`, `identity_certfile` and `whitelist_cert_dir`.
 
 #### 7.6.3 `TEMPUS_SIZES` and `TEMPUS_DRIVE`
 
@@ -1804,8 +1861,8 @@ TEMPUS_DRIVE = { driven: boolean, ext: actor_ref, draws: string }
 #### 7.6.4 `TEMPUS_LIMITS` and `TEMPUS_CONN_CFG`
 
 ```silica
-TEMPUS_LIMITS = { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: int64 }
-TEMPUS_CONN_CFG = { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }
+TEMPUS_LIMITS = { slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: uint64 }
+TEMPUS_CONN_CFG = { node: actor_ref, mine: string, mtok: string, kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }
 ```
 
 `TEMPUS_LIMITS` is what the application of a bridge, or of a tempus node that serves calls, passes. No field has a default.
@@ -1820,7 +1877,7 @@ TEMPUS_CONN_CFG = { node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, 
 | `tin` | Requests in flight in total | 1 to 64 | `inflight_total is not 1 to 64` |
 | `cms` | The call timeout, ms | 1 to 3600000 | `call_timeout_ms is not 1 to 3600000` |
 
-`TEMPUS_CONN_CFG` is the record of a connection actor. Its fields are described at the head of `src/tempus/dangerous_bees_tempus_conn.silica`; only a program that speaks `tempus/1` itself builds one.
+`TEMPUS_CONN_CFG` is the record of a connection actor; only a program that speaks `tempus/2` itself builds one. Its fields: `node` the actor that is told the outcome; `mine` this node's advert frame body; `mtok` its token (the payload of the handshake's first message on a dial); `kid` and `ppub` the current producer key; `wl` the tempus whitelist; `now` the node's clock in seconds, for token checks; `skew` in seconds; `count` the most entries a frame may hold; `ms` the bound of the connection; `ext` whether a frame of no kind may go on to the node (true only on an externally driven node). The fields `sig` (the signer actor), `edge` and `rnd` (two workers of BEES's own C) of `tempus/1` are gone. The head of `src/tempus/dangerous_bees_tempus_conn.silica` still describes the `tempus/1` connection in places (§12.3); the record's type in `tools/bees_tempus_gen.py` (`CFG`) is the reference.
 
 #### 7.6.5 The refusals of `tempus_node_boot`
 
@@ -1830,18 +1887,18 @@ Printed after `tempus: boot refused: `. Checked in this order; the first problem
 |---|
 | `an externally driven node on a listen address that is not loopback` |
 | `the node's type is not edge, bridge or sentinel` |
-| `the identity is not a 64-byte peer id, a 32-byte key and a 32-byte seed` |
+| `the identity is not a 64-byte peer id, a 1568-byte public key and the handle (1 or more) of the identity in PQC_encrypt's key store` |
 | `the node's token does not read: WHY` |
 | `the node's token is for another peer type than the node's` |
 | `the node's token names another key` |
-| `the producer key is not a kid of 1 to 64 bytes and a 32-byte key` |
+| `the producer key is not a kid of 1 to 64 bytes and a 2592-byte key` |
 | `inflight_max is not 1 to 64` |
 | `shuffle_timeout_ms is not 100 to 60000` |
 | `shuffle_timeout_ms as text is not the same number` |
 | `join_retry_initial_ms or join_retry_max_ms is not 100 to 3600000` |
 | `the join's initial delay is above its maximum` |
 | `clock_skew is not 0 to 300 seconds (clock_skew_ms 0 to 300000)` |
-| `the tempus whitelist is not 128 hex characters per certificate` |
+| `the tempus whitelist is not 128 hex characters per peer id` |
 | `tempus_edge: capacity is not 1 to 256` (and the same for `tempus_bridge`, `tempus_sentinel`) |
 | `tempus_edge: shuffle_length is not 1 to 64 and at most the capacity` (and the same for the other two) |
 | `tempus_edge: tick_ms is not 100 to 3600000` (and the same for the other two). The three store rows are checked store by store: all three of `tempus_edge`, then `tempus_bridge`, then `tempus_sentinel` |
@@ -1851,8 +1908,17 @@ Printed after `tempus: boot refused: `. Checked in this order; the first problem
 | `clock_read_ms is not 100 to 60000` |
 | `term_depth_max is not 1 to 128` |
 | `the listen text is not listen:PORT or listen:any:PORT with a port of 1 to 65535` |
-| `the TLS credentials do not name a certificate and a key (tempus_spec(certfile, keyfile))` |
+| `the sentinels' keys are not one 1568-byte public key for each sentinel` |
 | `the sentinels are not 1 to 16 addresses a.b.c.d:port` |
+
+`tempus_node_start` then asks PQC_encrypt's key store about the identity and may refuse with one of these (same prefix):
+
+| Text |
+|---|
+| `the public key given is not the key of the identity that PQC_encrypt's key store holds under the handle given` |
+| `PQC_encrypt's key store holds no identity under the handle given` |
+| `PQC_encrypt's key store could not give its records back, so the identity cannot be had in this run; no new identity is to be made in its place` |
+| `the peer id given is not the SHA-512 of the public key given` |
 
 ### 7.7 The `bees.config` file
 
@@ -1861,7 +1927,8 @@ Printed after `tempus: boot refused: `. Checked in this order; the first problem
 - `bees.config` is Erlang term text. It chooses the mode (`{mode, beam}`, `{mode, trust}`, `{mode, tempus}`, `{mode, tempus-trust}`; the default is `trust`) and carries the options of the chosen mode in sections `node`, `beam`, `trust`, `tempus`.
 - Every option, with its type, default, bounds and source, is in `development-plan/bees-config-file.md` section 5 (`node`, `beam`, `trust`) and `development-plan/tempus-design.md` section 11 (`tempus`). `tools/bees_conf.py defaults` prints the defaults table.
 - A violation is one line: `bees.config:LINE: PATH: MESSAGE`.
-- The reader is not part of BEES's run-time API. The trials use it as their application side: `bees_config_trust.py` writes what it read into the unit `bees_trust_conf` (`cfg()`, `names()`, `mux()`), which the trial's role code passes to `trust_boot` and `trust_start`.
+- The reader is not part of BEES's run-time API. It was the trials' application side: `bees_config_trust.py` writes what it read into the unit `bees_trust_conf` (`cfg()`, `names()`, `mux()`), for a role to pass to `trust_boot` and `trust_start`. The tool is kept and tested (`tools/test_bees_config_trust.py`), and `trials/k1_config_checks` runs the checks of the records (§7.1, §7.2), with the new fields `trust.identity.fp`, `trust.identity.id`, `trust.peers.N.key` and `trust.pins.N.key` among its cases. The trials of nodes (`n6_trust_pq`, `n7_trust_mux_pq`, `examples/trust_mesh`, and the TEMPUS trials) do not build with that unit: an identity is new in every run, so each program is told its identity and its peers' keys as arguments and its role builds the record (§5.5, §6.2).
+- Since roadmap D60 the `trust` section names the node's identity (`identity_handle`, `identity_fingerprint`) and a directory of public key files (`whitelist_key_dir`), and the `tempus` section names `identity_handle`, `identity_public_key`, `whitelist_key_dir`, sentinels as `{Host, Port, KeyName}` and `producer_key` as `{Kid, KeyFile}`. The options of TLS and of certificates are refused by name (§7.2.2, §7.6.2). A packed TRUST store (`tools/bees_pack.py`) holds the record `identity { fp, id }` where it held the TLS files, and holds no secret.
 - **Designed, not built as the default path:** an application reads its configuration through Silica's `(:store)` carrier, packed at deploy time as ETF (`tools/bees_pack.py`, decision D46). An example application that does so exists: `examples/store_node`, `examples/config_reader` (evidence `trials/d1_store_layout`, `d2_store_config`, `d3_store_node`).
 
 ---
@@ -1889,6 +1956,8 @@ BEAM mode as built today adds, beyond that file: Erlang's cookie digest (MD5 ove
 ### 8.2 TRUST: `trust/1`
 
 **Status: Built.** Source: `src/trust/bees_trust_frame.silica`, `src/trust/bees_trust_mux_frame.silica`. Evidence: `trials/n3_trust_frames`. Design: `inter-nodal-modes.md` section 3.6. TRUST's wire is SEMP's. It is not the Erlang distribution protocol.
+
+Two names with a number are in use and mean different things. `trust/1` names these frames, whose `ver` is 1; roadmap D60 did not change them. `trust/2` is the prologue of the PQNoise session that carries them (§8.3). The ALPN name `trust/1` of the TLS link is gone with that link.
 
 #### 8.2.1 The frame
 
@@ -1926,7 +1995,7 @@ There is no error frame. A refusal is a close.
 
 #### 8.2.3 One request per connection
 
-1. The link is established (TLS or PQNoise). The link hands TRUST's connection actor the peer's fingerprint, 64 bytes, before any frame. These 64 bytes are internal to the node; they are not on the wire.
+1. The link is established: a PQNoise pqKK session (§8.3). The link hands TRUST's connection actor the peer's fingerprint, 64 bytes, before any frame. On a server that happens only when the client's first sealed message has opened (§8.3.4).
 2. The server checks the whitelist and the quarantine.
 3. The client sends `token_present` (it has a token cached for this server) or `hello`. The client may send the request right behind it.
 4. To `hello` the server answers `token_issue`. A valid `token_present` gets no answer.
@@ -1950,9 +2019,9 @@ A session ends with `goaway` when it has served `max_calls` requests, lived `max
 
 ### 8.3 The PQNoise session link
 
-**Status: Built** (§5.5). Source: the header of `src/trust/bees_pq_link.silica.in`. Design: `semp-pqnoise.md` sections 14.5 to 14.8. Cryptography: `cryptography.md` section 2.3.
+**Status: Built** (§5.5, §6.2). Source: the header of `src/trust/bees_pq_link.silica.in`. Design: `semp-pqnoise.md` sections 14.5 to 14.12. Cryptography: `cryptography.md` section 2.3.
 
-The link sits between TRUST and the `(:tcp)` carrier, where the TLS link sits. Upward it speaks the carrier contract (§4.1). `trust/1` frames are carried unchanged inside it.
+One link module serves both modes of SEMP. It sits between a mode's connection actors and the `(:tcp)` carrier. Upward it speaks the carrier contract (§4.1). It calls no C; its engine is PQC_encrypt's `:pqc_session`, reached by message. TRUST starts it in the pqKK form, and `trust/1` frames are carried unchanged inside it. TEMPUS starts it in the pqIK form (`ik: true`), and `tempus/2` frames are carried inside it. §8.3.1 to §8.3.5 describe the pqKK form; §8.3.6 says what differs in the pqIK form. Until roadmap D60 a TLS link sat in the same place in both modes.
 
 #### 8.3.1 Link frames
 
@@ -1976,9 +2045,9 @@ Every link frame is a 2-byte big-endian length and that many bytes.
 |---|---|---|
 | The link (`bees_pq_link@plink`) | one per connection | The reference TRUST's actors hold, and the owner of the carrier |
 | The helper | one per connection | Takes PQC_encrypt's answers for its link and passes each on. It is not registered: every request of its link carries the helper's reference in `reply`, with `reply_to: :none`, and PQC_encrypt casts the answer to that reference. It outlives its link until every forget it asked for has been answered, and then tells the keeper it has gone |
-| The keeper (`bees_pq_link@keeper`) | one per node | Starts each connection's helper and counts the helpers that live. Refuses a connection beyond its size (16) |
-| The listener (`dangerous_bees_pq_net@pqn`) | one per listening address | Owns the listening carrier and starts a responder link for each accepted connection |
-| The key holder | one per node, registered as `bees_trust_pq_keys` | Answers a responder's link with the key listed under a fingerprint, and a dialing link with the pinned server's key |
+| The keeper (`bees_pq_link@keeper`) | one per node and mode | Starts each connection's helper and counts the helpers that live. Refuses a connection beyond its size: 16 for a TRUST node, 80 for a TEMPUS node (`tempus_keeper_size()`). A bridge has one of each |
+| The listener (`dangerous_bees_pq_net@pqn`) | one per listening address | Owns the listening carrier and starts a responder link for each accepted connection. Started with `ik: true` it is the listener of a TEMPUS node: every accepted connection gets a pqIK responder, and there is no key holder to ask |
+| The key holder | one per TRUST node, registered as `bees_trust_pq_keys` | Answers a responder's link with the key listed under a fingerprint, and a dialing link with the pinned server's key. TEMPUS has none |
 
 #### 8.3.3 Roles and phases
 
@@ -2010,6 +2079,7 @@ Reason: anyone who knows a node's public key can write a message 1 that is accep
 #### 8.3.5 Flow control, time bound and ending
 
 - The carrier grants 8 send credits. The link never has more than 8 writes in the carrier's mailbox. What waits goes out as one write when a credit comes back.
+- The link gives PQC_encrypt's engine one piece of a frame at a time (`tx_next`). A frame the owner hands down is cut into pieces of at most 65,519 bytes; the next piece is asked to be sealed only when the answer to the one before has come. So a link that ends asks for nothing more, and the node's one engine serves its other connections between two pieces of a long frame.
 - The link asks the carrier for bytes only when it can use them. What waits unread is bounded by one sealed message and one delivery. A peer that sends faster than the owner reads is held back by TCP.
 - The owner is granted 8 send credits when the link is up, and asks for plaintext with `(:credit, n)`.
 - The handshake is bounded by `client_handshake_timeout`. The timer starts when the carrier is opened (responder) or is up (initiator). For a responder the bound includes the wait for the initiator's first sealed message. A link not up when it fires is closed (`pq_handshake_timeout`).
@@ -2017,18 +2087,31 @@ Reason: anyone who knows a node's public key can write a message 1 that is accep
 - On every path a link ends the same way: the owner is told `(:link_down, why)` once; the helper is told, with the session handle to forget; the carrier is closed. The session's keys are forgotten on every path.
 - A close asked by the owner is orderly: the link ends only when every sealed message has gone to the carrier and the carrier has written it.
 
-### 8.4 TEMPUS: `tempus/1`
+#### 8.3.6 The pqIK form (TEMPUS)
 
-**Status: Built** over TLS. Source: `src/tempus/bees_tempus_frame.silica`. Evidence: `trials/t2_tempus_frames`. Design: `tempus-design.md` sections 4, 5 and 8.
+A link started with `ik: true` speaks `Noise_pqIK_MLKEM1024_AESGCM_SHA512` with the prologue `tempus/2`. What differs from the pqKK form, and nothing else:
 
-Mutual TLS 1.3, ALPN `tempus/1`. Then frames of a 4-byte big-endian length and one ETF map, key `t` naming the message. No message has more than four keys, and no nested map more than four. Unknown or missing keys are refused. Maps are written with keys in name order.
+| | pqKK (TRUST) | pqIK (TEMPUS) |
+|---|---|---|
+| What each side knows before the dial | Each side has the other's public key | The dialer has the listener's public key. The listener learns the dialer's key in the handshake |
+| Frame 1 | The initiator's fingerprint in the clear, then message 1 | Message 1 alone. The initiator's public key travels inside it, encrypted to the responder's key |
+| Before the key work | The responder looks the fingerprint up in its whitelist and closes an unlisted one (`pq_unknown_peer`) | No lookup is possible. The keeper's count of connections and the handshake's time bound limit the work |
+| Payload of message 1 | Empty | The initiator's producer token. The responder's link does not pass it on |
+| What the link gives its owner first | The peer's fingerprint, 64 bytes | The peer's public key, 1568 bytes, in both roles: for a responder the key message 1 carried, once the initiator's first sealed message has opened; for an initiator the key it dialed, when the handshake has finished |
+| Audit lines | Begin `[trust audit]` (§9.3) | Begin `[tempus audit]` (§9.5) |
+
+The rule of §8.3.4 holds in both forms: a responder's owner is told nothing before the initiator's first sealed message has opened.
+
+### 8.4 TEMPUS: `tempus/2`
+
+**Status: Built.** Source: `src/tempus/bees_tempus_frame.silica`, `src/tempus/dangerous_bees_tempus_conn.silica`, `src/tempus/bees_tempus_admit.silica`, `src/tempus/bees_tempus_pq.silica`. Evidence: `trials/t2_tempus_frames`, `trials/t4_tempus_admission`, `trials/t5_tempus_link`. Design: `tempus-design.md` sections 4, 5 and 8, and `semp-pqnoise.md` section 14.12, which has the table of `tempus/1` against `tempus/2`. This section keeps its number; its subject until roadmap D60 (2026-12-22) was `tempus/1`, which ran over mutual TLS 1.3 with the ALPN name `tempus/1` and is gone from the sources.
+
+The channel is a PQNoise pqIK session (§8.3.6): `Noise_pqIK_MLKEM1024_AESGCM_SHA512`, prologue `tempus/2`. Inside it, frames of a 4-byte big-endian length and one ETF map, key `t` naming the message. No message has more than four keys, and no nested map more than four. Unknown or missing keys are refused. Maps are written with keys in name order.
 
 | Message | ETF form | Direction |
 |---|---|---|
-| advert | `#{t => advert, ver => 1, d => D}` | both, first frame |
-| descriptor `D` | `#{id => <<64 bytes>>, pub => <<32 bytes>>, addr => <<"host:port">>, token => <<bytes>>}` | inside others |
-| challenge | `#{t => pop_challenge, nonce => <<32 bytes>>}` | both |
-| response | `#{t => pop_response, sig => <<64 bytes>>}` | both |
+| advert | `#{t => advert, ver => 2, d => D}` | the dialer's first sealed message; then the listener's |
+| descriptor `D` | `#{id => <<64 bytes>>, pub => <<1568 bytes>>, addr => <<"host:port">>, token => <<bytes>>}` | inside others |
 | rotated | `#{t => key_rotated, kid => <<bytes>>}` | verifier to peer, then close |
 | shuffle | `#{t => shuffle, store => Typ, entries => [E]}` | initiator to partner |
 | shuffle reply | `#{t => shuffle_reply, store => Typ, entries => [E]}` | partner to initiator, then close |
@@ -2040,32 +2123,55 @@ Mutual TLS 1.3, ALPN `tempus/1`. Then frames of a 4-byte big-endian length and o
 
 `Typ` is `tempus_edge`, `tempus_bridge` or `tempus_sentinel`.
 
-Frame kinds, as `bees_tempus_frame@kind` numbers them: 1 advert, 2 pop_challenge, 3 pop_response, 4 key_rotated, 5 shuffle, 6 shuffle_reply, 7 sample, 8 sample_reply, 11 done, 12 call, 13 cast, 14 result, 0 refused.
+Frame kinds, as `bees_tempus_frame@kind` numbers them: 1 advert, 4 key_rotated, 5 shuffle, 6 shuffle_reply, 7 sample, 8 sample_reply, 11 done, 12 call, 13 cast, 14 result, 0 refused. Kinds 2 and 3 are unused: they were `pop_challenge` and `pop_response` of `tempus/1`, and those frames and their atoms do not exist.
 
-Order on a connection, the same for both sides until the request: send the own advert at once; read and check the peer's advert, then send a challenge; read the peer's challenge and send the response; read the peer's response and verify it. The side that dialed then sends its request. Any violation closes without a reply, with one audit line locally. The one exception is `key_rotated`, which is sent before the close.
+Order on a connection:
 
-Proof of possession: an Ed25519 signature over the nonce and the token. Both directions, every connection.
+1. The pqIK handshake. Message 1 carries the dialer's token as its payload.
+2. The dialer sends its advert as its first sealed message. The listener's link tells the listener's connection actor of the connection only when that message has opened.
+3. The listener sends its advert.
+4. Each side checks the other's advert (below).
+5. The dialer sends its one request and reads the one reply. The listener reads the one request and sends the reply. Then close.
+
+Any violation closes without a reply, with one audit line locally. The one exception is `key_rotated`, which is sent before the close. A `key_rotated` frame from the peer is read where the peer's next frame is due: the reply for a dialer, the request for a listener.
+
+What each side checks of the peer's advert:
+
+| Check | Refused as (§9.5) |
+|---|---|
+| The frame is an advert, its `ver` is 2, and the descriptor's bounds hold | `protocol_error` |
+| The channel binding: the advert's `pub` is the key of the handshake. For a listener that is the key message 1 carried; for a dialer the key it dialed | `binding_refused` |
+| The token rules that need no key: it reads, it is in its time window, `sub` is the advert's `pub`, `kid` is the current one (another `kid` is answered with `key_rotated`) | `admission_refused`, `key_rotated` |
+| The tempus whitelist: a peer whose token says `tempus_bridge` or `tempus_sentinel` must have a peer id of the whitelist, and a whitelisted peer id must come with such a token | `whitelist_reject` |
+| `id` is the SHA-512 of `pub` (asked of `:pqc_hasher`) | `admission_refused` |
+| The producer's signature verifies: ML-DSA-87 with the context string `tempus/2 token`, over the token's payload exactly as received (asked of `:pqc_signer`, `:pqc_mldsa_verify`) | `admission_refused` |
+
+There is no proof of possession. In `tempus/1` each side signed a nonce with its Ed25519 key. In `tempus/2` the handshake proves the key: only the holder of a public key's secret completes a pqIK session under it, and the channel binding ties the advert to that key.
+
+Every entry of a received `shuffle`, `shuffle_reply` or `sample_reply` is verified without contact before the node sees the frame: the token rules with the store's type, the identity hash, the producer's signature. One entry that does not verify refuses the whole frame (`entry_refused`).
 
 Bounds:
 
 | Value | Bound |
 |---|---|
 | `id` | exactly 64 bytes |
-| `pub`, `nonce` | exactly 32 bytes |
-| `sig` | exactly 64 bytes |
+| `pub`, and a token's `sub` | exactly 1568 bytes (an ML-KEM-1024 public key) |
+| a token's signature | exactly 4627 bytes (ML-DSA-87) |
+| `token` | 4628 to 6675 bytes (a payload of at most 2048 bytes) |
+| the producer's public key | exactly 2592 bytes (ML-DSA-87). It is configuration, not on the wire |
 | `kid` | 1 to 64 bytes |
 | `addr` | 3 to 261 bytes |
-| `token` | 65 to 1024 bytes |
 | `age` | 0 to 65535 |
 | entries in one frame | the configured shuffle length; ceiling 64 |
-| frame | ceiling 131072 bytes |
-| nesting of a `tempus/1` frame | at most 6, a literal |
+| frame | ceiling 1048576 bytes. A frame of 64 descriptors is about 560 KB |
+| nesting of a `tempus/2` frame | at most 6, a literal |
 | nesting of a `call`, `cast` or `result` frame | the configured `term_depth_max`; ceiling 128 |
 | view | the configured capacity; ceiling 256 per store |
 | accepted connections at once | the configured `inflight_max`; ceiling 64 |
+| PQNoise connections a node holds at once, accepted and dialed | 80 (`tempus_keeper_size()`) |
 | per-peer score table (a node that serves calls) | the application's table size; ceiling 4096 |
 
-**Designed, not built:** TEMPUS over PQNoise pqIK (`Noise_pqIK`, an initiator not known in advance), producer tokens signed with ML-DSA-87, what protects the payload of pqIK message 1, and a cache of verified tokens (`semp-pqnoise.md` sections 3.3, 12.3, 12.5, 13).
+**Designed, not built:** an early filter on the token that message 1 carries (the listener's link drops that payload today), and a cache of verified tokens (`semp-pqnoise.md` sections 12.5 and 13).
 
 ---
 
@@ -2086,7 +2192,7 @@ Boot lines:
 | `[bees] configuration refused: FIELD: TEXT` | `beam_boot` refused the record |
 | `[bees] BEAM mode: Erlang cookie authentication, no encryption (transport tcp, ADDRESS); a downgrade from TRUST` | The banner of a `tcp` node |
 | `[bees] BEAM mode: Erlang cookie authentication inside TLS 1.3 (transport tls, verify_peer against cacertfile, ADDRESS); key exchange X25519MLKEM768 or classical X25519; certificates Ed25519, ECDSA P-256 or RSA (PSS, 2048 bits or more); a downgrade from TRUST` | The banner of a `tls` node |
-| `[bees] TEST ONLY: no authentication, no encryption on this transport (ADDRESS); TRUST's TLS is not built yet` | The banner of an auth-none node |
+| `[bees] TEST ONLY: no authentication, no encryption on this transport (ADDRESS)` | The banner of an auth-none node |
 | `[bees] mode=beam node=NAME transport=tcp auth=cookie creation=N epmd=none epmd_port=N net_tick io_ms=N tick_ms=N link=PEER role=ROLE[ via epmd] frame_size_max=N` | The summary, one link. With `transport=tls` it has `tls_verify=verify_peer` after the transport |
 | `[bees] mode=beam ... links=N PEER:ROLE[:epmd],... frame_size_max=N` | The summary, several links |
 
@@ -2117,40 +2223,33 @@ This list holds what the read outputs show. It is not proved complete; `src/inte
 
 ### 9.2 TRUST boot lines: `[trust]`
 
-**Status: Built.** Evidence: `trials/n4_trust_tls`, `trials/n6_trust_pq`.
+**Status: Built.** Evidence: `trials/n6_trust_pq`, `trials/n7_trust_mux_pq`, `examples/trust_mesh`.
 
 | Line | Written by | When |
 |---|---|---|
-| `[trust] boot refused: FIELD: TEXT` | `trust_boot`, `trust_start`, `trust_pq_boot`, `trust_pq_start` | A value is refused |
+| `[trust] boot refused: FIELD: TEXT` | `trust_boot`, `trust_start` | A value is refused, or, in `trust_start`, a key (§5.5) |
 | `[trust] no actor was started` | the same | Right after the line above |
-| `[trust] transport: mutual TLS 1.3 over the programmer-installed OpenSSL; peer identity: the SHA-512 of its certificate` | `trust_boot` | TLS link, on success |
-| `[trust] transport: PQNoise pqKK (ML-KEM-1024, AES-256-GCM, SHA-512) through PQC_encrypt; peer identity: the SHA-512 of its public key` | `trust_pq_boot` | PQNoise link, on success |
-| the summary line (below) | `trust_boot`, `trust_pq_boot` | On success, after the transport line |
+| `[trust] transport: PQNoise pqKK (ML-KEM-1024, AES-256-GCM, SHA-512) through PQC_encrypt; peer identity: the SHA-512 of its public key` | `trust_boot` | On success. The line that named mutual TLS 1.3 is gone with the TLS link (roadmap D60) |
+| the summary line (below) | `trust_boot` | On success, after the transport line |
 | `[trust] listening on 127.0.0.1:PORT` or `[trust] listening on 0.0.0.0:PORT` | the listener | The listening carrier is up |
 | `[trust] an identity was made and is kept in PQC_encrypt's key store; handle: N` | `trust_new_identity` | |
 | `[trust] public key: HEX` | `trust_new_identity` | 3136 hex digits |
 | `[trust] fingerprint: HEX` | `trust_new_identity` | 128 hex digits |
 | `[trust] no identity could be made: ANSWER` | `trust_new_identity` | PQC_encrypt refused; exit status 3 |
 
-The summary line, TLS link (one line; fields in this order):
+The summary line (one line; fields in this order):
 
 ```
-[trust] mode trust, transport mutual TLS 1.3 (ALPN trust/1, X25519MLKEM768, [classical X25519 only for N marked whitelist entry, ]peers by the SHA-512 of their certificate, TRUSTWORDS), listen ADDRESS:PORT, whitelist N entries, pinned servers N, frame_size_max N, args_len_max N, term_depth_max N, call_timeout_ms N, first_frame_timeout_ms N, suspicion_limit N, token_bytes N, token_ttl_sec N, SESSIONWORDS
+[trust] mode trust, transport PQNoise pqKK (prologue trust/2, ML-KEM-1024, AES-256-GCM, SHA-512; peers by the SHA-512 of their public key, the whitelist and the pins only), listen ADDRESS:PORT, whitelist N entries, pinned servers N, frame_size_max N, args_len_max N, term_depth_max N, call_timeout_ms N, first_frame_timeout_ms N, suspicion_limit N, token_bytes N, token_ttl_sec N, SESSIONWORDS
 ```
 
-`TRUSTWORDS` is `pins only, no cacertfile` or `chain also verified against cacertfile`. `SESSIONWORDS` is `one request per connection (B1)` on a node that does not multiplex; its form on a node that multiplexes is not established here (see `bees_trust_values@summary_b`). When the manifest gives no `args_len_max`, the frame cap is printed in its place.
+`SESSIONWORDS` is `one request per connection (B1)` on a node that does not multiplex, and `sessions (B2): max_inflight N, max_calls N, max_age_ms N, idle_ms N, drain_ms N` on a node that multiplexes (`trials/n7_trust_mux_pq`). When the manifest gives no `args_len_max`, the frame cap is printed in its place. The line is written by `bees_trust_values`; the form that named mutual TLS 1.3, the ALPN name, `X25519MLKEM768` and `cacertfile` is gone (roadmap D60).
 
-The summary line, PQNoise link: the same line with everything before `, listen ` replaced by
-
-```
-[trust] mode trust, transport PQNoise pqKK (prologue trust/2, ML-KEM-1024, AES-256-GCM, SHA-512; peers by the SHA-512 of their public key, the whitelist and the pins only)
-```
-
-Lines the trials print that are not BEES's: `[trust] TRUST standalone: no whitelist file configured, no inbound connections accepted` and `[trust] whitelist: certificate NAME is missing or unreadable, entry skipped (as SEMP does)` are notes of the `bees.config` reader (`tools/bees_conf.py`), printed by the trials' application-side unit. A program that passes its record without that reader does not print them.
+Lines the trials print that are not BEES's: `[trust] TRUST standalone: no whitelist file configured, no inbound connections accepted` and `[trust] whitelist: public key file NAME is missing or unreadable, entry skipped (as SEMP does)` are notes of the `bees.config` reader (`tools/bees_conf.py`), printed by the application-side unit that reader's tool writes (§7.7). A program that passes its record without that reader does not print them.
 
 ### 9.3 TRUST audit lines: `[trust audit]`
 
-**Status: Built.** Source: `bees_trust_frame@audit`. Evidence: `trials/n4_trust_tls` (`negative.a` shows most of them), `n5_trust_mux_tls`, `n6_trust_pq`, `n7_trust_mux_pq`.
+**Status: Built.** Source: `bees_trust_frame@audit`. Evidence: `trials/n6_trust_pq` (`negative.a` shows most of them), `trials/n7_trust_mux_pq`.
 
 Every audit line has four fields:
 
@@ -2184,17 +2283,7 @@ Events of TRUST itself:
 | `quarantined` | `above suspicion_limit; token revoked, connections refused until an operator reset` (when it happens), `connection refused` (each later connection), `session closed` (a session of that peer) | |
 | `reset` | `operator reset (local only): suspicion 0, quarantine lifted` | set to 0 |
 
-Events of the TLS link (`fp=-`; `WHAT` ends with `, as server` or `, as client`):
-
-| `EVENT` | `WHAT` |
-|---|---|
-| `tls_established` | `TLSv1.3 GROUP SUITE alpn trust/1, mutual, as ROLE`. `GROUP` is `X25519MLKEM768` or, for a peer marked classical, `X25519`. `SUITE` for example `TLS_AES_256_GCM_SHA384` |
-| `tls_handshake_failed` | `the TLS 1.3 handshake failed (alert, version, group, suite or signature outside the TRUST profile), as server` |
-| `tls_verify_failed` | `the peer presented no certificate, as server`, and other verification failures |
-| `tls_group_refused` | `the connection negotiated a key exchange the peer's whitelist entry does not allow (classical X25519 needs the entry marked classical-allowed, D44; X25519MLKEM768 is the profile), as server` |
-| `alpn_mismatch` | `the peer did not agree on ALPN trust/1, as server` |
-| `server_not_pinned` | `the server's certificate fingerprint is not the one pinned for this address, as client` |
-| `closed_by_peer` | `stage tls_handshake, as server` |
+The events of the TLS link (`tls_established`, `tls_handshake_failed`, `tls_verify_failed`, `tls_group_refused`, `alpn_mismatch`, and the link's `closed_by_peer ... stage tls_handshake`) are gone since roadmap D60 (2026-12-22). No TRUST node writes them.
 
 Events of the PQNoise link (`fp=-`):
 
@@ -2205,12 +2294,13 @@ Events of the PQNoise link (`fp=-`):
 | `pq_refused` | `the session engine refused a handshake message or a transport message; the connection is closed`, or `a transport message opened before the initiator was authenticated` |
 | `pq_slots_full` | `this node holds as many PQNoise connections as it may; the connection is closed before any KEM work` |
 | `pq_handshake_timeout` | `the handshake was not finished in time; the connection is closed` |
+| `server_not_pinned` | `no key is pinned for the address dialled; nothing was sent` |
 
 A request worker that fails also produces a Silica failure report, which goes to the program's failure reporter (standard error with `bees_reporter`). The audit line `user_code_error` is the stable record.
 
 ### 9.4 TRUST sessions: `[trust telemetry]` and `[trust metrics]`
 
-**Status: Built.** Source: `bees_trust_mux_frame@tel`. Evidence: `trials/n5_trust_mux_tls`, `trials/n7_trust_mux_pq`.
+**Status: Built.** Source: `bees_trust_mux_frame@tel`. Evidence: `trials/n7_trust_mux_pq`, `examples/trust_mesh`.
 
 Telemetry lines have the form
 
@@ -2252,7 +2342,7 @@ trust_worker_crashes_total{class="error"}
 
 ### 9.5 TEMPUS lines
 
-**Status: Built.** Evidence: `trials/c3_tempus_bridge`, `c4_tempus_boot`, `t3_tempus_nodes`, `c20_tempus_calls`.
+**Status: Built.** Evidence: the recorded results of `trials/t3_tempus_nodes`, `t5_tempus_link`, `c2_tempus_clients`, `c3_tempus_bridge`, `c4_tempus_boot`, `c7_tempus_node_python`, `c19_tempus_bridge_terms`, `c20_tempus_calls`. The texts below are copied from them. No recorded result holds the lines of `tempus/1` any more (`tls_established`, `pop_failed`, `tempus_cert_key` and others); no node writes those any more.
 
 Audit lines:
 
@@ -2262,36 +2352,51 @@ Audit lines:
 
 | Field | Value |
 |---|---|
-| `PEER` | The first 16 hex digits of the peer's id, once its advert was read. `-` before that. `(any)` appears in recorded outputs where a trial's filter replaced a varying value |
+| `PEER` | The proven peer: the first 16 hex digits of the SHA-512 of the ML-KEM-1024 key the pqIK handshake proved for the other side (an accepted connection: the initiator's static key; a dialed connection: the key that was dialed). Every line about a connection names it from the moment that key is known. It is never an id taken from an advert, a descriptor or a frame: where an advert claims another id, the line's text says what was wrong (`id is not the SHA-512 of pub`, `the advert's pub is not the key of the handshake`) and the line names who really called. `-` only while no handshake has completed: in the session link's lines (`pq_established`, and a `pq_refused` or `pq_handshake_timeout` of a handshake), in a `closed_by_peer` or `timeout` at `stage identity`, and in `inflight_refused`, `clock_refused` and `clock_stopped`, which close an accepted connection before its dialer's first sealed message is read. A line about a third party (a bridge's `bridge_table_full` and `bridge_forgot`) names the entry it is about. The rule is the same in every node implementation (owner's decision, 2026-12-22); the Silica node asks PQC_encrypt's hasher for the hash as soon as it has the handshake's key and reads nothing more from the peer until the hash has come (`src/tempus/dangerous_bees_tempus_conn.silica`). `(any)`, and a name in angle brackets such as `<a>`, appear in recorded outputs where a trial's filter replaced a varying value |
 | `WHAT` | Free text |
 | `CONN` | `aN` an accepted connection, `dN` a dialed one, with its number |
 
 | `EVENT` | `WHAT` |
 |---|---|
-| `tls_established` | `TLSv1.3 X25519MLKEM768 SUITE alpn tempus/1, mutual, as server` or `as client` |
-| `admitted` | `tempus_edge, token and proof of possession`, or `tempus_bridge, tempus whitelist entry N`, or `tempus_sentinel, tempus whitelist entry N` |
-| `admission_refused` | Why: `the token has expired`, `the signature does not verify`, and others |
-| `protocol_error` | What was wrong: `not a request: too_deep`, `args is not a list of a elements`, `M:F/A: args refused REASON`, and others |
+| `pq_established` | `Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator`, or `..., mutual, as responder: the initiator's first message opened`. Written by the session link |
+| `pq_refused` | `the session engine refused a handshake message or a transport message; the connection is closed`. Written by the session link; for example a listener's address dialed with another node's key (`trials/t5_tempus_link`) |
+| `pq_handshake_timeout` | `the handshake was not finished in time; the connection is closed`. Written by the session link |
+| `admitted` | `tempus_edge, token and handshake`, or `tempus_bridge, tempus whitelist entry N`, or `tempus_sentinel, tempus whitelist entry N` |
+| `binding_refused` | `the advert's pub is not the key of the handshake` |
+| `admission_refused` | Why: `the token has expired`, `the token is not valid yet`, `the signature does not verify`, `sub is not the peer's key`, `id is not the SHA-512 of pub`, `truncated`, and others |
+| `whitelist_reject` | `a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist`, or `a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel` |
+| `key_rotated` | `the peer's token is under another kid; it was told the current one`, or `the peer says this node's token is under another kid than its current one` |
+| `entry_refused` | `entry N: WHY`, for example `entry 0: typ is not the store's type`, `entry 1: the signature does not verify` |
+| `shuffle_refused` | `the store refused the frame` |
+| `inflight_refused` | `more accepted connections than inflight_max: closed at once` |
+| `clock_refused` | `the system clock cannot be read: closed at once` |
+| `clock_stopped` | `the node stopped after its system clock went back: closed at once` |
+| `protocol_error` | What was wrong: `the first frame is not an advert`, `ver is not 2`, `not a request: too_deep`, `frame refused before decoding: too_large`, `args is not a list of a elements`, `M:F/A: args refused REASON`, and others |
 | `permission_denied` | `M:F/A` |
 | `forbidden_mfa` | `M:F/A` |
 | `user_code_error` | `the function failed` |
-| `timeout` | `the call took longer than call_timeout_ms` |
-| `closed_by_peer` | `stage STAGE` |
+| `timeout` | `the call took longer than call_timeout_ms`, or `stage STAGE` (recorded: `advert`, `request`, `reply`) |
+| `closed_by_peer` | `stage STAGE` (recorded: `request`, `reply`) |
 | `bridge_admitted` | `call M:F/A` or `cast M:F/A` |
 | `bridge_done` | `answered`, or `the cast ran` |
 | `bridge_refused` | `score N is above the limit N` |
 | `bridge_score` | `raised to N`, `raised to N by EVENT`, `lowered to N` |
 | `bridge_inflight` | `the peer's requests in flight are at their bound` |
 | `bridge_table_full` | `dropped: its token expires first` |
-| `bridge_rate`, `bridge_busy`, `bridge_forgot` | Named in `documents/tempus.md`; their texts are not established here |
+| `bridge_rate` | `more than N requests in N ms` |
+| `bridge_busy`, `bridge_forgot` | Named in `documents/tempus.md`; their texts are not established here |
 
 The `bridge_*` events are the events of the part that serves calls. On a tempus node that serves calls they carry the same names and do not mean that a bridge is involved.
+
+What roadmap D60 changed in these lines: `pq_established` took the place of `tls_established`; `admitted` says `token and handshake` where it said `token and proof of possession`; the binding's text names the handshake where it named the TLS certificate; the whitelist's texts name a peer id where they named a certificate; `pop_failed`, `tempus_cert_key`, `tls_handshake_failed`, `tls_verify_failed` and `alpn_mismatch` do not exist. A connection that ends before its first sealed message leaves no audit line on the listening node, because the link tells its owner nothing until then. A dialer admits its peer before it learns that the peer refused it, so its own `admitted` line comes before `closed_by_peer`.
 
 The node's own lines carry no prefix:
 
 | Line | Meaning |
 |---|---|
 | `tempus: boot refused: WHY` | `tempus_node_boot` or `tempus_node_start` refused (§7.6.5) |
+| `bridge: boot refused: WHY` | `tempus_bridge_start` refused (§6.5) |
+| `[tempus] an identity was made and is kept in PQC_encrypt's key store; handle: N`, `[tempus] public key: HEX`, `[tempus] peer id: HEX`, `[tempus] no identity could be made: ANSWER` | `tempus_new_identity` (§6.2) |
 | `clock: the system clock is read` | The first good reading; the node listens |
 | `clock: the system clock is read again` | A good reading after a pause |
 | `TYPE node ID16 listening on ADDRESS:PORT` | The node listens. `TYPE` is `tempus_edge`, `tempus_bridge` or `tempus_sentinel` |
@@ -2300,7 +2405,8 @@ The node's own lines carry no prefix:
 | `tick TYPE: shuffle with ID16 at ADDRESS dN`, `tick TYPE: shuffle merged`, `tick TYPE: shuffle failed`, `tick TYPE: the view is empty`, `tick TYPE: the partner did not answer, WHY dN` | One store's tick |
 | `call: to ID8 at ADDRESS dN` | A call the application asked for |
 | `call: ID8 closed, WHY dN` | It ended without a result |
-| `call: to ID8 at ADDR dN: not the expected peer (answered by ID8 of the admitted peer)` | The callee check failed |
+| `call: to ID8 at ADDR dN: not the expected peer (answered by ID8 of the admitted peer)` | The callee check failed. The line is in the code; no recorded result of a `tempus/2` trial shows it (§6.3) |
+| `call: ID8 answered dN` | A call the application asked for was answered |
 | `call: ID8 is removed from the STORE store` | The callee's entry was dropped |
 | `the listening link has gone down` | The listener ended |
 | `view TYPE: ...` | One line per view change. Externally driven nodes only |
@@ -2312,19 +2418,18 @@ The node's own lines carry no prefix:
 
 ### 10.1 What is refused, and how
 
-**The rule of SEMP mode: a refused peer is told nothing.** No error frame exists in `trust/1` or `tempus/1`. A refusal closes the connection, and the reason is written to the receiving node's own log.
+**The rule of SEMP mode: a refused peer is told nothing.** No error frame exists in `trust/1` or `tempus/2`. A refusal closes the connection, and the reason is written to the receiving node's own log.
 
 | What | Refused by | How | Charged to the peer |
 |---|---|---|---|
-| A TLS handshake outside the profile (version, group, suite, signature), no client certificate, wrong ALPN | The TLS link | Close. `tls_handshake_failed`, `tls_verify_failed`, `alpn_mismatch` | No. The peer has no identity yet |
-| Classical X25519 from a peer not marked classical | The TLS link, after the handshake and before any TRUST byte is read | Close. `tls_group_refused` | No |
-| An OpenSSL older than 4.1.0 | Compile, build, and the TLS link at run time | The program does not build, or the link refuses | |
-| A server whose fingerprint is not the pinned one | The client's link | The call ends in `server_not_pinned`. Nothing is sent | |
-| A PQNoise fingerprint not in the whitelist | The session link | Close before any KEM work. `pq_unknown_peer` | No |
+| An OpenSSL older than 4.1.0 (BEAM mode with the TLS link only; SEMP mode uses no OpenSSL) | Compile, build, and the BEAM TLS link at run time | The program does not build, or the link refuses | |
+| A call to an address that is not pinned | The client | The call ends in `server_not_pinned`. Nothing is sent | |
+| A server that does not hold the pinned key | The handshake: the client's link cannot complete it | The call ends in `connect_failed`. No request is sent | |
+| A TRUST fingerprint not in the whitelist | The session link | Close before any KEM work. `pq_unknown_peer` | No |
 | A PQNoise handshake or transport message the engine refuses (a wrong key, an altered message) | The session link | Close. `pq_refused` | No. TRUST is told nothing |
 | No free PQNoise slot | The session link | Close before any KEM work. `pq_slots_full` | No |
 | A PQNoise handshake not finished in time | The session link | Close. `pq_handshake_timeout` | No |
-| A fingerprint not in the whitelist (TLS) | TRUST's gate | Close. `whitelist_reject` | It has no entry |
+| A fingerprint not in the whitelist that reaches TRUST's gate | TRUST's gate | Close. `whitelist_reject`. The session link refuses such a peer first (`pq_unknown_peer`), so the gate is a second check | It has no entry |
 | A quarantined fingerprint | TRUST's gate | Close. `quarantined ... connection refused` | Already quarantined |
 | No first frame, or no request frame, in time | TRUST | Close. `timeout stage first_frame` | Yes |
 | An invalid, expired or revoked token | TRUST | Close. `token_reject` | Yes |
@@ -2336,12 +2441,14 @@ The node's own lines carry no prefix:
 | A function not in the MFA table, or arguments of the wrong type | The MFA table | Close | Yes |
 | User code that returns `(:error, reason)` | The worker fails | No result is sent. `user_code_error` | Yes |
 | A call that runs longer than `call_timeout_ms` | TRUST | Close. `timeout stage call`. A result that comes later is dropped (`late_result_dropped`) | Yes |
-| A TEMPUS peer with a bad token, a failed proof, a malformed frame | The connection actor | Close. `admission_refused`, `protocol_error`. `key_rotated` is the one frame sent before a close | On a node that serves calls: score +1 |
+| A TEMPUS dial to a node that does not hold the key dialed, or a handshake message the engine refuses | The session link | Close. `pq_refused` at the listener; the dialer's connection ends in `connect_failed` | No |
+| A TEMPUS peer whose advert's `pub` is not the key of the handshake | The connection actor | Close. `binding_refused` | On a node that serves calls: score +1 |
+| A TEMPUS peer with a bad token, a peer id that is not the SHA-512 of its key, a whitelist mismatch, a malformed frame | The connection actor | Close. `admission_refused`, `whitelist_reject`, `protocol_error`. `key_rotated` is the one frame sent before a close | On a node that serves calls: score +1 |
 | A bad configuration value | The boot check | One line, exit status 1, no actor started | |
 
 ### 10.2 The forbidden guard
 
-**Status: Built.** Source: `src/trust/bees_trust_guard.silica`. Evidence: `trials/n4_trust_tls` (`forbidden_mfa erlang:apply/3`, `forbidden_mfa bees_trust_admin:reset/1`).
+**Status: Built.** Source: `src/trust/bees_trust_guard.silica`. Evidence: `trials/n6_trust_pq`, output `negative.a` (`forbidden_mfa erlang:apply/3`, `forbidden_mfa bees_trust_admin:reset/1`).
 
 ```silica
 fn forbidden(m: atom, f: atom) -> boolean
@@ -2361,7 +2468,7 @@ The full list is the source file. It is not repeated here so that the two cannot
 
 ### 10.3 Suspicion and quarantine
 
-**Status: Built.** Evidence: `trials/n4_trust_tls` (`negative`), `trials/n6_trust_pq` (`negative`).
+**Status: Built.** Evidence: `trials/n6_trust_pq` (`negative`), `trials/n7_trust_mux_pq` (`deny`).
 
 - Every whitelist entry has a counter, 0 at start. It is kept in memory only.
 - It rises by 1 on: a protocol violation, a forbidden or denied function, an invalid token, a user code error, a timeout, and a session ended with `goaway` reason `deny` or `protocol`.
@@ -2369,7 +2476,7 @@ The full list is the source file. It is not repeated here so that the two cannot
 - When the counter exceeds `suspicion_limit`, the fingerprint is quarantined: its token is revoked, its connections are refused, and its open sessions are closed.
 - Recovery is only by an operator's `trust_reset` (§5.7), or a restart of the node.
 - An unknown fingerprint has no counter and is never trusted.
-- Over PQNoise, nothing is charged to a fingerprint that was only presented (§8.3.4).
+- Nothing is charged to a fingerprint that was only presented (§8.3.4).
 
 TEMPUS keeps no per-peer state for tempus nodes outside the views, because their number is unbounded. The one exception is the score table of a node that serves calls (§6.4): bounded by the application's table size, and an entry dies with its token.
 
@@ -2388,7 +2495,7 @@ TEMPUS keeps no per-peer state for tempus nodes outside the views, because their
 | TRUST requests in work on a session | `session.max_inflight`, 1 to 64, and at most the program's ROWS | §5.4 |
 | TRUST calls on a session | `session.max_calls`, 1 to 100000 | §7.2.2 |
 | TRUST open connections | `session.more.slots_max`, 0 (no limit) to 1000000 | §7.2.2 |
-| PQNoise connections a node holds at once | 16 | §10.5 |
+| PQNoise connections a node holds at once | 16 on a TRUST node; 80 on a TEMPUS node; a bridge has both pools | §10.5, §6.2 |
 | PQNoise link frame | 65,535 bytes; 65,519 of plaintext | §8.3.1 |
 | PQNoise writes waiting in the carrier | At most 8 | §8.3.5 |
 | BEAM peers | 1 to 1024 | §7.1.2 |
@@ -2401,9 +2508,9 @@ Stack use grows with the length of a list or term (SD-59), in BEES's loops and i
 
 ### 10.5 The limit of 16 PQNoise connections
 
-**Status: Built, macOS only.** Evidence: `trials/p1_pq_link` (scenarios 5 and 6: the keeper is full, for the initiator and for the responder).
+**Status: Built.** Evidence: `trials/p1_pq_link` (scenarios 5 and 6: the keeper is full, for the initiator and for the responder), with recorded results on macOS, Linux x86-64 and Linux AArch64.
 
-A node over PQNoise holds at most 16 PQNoise connections at one time, counting dialed and accepted connections together.
+A TRUST node holds at most 16 PQNoise connections at one time, counting dialed and accepted connections together. Since roadmap D60 every TRUST node is such a node. The same keeper serves a TEMPUS node with another size: 80 connections (`tempus_keeper_size()`, §6.2); no trial fills that pool. A bridge has one keeper for each side.
 
 - The reason: PQC_encrypt sets no limit on the handshakes and sessions it holds (a handshake is about 8 KB, a session 152 bytes), and says the program must cap its own connections. The node's keeper counts them.
 - A connection beyond the limit is closed before any KEM work, with the audit line `pq_slots_full`.
@@ -2413,17 +2520,17 @@ A node over PQNoise holds at most 16 PQNoise connections at one time, counting d
 
 ### 10.6 Cryptography
 
-By reference. [cryptography.md](cryptography.md) lists every algorithm, protocol, key, token and certificate with parameters and source locations. [cbom.cdx.json](cbom.cdx.json) holds the same facts in CycloneDX 1.6. `tools/check_cbom.py`, run by `make kit`, checks the CBOM against the TLS engine's lists and its source-line references.
+By reference. [cryptography.md](cryptography.md) lists every algorithm, protocol, key, token and certificate with parameters and source locations. [cbom.cdx.json](cbom.cdx.json) holds the same facts in CycloneDX 1.6. `tools/check_cbom.py`, run by `make kit`, checks the CBOM against the TLS engine's lists and its source-line references. Both documents were rewritten for roadmap D60 on 2026-12-22.
 
 | Use | Algorithms |
 |---|---|
-| TRUST over TLS (profile 0) | TLS 1.3 only. Key exchange `X25519MLKEM768`; `X25519` only for peers marked classical. Suites `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`. Signatures Ed25519, ECDSA P-256. Client certificate required. Tickets, resumption, 0-RTT, renegotiation and compression are off |
-| TRUST over PQNoise | `Noise_pqKK_MLKEM1024_AESGCM_SHA512`: ML-KEM-1024 only, AES-256-GCM, SHA-512. No classical key exchange |
-| TEMPUS (profile 1) | TLS 1.3 only. `X25519MLKEM768` only. Ed25519 only. Tokens and proofs of possession are Ed25519 signatures. Peer id is SHA-512 of the public key |
-| BEAM mode | The cookie handshake's MD5, as Erlang defines it. With `transport tls` (profile 16): TLS 1.3, `X25519MLKEM768` preferred and `X25519` accepted, Ed25519, ECDSA P-256 or RSA-PSS of at least 2048 bits, `cacertfile` required. With `transport tcp`: no encryption. EPMD: no encryption |
+| TRUST | `Noise_pqKK_MLKEM1024_AESGCM_SHA512`, prologue `trust/2`: ML-KEM-1024 only, AES-256-GCM, SHA-512. No classical key exchange, no TLS, no certificate. A peer's fingerprint is the SHA-512 of its public key |
+| TEMPUS | `Noise_pqIK_MLKEM1024_AESGCM_SHA512`, prologue `tempus/2`: ML-KEM-1024 only, AES-256-GCM, SHA-512. A token is signed by its producer with ML-DSA-87 (context string `tempus/2 token`); BEES only verifies. A peer id is the SHA-512 of the peer's public key. No TLS, no certificate, no Ed25519 |
+| A bridge | Both of the above in one program, with two identities in one key store |
+| BEAM mode | The cookie handshake's MD5, as Erlang defines it. With `transport tls` (profile 16, the TLS engine's only profile): TLS 1.3, `X25519MLKEM768` preferred and `X25519` accepted, Ed25519, ECDSA P-256 or RSA-PSS of at least 2048 bits, `cacertfile` required. With `transport tcp`: no encryption. EPMD: no encryption |
 | Random bytes | The platform's CSPRNG (BEES's native edge), and inside PQC_encrypt its own source |
 
-BEES has no cryptographic code of its own in Silica. It calls OpenSSL through a thin C shim (`native/tls/silica_bees_tls.c`), the platform's CSPRNG, and PQC_encrypt by message.
+BEES has no cryptographic code of its own in Silica. SEMP mode takes every algorithm from PQC_encrypt, by message, and calls no C for them. BEAM mode calls OpenSSL through a thin C shim (`native/tls/silica_bees_tls.c`). The platform's CSPRNG (BEES's native edge) gives TRUST's tokens, BEAM mode's challenges and a TEMPUS node's draws.
 
 ### 10.7 What is not protected
 
@@ -2490,7 +2597,7 @@ Reference: [../development-plan/silica-defects.md](../development-plan/silica-de
 | Id | Effect on a BEES program |
 |---|---|
 | SD-35 | A long-lived actor keeps no string and no list in its state (§2.1). Hence the holder actors and the packed words |
-| SD-37 | A decoded record has at most four fields. Hence TRUST walks its map itself, and every `tempus/1` message has at most four keys |
+| SD-37 | A decoded record has at most four fields. Hence TRUST walks its map itself, and every `tempus/2` message has at most four keys |
 | SD-21, SD-20, SD-5, SD-6 | The shapes of `bees_term` (§3.3) |
 | SD-17 | A carrier's spawn site stays in the root unit. Hence the `.part` files |
 | SD-31 | No record-returning call inline as an argument: state literals are written out |
@@ -2506,19 +2613,25 @@ Reference: [../development-plan/gap-ledger.md](../development-plan/gap-ledger.md
 
 | Item | Status |
 |---|---|
-| TEMPUS over PQNoise pqIK, ML-DSA-87 tokens | Designed, not built |
-| Every TRUST node on the session link, TLS out of TRUST, the record without `tls`, `cert` and `classical` | Designed, not built (`semp-pqnoise.md` 14.5, step 4) |
-| Running every trial with the latest compiler releases, and recording Linux goldens for the PQNoise trials | Not done (2026-12-12): the policy is in the tree (§1.6), the runs are not (`semp-pqnoise.md` 14.8) |
+| TLS out of SEMP mode (roadmap D60): TRUST on the session link alone, the record without `tls`, `cert` and `classical`; TEMPUS over PQNoise pqIK with ML-DSA-87 tokens; the bridge | Built, in the working tree since 2026-12-22 (§5, §6). The rows below say what of it is not done |
+| The example clients in Swift, Kotlin, C# and Rust on Linux | They speak `tempus/2` and their trials are recorded for macOS on Apple Silicon. None was run on Linux |
+| `trials/x2_interchange_trust` (TRUST between a Mac and a Linux machine) | Built over PQNoise pqKK (2026-12-22): the programs of `trials/n6_trust_pq` with this trial's addresses; calls, a wrong pin and an unlisted node, each direction; 12 recorded outputs (macOS on Apple Silicon, Linux x86-64). It needs two machines and is not part of `make integrate` |
+| Recorded results on Linux after D60 | Recorded on Linux x86-64 and Linux AArch64 for every converted trial and for `examples/trust_mesh`, the same as on macOS (2026-12-22). The whole suite has not been run again on the three platforms |
+| Three cases of the removed TRUST trials over TLS that have no trial over PQNoise | Not done: a server killed while a connection is open, a session client against a server without the session code and the reverse, the rate measurement. The fuzzing of TRUST's frames was a Python TLS client and has no successor (`trials/f1_fuzz_wire` no longer has a TRUST surface) |
+| An early filter on the token of pqIK message 1, and a cache of verified tokens | Designed, not built (§8.4) |
+| A deployment's way to give a node its identity and its peers' keys | The trials pass them as program arguments. `bees.config` with key files, and a packed store, carry the same values (§7.7); no trial of a node runs from them since D60 |
+| Running every trial with the latest compiler releases | Done on 2026-12-21, before D60 (§1.6). The whole suite has not been run again on the three platforms with the D60 tree |
 | Boot-time reading of `bees.config` | Designed, not built |
 | File-system checks of paths and key modes in the boot checks | Designed, not built |
 | Name resolution for TRUST calls (a host that is not an IPv4 literal) | Not built: `dns_error` |
 | IPv6 | Not built (SR-2) |
-| ESP32-S3 and NUCLEO-L476RG: TRUST, TEMPUS and bridge nodes | Not to be built (owner's decision, 2026-12-19): the boards are too small for PQC_encrypt. Use a bridge node on a larger board or a host (§1) |
+| ESP32-S3 and NUCLEO-L476RG: TRUST, TEMPUS and bridge nodes | Not built: the boards are too small for PQC_encrypt (owner's decision, 2026-12-19). Use a bridge node on a larger board or a host. Support for both boards is a future enhancement (owner, 2026-12-21) (§1) |
 | The node's logs through the storage carrier (D48) | Decided, not built |
 | ETS, ports, the BIF library, the rest of the term model | See `gap-ledger.md` sections 1 and 2 |
 | BEAM mode: remote spawn, `global`, `pg`, a BEES EPMD server | Not built |
 | Balancing: work stealing, compaction, per-priority limits | Not built (§3.7) |
 | Supervised variants of the node layer's actors | Not built. They are spawned plainly (compiler guide B1a, N2.4) |
+| The peer named by a TEMPUS audit line | Built 2026-12-22 (it was open: a line written before admission named the id the peer's advert claimed, so a caller could write another peer's id into a node's log). Every audit line about a connection now names the proven peer, the SHA-512 of the key the handshake proved (§9.5, `PEER`). A bridge's score was already counted by that id (`trials/c3_tempus_bridge`, the step with the caller W) |
 | An external security review | Not done |
 
 ### 12.3 Places where the sources disagree
@@ -2527,10 +2640,9 @@ A reader who finds one of these should trust the code and the newer document.
 
 | Subject | One source says | Another says |
 |---|---|---|
-| Calls between tempus nodes | `documents/tempus.md`: "written and has not yet been run" | `tempus-progress.md`, 2026-12-01: built and run; `trials/c20_tempus_calls` has recorded results |
-| Whether TEMPUS is built | `documents/semp.md`: "TEMPUS is planned for after the first release" | `README.md` and `documents/tempus.md`: most of TEMPUS is built |
-| A plaintext TRUST transport | `what-is-required-to-use.md` section 1 and `bees-config-file.md` section 5.3 still describe `plaintext_test_only` | `src/config/bees_check_trust.silica` and `config-passed-in.md`: removed 2026-12-02; TRUST is always TLS (or PQNoise) |
+| The options of a `tempus` section | `tempus-design.md` section 11 still lists `identity_keyfile`, `identity_certfile` and `whitelist_cert_dir` | `tools/bees_tempus_conf.py` refuses all three by name and reads `identity_handle`, `identity_public_key`, `whitelist_key_dir` (§7.6) |
 | `wire-v1.md` | Says there is no authentication, one link per node and no reconnect | BEAM mode as built has all three (§8.1). The file describes the first milestones |
+| The id a TEMPUS node looks up in the whitelist | The Silica node (`src/tempus/dangerous_bees_tempus_conn.silica`) looks up the id the advert claims, then refuses the advert if that id is not the proven id | The Python node (`example_tempus_clients/python/lib/bees_tempus_node.py`) looks up the proven id. Both refuse an advert that claims a whitelisted id the caller does not own; only the refusal text differs (`whitelist_reject` or `id is not the SHA-512 of pub`), and no trial runs the case |
 | The compiler guide, section B1a | Says the node layer is `127.0.0.1` only, macOS only, with no reconnect | The later milestones built non-loopback addresses, Linux and redial |
 
 ---
@@ -2556,7 +2668,7 @@ Functions of a `.part` file are functions of the program's root unit and are cal
 | `beam_tls_built`, `beam_tls_link`, `beam_tls_listen` | `beam_tls_edge.part`, `beam_tls_none.part` | §4.3 |
 | `carrier_listen`, `carrier_new` | `bees_tcp_edge.part` | §4.1 |
 | `check` (BEAM record) | `bees_check_beam` | §7.1.1 |
-| `check`, `check_pq` (TRUST record) | `bees_check_trust` | §7.2.1 |
+| `check` (TRUST record) | `bees_check_trust` | §7.2.1 |
 | `check_args` | `bees_trust_mfa` (generated) | §5.6 |
 | `check_balance` | `bees_place` | §3.7 |
 | `child` | `bees_place` | §3.7 |
@@ -2606,7 +2718,7 @@ Functions of a `.part` file are functions of the program's root unit and are cal
 | `start` (exit hub) | `bees_exit` | §3.2 |
 | `start` (reporter) | `bees_reporter` | §3.1 |
 | `tag` | `bees_term` | §3.3 |
-| `tempus_accept`, `tempus_dial`, `tempus_dial_to`, `tempus_listen`, `tempus_signer`, `tempus_spec` | `bees_tempus_link.part` | §6.2 |
+| `tempus_accept`, `tempus_dial`, `tempus_dial_to`, `tempus_engine`, `tempus_keeper_size`, `tempus_listen`, `tempus_new_identity` | `bees_tempus_link.part` | §6.2 |
 | `tempus_bridge_onward`, `tempus_bridge_start` | `bees_tempus_bridge.part` | §6.5 |
 | `tempus_node_boot`, `tempus_node_call`, `tempus_node_start` | `bees_tempus_node.part` | §6.3 |
 | `tempus_node_serve` | `bees_tempus_serve.part` | §6.4 |
@@ -2616,11 +2728,11 @@ Functions of a `.part` file are functions of the program's root unit and are cal
 | `trpc_call`, `trpc_cast` | `bees_trust_node.part`; in a program with the session code, `bees_trust_mux.part` | §5.3, §5.4 |
 | `trpc_close` | `bees_trust_mux.part` | §5.4 |
 | `trust_boot` | `bees_trust_node.part` | §5.2 |
-| `trust_dial_address`, `trust_link_new`, `trust_listen_link`, `trust_record_check`, `trust_summary_text`, `trust_transport_text` | `bees_trust_link_tls.part`, `bees_trust_link_pq.part` | §2.3 |
-| `trust_link` | `bees_trust_link_tls.part`, `bees_trust_link_pq.part` | §5.8 |
+| `trust_dial_address`, `trust_link_new`, `trust_listen_link`, `trust_record_check`, `trust_summary_text`, `trust_transport_text` | `bees_trust_link_pq.part` | §2.3 |
+| `trust_link` | `bees_trust_link_pq.part` | §5.8 |
+| `trust_link_start` | `bees_trust_link_pq.part`. Not for an application: `trust_start` calls it | §5.5 |
 | `trust_metrics_dump` | `bees_trust_mux.part` | §5.4 |
 | `trust_new_identity` | `bees_trust_link_pq.part` | §5.5 |
-| `trust_pq_boot`, `trust_pq_start` | `bees_trust_link_pq.part` | §5.5 |
 | `trust_raw_close`, `trust_raw_end`, `trust_raw_frame`, `trust_raw_send`, `trust_raw_writer` | `bees_trust_node.part` | §5.8 |
 | `trust_reset` | `bees_trust_node.part` | §5.7 |
 | `trust_shutdown` | `bees_trust_mux.part` | §5.4 |
@@ -2628,6 +2740,8 @@ Functions of a `.part` file are functions of the program's root unit and are cal
 | `turn` | `bees_place` | §3.7 |
 | `usable` | `bees_addr` | §3.5 |
 | `validate_named` | `bees_msgs` (generated) | §4.5 |
+
+Gone since roadmap D60 (2026-12-22), listed so that a search for the name ends here: `trust_pq_boot`, `trust_pq_start` (§5.5), `check_pq` of `bees_check_trust` (§7.2.1), `tempus_spec`, `tempus_signer` (§6.2).
 
 ### 13.2 Configuration fields
 
@@ -2646,26 +2760,27 @@ Record fields, by record. The name a refusal reports is in the section named.
 | `BEAM_CFG` | `node.creation`, `node.name` | §7.1.2 |
 | `BEAM_CFG` | `time.frame_max`, `time.io_ms`, `time.open_ms`, `time.tick_ms` | §7.1.2 |
 | `BEAM_CFG` | `tls.ca_file`, `tls.cert_file`, `tls.key_file` | §7.1.2 |
+| `TRUST_CFG` | `identity.fp`, `identity.id` | §7.2.2 |
 | `TRUST_CFG` | `limits.frame_size_max`, `limits.suspicion_limit` | §7.2.2 |
 | `TRUST_CFG` | `net.listen_address`, `net.port` | §7.2.2 |
 | `TRUST_CFG` | `node.creation`, `node.name` | §7.2.2 |
-| `TRUST_CFG` | `peers[].cert`, `peers[].classical`, `peers[].fp` | §7.2.2 |
+| `TRUST_CFG` | `peers[].fp`, `peers[].key`, `peers[].name` | §7.2.2 |
 | `TRUST_CFG` | `peers[].spec.all`, `peers[].spec.perms[].a`, `.f`, `.m` | §7.2.2 |
-| `TRUST_CFG` | `pins[].addr`, `pins[].cert`, `pins[].fp` | §7.2.2 |
+| `TRUST_CFG` | `pins[].addr`, `pins[].fp`, `pins[].key` | §7.2.2 |
 | `TRUST_CFG` | `session.idle_ms`, `session.max_age_ms`, `session.max_inflight` | §7.2.2 |
 | `TRUST_CFG` | `session.more.drain_ms`, `session.more.max_calls`, `session.more.slots_max` | §7.2.2 |
 | `TRUST_CFG` | `time.call_timeout_ms`, `time.connect_stagger_ms`, `time.connect_timeout_ms` | §7.2.2 |
 | `TRUST_CFG` | `time.more.client_handshake_timeout`, `time.more.dns_ns_timeout_ms`, `time.more.dns_total_timeout_ms`, `time.more.first_frame_timeout_ms` | §7.2.2 |
-| `TRUST_CFG` | `tls.ca_file`, `tls.cert_file`, `tls.key_file` | §7.2.2 |
-| `TRUST_CFG` | `tls.client.ca_file`, `tls.client.cert_file`, `tls.client.key_file` | §7.2.2 |
 | `TRUST_CFG` | `token.token_bytes`, `token.token_ttl_sec`, `token.whitelist_autoload`, `token.whitelist_default_spec` | §7.2.2 |
 | `TRUST_NAMES` | `mgrs`, `peers`, `servers` | §7.3 |
-| `TRUST_KEYS` | `fp`, `id`, `peers`, `pins` | §7.4 |
-| `TEMPUS_ID` | `addr`, `id`, `pub`, `seed`, `token`, `typ` | §7.6.1 |
-| `TEMPUS_NET` | `back`, `blim`, `depth`, `every`, `fail`, `j0`, `j1`, `kid`, `listen`, `max`, `ms`, `mst`, `ppub`, `sents`, `skew`, `spec`, `wl` | §7.6.2 |
+| `TEMPUS_ID` | `addr`, `hid`, `id`, `pub`, `token`, `typ` | §7.6.1 |
+| `TEMPUS_NET` | `back`, `blim`, `depth`, `every`, `fail`, `j0`, `j1`, `kid`, `listen`, `max`, `ms`, `mst`, `ppub`, `sents`, `skeys`, `skew`, `wl` | §7.6.2 |
 | `TEMPUS_SIZES` | `c1`, `c2`, `c3`, `k1`, `k2`, `k3`, `t1`, `t2`, `t3` | §7.6.3 |
 | `TEMPUS_DRIVE` | `draws`, `driven`, `ext` | §7.6.3 |
 | `TEMPUS_LIMITS` | `cms`, `ivl`, `pin`, `rate`, `size`, `slim`, `tin` | §7.6.4 |
+| `TEMPUS_CONN_CFG` | `count`, `ext`, `kid`, `mine`, `ms`, `mtok`, `node`, `now`, `ppub`, `skew`, `wl` | §7.6.4 |
+
+Fields gone since roadmap D60 (2026-12-22): the record `TRUST_KEYS` (§7.4); of `TRUST_CFG`, `tls` and `tls.client`, `peers[].cert`, `peers[].classical`, `pins[].cert`; of `TEMPUS_ID`, `seed`; of `TEMPUS_NET`, `spec`; of `TEMPUS_CONN_CFG`, `sig`, `edge`, `rnd`.
 
 Program values that are not configuration fields:
 
@@ -2674,8 +2789,7 @@ Program values that are not configuration fields:
 | `args_len_max`, `term_depth_max` (TRUST) | The `.trust` manifest | §5.6 |
 | ROWS (the session tables' rows) | `bees_trust_gen.py mfa --sessions ROWS` | §5.4 |
 | `mux` | An argument of `trust_boot` and `trust_start` | §5.2, §5.4 |
-| The link (`tls` or `pq`) | `bees_trust_gen.py edge --link` | §5.5 |
-| The PQNoise slot pool (16) | Built into the link part | §10.5 |
+| The PQNoise slot pool (16 for TRUST, 80 for TEMPUS) | Built into the link parts | §10.5, §6.2 |
 | Whether BEAM TLS code is in the program | `bees_edge_gen.py --use dangerous_beam_tls` | §4.3 |
 | Whether the resolver is in the program | `bees_edge_gen.py --resolve` | §3.6 |
 
@@ -2694,9 +2808,10 @@ Program values that are not configuration fields:
 | `beam.redial`, `beam.redial_initial_ms`, `beam.redial_max_ms` | `auth.redial.on`, `.initial_ms`, `.max_ms` | §7.1.2 |
 | `beam.spawn`, `beam.spawn_allowlist` | none | §7.1.2 |
 | `trust.port`, `trust.listen_address` | `net.port`, `net.listen_address` | §7.2.2 |
-| `trust.tls_opts`, `trust.client_tls_opts` | `tls`, `tls.client` | §7.2.2 |
-| `trust.whitelist_file`, `trust.whitelist_cert_dir`, `trust.classical_allowed_certs` | `peers` | §7.2.2 |
-| `trust.server_pins_file` | `pins` | §7.2.2 |
+| `trust.identity_handle`, `trust.identity_fingerprint` | `identity.id`, `identity.fp` | §7.2.2 |
+| `trust.whitelist_file`, `trust.whitelist_key_dir` | `peers` (each entry's `fp`, `key`, `name`, `spec`) | §7.2.2 |
+| `trust.server_pins_file`, `trust.whitelist_key_dir` | `pins` (each entry's `addr`, `fp`, `key`) | §7.2.2 |
+| `trust.tls_opts`, `trust.client_tls_opts`, `trust.classical_allowed_certs`, `trust.plaintext_test_only`, `trust.whitelist_cert_dir` | none: refused by name (roadmap D60) | §7.2.2 |
 | `trust.whitelist_default_spec`, `trust.whitelist_autoload` | `token.whitelist_default_spec`, `token.whitelist_autoload` | §7.2.2 |
 | `trust.token_bytes`, `trust.token_ttl_sec` | `token.token_bytes`, `token.token_ttl_sec` | §7.2.2 |
 | `trust.call_timeout_ms`, `trust.connect_timeout_ms`, `trust.connect_stagger_ms` | `time.*` | §7.2.2 |
@@ -2705,7 +2820,7 @@ Program values that are not configuration fields:
 | `trust.session` (`max_inflight`, `max_age_ms`, `idle_ms`, `max_calls`, `drain_ms`), `trust.session_slots_max` | `session.*`, `session.more.*` | §7.2.2 |
 | `trust.args_len_max`, `trust.term_depth_max` | none: the `.trust` manifest | §5.6 |
 | `trust.acceptors` | none | §7.2.2 |
-| the `tempus` section | `TEMPUS_NET`, `TEMPUS_SIZES`, `TEMPUS_ID` | §7.6 |
+| the `tempus` section | `TEMPUS_NET`, `TEMPUS_SIZES`, `TEMPUS_ID`. `tempus.identity_keyfile`, `tempus.identity_certfile` and `tempus.whitelist_cert_dir` are refused by name | §7.6 |
 
 ### 13.3 Registered names BEES takes
 
@@ -2718,9 +2833,12 @@ An application must not register an actor under one of these.
 | `bees_trust_holder` | The keeper of the TRUST values holder's reference | §5.2 |
 | `bees_trust_listener` | The session listener | §5.4 |
 | `bees_trust_metrics` | The session metrics actor | §5.4 |
-| `bees_trust_pq_keys` | The holder of the PQNoise keys | §5.5 |
-| `bees_trust_pq_new` | The actor of a provisioning run | §5.5 |
-| `pqc_encrypt`, `pqc_session`, `pqc_hasher` | PQC_encrypt's own (a program with the PQNoise link) | §5.5 |
+| `bees_trust_pq_keys` | The holder of a TRUST node's keys | §5.5 |
+| `bees_trust_pq_new` | The actor of a TRUST provisioning run | §5.5 |
+| `bees_tempus_pq_new` | The actor of a TEMPUS provisioning run | §6.2 |
+| `pqc_encrypt`, `pqc_session`, `pqc_hasher` | PQC_encrypt's own, in every TRUST node, TEMPUS node and bridge | §5.5, §6.2 |
+| `pqc_signer` | PQC_encrypt's own, in a TEMPUS node and a bridge | §6.2 |
+| `tempus_values` | The holder of a test program's arguments (`src/tempus_test/tempus_args.role`). Test programs only | §6.2 |
 | (none for a PQNoise connection) | A connection's helper is not registered; PQC_encrypt answers it by reference | §10.5 |
 
 ### 13.4 Trial directories cited as evidence
@@ -2731,8 +2849,10 @@ An application must not register an actor under one of these.
 | Addresses and limits | `n1_addr`, `n1_frames`, `n1_limits`, `name_resolution` |
 | The auth-none node and the codec | `m1_wire_*`, `m2_carrier_tcp`, `m3_dist`, `m3_mesh`, `m3_multilink`, `m3_reconnect`, `m4_demo`, `c1_codec_*` |
 | BEAM mode | `n2_auth`, `n2_dist`, `n2_frames`, `n2_gen`, `n2_live`, `n2_mesh`, `n2_multilink`, `n2_reconnect`, `n2_soak`, `n2t_live`, `n2t_pair`, `x1_interchange_beam` |
-| TRUST over TLS | `n3_trust`, `n3_trust_frames`, `n4_trust_tls`, `n5_trust_mesh`, `n5_trust_mux`, `n5_trust_mux_tls`, `x2_interchange_trust` |
-| TRUST over PQNoise | `p1_pq_link`, `p2_pq_tcp`, `n6_trust_pq`, `n7_trust_mux_pq` |
-| TEMPUS | `t0_tempus_clock`, `t0_tempus_view`, `t1_tempus_store`, `t2_tempus_frames`, `t3_tempus_nodes`, `t4_tempus_admission`, `t5_tempus_link`, `t5_tempus_tls`, `t6_tempus_clock`, `c2_tempus_clients` to `c20_tempus_calls` |
+| TRUST (over PQNoise, its only link) | `n3_trust_frames`, `p1_pq_link`, `p2_pq_tcp`, `n6_trust_pq`, `n7_trust_mux_pq`, `n5_trust_mesh` (which runs `examples/trust_mesh`) |
+| TRUST over TLS | None any more. `n4_trust_tls` and `n5_trust_mux_tls` were removed with roadmap D60. `x2_interchange_trust` runs over PQNoise pqKK since 2026-12-22 |
+| TEMPUS (`tempus/2`) | `t0_tempus_clock`, `t0_tempus_view`, `t1_tempus_store`, `t2_tempus_frames`, `t3_tempus_nodes`, `t4_tempus_admission`, `t5_tempus_link`, `t6_tempus_clock`, `c2_tempus_clients`, `c3_tempus_bridge`, `c4_tempus_boot`, `c7_tempus_node_python`, `c19_tempus_bridge_terms`, `c20_tempus_calls`; `c7_tempus_gossip` (the gossip example's nine networks; macOS on Apple Silicon only, §6) |
+| TEMPUS (`tempus/2`), the example clients in Swift, Kotlin, C# and Rust: macOS on Apple Silicon only | `c5_tempus_swift`, `c8_tempus_node_swift`, `c10_tempus_bridge_swift`, `c6_tempus_kotlin`, `c9_tempus_node_kotlin`, `c11_tempus_bridge_kotlin`, `c12_tempus_csharp`, `c13_tempus_node_csharp`, `c16_tempus_bridge_csharp`, `c14_tempus_rust`, `c15_tempus_node_rust`, `c17_tempus_bridge_rust` |
+| TEMPUS trials not converted | None. `t5_tempus_tls` was removed |
 | Configuration | `k1_config_checks`, `d1_store_layout`, `d2_store_config`, `d3_store_node` |
 | Fuzzing | `f1_fuzz_wire`, `f2_fuzz_long` |

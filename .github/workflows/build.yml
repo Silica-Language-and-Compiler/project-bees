@@ -1,6 +1,9 @@
 # Check project-bees' native edge on every pull request and every push to main. This is the fast check:
-# it builds the C side of the TEMPUS and TLS engines on each platform. The trials, which compile and run
-# the whole library, are in the Trials workflow, started by hand (workflow_dispatch).
+# it builds the C of native/ on each platform: the clock, poll and resolver edge, BEAM mode's cookie edge,
+# BEAM mode's TLS engine over OpenSSL, TRUST's random bytes and constant-time compare, and the language's
+# socket wrappers. SEMP mode (TRUST, TEMPUS, bridges) has no TLS and no cryptography in C: it takes all of
+# its cryptography from the Silica extension PQC_encrypt, which this workflow does not build. The trials,
+# which compile and run the whole library, are in the Trials workflow, started by hand (workflow_dispatch).
 #
 # Runners match the silica CLI's CI: macOS on Apple Silicon and Linux on AArch64 and x86-64.
 name: Build
@@ -37,7 +40,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Install OpenSSL 4.1
-        # The TLS engine refuses any OpenSSL older than 4.1. The macOS runner gets Homebrew's
+        # BEAM mode's TLS engine refuses any OpenSSL older than 4.1. The macOS runner gets Homebrew's
         # openssl@4; Linux builds 4.1.0 from its source.
         shell: bash
         run: |

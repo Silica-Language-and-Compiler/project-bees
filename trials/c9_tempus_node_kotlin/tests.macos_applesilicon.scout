@@ -13,20 +13,22 @@ ok    configuration: sentinels are required unless the node is the first sentine
 ok    configuration: the clock's choices are closed sets, and the limit belongs to stop alone
 ok    configuration: the bridge role is refused, and a role outside the set
 ok    start refusals: a good set of values is not refused
-ok    start refusals: the fault of trials/c4_tempus_boot dangerous_capacity is refused with the Silica node's line (3 goldens)
-ok    start refusals: the fault of trials/c4_tempus_boot dangerous_shuffle is refused with the Silica node's line (3 goldens)
-ok    start refusals: the fault of trials/c4_tempus_boot dangerous_producer is refused with the Silica node's line (3 goldens)
-ok    start refusals: the fault of trials/c4_tempus_boot dangerous_clockback is refused with the Silica node's line (3 goldens)
-ok    start refusals: the fault of trials/c4_tempus_boot dangerous_token is refused with the Silica node's line (3 goldens)
+ok    start refusals: the fault of trials/c4_tempus_boot boot.capacity is refused with the Silica node's line (3 goldens)
+ok    start refusals: the fault of trials/c4_tempus_boot boot.shuffle is refused with the Silica node's line (3 goldens)
+ok    start refusals: the fault of trials/c4_tempus_boot boot.producer is refused with the Silica node's line (3 goldens)
+ok    start refusals: the fault of trials/c4_tempus_boot boot.pub is refused with the Silica node's line (3 goldens)
+ok    start refusals: the fault of trials/c4_tempus_boot boot.handle is refused with the Silica node's line (3 goldens)
+ok    start refusals: the fault of trials/c4_tempus_boot boot.clockback is refused with the Silica node's line (3 goldens)
+ok    start refusals: the fault of trials/c4_tempus_boot boot.token is refused with the Silica node's line (3 goldens)
 ok    start refusals: a node's own token must read, be of the node's type and name the node's key
-ok    the node's entry check, dangerous_admit.linux_aarch64.scout: the verdict and the reason the Silica node gave, on every descriptor case
-ok    the node's entry check, dangerous_admit.linux_x86_64.scout: the verdict and the reason the Silica node gave, on every descriptor case
-ok    the node's entry check, dangerous_admit.macos_applesilicon.scout: the verdict and the reason the Silica node gave, on every descriptor case
+ok    the node's entry check, dangerous_admit.linux_aarch64.scout: the verdict and the reason the Silica node gave, on every descriptor case (18)
+ok    the node's entry check, dangerous_admit.linux_x86_64.scout: the verdict and the reason the Silica node gave, on every descriptor case (18)
+ok    the node's entry check, dangerous_admit.macos_applesilicon.scout: the verdict and the reason the Silica node gave, on every descriptor case (18)
 ok    the node's walk: every frame is walked before its kind is read, with the Silica node's reasons
-ok    the nesting limit (NQ-28): tempus/1 frames 6, call, cast and result frames term_depth_max under the ceiling 128
+ok    the nesting limit (NQ-28): tempus/2 frames 6, call, cast and result frames term_depth_max under the ceiling 128
 ok    TRUST's request check (bees_trust_frame@parse_req): its order and its words
 ok    the forbidden guard (bees_trust_guard), the permission spec and pickPeer
-ok    network: two edges that know only the sentinel's address come to hold each other
+ok    network: two edges that know only the sentinel's address and public key come to hold each other
 ok    calls' configuration: term_depth_max is 1 to 128, required when a spec is not none, else 6
 ok    calls' configuration: bridge_spec and sentinel_spec only none on a tempus node, every spec on a sentinel (NQ-26, NQ-27)
 ok    calls' configuration: the Silica node's start refusal of term_depth_max
@@ -43,7 +45,8 @@ ok    calls: a call not made, with the Silica node's words
 ok    calls: a callee that cannot be dialed is removed from the store, and the call returns closed (NQ-24)
 ok    who called: each ServedCall carries the admitted caller's peer id (SHA-512 of its key, 64 bytes) and its token's type
 ok    who called: a peer whose advert claims another's id is refused at admission and never reaches the application
-ok    expected peer: a call answered at the callee's address by another node is closed before the request, the callee removed, the other node handed nothing
+ok    expected peer: a callee whose descriptor names another node's address is not reached: no session, the callee removed, the other node handed nothing
+ok    expected peer: a descriptor whose id is not its key's is dialed by its key, and the node that answers is not the callee: closed before the request, nothing sent
 ok    expected peer: a call to the node at its own address is answered as before
-47 passed, 0 failed
+50 passed, 0 failed
 exit=0

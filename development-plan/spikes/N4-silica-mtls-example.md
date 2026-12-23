@@ -1,5 +1,7 @@
 # N4: what Silica's mutual-TLS example teaches BEES's TRUST
 
+> **Note, 2026-12-22.** A dated record, kept as written. TRUST no longer runs over TLS (roadmap D60): the TLS link built from this note, its certificates and the trial `n4_trust_tls` are removed, and TRUST's only link is a PQNoise pqKK session through PQC_encrypt. Current source: [contract/bees-specification.md](../../contract/bees-specification.md) sections 5.5 and 8.3; what was removed: [../semp-pqnoise.md](../semp-pqnoise.md) section 14.12.
+
 **Status: written 2026-11-12, before and during N4.1's first build (macOS on Apple Silicon only).** Source read (read-only): the
 Silica tree's `examples/transport_pairs/ethernet_direct_mtls/` (README, `dangerous_tls.silica`, `dangerous_tls_carrier.silica`,
 `net/silica_tls.c`, `net/silica_tls_wrapper.meta`, `make_cert.sh`, `run_mtls.sh`), `examples/transport_pairs/README.md`,

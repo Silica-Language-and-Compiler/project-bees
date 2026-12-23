@@ -9,39 +9,51 @@
 //       ID16 HOST:PORT`. Runs until it is interrupted or ended, or for --run-ms; then prints, per store, `known STORE:
 //       ID16 ...` (every peer it ever learned of, sorted). What a node requires and these options do not carry (the
 //       bound on accepted connections and the clock choices) is stated in GossipChoices below.
-//       OPTIONS, all required unless marked:
-//         --cert FILE --key FILE         this peer's certificate (PEM, self-signed over its Ed25519 key) and its private
-//                                        key (PEM, PKCS#8, not encrypted)
+//       OPTIONS, all required unless marked (the options of the Python driver, driver/tempus_peer.py gossip):
+//         --key FILE                     this peer's identity key: ML-KEM-1024, PEM (PKCS#8, not encrypted)
 //         --token FILE                   its token from the producer, as hex digits in a file
 //         --addr HOST:PORT               the address it advertises and listens on (HOST an IPv4 literal)
-//         --producer-pub HEX --kid KID   the producer's current public key and its identifier
+//         --producer-pub FILE --kid KID  the producer's current public key (ML-DSA-87, 2592 bytes) as 5184 hex digits
+//                                        in a file, and its identifier
 //         --skew SECONDS                 the clock difference this peer allows
 //         --timeout-ms MS                the time bound of a whole connection
 //         --store-edge CAP:LEN:TICK_MS --store-bridge CAP:LEN:TICK_MS --store-sentinel CAP:LEN:TICK_MS
 //                                        capacity, shuffle length and tick of each store
 //         --join-retry-ms FIRST:MAX      the join's first and greatest retry delay
-//         --sentinel HOST:PORT           may be repeated (1 to 16); none for a first sentinel
-//         --whitelist-cert PEM_FILE      optional, may be repeated: a bridge or sentinel this peer accepts
+//         --sentinel HOST:PORT=KEYFILE   may be repeated (1 to 16); none for a first sentinel. A sentinel is an address
+//                                        AND its public key (ML-KEM-1024, 1568 bytes, as 3136 hex digits in a file: the
+//                                        form a node's provisioning run prints): a connection is dialed to a key. A
+//                                        sentinel named here is accepted (its key is put in the whitelist)
+//         --whitelist-key FILE           optional, may be repeated: the public key of a bridge or sentinel this peer
+//                                        accepts, in a file as above
 //         --now SECONDS                  optional: one fixed reading in place of the machine's clock (the node
 //                                        accepts that on a loopback address only)
 //         --run-ms MS                    optional: stop after that long
 //
-// The commands below were written for the trial trials/c5_tempus_swift. They take the key as a seed and can make TEST
-// ONLY tokens and entries (testing/TempusClientTesting):
+// The commands below were written for the trials (trials/c5_tempus_swift, c8_tempus_node_swift,
+// c10_tempus_bridge_swift). They can take the key from a seed and make TEST ONLY tokens and entries
+// (testing/TempusClientTesting):
 //
 //   tempus-client read-hex HEX SHUFFLE_LENGTH
 //   tempus-client test-token --seed HEX --kid KID TYP NBF EXP
-//   tempus-client dial HOST:PORT IDENTITY CHECKS [--nonce HEX] REQUEST
+//   tempus-client public-key (--seed HEX | --key FILE)          prints the public key as 3136 hex digits
+//   tempus-client dial HOST:PORT --peer-key KEY IDENTITY CHECKS REQUEST
 //       REQUEST: sample STORE N | shuffle STORE | call MODULE FUNCTION [INTEGER...] | cast MODULE FUNCTION [INTEGER...]
 //                | raw HEX
 //       (`shuffle STORE` sends this client's own entry at age 0; `call` and `cast` use the request id "1".)
+//       --peer-key: the public key of the peer dialed. A connection is dialed to a key.
 //   tempus-client listen HOST:PORT IDENTITY CHECKS [--test-entry STORE=AGE:FIRST:TYP:NBF:EXP:HOST:PORT ...]
+//                                                  [--entry STORE=AGE=HOST:PORT=KEY=TOKEN ...]
 //       Answers a sample or a shuffle for STORE with the entries given for it, and anything else with a close.
+//       --test-entry makes the entry of the TEST ONLY key whose seed begins with the byte FIRST; --entry is a peer's
+//       entry as it is: its address, its public key and its token.
 //       Prints "listening HOST:PORT", then one line per connection, in accept order. Ends when its standard input ends.
-//   IDENTITY: --seed HEX --addr HOST:PORT (--token HEX | --test-token TYP:NBF:EXP) [--cert PEM_FILE]
-//   CHECKS:   --producer-pub HEX --kid KID (--now SECONDS | --system-clock) --skew SECONDS --timeout SECONDS
-//             --shuffle-length N [--whitelist-cert PEM_FILE ...] [--no-entry-check]
-// --test-token and --test-entry sign with the TEST producer seed 00..1f under --kid: TEST ONLY.
+//   IDENTITY: (--seed HEX | --key FILE) --addr HOST:PORT (--token HEX | --test-token TYP:NBF:EXP)
+//             --seed: 64 bytes as 128 hex digits, the seed of a TEST ONLY ML-KEM-1024 key
+//   CHECKS:   --producer-pub KEY --kid KID (--now SECONDS | --system-clock) --skew SECONDS --timeout SECONDS
+//             --shuffle-length N [--whitelist-key KEY ...]
+//   KEY and a token's HEX: hex digits, or @FILE, a file that holds them (white space is ignored).
+// --test-token and --test-entry sign with the TEST producer (the ML-DSA-87 key of the seed 00..1f) under --kid: TEST ONLY.
 // Every dial prints its outcome as one line and exits 0; a fault of the command line exits 2.
 import Foundation
 import TempusClient
@@ -88,10 +100,7 @@ struct Options {
         return v
     }
 
-    func needHex(_ name: String, _ count: Int? = nil) -> Bytes {
-        guard let b = unhex(need(name)), count == nil || b.count == count else { fail("\(name) is not the hex it should be") }
-        return b
-    }
+    func needHex(_ name: String, _ count: Int? = nil) -> Bytes { hexValue(need(name), name, count) }
 
     func needInt(_ name: String) -> Int64 {
         guard let n = Int64(need(name)) else { fail("\(name) is not a whole number") }
@@ -99,33 +108,48 @@ struct Options {
     }
 }
 
-func pemDER(_ path: String) -> Bytes {
-    guard let text = try? String(contentsOfFile: path, encoding: .utf8), let der = certificateDER(pem: text) else {
-        fail("no certificate could be read from \(path)")
+/// Hex digits, or @FILE: a file that holds them (white space ignored).
+func hexValue(_ text: String, _ name: String, _ count: Int? = nil) -> Bytes {
+    var digits = text
+    if text.hasPrefix("@") {
+        guard let held = try? String(contentsOfFile: String(text.dropFirst()), encoding: .utf8) else { fail("\(name): \(text.dropFirst()) cannot be read") }
+        digits = held.filter { !$0.isWhitespace }
     }
-    return der
+    guard let b = unhex(digits), count == nil || b.count == count else {
+        fail("\(name) is not " + (count.map { "\($0) bytes as \(2 * $0) hex digits" } ?? "hex digits"))
+    }
+    return b
 }
+
+/// The bytes a file holds as hex digits (white space ignored).
+func hexFile(_ path: String, _ name: String, _ count: Int? = nil) -> Bytes { hexValue("@" + path, name, count) }
 
 func testToken(_ spec: String, kid: String, sub: Bytes) -> Bytes {
     let p = spec.split(separator: ":").map(String.init)
     guard p.count == 3, let nbf = Int64(p[1]), let exp = Int64(p[2]),
-          let producer = try? SigningKey(seed: fixtureSeed(0)),
+          let producer = try? fixtureProducer(0),
           let token = try? makeTestToken(producer: producer, kid: kid, sub: sub, typ: p[0], nbf: nbf, exp: exp) else {
         fail("a test token is TYP:NBF:EXP")
     }
     return token
 }
 
-func identity(_ o: Options) -> Identity {
-    let seed = o.needHex("--seed", 32)
-    guard let key = try? SigningKey(seed: seed) else { fail("--seed is not an Ed25519 seed") }
-    guard (o.one("--token") == nil) != (o.one("--test-token") == nil) else { fail("give exactly one of --token and --test-token") }
-    let token = o.one("--token") != nil ? o.needHex("--token") : testToken(o.need("--test-token"), kid: o.need("--kid"), sub: key.pub)
+/// The identity key: --key FILE (a key file), or --seed HEX (a TEST ONLY key from a 64-byte seed).
+func identityKey(_ o: Options) -> IdentityKey {
+    guard (o.one("--seed") == nil) != (o.one("--key") == nil) else { fail("give exactly one of --seed and --key") }
     do {
-        return try Identity(seed: seed, token: token, addr: o.need("--addr"), certDER: o.one("--cert").map(pemDER))
+        if let path = o.one("--key") { return try IdentityKey(pemFile: path) }
+        return try fixtureIdentityKey(seed: o.needHex("--seed", 64))
     } catch {
         fail("\(error)")
     }
+}
+
+func identity(_ o: Options) -> Identity {
+    let key = identityKey(o)
+    guard (o.one("--token") == nil) != (o.one("--test-token") == nil) else { fail("give exactly one of --token and --test-token") }
+    let token = o.one("--token") != nil ? o.needHex("--token") : testToken(o.need("--test-token"), kid: o.need("--kid"), sub: key.pub)
+    return Identity(key: key, token: token, addr: o.need("--addr"))
 }
 
 func verifier(_ o: Options) -> Verifier {
@@ -137,8 +161,9 @@ func verifier(_ o: Options) -> Verifier {
     } else {
         clock = { Int64(Date().timeIntervalSince1970) }
     }
-    let listed = o.values["--whitelist-cert"].map { Set($0.map { sha512(pemDER($0)) }) }
-    return Verifier(producerPub: o.needHex("--producer-pub", 32), kid: Array(o.need("--kid").utf8), clock: clock,
+    // with no --whitelist-key the whitelist rule is not applied: a single connection, with a peer of any type
+    let listed = o.values["--whitelist-key"].map { Set($0.map { sha512(hexValue($0, "--whitelist-key", publicKeyBytes)) }) }
+    return Verifier(producerPub: o.needHex("--producer-pub", producerKeyBytes), kid: Array(o.need("--kid").utf8), clock: clock,
                     skew: o.needInt("--skew"), whitelist: listed)
 }
 
@@ -174,6 +199,13 @@ func testEntries(_ o: Options) -> [String: [Entry]] {
             fail("a test entry is STORE=AGE:FIRST:TYP:NBF:EXP:HOST:PORT")
         }
         held[halves[0], default: []].append(entry)
+    }
+    // an entry given as it is: a real peer's address, public key and token (the descriptor's id is the key's SHA-512)
+    for spec in o.values["--entry"] ?? [] {
+        let p = spec.split(separator: "=", maxSplits: 4).map(String.init)
+        guard p.count == 5, let age = Int64(p[1]) else { fail("an entry is STORE=AGE=HOST:PORT=KEY=TOKEN") }
+        let pub = hexValue(p[3], "--entry", publicKeyBytes)
+        held[p[0], default: []].append(Entry(age: age, d: Descriptor(id: sha512(pub), pub: pub, addr: p[2], token: hexValue(p[4], "--entry"))))
     }
     return held
 }
@@ -242,7 +274,12 @@ var interrupted: sig_atomic_t = 0
 
 func gossip(_ o: Options) {
     guard o.rest.isEmpty else { fail("gossip OPTIONS") }
-    guard let seed = ed25519Seed(pkcs8PEM: readText(o.need("--key"))) else { fail("--key is not an unencrypted PKCS#8 Ed25519 key in PEM") }
+    let key: IdentityKey
+    do {
+        key = try IdentityKey(pemFile: o.need("--key"))
+    } catch {
+        fail("--key: \(error)")
+    }
     guard let token = unhex(readText(o.need("--token")).trimmingCharacters(in: .whitespacesAndNewlines)) else { fail("--token does not hold hex digits") }
     // the node's role is the type its token carries
     guard let typ = try? readToken(token).fields.typ, let role = PeerType(rawValue: typ) else { fail("--token does not hold a token") }
@@ -253,20 +290,26 @@ func gossip(_ o: Options) {
         return (String(text[..<colon]), port)
     }
     let (host, port) = hostPort(o.need("--addr"), "--addr")
-    // a member of a network always applies the whitelist rule: with no --whitelist-cert it accepts no bridge and no
-    // sentinel on a connection
+    // a sentinel is an address and its public key: HOST:PORT=KEYFILE
+    let sentinels: [Sentinel] = (o.values["--sentinel"] ?? []).map { text in
+        guard let eq = text.firstIndex(of: "=") else { fail("a --sentinel is HOST:PORT=KEYFILE: a sentinel is an address and its public key") }
+        let (h, p) = hostPort(String(text[..<eq]), "--sentinel")
+        return Sentinel(host: h, port: p, key: hexFile(String(text[text.index(after: eq)...]), "--sentinel", publicKeyBytes))
+    }
+    // a member of a network always applies the whitelist rule: it accepts the sentinels it was given and the keys of
+    // --whitelist-key, and no other bridge or sentinel on a connection
     let config = TempusConfig(
         role: role, listenAddress: host, port: port,
-        sentinels: (o.values["--sentinel"] ?? []).map { let (h, p) = hostPort($0, "--sentinel"); return Sentinel(host: h, port: p) },
+        sentinels: sentinels,
         edge: storeConfig(o, "--store-edge"), bridge: storeConfig(o, "--store-bridge"), sentinel: storeConfig(o, "--store-sentinel"),
-        producerKid: Array(o.need("--kid").utf8), producerKey: o.needHex("--producer-pub", 32),
-        whitelist: (o.values["--whitelist-cert"] ?? []).map(pemDER),
+        producerKid: Array(o.need("--kid").utf8), producerKey: hexFile(o.need("--producer-pub"), "--producer-pub", producerKeyBytes),
+        whitelist: sentinels.map(\.key) + (o.values["--whitelist-key"] ?? []).map { hexFile($0, "--whitelist-key", publicKeyBytes) },
         shuffleTimeoutMs: Int(o.needInt("--timeout-ms")), inflightMax: GossipChoices.inflightMax,
         clockSkewMs: Int(o.needInt("--skew")) * 1000,
         clockBack: GossipChoices.clockBack, clockBackLimitS: GossipChoices.clockBackLimitS,
         clockFail: GossipChoices.clockFail, clockReadMs: GossipChoices.clockReadMs,
         joinRetryInitialMs: first, joinRetryMaxMs: most)
-    let identity = NodeIdentity(seed: seed, certificateDER: pemDER(o.need("--cert")), token: token, address: o.need("--addr"))
+    let identity = NodeIdentity(key: key, token: token, address: o.need("--addr"))
     let learned = Learned()
     let lines: @Sendable (String) -> Void = { learned.line($0) }
     let events: @Sendable (NodeEvent) -> Void = { event in
@@ -303,7 +346,7 @@ func gossip(_ o: Options) {
 }
 
 let argv = Array(CommandLine.arguments.dropFirst())
-let flags: Set<String> = ["--system-clock", "--no-entry-check"]
+let flags: Set<String> = ["--system-clock"]
 switch argv.first {
 case "gossip":
     gossip(Options(Array(argv.dropFirst()), flags: flags))
@@ -318,15 +361,18 @@ case "read-hex" where argv.count == 3:
     }
 case "test-token":
     let o = Options(Array(argv.dropFirst()), flags: flags)
-    guard o.rest.count == 3, let key = try? SigningKey(seed: o.needHex("--seed", 32)) else { fail("test-token --seed HEX --kid KID TYP NBF EXP") }
-    say(hex(testToken(o.rest.joined(separator: ":"), kid: o.need("--kid"), sub: key.pub)))
+    guard o.rest.count == 3 else { fail("test-token --seed HEX --kid KID TYP NBF EXP") }
+    say(hex(testToken(o.rest.joined(separator: ":"), kid: o.need("--kid"), sub: identityKey(o).pub)))
+case "public-key":
+    say(hex(identityKey(Options(Array(argv.dropFirst()), flags: flags)).pub))
 case "dial":
     let o = Options(Array(argv.dropFirst()), flags: flags)
     guard let peer = o.rest.first else { fail("dial HOST:PORT ...") }
     let me = identity(o)
-    let out = dial(peer, identity: me, verifier: verifier(o), request: request(Array(o.rest.dropFirst()), me: me),
-                   timeout: timeout(o), nonce: o.one("--nonce").map { _ in o.needHex("--nonce", 32) },
-                   shuffleLength: Int(o.needInt("--shuffle-length")), verifyEntries: o.one("--no-entry-check") == nil)
+    // the key is handed to the library as given: a key that is not 1568 bytes is the library's to refuse
+    let out = dial(peer, key: o.needHex("--peer-key"), identity: me, verifier: verifier(o),
+                   request: request(Array(o.rest.dropFirst()), me: me), timeout: timeout(o),
+                   shuffleLength: Int(o.needInt("--shuffle-length")))
     say(out.line)
 case "listen":
     let o = Options(Array(argv.dropFirst()), flags: flags)
@@ -335,8 +381,7 @@ case "listen":
     let held = testEntries(o)
     do {
         let listener = try Listener(identity: identity(o), verifier: verifier(o), host: String(at[..<colon]), port: port,
-                                    timeout: timeout(o), shuffleLength: Int(o.needInt("--shuffle-length")),
-                                    verifyEntries: o.one("--no-entry-check") == nil) { rq in
+                                    timeout: timeout(o), shuffleLength: Int(o.needInt("--shuffle-length"))) { rq in
             standardAnswer(rq) { held[$0] ?? [] }
         }
         listener.onOutcome = { _, out in say(out.line) }
@@ -348,5 +393,5 @@ case "listen":
         fail("\(error)")
     }
 default:
-    fail("usage: tempus-client gossip | read-hex | test-token | dial | listen (see the README)")
+    fail("usage: tempus-client gossip | read-hex | test-token | public-key | dial | listen (see the README)")
 }

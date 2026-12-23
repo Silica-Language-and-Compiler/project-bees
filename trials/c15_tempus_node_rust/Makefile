@@ -19,37 +19,42 @@
 # (the command line tempus-client), which after node A has stopped is run against S and E for the rows of the behaviour
 # list that trials/c14_tempus_rust does not show (trials/c17_tempus_bridge_rust/COVERAGE.md).
 # What a peer cannot see (a node's view, the reason of a refusal) is in the nodes' own outputs (ruling NQ-1).
+# tempus/2 (development-plan/semp-pqnoise.md 14.12): a Silica node's identity is made by a provisioning run in its own
+# directory (nodes/NAME: its key store is there) and its values are arguments (src/tempus_test/tempus_args.role); its
+# peer id is written <s>, <e> or <p> in every output. The Silica nodes are built with PQC_encrypt. A Rust test node's
+# identity key is made from a fixed seed; node R's is a key file this trial writes (keys/r-key.pem).
 # Rust is installed on the Mac only. This trial never skips: without a Rust toolchain or OpenSSL it fails and says so. The
 # runner does not run it on a platform it is not declared for (the file `platforms` of this directory: N/A there), and
 # its goldens are Mac goldens with no Linux twin.
+# Needs Python 3 with the `cryptography` package, 50.0.2 or later (the Python test support is the peer that misbehaves
+# and sends the test-only ticks). Nothing is fetched.
+# Files this trial writes while it runs: keys/ (public keys and tokens as hex, node R's key and token).
 # Post-processing: tools/bees_tempus_reports.py (the runtime's reports of actors that ended normally land anywhere;
 # the stage at which a peer's close is noticed is written `(any)`).
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
+include $(BEES_ROOT)/tools/pqc_run.mk
 RUST_DIR := $(BEES_ROOT)/example_tempus_clients/rust
 CARGO ?= $(or $(shell command -v cargo 2>/dev/null),$(wildcard $(HOME)/.cargo/bin/cargo))
 NODES := s e p
 OUTS := s e p a t u r walk client
 .DEFAULT_GOAL := build
-.PHONY: build run integrate record-golden clean tools natives rust-node
-# this trial never skips: a machine without Rust or without OpenSSL fails here and says what is missing
+.PHONY: build run integrate record-golden clean tools rust-node
+# this trial never skips: a machine without Rust, without OpenSSL or without the Python package fails here and says what is missing
 tools:
 	@[ -n "$(CARGO)" ] || { echo "FAIL: [c15_tempus_node_rust] no Rust toolchain (cargo) is installed, on PATH or under ~/.cargo/bin; this trial needs one (example_tempus_clients/rust/README.md says what to install)"; exit 1; }
-	@[ -n "$(firstword $(foreach p,$(PLATFORM_OPENSSL_DIRS),$(wildcard $(p)/include/openssl/ssl.h)))$(OPENSSL_PREFIX)" ] || { echo "FAIL: [c15_tempus_node_rust] no OpenSSL found; this trial needs OpenSSL 4.1.0 or later (example_tempus_clients/rust/README.md says what to install)"; exit 1; }
-natives:
-	@out=$$($(MAKE) --no-print-directory -C "$(BEES_ROOT)/native" tempus tls 2>&1); rc=$$?; \
-	[ -z "$$out" ] || printf '%s\n' "$$out" | grep -v '^ar \|^cc \|^mkdir ' ; \
-	if [ "$$rc" != 0 ]; then echo "FAIL: [c15_tempus_node_rust] needs the TEMPUS native edge and the TLS engine (make -C native tempus tls; OpenSSL 4.1.0 or later)"; exit 1; fi
+	@[ -n "$(firstword $(foreach p,$(PLATFORM_OPENSSL_DIRS),$(wildcard $(p)/include/openssl/evp.h)))$(OPENSSL_PREFIX)" ] || { echo "FAIL: [c15_tempus_node_rust] no OpenSSL found; this trial needs an OpenSSL with ML-KEM-1024 and ML-DSA-87, 3.5 or later (example_tempus_clients/rust/README.md says what to install)"; exit 1; }
+	@python3 -c "from cryptography.hazmat.primitives.asymmetric import mlkem, mldsa" 2> /dev/null || { echo "FAIL: [c15_tempus_node_rust] needs Python 3 with the cryptography package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87)"; exit 1; }
 # the Rust extension, its unit tests (the frames against trials/t2_tempus_frames; the clock, the configuration and
 # admission against the recorded outputs of the BEES trials) and the comparison of its stores with the Python models
 rust-node: tools
 	@$(MAKE) --no-print-directory -C "$(RUST_DIR)" test
-build: tools natives rust-node
-	@python3 "$(BEES_ROOT)/tools/bees_tempus_certs.py" check > /dev/null || { echo "FAIL: [c15_tempus_node_rust] the TEMPUS certificates are not what tools/bees_tempus_certs.py writes"; exit 1; }
+build: tools rust-node
 	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" build SILICA_COMPILER="$(SILICA_COMPILER)" || exit 1; done
 run: build
-	@cd "$(HERE)" && python3 walk.py . "$(RUST_DIR)/target/debug" || exit 1; \
+	@cd "$(HERE)" && for o in $(OUTS); do : > "$$o.sout"; done; \
+	$(PQC_TPM_RUN) python3 walk.py . "$(RUST_DIR)/target/debug" || exit 1; \
 	for n in $(NODES); do cp "nodes/$$n/dangerous_$$n.sout" "$$n.sout"; done; \
 	python3 "$(BEES_ROOT)/tools/bees_tempus_reports.py" s.sout e.sout p.sout a.sout t.sout u.sout r.sout
 integrate: run
@@ -61,4 +66,5 @@ integrate: run
 record-golden: run
 	@cd "$(HERE)" && for o in $(OUTS); do cp "$$o.sout" "$$o$(GOLD_SUFFIX).scout"; done; echo "[c15_tempus_node_rust] goldens recorded"
 clean:
-	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" clean; done; cd "$(HERE)" && rm -f s.sout e.sout p.sout a.sout t.sout u.sout r.sout walk.sout client.sout r.seed r.token .integrate_counts
+	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" clean; done; \
+	cd "$(HERE)" && $(RM) -r keys && $(RM) s.sout e.sout p.sout a.sout t.sout u.sout r.sout walk.sout client.sout .integrate_counts

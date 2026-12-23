@@ -1,0 +1,82 @@
+// BEES TEMPUS over PQC_encrypt (roadmap D60; development-plan/semp-pqnoise.md 14.12): the two questions a TEMPUS
+// connection asks of PQC_encrypt, and the actor that takes each answer. A PLAIN unit: no foreign call. It took the place of
+// the native edge (native/tempus: OpenSSL's Ed25519 and SHA-512), which is gone.
+//
+// PQC_encrypt's actors answer by casting their own message record to the reference a request carries (reply; reply_to is
+// :none). A connection actor's message type is the carrier vocabulary and cannot take that record. So for each question
+// the connection starts one tpq, whose message type is the record: it asks, takes the answer, passes it to the
+// connection in the form the native edge used, and ends.
+//
+//   ask(a, op, input)   sends the question of the tpq `a` (started with { to, op, input: "" }): the first message it gets
+//     op 4   the SHA-512 of input (:pqc_hasher, :pqc_sha512). `to` gets (:bees, 34, the 64 bytes, "", 0); "" when the
+//            hasher gave no digest
+//     op 1   a producer's signature. input is the producer's ML-DSA-87 public key (2592 bytes), then the signature (4627
+//            bytes), then the message (a token's payload): :pqc_signer, :pqc_mldsa_verify, with the context string
+//            "tempus/2 token", so that a token's signature can never be taken for a signature of anything else the
+//            producer signs. `to` gets (:bees, 31, "", "", n): 1 valid, 0 not valid, 2 no verdict (an input too short to
+//            hold a key and a signature, or an answer that is neither)
+// An answer that says PQC_encrypt is not ready yet (the first moments of a program) is asked again.
+module bees_tempus_pq;
+
+export tpq/2;
+export ask/3;
+export context/0;
+export pub_bytes/0;
+export sig_bytes/0;
+
+fn context() -> string { "tempus/2 token" }
+fn pub_bytes() -> int64 { 2592 }
+fn sig_bytes() -> int64 { 4627 }
+fn slice(s: string, start: int64, stop: int64) -> string {
+    sequence proc[mem(normal), transport]
+        out: string <- byte_slice(s, start, stop)
+    produces pure out end
+}
+fn to_pqc(a: actor_ref, to: atom, op: atom, data: string, key: string, info: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(to, { op: op, id: 0, reply_to: :none, reply: a, answer: :pqc_request, data: data, key: key, info: info, nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+    produces pure ok end
+}
+// the question itself, to PQC_encrypt, answered to `a`
+fn put(a: actor_ref, op: int64, input: string) -> boolean {
+    case op of {
+        4 -> to_pqc(a, :pqc_hasher, :pqc_sha512, input, "", "");
+        _: int64 -> case length_bytes(input) < pub_bytes() + sig_bytes() of {
+            // not even a key and a signature: asked all the same, so that the one answer comes; it is not valid
+            true -> to_pqc(a, :pqc_signer, :pqc_mldsa_verify, "", "", context());
+            false -> to_pqc(a, :pqc_signer, :pqc_mldsa_verify, slice(input, pub_bytes(), length_bytes(input)), slice(input, 0, pub_bytes()), context())
+        }
+    }
+}
+// starts the tpq's work: its first message is the question, as a record whose op is :bees_tempus_ask
+fn ask(a: actor_ref, op: int64, input: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast(a, { op: :bees_tempus_ask, id: op, reply_to: :none, reply: a, answer: :pqc_request, data: input, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+    produces pure ok end
+}
+fn not_ready(answer: atom) -> boolean { answer == :pqc_key_store_not_ready or answer == :pqc_not_ready }
+fn verdict(answer: atom) -> int64 {
+    case answer == :pqc_mldsa_valid of { true -> 1; false -> case answer == :pqc_mldsa_invalid of { true -> 0; false -> 2 } }
+}
+fn tell(to: actor_ref, k: int64, s1: string, n: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast(to, (:bees, k, s1, "", n) impl ActorMessage {})
+    produces pure ok end
+}
+fn tpq(msg: { op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, length: int64, key_id: int64 },
+       st: { to: actor_ref, op: int64, input: string }) -> (:no_reply, { to: actor_ref, op: int64, input: string }) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        first: boolean <- msg.op == :bees_tempus_ask;
+        again: boolean <- first == false and not_ready(msg.answer);
+        input: string <- case first of { true -> msg.data; false -> st.input };
+        _: boolean <- case first or again of {
+            true -> put(me, st.op, input);
+            false -> case st.op of {
+                4 -> tell(st.to, 34, case msg.answer == :pqc_done of { true -> msg.data; false -> "" }, 0);
+                _: int64 -> tell(st.to, 31, "", verdict(msg.answer))
+            }
+        };
+        _: atom <- case first or again of { true -> :ok; false -> stop_self(:normal) }
+    produces pure (:no_reply, { to: st.to, op: st.op, input: input }) end
+}

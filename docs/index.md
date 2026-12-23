@@ -8,10 +8,10 @@ layout: default
 <div class="cards">
   <a class="card" href="{{ '/purpose/' | relative_url }}"><b>Purpose and scope</b><span>What BEES is, what it is not, and how it relates to Silica and to OTP.</span></a>
   <a class="card" href="{{ '/how-it-works/' | relative_url }}"><b>How it works</b><span>The target contract, the on-node shim, placement across cores, and the two inter-nodal modes.</span></a>
-  <a class="card" href="{{ '/security/' | relative_url }}"><b>Security and cryptography</b><span>SEMP, TRUST and TEMPUS in plain words, what is refused, and the move to post-quantum PQNoise.</span></a>
+  <a class="card" href="{{ '/security/' | relative_url }}"><b>Security and cryptography</b><span>SEMP, TRUST and TEMPUS in plain words, what is refused, and the post-quantum PQNoise sessions they run over.</span></a>
   <a class="card" href="{{ '/compiler-writers/' | relative_url }}"><b>For compiler writers</b><span>What the target contract asks of a language-to-Silica compiler, and the conformance kit.</span></a>
   <a class="card" href="{{ '/build-and-test/' | relative_url }}"><b>Build and test</b><span>Run the trial tree, the conformance kit and the consistency checks.</span></a>
-  <a class="card" href="{{ '/required-software/' | relative_url }}"><b>Required software</b><span>What to install: the silica command line, OpenSSL, and Erlang/OTP for some trials.</span></a>
+  <a class="card" href="{{ '/required-software/' | relative_url }}"><b>Required software</b><span>What to install: the silica command line, PQC_encrypt, and OpenSSL and Erlang/OTP for BEAM mode.</span></a>
   <a class="card" href="{{ '/specification/' | relative_url }}"><b>Specification</b><span>The BEES Specification and the other reference documents in the repository.</span></a>
   <a class="card" href="{{ '/status/' | relative_url }}"><b>Status</b><span>What is built, what is built on macOS only, and what is designed and not built.</span></a>
   <a class="card" href="{{ '/participate/' | relative_url }}"><b>Participate</b><span>Where the open work is, and how to raise an issue.</span></a>
@@ -37,7 +37,7 @@ Its aim is to make compiling a BEAM language to Silica **possible, not easy**.
 - **Two inter-nodal modes.** A node runs in exactly one of them:
   - **SEMP mode**, the default, of which BEES is the first implementation. SEMP has two parts: TRUST, for nodes that stay up, and TEMPUS, for nodes that come and go.
   - **BEAM mode**, standard Erlang distribution, for talking to stock Erlang/OTP nodes. It is an explicit downgrade.
-- **A move to post-quantum cryptography.** TRUST and TEMPUS are moving from TLS 1.3 to PQNoise handshakes, through the [PQC_encrypt](https://github.com/Silica-Language-and-Compiler/PQC_encrypt) extension. BEAM mode keeps TLS.
+- **Post-quantum cryptography in SEMP mode.** TRUST and TEMPUS run over PQNoise sessions (pqKK and pqIK) with ML-KEM-1024, AES-256-GCM and SHA-512, through the Silica extension [PQC_encrypt](https://github.com/Silica-Language-and-Compiler/PQC_encrypt). They use no TLS and no certificates. TLS remains only in BEAM mode.
 
 ## Where it stands
 
@@ -46,11 +46,11 @@ Its aim is to make compiling a BEAM language to Silica **possible, not easy**.
 Built and trialled on macOS on Apple Silicon, Linux AArch64 and Linux x86_64:
 
 - BEAM mode, working against stock Erlang/OTP 27 and 28 nodes, including TLS compatible with Erlang's `inet_tls_dist`, and between a Mac and a Linux machine.
-- SEMP mode: TRUST over mutual TLS 1.3, with multiplexed sessions, and most of TEMPUS.
+- SEMP mode: TRUST over PQNoise pqKK, with multiplexed sessions, and most of TEMPUS over PQNoise pqIK.
 - BEAM-style balancing of actors across cores.
 - The `bees.config` file, read when the program is built. Silica cannot yet read a file at boot.
 
-The TRUST session link over PQNoise pqKK is built beside the TLS link, with recorded results on macOS only. TEMPUS over PQNoise pqIK is designed and not built. On the ESP32-S3 a balancing program is written, but TRUST and TEMPUS do not run there: boards too small for PQC_encrypt are not handled, and a bridge node on a larger board or a host is used for them.
+The trials of TRUST and TEMPUS over PQNoise pass on macOS, Linux x86_64 and Linux AArch64 with the same recorded outputs. The whole suite has not been run again on all three platforms since TLS was taken out of SEMP mode. The example TEMPUS clients in Swift, Kotlin, C# and Rust speak the new wire version and were run on macOS on Apple Silicon only. On the ESP32-S3 a balancing program is written, but TRUST and TEMPUS do not run there: boards too small for PQC_encrypt are not handled, and a bridge node on a larger board or a host is used for them. Support for the ESP32-S3 and the NUCLEO-L476RG, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
 No external security review has been done. One is required before a first release. The [Status]({{ '/status/' | relative_url }}) page has the detail.
 

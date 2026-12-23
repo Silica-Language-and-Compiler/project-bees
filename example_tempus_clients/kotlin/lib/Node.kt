@@ -28,14 +28,11 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLException
-import javax.net.ssl.SSLSocket
 
 /** What a node tells its application. */
 sealed class NodeEvent {
@@ -87,16 +84,14 @@ class SecureDraws(private val random: SecureRandom) : DrawSource {
 }
 
 /**
- * Where a node takes the time, its timers, its draws, its nonces, and where its lines go. system() is what an
+ * Where a node takes the time, its timers and its draws, and where its lines go. system() is what an
  * application uses. The other constructor is for a test, which supplies its own clock, timers and draws.
  */
-class NodeEnvironment(val clock: WallClock, val timers: NodeTimers, val draws: DrawSource, val random: SecureRandom, val log: (String) -> Unit) {
+class NodeEnvironment(val clock: WallClock, val timers: NodeTimers, val draws: DrawSource, val log: (String) -> Unit) {
     companion object {
         /** The machine's clock, real timers, the platform's secure random source; lines go to the standard output. */
-        fun system(log: (String) -> Unit = { println(it) }): NodeEnvironment {
-            val random = SecureRandom()
-            return NodeEnvironment(SystemWallClock, SystemTimers(), SecureDraws(random), random, log)
-        }
+        fun system(log: (String) -> Unit = { println(it) }): NodeEnvironment =
+            NodeEnvironment(SystemWallClock, SystemTimers(), SecureDraws(SecureRandom()), log)
     }
 }
 
@@ -105,6 +100,7 @@ class NodeEnvironment(val clock: WallClock, val timers: NodeTimers, val draws: D
  * holds (WIRE_ATOMS, and on a node that serves calls the names its exported functions use).
  */
 internal class ConnValues(val me: Identity, val kid: ByteArray, val producerKey: ByteArray, val now: Long, val skew: Long,
+                          /** the tempus whitelist: peer ids as hex, in the order the audit lines number them */
                           val whitelist: List<String>, val count: Int, val timeoutMs: Long, val atoms: Set<String> = WIRE_ATOMS)
 
 /** An admitted peer's request, handed to the node thread, which completes `answer` with the reply body, or null to close. */
@@ -145,7 +141,7 @@ internal fun entryWhy(d: Descriptor, store: String, v: ConnValues): String? {
     val (why, t) = preWhy(d, v.kid, v.now, v.skew, store)
     if (why != null) return why
     if (!peerId(d.pub).contentEquals(d.id)) return "id is not the SHA-512 of pub"
-    if (!ed25519Verify(v.producerKey, t!!.payload, t.sig)) return "the signature does not verify"
+    if (!tokenSignatureVerifies(v.producerKey, t!!.payload, t.sig)) return "the signature does not verify"
     return null
 }
 
@@ -155,7 +151,7 @@ internal fun entryWhy(d: Descriptor, store: String, v: ConnValues): String? {
 // as unknown_atom, which is what a production node says of the test unit's tick and clock frames; this set lets this
 // node say the same, and lets it read a call such as erlang:ok/0 as a call, which it then refuses as a request.
 internal val WIRE_ATOMS = setOf(
-    "advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done", "tempus_edge",
+    "advert", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done", "tempus_edge",
     "tempus_bridge", "tempus_sentinel", "d", "id", "pub", "addr", "nonce", "sig", "kid", "store", "entries", "age", "n", "sub", "typ", "nbf", "exp",
     "t", "ver", "req_id", "m", "f", "a", "args", "opts", "value", "token", "deadline_ms", "hello", "token_present", "token_issue", "call", "cast",
     "result", "goaway", "erlang", "bad_version", "truncated", "trailing_bytes", "bad_tag", "too_large", "too_deep", "too_long", "out_of_range",
@@ -163,14 +159,14 @@ internal val WIRE_ATOMS = setOf(
     "closed", "timeout", "protocol_error", "server_not_pinned")
 
 // The structure check of a node. Every frame a node receives is walked before its kind is looked at, as the Silica
-// node walks it: src/tempus/bees_tempus_frame.silica (kind_at, why_refused_at) runs bees_trust_frame@check(body, D, 131072)
+// node walks it: src/tempus/bees_tempus_frame.silica (kind_at, why_refused_at) runs bees_trust_frame@check(body, D, 1048576)
 // of src/trust/bees_trust_frame.silica on every body, D 6 for every frame and, for TRUST's call, cast and result frames
 // only, the node's term_depth_max under the literal ceiling 128 (ruling NQ-28; kindAt below). The walk accepts integers (97, 98, 110), floats (70), atoms of the
 // four atom tags that name an atom of WIRE_ATOMS (else unknown_atom), binaries (109), byte lists (107), proper lists
 // (108 ending in 106, else bad_tag), tuples (104, 105) and maps (116); every other tag is unsupported. At the top: one
 // map of at most 16 pairs with atom keys, none of the keys of ONCE_KEYS twice, nested at most D deep, with no trailing
 // bytes. The same walk as structure_reason of the Python extension (bees_tempus_codec.py), check by check and in the
-// same order. (check also bounds args at 131072 bytes; a body is at most 131072 bytes, so no args is ever longer.)
+// same order. (check also bounds args at 1048576 bytes; a body is at most 1048576 bytes, so no args is ever longer.)
 
 /** The keys the walk refuses twice (key_bit of src/trust/bees_trust_frame.silica). */
 private val ONCE_KEYS = setOf("t", "ver", "req_id", "m", "f", "a", "args", "opts", "value", "token")
@@ -303,7 +299,7 @@ private fun tAtom(body: ByteArray): String? {
     return null
 }
 
-/** TRUST's frames: the kinds whose nesting limit is the node's term_depth_max instead of tempus/1's literal 6. */
+/** TRUST's frames: the kinds whose nesting limit is the node's term_depth_max instead of tempus/2's literal 6. */
 private val RPC_KINDS = setOf("call", "cast", "result")
 
 /**
@@ -313,9 +309,9 @@ private val RPC_KINDS = setOf("call", "cast", "result")
  * with dmax when dmax is below 6; a body that fails that walk as too_deep is walked again with dmax (at most 128) when
  * dmax is above 6, and is taken only when that passes and its `t` is call, cast or result. The second value is why such
  * a body is no request, in the Silica node's words (why_refused_at): the reason of the walk that decided, too_deep for a
- * tempus/1 frame nested deeper than 6, or "unknown kind" for a body that passes. Every frame is walked first, whatever
- * its kind: a call or a cast whose args hold tuples or floats is a call or a cast; a tempus/1 frame that passes the
- * walk is then read by its kind's decoder (readBody), which reads tempus/1's subset only and says what it refuses.
+ * tempus/2 frame nested deeper than 6, or "unknown kind" for a body that passes. Every frame is walked first, whatever
+ * its kind: a call or a cast whose args hold tuples or floats is a call or a cast; a tempus/2 frame that passes the
+ * walk is then read by its kind's decoder (readBody), which reads TEMPUS's subset only and says what it refuses.
  */
 internal fun kindAt(bytes: ByteArray, dmax: Int, atoms: Set<String> = WIRE_ATOMS): Pair<String?, String> {
     val first = structureReason(bytes, TERM_DEPTH_TEMPUS, atoms)
@@ -478,8 +474,9 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
 
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "tempus-node").also { it.isDaemon = true } }
     private val types = PEER_TYPES
-    private val whitelist: List<String> = config.whitelist.values.map { fingerprint(it) }
-    private val sentinels: List<String> = config.sentinels.map { it.address }
+    private val whitelist: List<String> = config.whitelist.values.map { hex(peerId(it)) }
+    // a sentinel is an address and the key that is dialed there
+    private val sentinels: List<Pair<String, ByteArray>> = config.sentinels.map { it.address to config.whitelist.getValue(it.keyName) }
     private val myId = hex(identity.peerId)
     // the atoms the node holds: the wire's, and the names its exported functions use
     private val held: Set<String> = WIRE_ATOMS + (serving?.functions.orEmpty().flatMap { listOf(it.module, it.function) + it.atoms })
@@ -532,9 +529,9 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
         for (s in stores.values) s.selfD = me.descriptor()
     }
 
-    /** A new producer key (ruling NQ-5): its kid and the 32 raw bytes of the key. */
+    /** A new producer key (ruling NQ-5): its kid and the 2592 raw bytes of the key (ML-DSA-87). */
     fun setProducerKey(newKid: ByteArray, key: ByteArray) {
-        require(newKid.size in 1..64 && key.size == 32) { "a producer key is a kid of 1 to 64 bytes and a 32-byte key" }
+        require(newKid.size in 1..64 && key.size == PRODUCER_PUB_BYTES) { "a producer key is a kid of 1 to 64 bytes and a 2592-byte key" }
         post {
             kid = newKid; producerKey = key
             say("producer key replaced, kid ${String(newKid, Charsets.UTF_8)}")
@@ -562,7 +559,8 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
      * Silica node's tempus_node_call (ruling NQ-24). callee: an entry's descriptor, as sample() gives it (pickPeer
      * picks one); request: TRUST's call or cast frame (termRequestFrame, or Request.Call(...).body()); atoms: atoms the
      * result may hold beyond those the node holds. The node dials the callee under its own identity, sends the one
-     * frame, and completes with the outcome. A callee that could not be dialed, failed the handshake or admission, or
+     * frame, and completes with the outcome. The callee's `pub` is the key that is dialed: only its holder completes the
+ * handshake. A callee that could not be dialed, failed the handshake or admission, or
      * timed out is removed from that store. Nothing is repeated. Only a tempus node calls (ruling NQ-26), and never a
      * sentinel (ruling NQ-27). The whole call is bounded by shuffleTimeoutMs, so set it above the callee's call timeout.
      */
@@ -689,11 +687,11 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
         if (ck == ClockState.STOPPED) return
         dialed += 1
         val cid = dialed
-        val addr = sentinels[index]
+        val (addr, key) = sentinels[index]
         val count = config.store(typ).shuffleLength
         say("join: asking the sentinel at $addr for $typ d$cid")
         joinInFlight.add(typ)
-        dial(addr, bees.tempus.sample(typ, count), cid, values(count)) { out -> joined(typ, index, start, cid, out) }
+        dial(addr, key, bees.tempus.sample(typ, count), cid, values(count)) { out -> joined(typ, index, start, cid, out) }
     }
 
     private fun joined(typ: String, index: Int, start: Boolean, cid: Int, out: Dialed) {
@@ -771,7 +769,7 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
                 dialed += 1
                 val cid = dialed
                 say("$head at ${d.addrText()} d$cid")
-                dial(d.addrText(), shuffle(typ, t.buffer.map { Entry(it.age, it.d) }), cid, values(s.count)) { out ->
+                dial(d.addrText(), d.pub, shuffle(typ, t.buffer.map { Entry(it.age, it.d) }), cid, values(s.count)) { out ->
                     val body = (out as? Dialed.Reply)?.body
                     if (out is Dialed.Reply) {
                         endShuffle(typ, (body as? Body.Entries)?.takeIf { it.kind == "shuffle_reply" && it.store == typ })
@@ -795,11 +793,15 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
     }
 
     // ---------------------------------------------------------------- dialing
-    /** expect: the callee's id for a call; null for gossip's own dials (a shuffle or a join takes any admitted peer). */
-    private fun dial(addr: String, request: ByteArray, cid: Int, v: ConnValues, expect: ByteArray? = null, then: (Dialed) -> Unit) {
+    /**
+     * key: the public key of the peer dialed (a tempus/2 connection is dialed to a key: a sentinel's is in the
+     * configuration, any other peer's in its descriptor). expect: the callee's id for a call; null for gossip's own
+     * dials (a shuffle or a join takes any admitted peer).
+     */
+    private fun dial(addr: String, key: ByteArray, request: ByteArray, cid: Int, v: ConnValues, expect: ByteArray? = null, then: (Dialed) -> Unit) {
         Thread.ofVirtual().name("tempus-d$cid").start {
             val out = try {
-                NodeConn(this, v, "d$cid").dial(addr, request, expect)
+                NodeConn(this, v, "d$cid").dial(addr, key, request, expect)
             } catch (e: Exception) {
                 say("internal error: connection d$cid: ${e.javaClass.simpleName}: ${e.message}")
                 Dialed.Failed("internal_error")
@@ -830,7 +832,7 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
         dialed += 1
         val cid = dialed
         say("call: to ${peer8(callee.id)} at ${callee.addrText()} d$cid")
-        dial(callee.addrText(), request, cid, values(config.store(store).shuffleLength, atoms), callee.id) { o -> called(store, callee, cid, atoms, o, out) }
+        dial(callee.addrText(), callee.pub, request, cid, values(config.store(store).shuffleLength, atoms), callee.id) { o -> called(store, callee, cid, atoms, o, out) }
     }
 
     private fun called(store: String, callee: Descriptor, cid: Int, atoms: Set<String>, o: Dialed, out: CompletableFuture<CallOutcome>) {
@@ -854,7 +856,7 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
                     out.complete(CallOutcome.Answered(o.bytes))
                 }
             }
-            // lost: not dialed, TLS, advert, token, proof (the request not sent; not this node's own failure), or a
+            // lost: not dialed, the handshake, advert, token (the request not sent; not this node's own failure), or a
             // timeout at any stage. A close after the request was sent is a refusal, a failed function or a cast's end
             is Dialed.Failed -> closed(o.event, o.event == "timeout" || (!o.sent && o.event != "internal_error"))
             is Dialed.Rotated -> closed("key_rotated", false)
@@ -894,8 +896,7 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
                 val out = s.request(hex(r.peer.id), b.entries.map { held(it) })
                 refill(b.store)
                 if (out == null) {
-                    say("[tempus audit] shuffle_refused peer=- the store refused the frame a${r.cid}")
-                    return null
+                    return refuse(r, "shuffle_refused", "the store refused the frame")
                 }
                 show(b.store)
                 return shuffleReply(b.store, out.map { Entry(it.age, it.d) })
@@ -943,20 +944,28 @@ class TempusNode private constructor(private val config: TempusConfig, identity:
     }
 
     internal fun line(text: String) = say(text)
-    internal val random: SecureRandom get() = env.random
 }
 
 /** One connection of a node, on its own thread. It holds copies only; what it learns goes to the node thread. */
 internal class NodeConn(private val node: TempusNode, private val v: ConnValues, private val tag: String) {
     private var peer: Descriptor? = null
-    // ruling NQ-19, an accepted connection only: the peer's id once the handshake proved its certificate's key (the
-    // SHA-512 of that key), and its descriptor once its token's signature verified. A refusal from then on is told to
+    // ruling NQ-19, an accepted connection only: the peer's id once the handshake proved its key (the SHA-512 of that
+    // key), and its descriptor once its token's signature verified. A refusal from then on is told to
     // the node, which raises the peer's score when it serves calls (the Silica connection's report and 67).
     private var scoreId: ByteArray? = null
     private var proven: Descriptor? = null
     private var cid = 0
+    // The PROVEN peer: the SHA-512 of the ML-KEM-1024 key the pqIK handshake proved the other side holds (an accepted
+    // connection: the initiator's static key; a dialed one: the key that was dialed). Every audit line of this
+    // connection names it from the moment it is set, whatever the peer's advert claims: never an id of an advert, a
+    // descriptor or a frame, or a caller could write another peer's id into this node's log (the owner's decision of
+    // 2026-12-22; the rule is the Silica node's, src/tempus/dangerous_bees_tempus_conn.silica). Null, printed as "-",
+    // while no handshake has completed, and on a connection closed at once (inflight_refused, clock_refused,
+    // clock_stopped), which the Silica node closes before it has the key of the handshake.
+    private var provenId: ByteArray? = null
 
-    private fun audit(event: String, what: String) = node.line("[tempus audit] $event peer=${peer?.id8() ?: "-"} $what $tag")
+    private fun audit(event: String, what: String) =
+        node.line("[tempus audit] $event peer=${provenId?.let { hex(it.copyOf(8)) } ?: "-"} $what $tag")
 
     private fun refuse(event: String, what: String): Nothing {
         audit(event, what)
@@ -966,37 +975,20 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
         throw Ended(event)
     }
 
-    /** TLS on a connected socket: the peer's certificate, or Ended after the audit line. */
-    private fun handshake(socket: SSLSocket, trust: SelfSignedEd25519, client: Boolean, deadline: Long): X509Certificate {
-        val side = if (client) "client" else "server"
-        fun text(why: String): Pair<String, String> = when {
-            why.contains("no certificate") -> "tls_verify_failed" to "the peer presented no certificate"
-            why.contains("not Ed25519") -> "tempus_cert_key" to "the peer certificate's key is not Ed25519"
-            why.contains("not self-signed") -> "tls_verify_failed" to "the peer certificate did not pass the engine's check"
-            why.contains("ALPN") -> "alpn_mismatch" to "the peer did not agree on ALPN tempus/1"
-            else -> "tls_handshake_failed" to "the TLS 1.3 handshake failed (alert, version, group, suite or signature outside the tempus/1 profile)"
+    /**
+     * The PQNoise handshake on a connected socket (peerKey: the key dialed; null when this side listens), with its
+     * audit line: the session, or Ended. A connection that ends before its first sealed message leaves no line, as on
+     * the Silica node: until then nothing says who the peer is, and anyone can open and close a connection.
+     */
+    private fun handshake(socket: Socket, peerKey: ByteArray?, deadline: Long): PqSession {
+        val session = try {
+            pqOpen(socket, v.me, deadline, peerKey)
+        } catch (e: LinkRefused) {
+            if (e.event != "closed_by_peer") audit(e.event, e.what)
+            throw Ended(e.event)
         }
-        try {
-            socket.useClientMode = client
-            restrict(socket)
-            socket.soTimeout = ((deadline - System.nanoTime()) / 1_000_000).toInt().coerceAtLeast(1)
-            socket.startHandshake()
-            val cert = tlsChecks(socket)
-            audit("tls_established", "$TLS_VERSION $TLS_GROUP ${socket.session.cipherSuite} alpn $ALPN, mutual, as $side")
-            return cert
-        } catch (e: Exception) {
-            try { socket.close() } catch (x: IOException) { }
-            val (event, what) = when {
-                e is SocketTimeoutException -> "timeout" to "stage tls_handshake"
-                e is Refused -> text(e.why)
-                trust.refused != null -> text(trust.refused!!)
-                e is SSLException && (e.message ?: "").contains("application", ignoreCase = true) -> text("ALPN")
-                e is SSLException && (e.message ?: "").contains("certificate chain", ignoreCase = true) -> text("no certificate")
-                e is SSLException -> text("")
-                else -> "closed_by_peer" to "stage tls_handshake"
-            }
-            refuse(event, "$what, as $side")
-        }
+        audit("pq_established", pqEstablished(peerKey == null))
+        return session
     }
 
     private fun next(conn: Conn, stage: String): ByteArray = when (val r = conn.read()) {
@@ -1007,53 +999,51 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
 
     private fun <T> read(event: String, block: () -> T): T = try { block() } catch (e: Refused) { refuse(event, e.why) }
 
-    /** Admission, the same at both ends (design sections 4 and 5). Returns the type in the peer's token. */
-    private fun admit(conn: Conn, certificate: X509Certificate): String {
+    /**
+     * Admission, the same at both ends (semp-pqnoise.md 14.12; design sections 4 and 5): this side's advert, then the
+     * peer's, checked against the key of the handshake. There is no challenge and no response: the session is the
+     * proof of possession. Returns the type in the peer's token.
+     */
+    private fun admit(conn: Conn): String {
         conn.send(frame(advert(v.me.descriptor())))
         val first = next(conn, "advert")
         if (kindOf(first, v.atoms).first != "advert") refuse("protocol_error", "the first frame is not an advert")
         val d = read("protocol_error") { (readBody(first, ENTRIES_MAX) as Body.Advert).d }
         peer = d
-        // the channel binding: the advert's pub must be the key of the certificate the handshake proved the peer holds
-        if (!certificateKey(certificate).contentEquals(d.pub)) refuse("binding_refused", "the advert's pub is not the key of the peer's TLS certificate")
+        // the channel binding: the advert's pub must be the key the handshake proved the peer holds
+        val peerKey = conn.session.peer
+        if (!peerKey.contentEquals(d.pub)) refuse("binding_refused", "the advert's pub is not the key of the handshake")
         val (why, token) = preWhy(d, v.kid, v.now, v.skew, null)
         if (why == "key_rotated") {
             // the one exception to silence: one key_rotated frame, then what the peer still sends is read and dropped
             // until it closes or the connection's bound passes, so that a reset cannot destroy the frame
             conn.send(frame(keyRotated(v.kid)))
             audit("key_rotated", "the peer's token is under another kid; it was told the current one")
-            while (conn.read() is Read.Frame) { }
+            conn.drain()
             throw Ended("key_rotated_sent")
         }
         if (why != null) refuse("admission_refused", why)
         val typ = token!!.typ
-        val listed = v.whitelist.indexOf(fingerprint(certificate))
-        if (typ == "tempus_edge" && listed >= 0) refuse("whitelist_reject", "a certificate of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel")
-        if (typ != "tempus_edge" && listed < 0) refuse("whitelist_reject", "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist")
+        val listed = v.whitelist.indexOf(hex(peerId(peerKey)))
+        if (typ == "tempus_edge" && listed >= 0) refuse("whitelist_reject", "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel")
+        if (typ != "tempus_edge" && listed < 0) refuse("whitelist_reject", "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist")
         if (!peerId(d.pub).contentEquals(d.id)) refuse("admission_refused", "id is not the SHA-512 of pub")
-        if (!ed25519Verify(v.producerKey, token.payload, token.sig)) refuse("admission_refused", "the signature does not verify")
+        if (!tokenSignatureVerifies(v.producerKey, token.payload, token.sig)) refuse("admission_refused", "the signature does not verify")
         proven = d
-        val nonce = ByteArray(32)
-        node.random.nextBytes(nonce)
-        conn.send(frame(challenge(nonce)))
-        val second = next(conn, "challenge")
-        when (kindOf(second, v.atoms).first) {
-            "key_rotated" -> {
-                val named = read("protocol_error") { (readBody(second, ENTRIES_MAX) as Body.KeyRotated).kid }
-                audit("key_rotated", "the peer says this node's token is under another kid than its current one")
-                throw Ended("key_rotated", named)
-            }
-            "pop_challenge" -> {}
-            else -> refuse("protocol_error", "a challenge was expected")
-        }
-        val theirs = read("protocol_error") { (readBody(second, ENTRIES_MAX) as Body.Challenge).nonce }
-        conn.send(frame(response(v.me.prove(theirs))))
-        val third = next(conn, "response")
-        if (kindOf(third, v.atoms).first != "pop_response") refuse("pop_failed", "a response was expected")
-        val sig = read("pop_failed") { (readBody(third, ENTRIES_MAX) as Body.Response).sig }
-        if (!ed25519Verify(d.pub, nonce + d.token, sig)) refuse("pop_failed", "the proof of possession does not verify")
-        audit("admitted", typ + if (listed >= 0) ", tempus whitelist entry $listed" else ", token and proof of possession")
+        audit("admitted", typ + if (listed >= 0) ", tempus whitelist entry $listed" else ", token and handshake")
         return typ
+    }
+
+    /**
+     * The frame read after admission (a dialer's reply, a listener's request), unless it is the peer's key_rotated
+     * frame: the peer says this node's token is under another kid than its current one. Then one line, and Ended with
+     * the kid it named.
+     */
+    private fun rotatedOr(bytes: ByteArray): ByteArray {
+        if (kindOf(bytes, v.atoms).first != "key_rotated") return bytes
+        val named = read("protocol_error") { (readBody(bytes, ENTRIES_MAX) as Body.KeyRotated).kid }
+        audit("key_rotated", "the peer says this node's token is under another kid than its current one")
+        throw Ended("key_rotated", named)
     }
 
     /** A frame of entries: its bounds, then every entry verified without contact. One bad entry refuses the whole frame. */
@@ -1063,11 +1053,13 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
         return b
     }
 
-    /** expect: the callee's id for a call (the request goes to that peer or to no one), null for gossip's own dials. */
-    fun dial(addr: String, request: ByteArray, expect: ByteArray? = null): Dialed {
+    /**
+     * key: the public key dialed. expect: the callee's id for a call (the request goes to that peer or to no one), null
+     * for gossip's own dials.
+     */
+    fun dial(addr: String, key: ByteArray, request: ByteArray, expect: ByteArray? = null): Dialed {
         val deadline = System.nanoTime() + v.timeoutMs * 1_000_000
-        val trust = SelfSignedEd25519()
-        val socket = context(v.me, trust).socketFactory.createSocket() as SSLSocket
+        val socket = Socket()
         try {
             socket.connect(hostPort(addr), v.timeoutMs.toInt())
         } catch (e: Exception) {
@@ -1077,14 +1069,17 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
         var conn: Conn? = null
         var sent = false
         try {
-            val certificate = handshake(socket, trust, true, deadline)
-            conn = Conn(socket, deadline)
-            val typ = admit(conn, certificate)
-            // the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+            // no session: the callee is not the holder of the key dialed, or it is gone. To the node that is the same as
+            // a peer that could not be dialed, as on the Python node
+            val session = try { handshake(socket, key, deadline) } catch (e: Ended) { return Dialed.Failed("connect_failed") }
+            conn = Conn(session, deadline)
+            provenId = peerId(session.peer)      // the proven peer: the SHA-512 of the key that was dialed
+            val typ = admit(conn)
+            // the id admission established (SHA-512 of the handshake's key, checked against the advert), never one a frame claims
             if (expect != null && !peer!!.id.contentEquals(expect)) return Dialed.Unexpected(peer!!)
             conn.send(frame(request))
             sent = true
-            val reply = next(conn, "reply")
+            val reply = rotatedOr(next(conn, "reply"))
             // under the literal ceiling: a result nested deeper than 6 comes up, and a node's call walks it with its own
             // term_depth_max (TempusNode.called)
             return when (kindOf(reply, v.atoms).first) {
@@ -1103,21 +1098,21 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
     /** refusal: why the node closes this connection at once (its inflight limit, or its clock), or null to serve it. */
     fun accepted(raw: Socket, at: Long, refusal: String?, cid: Int) {
         val deadline = at + v.timeoutMs * 1_000_000
-        val trust = SelfSignedEd25519()
-        val socket = context(v.me, trust).socketFactory.createSocket(raw, null, true) as SSLSocket
         var conn: Conn? = null
         this.cid = cid
         try {
-            val certificate = handshake(socket, trust, false, deadline)
-            conn = Conn(socket, deadline)
+            val session = handshake(raw, null, deadline)
+            conn = Conn(session, deadline)
             when (refusal) {
                 "inflight_refused" -> refuse(refusal, "more accepted connections than inflight_max: closed at once")
                 "clock_refused" -> refuse(refusal, "the system clock cannot be read: closed at once")
                 "clock_stopped" -> refuse(refusal, "the node stopped after its system clock went back: closed at once")
             }
-            scoreId = peerId(certificateKey(certificate))
-            val typ = admit(conn, certificate)
-            val bytes = next(conn, "request")
+            // the proven peer, known before its advert is read: its lines name it and its refusals are scored by it
+            provenId = peerId(session.peer)
+            scoreId = provenId
+            val typ = admit(conn)
+            val bytes = rotatedOr(next(conn, "request"))
             // under the literal ceiling: a call or a cast nested deeper than 6 goes on to the node, which walks it with
             // its own term_depth_max
             val (kind, why) = kindOf(bytes, v.atoms)
@@ -1130,7 +1125,7 @@ internal class NodeConn(private val node: TempusNode, private val v: ConnValues,
                     PeerRequest(cid, kind, bytes, body, bad, peer!!, typ, CompletableFuture())
                 }
                 "call", "cast" -> PeerRequest(cid, kind, bytes, null, "", peer!!, typ, CompletableFuture())
-                // a frame of no kind of tempus/1, the test unit's tick and clock among them: refused like any frame
+                // a frame of no kind of tempus/2, the test unit's tick and clock among them: refused like any frame
                 // that is not a request. This extension holds no code that could do otherwise.
                 else -> refuse("protocol_error", "not a request: $why")
             }

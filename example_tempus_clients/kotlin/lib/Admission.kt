@@ -1,126 +1,180 @@
 // A usable example, to be used carefully. See README.md beside the lib directory.
 //
-// What a client holds (its identity) and what it checks of another peer (the verifier): the token, the channel
-// binding, the tempus whitelist and the proof of possession. Design section 4; the order of the checks is the node's
-// (writing-a-tempus-client.md section 6).
+// What a client holds (its identity) and what it checks of another peer (the verifier): the channel binding, the
+// token, the tempus whitelist. tempus/2 (development-plan/semp-pqnoise.md 14.12; design section 4); the order of the
+// checks is the node's (writing-a-tempus-client.md section 6).
+//
+// There is no certificate and no proof of possession of its own: a peer is known by its ML-KEM-1024 public key, and the
+// PQNoise handshake (PqNoise.kt) is the proof that it holds that key. The producer signs with ML-DSA-87, with the
+// context "tempus/2 token"; that verification is OpenSSL's (OpenSsl.kt says why).
 package bees.tempus
 
-import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyFactory
+import java.security.KeyPair
 import java.security.PrivateKey
-import java.security.PublicKey
-import java.security.Signature
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
 import java.security.spec.PKCS8EncodedKeySpec
-import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 
-// The DER of an Ed25519 SubjectPublicKeyInfo is these 12 bytes followed by the 32 bytes of the key (RFC 8410).
-private val ED25519_SPKI = unhex("302a300506032b6570032100")
+/** The context string every token is signed with (FIPS 204's ctx). */
+val TOKEN_CONTEXT: ByteArray = "tempus/2 token".toByteArray(Charsets.US_ASCII)
+/** An ML-DSA-87 public key: the producer's. */
+const val PRODUCER_PUB_BYTES = 2592
 
-/** The Ed25519 public key object of 32 raw bytes. */
-fun publicKeyOf(raw: ByteArray): PublicKey {
-    require(raw.size == 32) { "an Ed25519 public key is 32 bytes" }
-    return KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(ED25519_SPKI + raw))
-}
+/** Whether `sig` is the producer's signature over `payload`: ML-DSA-87 with the context "tempus/2 token". */
+fun tokenSignatureVerifies(producerPub: ByteArray, payload: ByteArray, sig: ByteArray): Boolean =
+    OpenSsl.mldsa87Verify(producerPub, payload, sig, TOKEN_CONTEXT)
 
-/** The 32 raw bytes of an Ed25519 public key; Refused when the key is of another kind. */
-fun rawPublicKey(key: PublicKey): ByteArray {
-    val der = key.encoded ?: throw Refused("the certificate's key is not Ed25519")
-    if (der.size != 44 || !der.copyOf(12).contentEquals(ED25519_SPKI)) throw Refused("the certificate's key is not Ed25519")
-    return der.copyOfRange(12, 44)
-}
-
-fun ed25519Verify(pub: ByteArray, message: ByteArray, sig: ByteArray): Boolean = try {
-    val v = Signature.getInstance("Ed25519")
-    v.initVerify(publicKeyOf(pub))
-    v.update(message)
-    v.verify(sig)
-} catch (e: Exception) {
-    false
-}
-
-fun ed25519Sign(key: PrivateKey, message: ByteArray): ByteArray {
-    val s = Signature.getInstance("Ed25519")
-    s.initSign(key)
-    s.update(message)
-    return s.sign()
+// ---------------------------------------------------------------- the identity key's file
+/** One DER element at `at`: (tag, the first byte of its content, the byte after it). */
+private fun der(b: ByteArray, at: Int): Triple<Int, Int, Int> {
+    require(at + 2 <= b.size) { "the key is cut short" }
+    var n = b[at + 1].toInt() and 0xff
+    var p = at + 2
+    if (n >= 0x80) {
+        val k = n - 0x80
+        require(k in 1..3 && p + k <= b.size) { "the key has a length this extension does not read" }
+        n = 0
+        repeat(k) { n = (n shl 8) or (b[p++].toInt() and 0xff) }
+    }
+    require(p + n <= b.size) { "the key is cut short" }
+    return Triple(b[at].toInt() and 0xff, p, p + n)
 }
 
 /**
- * The raw Ed25519 key of a certificate, after checking what tempus/1 requires of a certificate: an Ed25519 key, the
- * issuer equal to the subject, and the signature verifying under the certificate's own key. No authority is consulted
- * and the validity dates are not checked: the token carries the validity period. Refused(reason) otherwise.
+ * The 1568-byte public key of an ML-KEM-1024 private key given as PKCS#8 DER. The private key of FIPS 203 is written
+ * in one of three forms (RFC 9935): the 64-byte seed, the expanded key of 3168 bytes, or both. The expanded key holds
+ * the public key (its bytes 1536 to 3103); a seed alone does not, and OpenSSL makes the key of it (OpenSsl.kt).
  */
-fun certificateKey(cert: X509Certificate): ByteArray {
-    val raw = rawPublicKey(cert.publicKey)
-    try {
-        if (cert.issuerX500Principal != cert.subjectX500Principal) throw Refused("the certificate is not self-signed")
-        cert.verify(cert.publicKey)
-    } catch (e: Exception) {
-        throw Refused("the certificate is not self-signed")
+internal fun mlkemPublicOfPkcs8(pkcs8: ByteArray): ByteArray {
+    val (t0, a0, e0) = der(pkcs8, 0)
+    require(t0 == 0x30) { "the key is not PKCS#8" }
+    val (_, _, afterVersion) = der(pkcs8, a0)
+    val (_, _, afterAlgorithm) = der(pkcs8, afterVersion)
+    val (t3, a3, e3) = der(pkcs8, afterAlgorithm)
+    require(t3 == 0x04 && e3 <= e0) { "the key is not PKCS#8" }
+    val (kind, a, e) = der(pkcs8, a3)
+    fun expanded(from: Int, to: Int): ByteArray {
+        require(to - from == 3168) { "the expanded ML-KEM-1024 key is not 3168 bytes" }
+        return pkcs8.copyOfRange(from + 1536, from + 1536 + PUB_BYTES)
     }
-    return raw
+    return when (kind) {
+        0x80 -> {
+            require(e - a == 64) { "the ML-KEM-1024 seed is not 64 bytes" }
+            val seed = pkcs8.copyOfRange(a, e)
+            try { OpenSsl.mlkem1024PublicFromSeed(seed) } finally { seed.fill(0) }
+        }
+        0x04 -> expanded(a, e)
+        0x30 -> {
+            val (_, _, afterSeed) = der(pkcs8, a)
+            val (t, x, y) = der(pkcs8, afterSeed)
+            require(t == 0x04) { "the key is not an ML-KEM-1024 private key" }
+            expanded(x, y)
+        }
+        else -> throw IllegalArgumentException("the key is not an ML-KEM-1024 private key")
+    }
 }
 
-/** The SHA-512 of a certificate's DER, as lower-case hex: how a tempus whitelist names a certificate. */
-fun fingerprint(cert: X509Certificate): String = hex(sha512(cert.encoded))
-
-fun readCertificate(pem: ByteArray): X509Certificate =
-    CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(pem)) as X509Certificate
-
-fun readPrivateKey(pem: ByteArray): PrivateKey {
+/** An ML-KEM-1024 private key from its file: PEM, PKCS#8, not encrypted. Returns the key and its 1568-byte public key. */
+fun readIdentityKey(pem: ByteArray): Pair<PrivateKey, ByteArray> {
     val text = String(pem, Charsets.US_ASCII)
     require(text.contains("-----BEGIN PRIVATE KEY-----")) { "the key file is not an unencrypted PKCS#8 PEM file" }
     val der = Base64.getMimeDecoder().decode(text.replace(Regex("-----[A-Z ]+-----"), ""))
-    return KeyFactory.getInstance("Ed25519").generatePrivate(PKCS8EncodedKeySpec(der))
+    try {
+        val key = try {
+            KeyFactory.getInstance("ML-KEM-1024").generatePrivate(PKCS8EncodedKeySpec(der))
+        } catch (e: Exception) {
+            throw IllegalArgumentException("the identity key is not an ML-KEM-1024 key")
+        }
+        return key to mlkemPublicOfPkcs8(der)
+    } finally {
+        der.fill(0)
+    }
 }
 
 /**
- * One peer: its Ed25519 private key, its certificate self-signed over that key, its token exactly as the producer
- * gave it, and the listen address it advertises, as the text host:port. The private key never leaves this object
- * except into the JDK's TLS and signature code, and nothing here prints it.
+ * One peer: its ML-KEM-1024 identity key, the 1568-byte public key of it, its token exactly as the producer gave it,
+ * and the listen address it advertises, as the text host:port. The private key never leaves this object except into
+ * the JDK's KEM, and nothing here prints it. (Identity.load passes the key file's seed to OpenSSL once, to have the
+ * public key made: OpenSsl.kt.)
+ *
+ * The constructor checks that the private key is the public key's: one encapsulation to `pub`, opened with `key`.
  */
-class Identity(val certificate: X509Certificate, val key: PrivateKey, val token: ByteArray, val addr: String) {
-    val pub: ByteArray = certificateKey(certificate)
-    val peerId: ByteArray = peerId(pub)
+class Identity(val key: PrivateKey, pub: ByteArray, token: ByteArray, val addr: String) {
+    val pub: ByteArray = pub.copyOf()
+    val token: ByteArray = token.copyOf()
+    val peerId: ByteArray = peerId(this.pub)
 
     init {
-        require(token.size in 65..1024) { "a token is 65 to 1024 bytes" }
+        require(pub.size == PUB_BYTES) { "an ML-KEM-1024 public key is 1568 bytes" }
+        require(token.size in TOKEN_MIN..TOKEN_MAX) { "a token is 4628 to 6675 bytes" }
         require(addr.toByteArray(Charsets.UTF_8).size in 3..261) { "a listen address is 3 to 261 bytes" }
-        val probe = "bees tempus example: the key file belongs to the certificate".toByteArray()
-        require(ed25519Verify(pub, probe, ed25519Sign(key, probe))) { "the private key is not the certificate's key" }
+        val belongs = try {
+            val (ct, secret) = mlkemEncaps(pub)
+            mlkemDecaps(key, ct).contentEquals(secret)
+        } catch (e: PqFailed) {
+            false
+        }
+        require(belongs) { "the private key is not the public key's" }
     }
 
     fun descriptor(): Descriptor = Descriptor(peerId, pub, addr.toByteArray(Charsets.UTF_8), token)
 
     fun entry(age: Int = 0): Entry = Entry(age, descriptor())
 
-    /** The proof of possession: this key's signature over the peer's nonce followed by this peer's own token. */
-    fun prove(nonce: ByteArray): ByteArray = ed25519Sign(key, nonce + token)
+    fun withToken(other: ByteArray) = Identity(key, pub, other, addr)
 
-    fun withToken(other: ByteArray) = Identity(certificate, key, other, addr)
-
-    fun withAddr(other: String) = Identity(certificate, key, token, other)
+    fun withAddr(other: String) = Identity(key, pub, token, other)
 
     companion object {
-        fun load(certPem: Path, keyPem: Path, token: ByteArray, addr: String): Identity =
-            Identity(readCertificate(Files.readAllBytes(certPem)), readPrivateKey(Files.readAllBytes(keyPem)), token, addr)
+        /** The identity whose key is in the file keyPem (PEM, PKCS#8, not encrypted). */
+        fun load(keyPem: Path, token: ByteArray, addr: String): Identity {
+            val (key, pub) = readIdentityKey(Files.readAllBytes(keyPem))
+            return Identity(key, pub, token, addr)
+        }
+
+        /** The identity of a key pair the application holds (newKey()). */
+        fun of(pair: KeyPair, token: ByteArray, addr: String): Identity = Identity(pair.private, mlkemPublicBytes(pair.public), token, addr)
+
+        /** A new ML-KEM-1024 identity key. Its public key, for the producer: mlkemPublicBytes(pair.public). */
+        fun newKey(): KeyPair = mlkemGenerate()
+
+        /** Writes a private key as the file Identity.load reads: PEM, PKCS#8, not encrypted, readable by its owner only. */
+        fun writeKey(key: PrivateKey, path: Path) {
+            val der = key.encoded ?: throw IllegalArgumentException("the key has no PKCS#8 form")
+            val pem = "-----BEGIN PRIVATE KEY-----\n" + Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der) + "\n-----END PRIVATE KEY-----\n"
+            der.fill(0)
+            Files.deleteIfExists(path)
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+            Files.write(path, pem.toByteArray(Charsets.US_ASCII), StandardOpenOption.WRITE)
+        }
     }
 }
 
+/** The 1568 bytes a public key file holds as 3136 hex digits (white space is ignored): the form a node's provisioning run prints. */
+fun readPublicKeyFile(path: Path): ByteArray = readHexFile(path, PUB_BYTES, "an ML-KEM-1024 public key")
+
+/** The `size` bytes a file holds as hex digits; white space is ignored. IllegalArgumentException otherwise. */
+fun readHexFile(path: Path, size: Int, what: String): ByteArray {
+    val text = String(Files.readAllBytes(path), Charsets.US_ASCII).filterNot { it.isWhitespace() }
+    require(text.length == 2 * size && text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "$path: $what is $size bytes as ${2 * size} hex digits" }
+    return unhex(text)
+}
+
 /**
- * What this client needs to check another peer: the producer's current public key (32 raw bytes) and its kid, a clock
- * in whole seconds since 1970 UTC, the clock difference it allows in seconds, and its tempus whitelist: the
- * fingerprints (fingerprint()) of the certificates of the bridges and sentinels it accepts. The whitelist may be empty;
+ * What this client needs to check another peer: the producer's current public key (ML-DSA-87, 2592 raw bytes) and its
+ * kid, a clock in whole seconds since 1970 UTC, the clock difference it allows in seconds, and its tempus whitelist:
+ * the peer ids (64 bytes each: peerId(publicKey)) of the bridges and sentinels it accepts. The whitelist may be empty;
  * the client then accepts no bridge and no sentinel on a connection.
  */
-class Verifier(val producerPub: ByteArray, val kid: ByteArray, val now: () -> Long, val skew: Long, val whitelist: Set<String>) {
+class Verifier(val producerPub: ByteArray, val kid: ByteArray, val now: () -> Long, val skew: Long, whitelist: Collection<ByteArray>) {
+    private val listed: Set<String> = whitelist.map { require(it.size == 64) { "a whitelist entry is a peer id of 64 bytes" }; hex(it) }.toSet()
+
     init {
-        require(producerPub.size == 32) { "the producer's public key is 32 bytes" }
+        require(producerPub.size == PRODUCER_PUB_BYTES) { "the producer's public key is 2592 bytes" }
         require(kid.size in 1..64) { "a kid is 1 to 64 bytes" }
         require(skew >= 0) { "the skew is not negative" }
     }
@@ -138,32 +192,28 @@ class Verifier(val producerPub: ByteArray, val kid: ByteArray, val now: () -> Lo
         if (!t.sub.contentEquals(d.pub)) throw Refused("sub is not the peer's key")
         between(t)
         if (!peerId(d.pub).contentEquals(d.id)) throw Refused("id is not the SHA-512 of pub")
-        if (!ed25519Verify(producerPub, t.payload, t.sig)) throw Refused("the signature does not verify")
+        if (!tokenSignatureVerifies(producerPub, t.payload, t.sig)) throw Refused("the signature does not verify")
         return t
     }
 
     /**
-     * The peer of a connection: its advert's descriptor and the certificate it presented in the TLS handshake.
-     * First the channel binding: the advert's pub must be the certificate's key. Then the checks above, with the
-     * whitelist rule between sub and the id hash: a token that says bridge or sentinel needs a certificate of the
-     * whitelist, and a certificate of the whitelist needs such a token.
+     * The peer of a connection: its advert's descriptor and the key of the handshake, the 1568 bytes the peer proved
+     * it holds (for a dialer the key it dialed, for a listener the key message 1 carried, once the dialer's first
+     * sealed message has opened). First the channel binding: the advert's pub must be that key. Then the checks above,
+     * with the whitelist rule between sub and the id hash: a token that says bridge or sentinel needs a peer id of the
+     * whitelist, and a peer id of the whitelist needs such a token.
      */
-    fun checkPeer(d: Descriptor, certificate: X509Certificate): Token {
-        if (!certificateKey(certificate).contentEquals(d.pub)) throw Refused("the certificate's key is not the advert's pub")
+    fun checkPeer(d: Descriptor, peerKey: ByteArray): Token {
+        if (!peerKey.contentEquals(d.pub)) throw Refused("the advert's pub is not the key of the handshake")
         return check(d) { t ->
-            val listed = fingerprint(certificate) in whitelist
+            val isListed = hex(peerId(peerKey)) in listed
             val special = t.typ == "tempus_bridge" || t.typ == "tempus_sentinel"
-            if (special && !listed) throw Refused("a ${t.typ} whose certificate is not in the tempus whitelist")
-            if (listed && !special) throw Refused("a certificate of the tempus whitelist with a ${t.typ} token")
+            if (special && !isListed) throw Refused("a ${t.typ} whose peer id is not in the tempus whitelist")
+            if (isListed && !special) throw Refused("a peer id of the tempus whitelist with a ${t.typ} token")
         }
     }
 
     /** An entry received in a shuffle or sample frame of the named store: verified without contact. */
     fun checkEntry(d: Descriptor, store: String): Token =
         check(d) { t -> if (t.typ != store) throw Refused("typ is not the store's type") }
-
-    /** The proof of possession: sig must be the signature, under pub, over the nonce this side sent and the peer's token. */
-    fun checkProof(pub: ByteArray, nonce: ByteArray, token: ByteArray, sig: ByteArray) {
-        if (!ed25519Verify(pub, nonce + token, sig)) throw Refused("the proof of possession does not verify")
-    }
 }

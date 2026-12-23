@@ -38,7 +38,7 @@ It is a draft. BEES is not released, and everything in it is version 0. Each sec
 | [so-you-want-to-write-a-compiler.md](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/contract/so-you-want-to-write-a-compiler.md) | The target contract: what a language-to-Silica compiler must do, and what BEES provides |
 | [conformance/](https://github.com/Silica-Language-and-Compiler/project-bees/tree/main/contract/conformance) | The conformance kit: eight reference programs and the lowering-choices file |
 | [wire-v1.md](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/contract/wire-v1.md) | The BEAM-mode wire profile: Erlang distribution, handshake version 6, typed ETF payloads. It describes the first milestones; section 12.3 of the specification lists where it is out of date |
-| [what-is-required-to-use.md](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/contract/what-is-required-to-use.md) | What a programmer installs: the TLS engine, versions, known limits |
+| [what-is-required-to-use.md](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/contract/what-is-required-to-use.md) | What a programmer installs: PQC_encrypt for TRUST and TEMPUS, the TLS engine for BEAM mode, versions, known limits |
 | [cryptography.md](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/contract/cryptography.md) | Every algorithm, protocol, key, token and certificate BEES uses |
 | [cbom.cdx.json](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/contract/cbom.cdx.json), [bom.cdx.json](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/contract/bom.cdx.json) | The cryptographic bill of materials and the bill of materials, in CycloneDX |
 
@@ -51,7 +51,7 @@ It is a draft. BEES is not released, and everything in it is version 0. Each sec
 | [documents/tempus.md](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/documents/tempus.md) | TEMPUS, for nodes that come and go |
 | [documents/pqnoise.md](https://github.com/Silica-Language-and-Compiler/project-bees/blob/main/documents/pqnoise.md) | PQNoise, pqKK and pqIK, for readers who are not cryptographers |
 
-Some of these were written before parts of TEMPUS and the PQNoise link were built, and say "planned" where the specification now says "built". Section 12.3 of the specification lists the places where the sources disagree.
+These were brought up to date on 2026-12-22: they describe TRUST and TEMPUS over PQNoise sessions, with no TLS and no certificates. Where one of them and the specification disagree, the specification is right. Section 12.3 of the specification lists the places where the sources disagree.
 
 ## Design and plans
 

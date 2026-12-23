@@ -1,4 +1,5 @@
 // C11 bridges trial: bridge B2, TEMPUS identity 4 ("x1"), TRUST certificate w.pem
 fn port() -> string { "25202" }
-fn me() -> int64 { 4 }
 fn trust_at() -> string { "127.0.0.1:25200" }
+// the TRUST side's port: a value of its record only (a bridge is a TRUST client: it has no whitelist and no TRUST listener)
+fn trust_port() -> int64 { 25207 }

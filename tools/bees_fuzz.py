@@ -25,12 +25,12 @@ What is detected, per case:
   wrong_accept  the node delivered a message, executed a request, issued a token or sent a result that the oracle model
                 (bees_fuzz_gen) says no correct receiver may: an unauthenticated peer, a malformed or over-limit frame
   lost          a well-formed message of an authenticated peer was not delivered although nothing before it was wrong
-  error_body    a TRUST server answered a refused request with a frame (the rule: no error body)
+  error_body    a TRUST server answered a refused request with a frame (the rule: no error body). No TRUST surface is live
+                now (WAITING below), so no runner raises it
   memory        the node's resident set grew over a slice beyond the threshold (RSS sampled with ps)
   filter        (resolve) the address filter kept an address that may never be dialled, or differs from the model
 Every finding is saved under OUT/findings/ with the case (JSON), the exact bytes sent (input.bin), the node's output around it and
-a one-line replay command. Secrets: the only secret-like values are the trial's fixed test cookie and test tokens; tokens are
-never written to the log.
+a one-line replay command. Secrets: the only secret-like value is the trial's fixed test cookie.
 """
 import argparse
 import hashlib
@@ -41,7 +41,6 @@ import re
 import select
 import signal
 import socket
-import ssl
 import struct
 import subprocess
 import sys
@@ -55,13 +54,16 @@ import bees_fuzz_etf as E  # noqa: E402
 import bees_fuzz_gen as G  # noqa: E402
 import trial_ports  # noqa: E402
 
-LIVE = ["beam_accept", "beam_dial", "epmd_register", "trust_tls", "resolve"]
-# TRUST is always TLS (development-plan/config-passed-in.md, step 3b). trust_plain is retired with the plaintext link. trust_client
-# waits: node tc is a TLS client now and TrustClient below plays its server over plain TCP only (it reads the 64-byte stand-in
-# identity a plaintext client sent first); it is kept for the TLS server it needs and is in no table of runners
-WAITING = {"trust_client": "trust_client waits for a TLS TRUST server in the driver (node tc is a TLS client since TRUST is always TLS; "
-                           "the driver answers it over plain TCP only)",
-           "trust_plain": "trust_plain is retired: TRUST has no plaintext link (the same server is fuzzed as trust_tls)"}
+LIVE = ["beam_accept", "beam_dial", "epmd_register", "resolve"]
+# TRUST is not fuzzed for now: its only link is PQNoise through PQC_encrypt (roadmap D60) and this driver has no PQNoise
+# client, so it cannot reach a TRUST node. The three TRUST surfaces are refused by name with the reason below; their runners
+# (TrustRunner, TrustTls, TrustClient) and the nodes they ran (tt, tc of trials/f1_fuzz_wire) are gone. The generator and the
+# oracle model of TRUST's frames are kept in bees_fuzz_gen.py for the PQNoise client that is to play them again.
+WAITING = {"trust_client": "trust_client is retired: TRUST has no TLS link (roadmap D60), and the driver has no PQNoise server to "
+                           "answer a TRUST client with (development-plan/semp-pqnoise.md 14.12)",
+           "trust_plain": "trust_plain is retired: TRUST has no plaintext link",
+           "trust_tls": "trust_tls is retired: TRUST has no TLS link (roadmap D60). TRUST's frames are to be fuzzed again through a "
+                        "PQNoise client in the driver, which does not exist yet (development-plan/semp-pqnoise.md 14.12)"}
 # actor failure reports that are this layer's design and no finding: the language's carrier ends with its link by failing
 # itself (Silica 71009f96f8), which the node's reporter shows when the peer goes first
 EXPECTED_REPORTS = [r"reason:\s+\(:explicit, :link_lost\)", r"reason:\s+\(:explicit, :link_unavailable\)"]
@@ -181,7 +183,7 @@ def recv_some(s, timeout):
             if not d:
                 return out, True
             out += d
-    except (socket.timeout, ssl.SSLError, OSError) as e:
+    except (socket.timeout, OSError) as e:
         return out, not isinstance(e, socket.timeout)
 
 
@@ -194,7 +196,7 @@ def recv_exact(s, n, timeout):
             if not d:
                 return None
             out += d
-    except (OSError, ssl.SSLError):
+    except OSError:
         return None
     return out
 
@@ -207,7 +209,7 @@ def send_all(s, b, chunk=0):
         else:
             s.sendall(b)
         return True
-    except (OSError, ssl.SSLError):
+    except OSError:
         return False
 
 
@@ -720,210 +722,6 @@ class EpmdRegister(BeamAccept):
             self.stop_node()
 
 
-class TrustRunner(Runner):
-    line_re = re.compile(r"^\[demo\] note got (-?\d+)$", re.M)
-    tls = True
-
-    def delivered(self, m):
-        return int(m.group(1))
-
-    def setup(self):
-        self.port = port_of(self.ctx.trial, 11)
-        self.token = None
-        self.certs = os.path.join(ROOT, "trials", "n4_trust_tls", "certs")
-        self.start_node()
-        if not self.node.wait_for("listening on 127.0.0.1", 10):
-            raise SystemExit("bees_fuzz: the TRUST node did not start listening:\n" + self.node.since(0))
-        self.probe(None)
-
-    def teardown(self):
-        self.stop_node()
-
-    def open(self, ident, c):
-        """a connection with the peer identity established as far as the case says; None when it could not be"""
-        s = dial(self.port)
-        if s is None:
-            return None
-        if ident == "raw":
-            return s
-        cert = {"good": "p", "none": "n"}.get(ident, "u")
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-        ctx.set_alpn_protocols(["trust/1"])
-        ctx.load_cert_chain(os.path.join(self.certs, cert + ".pem"), os.path.join(self.certs, cert + "-key.pem"))
-        s.settimeout(3.0)
-        try:
-            return ctx.wrap_socket(s)
-        except (OSError, ssl.SSLError):
-            close(s)
-            return None
-
-    @staticmethod
-    def frames_of(data):
-        out, pos = [], 0
-        while pos + 4 <= len(data):
-            n = struct.unpack(">I", data[pos:pos + 4])[0]
-            if pos + 4 + n > len(data):
-                break
-            out.append(data[pos + 4:pos + 4 + n])
-            pos += 4 + n
-        return out, data[pos:]
-
-    @staticmethod
-    def frame_map(body):
-        try:
-            v = E.read_term(body)
-        except E.Bad:
-            return None
-        if not (isinstance(v, tuple) and v[0] == "map"):
-            return None
-        return {k[1]: x for k, x in v[1] if isinstance(k, tuple) and k[0] == "atom"}
-
-    def probe(self, c, deadline=8.0):
-        end = time.monotonic() + deadline
-        while time.monotonic() < end:
-            self.check_alive()
-            s = self.open("good", {"seed": 0, "index": 0})
-            if s is not None:
-                send_all(s, G.f4(G.t_hello()) + G.f4(G.t_request("call", "demo", "add", [E.integer(40), E.integer(2)], b"probe")))
-                data, _ = recv_some(s, 2.0)
-                close(s)
-                maps = [self.frame_map(f) for f in self.frames_of(data)[0]]
-                tok = [m for m in maps if m and m.get("t") == ("atom", "token_issue")]
-                res = [m for m in maps if m and m.get("t") == ("atom", "result")]
-                if tok and isinstance(tok[0].get("token"), tuple):
-                    self.token = tok[0]["token"][1]
-                if res and res[0].get("value") == 42:
-                    return
-            time.sleep(0.05)
-        self.check_alive()
-        raise Finding("hang", "the server did not answer a permitted call of a whitelisted peer within %.0f s" % deadline)
-
-    def run_case(self, c):
-        ident = c["identity"]
-        s = self.open(ident, c)
-        sent, live = b"", False
-        if s is not None:
-            for st in c["steps"]:
-                b = bytes.fromhex(st[1])
-                if st[0] == "send_live":
-                    live = self.token is not None
-                    b = G.f4(G.t_token_present(self.token if live else bytes(48))) + b
-                sent += b
-                send_all(s, b, st[2] if st[0] == "send_chunks" else 0)
-        model = G.trust_model(sent, live) if ident == "good" else {"may_execute": False, "request": None, "verdict": "invalid"}
-        allowed = set()
-        if model["may_execute"] and model["request"]["f"] == "note":
-            allowed.add(model["request"]["args"][0])
-        self.allow(c["index"], allowed)
-        data = b""
-        if s is not None:
-            data, _ = recv_some(s, 1.5 if model["may_execute"] else 0.3)
-            close(s)
-        frames, rest = self.frames_of(data)
-        for f in frames:
-            m = self.frame_map(f)
-            t = m.get("t") if m else None
-            if t == ("atom", "token_issue"):
-                if ident not in ("good", "none") or G.judge_first(self.frames_of(sent)[0][0] if self.frames_of(sent)[0] else b"") == "invalid":
-                    raise Finding("wrong_accept", "a token was issued to a peer that is not permitted or whose first frame is malformed")
-                if isinstance(m.get("token"), tuple) and not live:
-                    self.token = m["token"][1]          # the server holds one token per identity: this one replaced the probe's
-            elif t == ("atom", "result"):
-                if not model["may_execute"]:
-                    raise Finding("wrong_accept", "the server answered with a result frame a request the model calls impossible to admit")
-            else:
-                raise Finding("error_body", "the server sent a frame that is neither token_issue nor result (%d bytes)" % len(f))
-        if rest and not self.tls:
-            raise Finding("error_body", "the server sent %d bytes that are no whole frame" % len(rest))
-        self.probe(c)
-        self.scan(c)
-        return "answered" if any((self.frame_map(f) or {}).get("t") == ("atom", "result") for f in frames) else "closed"
-
-
-class TrustTls(TrustRunner):
-    surface, node_name, tls = "trust_tls", "tt", True
-
-
-class TrustClient(Runner):
-    """node tc calls the driver, one call per connection, for ever; each connection is answered as a case says or well (the probe).
-    NOT RUN (WAITING above): this is the plaintext server; tc is a TLS client and needs a TLS TRUST server here"""
-    surface, node_name = "trust_client", "tc"
-    line_re = None
-
-    def setup(self):
-        self.ls = listen(port_of(self.ctx.trial, 3))
-        self.start_node()
-        self.served = None
-        self.answer(None)
-
-    def teardown(self):
-        self.stop_node()
-        close(self.ls)
-
-    def answer(self, c):
-        """take the client's next connection and answer it (c None: well). Returns (request number, outcome line)"""
-        end = time.monotonic() + 8.0
-        while True:
-            self.check_alive()
-            s = accept(self.ls, 0.5)
-            if s is not None:
-                break
-            if time.monotonic() >= end:
-                raise Finding("hang", "the client made no new call within 8 s of the outcome of its last one")
-        # the stand-in identity, the token step and the request, pipelined by the client
-        data, frames = b"", []
-        end = time.monotonic() + 2.0
-        while len(frames) < 2 and time.monotonic() < end:
-            d, closed = recv_some(s, 0.02)
-            data += d
-            frames = TrustRunner.frames_of(data[64:])[0] if len(data) > 64 else []
-            if closed:
-                break
-        first = TrustRunner.frame_map(frames[0]) if frames else None
-        req = TrustRunner.frame_map(frames[1]) if len(frames) > 1 else None
-        rid = req.get("req_id")[1] if req and isinstance(req.get("req_id"), tuple) else None
-        if first is None or rid is None or not re.fullmatch(rb"r[1-9]\d{5}", rid):
-            close(s)
-            raise Finding("hang", "the client's connection did not carry its token step and a request with the id r<number>")
-        n = int(rid[1:])
-        hello = first.get("t") == ("atom", "hello")
-        if c is None:
-            reply, hold = G.good_reply(hello), False
-        else:
-            reply, hold = bytes.fromhex(c["reply_hello"] if hello else c["reply_token"]), c.get("hold")
-        reply = reply.replace(G.RID, rid).replace(G.VAL, bytes([98]) + struct.pack(">i", n + 1))
-        send_all(s, reply)
-        if not hold:
-            close(s)
-        line = "call %d: " % n
-        ok = self.node.wait_for(line, 3.0, self.scan_pos)
-        close(s)
-        text = self.node.since(self.scan_pos)
-        out = text[text.find(line):].split("\n")[0] if ok else None
-        may, value = G.reply_model(reply, hello, rid)
-        if out is None:
-            self.check_alive()
-            raise Finding("hang", "the client printed no outcome for call %d within 3 s (its caller is answered once, always)" % n)
-        if "{ok" in out and not may:
-            raise Finding("wrong_accept", "the client reported `%s` for an answer no correct client may accept" % out)
-        if "{ok, int " in out and value is not None and out != line + "{ok, int %d}" % value:
-            raise Finding("wrong_accept", "the client reported `%s`, the result frame's value is %d" % (out, value))
-        if c is None and out != line + "{ok, int %d}" % (n + 1):
-            return None
-        return out
-
-    def run_case(self, c):
-        self.answer(c)
-        for _ in range(4):                           # the probe: a good answer must give {ok, n + 1}
-            if self.answer(None) is not None:
-                self.scan(c)
-                return "answered"
-        raise Finding("hang", "the client did not report {ok, ..} for four good answers in a row")
-
-
 class Resolve(Runner):
     """resolver answers through the one filter: a batch of generated answers is compiled into one program (Silica reads no file
     and takes no input), run once, and each printed line is compared with the model"""
@@ -1015,8 +813,8 @@ class Resolve(Runner):
         return "checked"
 
 
-RUNNERS = {"beam_accept": BeamAccept, "beam_dial": BeamDial, "epmd_register": EpmdRegister, "trust_tls": TrustTls, "resolve": Resolve}
-WEIGHT = {"beam_accept": 4, "beam_dial": 2, "epmd_register": 1, "trust_tls": 3, "resolve": 1}      # slice sizes, relative
+RUNNERS = {"beam_accept": BeamAccept, "beam_dial": BeamDial, "epmd_register": EpmdRegister, "resolve": Resolve}
+WEIGHT = {"beam_accept": 4, "beam_dial": 2, "epmd_register": 1, "resolve": 1}      # slice sizes, relative
 RSS_FACTOR, RSS_SLACK_KIB = 3.0, 65536
 
 

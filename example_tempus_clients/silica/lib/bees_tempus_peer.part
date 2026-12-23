@@ -8,7 +8,7 @@
 // bees_tempus_node, dangerous_bees_tempus_draws) and the node part. A Silica application does not write it a second
 // time, as the active part of this client library (bees_tempus_client.part) does not write admission a second time: it
 // uses the node's own connection actor. So this part is small. It starts that library as an ordinary member:
-//   - never externally driven: the clock is the system clock, read through the TEMPUS native edge, and every store
+//   - never externally driven: the clock is the system clock, and every store
 //     ticks by its own timer; the draws come from the platform's secure source;
 //   - nothing of the test unit: a program built with this part holds no tick and no clock frame.
 // Nothing here reads a file or holds a default: every value is an argument.
@@ -16,9 +16,12 @@
 // tempus_peer_boot(idn, net, sz) -> 0 to go on, 1 refused (one line says why). FIRST in main.
 // tempus_peer_start(app, idn, net, sz) -> the peer's actor. It listens, joins through its sentinels, serves admitted
 // peers and ticks its three stores. idn, net and sz are those of tempus_node_start (src/tempus/bees_tempus_node.part):
-//   idn   { id, pub, seed, addr, token, typ }: the TEMPUS identity, the address other peers dial, the producer's token,
-//         the peer's own type (1 edge, 2 bridge, 3 sentinel)
-//   net   { listen, spec, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every, depth }
+//   idn   { id, pub, hid, addr, token, typ }: the TEMPUS identity (peer id, public key and the handle of the identity
+//         in PQC_encrypt's key store), the address other peers dial, the producer's token, the peer's own type
+//         (1 edge, 2 bridge, 3 sentinel)
+//   net   { listen, skeys, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every, depth }
+//         (sents: the sentinels' addresses; skeys: their public keys, 1568 bytes each, one after another: a
+//         tempus/2 connection is dialed to a key)
 //         (depth: term_depth_max, the nesting limit of a call, cast or result frame, 1 to 128; 6 when the
 //         configuration has no such key: ruling NQ-28 of 2026-11-30)
 //   sz    { k1, c1, t1, k2, c2, t2, k3, c3, t3 }: capacity, shuffle length and tick_ms of the edge, bridge and sentinel store
@@ -29,21 +32,21 @@
 // call: a call or a cast sent to it is closed with no reply (its line: permission_denied m:f/arity). It may CALL a
 // tempus node or a bridge of its stores: tempus_node_call(peer, app, store, descriptor, frame, tag) of the node part,
 // with the descriptor bees_tempus_client@pick_peer takes from a sample. The request goes to the peer with that
-// descriptor's id or to no one: when another peer is admitted at its address the node closes with nothing sent, removes
-// the callee and tells the application (:bees, 89, "closed", "not the expected peer", tag, 1, peer) (the node part's
-// head; the design "check the callee before sending" of 2026-12-04). An application that also SERVES calls pastes
+// descriptor's key or to no one: the call is dialed to that key, and only its holder completes the handshake. When
+// another peer listens at the callee's address the dial fails, the node removes the callee and tells the application
+// (:bees, 89, "closed", "connect_failed", tag, 1, peer) (the node part's head). An application that also SERVES calls pastes
 // src/tempus/bees_tempus_serve.part after the node part and starts its node with tempus_node_serve (not externally
 // driven: drv { driven: false, ext: its own actor, draws: "" }), lists the units that part names, and generates its
 // MFA table and its spec unit (tools/bees_trust_gen.py mfa --depth, tools/bees_tempus_gen.py spec --tempus-node).
 // This part is not changed for it, so that a program that serves nothing does not have to list those units. Such an
 // application is told each admitted call or cast as (:bees, 90, args, "m:f/arity", slot, 1 call or 2 cast, rq), and
 // just before it who called: (:bees, 91, peer id, "tempus_edge", 1, 1 call or 2 cast, rq), the same rq, with the
-// admitted caller's peer id (the SHA-512 of the key it proved in TLS; never an id a frame or an advert claims) and its
+// admitted caller's peer id (the SHA-512 of the key it proved in the handshake; never an id a frame or an advert claims) and its
 // token's type. One that does not need them ignores op 91.
 //
 // How the application learns who the peer knows: it asks, as any admitted peer may, with a `sample` request to the
 // peer's own listen address (bees_tempus_client.part: tempus_client_dial). There is no other way into a store, by
-// design: a store is reached over tempus/1 only (development-plan/tempus-design.md 16.1). The driver of this
+// design: a store is reached over tempus/2 only (development-plan/tempus-design.md 16.1). The driver of this
 // directory does that (../driver/peer.role).
 fn tempus_peer_boot(idn: $NI$, net: $NN$, sz: $NZ$) -> int64 {
     drv: $NT$ <- { driven: false, ext: actor_ref_of_word(0), draws: "" };

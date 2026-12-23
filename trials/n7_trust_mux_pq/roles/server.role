@@ -33,16 +33,16 @@ fn n7_perms_none() -> List[{ a: int64, f: string, m: string }, mem(normal)] {
         xs: List[{ a: int64, f: string, m: string }, mem(normal)] <- empty[{ a: int64, f: string, m: string }, mem(normal)]()
     produces pure xs end
 }
-fn n7_whitelist(fp_b: string, fp_n: string) -> List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+fn n7_whitelist(fp_b: string, key_b: string, fp_n: string, key_n: string) -> List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
     sequence proc[mem(normal)]
         pb: List[{ a: int64, f: string, m: string }, mem(normal)] <- n7_perms_b();
         pn: List[{ a: int64, f: string, m: string }, mem(normal)] <- n7_perms_none();
-        xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- [{ cert: "b", classical: false, fp: fp_b, spec: { all: "list", perms: pb } }, { cert: "n", classical: false, fp: fp_n, spec: { all: "none", perms: pn } }]
+        xs: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- [{ fp: fp_b, key: n7_key(key_b), name: "b", spec: { all: "list", perms: pb } }, { fp: fp_n, key: n7_key(key_n), name: "n", spec: { all: "none", perms: pn } }]
     produces pure xs end
 }
-fn n7_no_pins() -> List[{ addr: string, cert: string, fp: string }, mem(normal)] {
+fn n7_no_pins() -> List[{ addr: string, fp: string, key: string }, mem(normal)] {
     sequence proc[mem(normal)]
-        xs: List[{ addr: string, cert: string, fp: string }, mem(normal)] <- empty[{ addr: string, cert: string, fp: string }, mem(normal)]()
+        xs: List[{ addr: string, fp: string, key: string }, mem(normal)] <- empty[{ addr: string, fp: string, key: string }, mem(normal)]()
     produces pure xs end
 }
 fn n7_names() -> { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } {
@@ -55,19 +55,16 @@ fn n7_names() -> { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)]
         r: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- { mgrs: ms, peers: ps, servers: ss }
     produces pure r end
 }
-fn n7_cfg_a(args: List[string, mem(normal)]) -> { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
-    wl: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- n7_whitelist(n7_arg(args, 2), n7_arg(args, 4));
-    np: List[{ addr: string, cert: string, fp: string }, mem(normal)] <- n7_no_pins();
-    n7_cfg("a@127.0.0.1", 26700, wl, np, 3000, 500, 2)
-}
-fn n7_keys_a(args: List[string, mem(normal)]) -> { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] } {
-    n7_keys(n7_num(n7_arg(args, 0), 0, 0), n7_arg(args, 1), n7_two(n7_key(n7_arg(args, 3)), n7_key(n7_arg(args, 5))), n7_none())
+fn n7_cfg_a(args: List[string, mem(normal)]) -> { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
+    wl: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- n7_whitelist(n7_arg(args, 2), n7_arg(args, 3), n7_arg(args, 4), n7_arg(args, 5));
+    np: List[{ addr: string, fp: string, key: string }, mem(normal)] <- n7_no_pins();
+    n7_cfg(args, "a@127.0.0.1", 26700, wl, np, 3000, 500, 2)
 }
 // the boot check: 0 to go on, 1 when a value is refused (nothing has been started). The node multiplexes (mux true).
 fn n7_boot(args: List[string, mem(normal)]) -> int64 {
     case n7_new(args) of {
         true -> 0;
-        false -> trust_pq_boot(n7_cfg_a(args), n7_names(), true, n7_keys_a(args))
+        false -> trust_boot(n7_cfg_a(args), n7_names(), true)
     }
 }
 fn serve(args: List[string, mem(normal)]) -> atom {
@@ -77,10 +74,9 @@ fn serve(args: List[string, mem(normal)]) -> atom {
             true -> trust_new_identity();
             false -> {
                 sequence
-                    scfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: int64, max_age_ms: int64, max_inflight: int64, more: { drain_ms: int64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: int64, connect_stagger_ms: int64, connect_timeout_ms: int64, more: { client_handshake_timeout: int64, dns_ns_timeout_ms: int64, dns_total_timeout_ms: int64, first_frame_timeout_ms: int64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- n7_cfg_a(args);
+                    scfg: { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- n7_cfg_a(args);
                     snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- n7_names();
-                    skeys: { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] } <- n7_keys_a(args);
-                    r: atom <- trust_pq_start(scfg, snames, true, skeys);
+                    r: atom <- trust_start(scfg, snames, true);
                     _: atom <- case r == :error of { true -> :ok; false -> operator_start() }
                 produces pure r end
             }

@@ -1,4 +1,4 @@
-[bees] TEST ONLY: no authentication, no encryption on this transport (127.0.0.1); TRUST's TLS is not built yet
+[bees] TEST ONLY: no authentication, no encryption on this transport (127.0.0.1)
 [bees audit] handshake complete with ea@localhost 0
 [bees audit] handshake complete with ec@localhost 1
 hub: req_a n=21

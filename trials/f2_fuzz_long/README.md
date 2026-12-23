@@ -6,8 +6,11 @@ Spike document: [development-plan/spikes/F1-fuzzer.md](../../development-plan/sp
 ```
 make -f fuzz.mk nodes     SILICA_COMPILER=/path/to/silica-compiler            # once, and after a change of the BEES sources
 make -f fuzz.mk fuzz-long SILICA_COMPILER=/path/to/silica-compiler SEED=20261118 DURATION=86400
-make -f fuzz.mk replay    SEED=20261118 SURFACE=trust_tls CASE=1234 [BEFORE=50]
+make -f fuzz.mk replay    SEED=20261118 SURFACE=beam_accept CASE=1234 [BEFORE=50]
 ```
+
+The surfaces are `beam_accept`, `beam_dial`, `epmd_register` and `resolve`. The TRUST surfaces (`trust_tls`, `trust_client`,
+`trust_plain`) are retired and refused by name: TRUST has no TLS link since roadmap D60, and the driver has no PQNoise client.
 
 - `nodes/` and `resolve/` are copies of `trials/f1_fuzz_wire`'s, written by `tools/bees_fuzz.py prepare` with the ports of this
   block (`f2_fuzz_long`, 23600..23699 in `tools/trial_ports.py`; same offsets as `trials/f1_fuzz_wire/README.md`). They are

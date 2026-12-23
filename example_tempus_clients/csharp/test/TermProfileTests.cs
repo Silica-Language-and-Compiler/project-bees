@@ -5,8 +5,8 @@
 //
 // Ported from block "B: the .term profile" of example_tempus_clients/swift/test/tempus-client-tests/main.swift, with
 // the same byte goldens (the bytes term_to_binary/1 writes). They also check that the Tempus profile, the default,
-// still neither writes nor reads the terms outside tempus/1, with its own refusal reasons, and that TRUST's call and
-// result frames carry terms of any shape while a tempus/1 frame is still read only in tempus/1's subset. The last
+// still neither writes nor reads the terms outside tempus/2, with its own refusal reasons, and that TRUST's call and
+// result frames carry terms of any shape while a tempus/2 frame is still read only in tempus/2's subset. The last
 // three checks are of the Trust profile, TRUST's subset (src/trust/bees_trust_frame.silica): its reader and writer,
 // and TRUST's frames, refuse what a Silica bridge refuses. Each check lists every failure it found. Every line printed is the same on every run.
 using System;
@@ -179,28 +179,28 @@ namespace Bees.Tempus.Tests
 
         static void TempusUnchanged()
         {
-            T.Check("term profile: the Tempus profile, the default, neither writes nor reads the terms outside tempus/1, with its own reasons", () =>
+            T.Check("term profile: the Tempus profile, the default, neither writes nor reads the terms outside tempus/2, with its own reasons", () =>
             {
                 var f = new Faults();
-                f.Check("a tuple has no tempus/1 form", Unencodable(() => Etf.Encode(new TTuple(new TInt(1), new TInt(2)))));
-                f.Check("a float has no tempus/1 form", Unencodable(() => Etf.Encode(new TFloat(1.5))));
-                f.Check("a map with a key that is not an atom has no tempus/1 form", Unencodable(() => Etf.Encode(new TPairs((new TInt(1), new TAtom("a"))))));
-                f.Same("the tempus/1 reader refuses a float", Refusal(() => Etf.Decode(H("83463ff8000000000000"))), "bad_tag");
-                f.Same("the tempus/1 reader refuses STRING_EXT", Refusal(() => Etf.Decode(H("836b0003010203"))), "bad_tag");
-                f.Same("the tempus/1 reader refuses a tuple", Refusal(() => Etf.Decode(H("8368026101770474727565"))), "bad_tag");
-                f.Same("the tempus/1 reader refuses a pid", Refusal(() => Etf.Decode(Pid)), "unsupported");
-                f.Same("the tempus/1 reader refuses an improper list", Refusal(() => Etf.Decode(H("836c0000000161016102"))), "bad_tag");
-                f.Same("the tempus/1 reader refuses a key that is not an atom", Refusal(() => Etf.Decode(H("8374000000016101770161"))), "bad_tag");
-                f.Same("the tempus/1 reader keeps its own reason for an atom that is not UTF-8", Refusal(() => Etf.Decode(H("837701ff"))),
+                f.Check("a tuple has no tempus/2 form", Unencodable(() => Etf.Encode(new TTuple(new TInt(1), new TInt(2)))));
+                f.Check("a float has no tempus/2 form", Unencodable(() => Etf.Encode(new TFloat(1.5))));
+                f.Check("a map with a key that is not an atom has no tempus/2 form", Unencodable(() => Etf.Encode(new TPairs((new TInt(1), new TAtom("a"))))));
+                f.Same("the tempus/2 reader refuses a float", Refusal(() => Etf.Decode(H("83463ff8000000000000"))), "bad_tag");
+                f.Same("the tempus/2 reader refuses STRING_EXT", Refusal(() => Etf.Decode(H("836b0003010203"))), "bad_tag");
+                f.Same("the tempus/2 reader refuses a tuple", Refusal(() => Etf.Decode(H("8368026101770474727565"))), "bad_tag");
+                f.Same("the tempus/2 reader refuses a pid", Refusal(() => Etf.Decode(Pid)), "unsupported");
+                f.Same("the tempus/2 reader refuses an improper list", Refusal(() => Etf.Decode(H("836c0000000161016102"))), "bad_tag");
+                f.Same("the tempus/2 reader refuses a key that is not an atom", Refusal(() => Etf.Decode(H("8374000000016101770161"))), "bad_tag");
+                f.Same("the tempus/2 reader keeps its own reason for an atom that is not UTF-8", Refusal(() => Etf.Decode(H("837701ff"))),
                     "an atom name is not UTF-8");
-                f.Same("the tempus/1 reader refuses a big integer", Refusal(() => Etf.Decode(H("836e0900000000000000000001"))), "unsupported");
+                f.Same("the tempus/2 reader refuses a big integer", Refusal(() => Etf.Decode(H("836e0900000000000000000001"))), "unsupported");
                 f.Done();
             });
         }
 
         static void TrustFrames()
         {
-            T.Check("term profile: TRUST's call and cast frames carry arguments of any shape; tempus/1's call frame is unchanged", () =>
+            T.Check("term profile: TRUST's call and cast frames carry arguments of any shape; tempus/2's call frame is unchanged", () =>
             {
                 var f = new Faults();
                 f.Step("the frames", () =>
@@ -208,11 +208,11 @@ namespace Bees.Tempus.Tests
                     var ints = new Term[] { new TInt(2), new TInt(40) };
                     const string termCall = "83740000000877016161027704617267736b00020228770166770361646477016d7707626565735f633377046f707473740000000077067265715f69646d0000000131770174770463616c6c77037665726101";
                     f.Same("a call with byte arguments in the Term profile", Hex.Of(Frames.TermRequestFrame("call", T.B("1"), "bees_c3", "add", ints)), termCall);
-                    f.Same("the same call in tempus/1's subset is unchanged (LIST_EXT)", Hex.Of(Frames.RequestFrame("call", T.B("1"), "bees_c3", "add", ints)),
+                    f.Same("the same call in tempus/2's subset is unchanged (LIST_EXT)", Hex.Of(Frames.RequestFrame("call", T.B("1"), "bees_c3", "add", ints)),
                         "83740000000877016161027704617267736c00000002610261286a770166770361646477016d7707626565735f633377046f707473740000000077067265715f69646d0000000131770174770463616c6c77037665726101");
                     f.Same("Request.Call in the Term profile writes the Term profile's frame",
                         Hex.Of(new Request.Call(T.B("1"), "bees_c3", "add", ints, EtfProfile.Term).Body()), termCall);
-                    f.Same("Request.Call by default writes tempus/1's frame",
+                    f.Same("Request.Call by default writes tempus/2's frame",
                         Hex.Of(new Request.Call(T.B("1"), "bees_c3", "add", ints).Body()), Hex.Of(Frames.RequestFrame("call", T.B("1"), "bees_c3", "add", ints)));
                     var arg = new TTuple(new TAtom("pt"), new TFloat(1.5), new TInt(-3));
                     var call = Frames.TermRequestFrame("call", T.B("2"), "m", "f", new Term[] { arg });
@@ -222,15 +222,15 @@ namespace Bees.Tempus.Tests
                         f.Same("a call with a tuple argument: its args", cm.Get("args"), new TList(arg));
                     }
                     else f.Check("a call with a tuple argument is read", false);
-                    f.Same("a call with a tuple argument is no tempus/1 term", Refusal(() => Etf.Decode(call)), "bad_tag");
+                    f.Same("a call with a tuple argument is no tempus/2 term", Refusal(() => Etf.Decode(call)), "bad_tag");
                     f.Same("a cast with a tuple argument, by Request.Cast in the Term profile",
                         Hex.Of(new Request.Cast(T.B("3"), "m", "f", new Term[] { arg }, EtfProfile.Term).Body()),
                         Hex.Of(Frames.TermRequestFrame("cast", T.B("3"), "m", "f", new Term[] { arg })));
                 });
-                f.Check("a tuple argument has no tempus/1 form", Unencodable(() => Frames.RequestFrame("call", T.B("2"), "m", "f", new Term[] { new TTuple(new TInt(1)) })));
+                f.Check("a tuple argument has no tempus/2 form", Unencodable(() => Frames.RequestFrame("call", T.B("2"), "m", "f", new Term[] { new TTuple(new TInt(1)) })));
                 f.Done();
             });
-            T.Check("term profile: TRUST's result frame with a value of any shape is read as a result; a tempus/1 frame is still read only in tempus/1's subset", () =>
+            T.Check("term profile: TRUST's result frame with a value of any shape is read as a result; a tempus/2 frame is still read only in tempus/2's subset", () =>
             {
                 var f = new Faults();
                 var value = new TTuple(new TAtom("ok"), new TFloat(0.5));
@@ -243,11 +243,11 @@ namespace Bees.Tempus.Tests
                         f.Same("a result with a tuple value: its value", r.Value, value);
                     }
                     else f.Check("a result with a tuple value is read as a result", false);
-                    f.Same("a result with a tuple value is still no tempus/1 term", Refusal(() => Etf.Decode(res)), "bad_tag");
+                    f.Same("a result with a tuple value is still no tempus/2 term", Refusal(() => Etf.Decode(res)), "bad_tag");
                     f.Same("an outcome shows the value", Outcome.Show(value), "(ok,0.5)");
-                    // a tempus/1 frame is still read only in tempus/1's subset
+                    // a tempus/2 frame is still read only in tempus/2's subset
                     var advert = Etf.Encode(new TMap(("t", new TAtom("advert")), ("ver", new TFloat(1.0))), AnyTerm);
-                    f.Same("a tempus/1 frame with a float is refused", Refusal(() => Frames.ReadBody(advert, 3)), "bad_tag");
+                    f.Same("a tempus/2 frame with a float is refused", Refusal(() => Frames.ReadBody(advert, 3)), "bad_tag");
                 });
                 f.Done();
             });

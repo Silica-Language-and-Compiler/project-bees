@@ -5,7 +5,7 @@ The carrier is the language's (:tcp) carrier (transport design 6.2, 6.3), a libr
 (dangerous_tcp_carrier). A program that depends on it is a dangerous_ program (FFI wrapper specification 3.1), so
 its root unit carries the prefix; this tool writes that unit:
 
-    use bees_reporter; use bees_atoms; use carrier; use wireframe; use dangerous_sockets; use dangerous_tcp_carrier;
+    use bees_reporter; use bees_atoms; use Carrier; use wireframe; use dangerous_sockets; use dangerous_tcp_carrier;
     (plus any --use UNIT lines)
     module <name>;
     <src/shim/bees_tcp_edge.part>        carrier_new(): one unopened (:tcp) carrier
@@ -48,7 +48,7 @@ RESOLVE_STUB_USES = ["wire_etf", "bees_addr", "dangerous_bees_resolve_stub"]
 BEAM_TLS_PART = os.path.join(HERE, "..", "src", "shim", "beam_tls_edge.part")
 BEAM_TLS_NONE = os.path.join(HERE, "..", "src", "shim", "beam_tls_none.part")
 BEAM_TLS_UNIT = "dangerous_beam_tls"
-HEADER_USES = ["bees_reporter", "bees_atoms", "carrier", "wireframe", "dangerous_sockets", "dangerous_tcp_carrier"]
+HEADER_USES = ["bees_reporter", "bees_atoms", "Carrier", "wireframe", "dangerous_sockets", "dangerous_tcp_carrier"]
 
 
 def main(argv):

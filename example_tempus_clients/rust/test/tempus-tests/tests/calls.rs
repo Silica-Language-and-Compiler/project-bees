@@ -19,7 +19,7 @@ use tempus::node::serve::{forbidden, ArgsCheck, Export, Function, NodeOptions, S
 use tempus::node::sources::{Sources, TimerPurpose};
 use tempus::node::{pick_peer, NodeEvent, ServedRequest, TempusNode};
 use tempus_testing::sources::{ListRandom, ManualClock, ManualTimers};
-use tempus_testing::{fixture_identity, fixture_key, fixture_seed, make_test_token, test_certificate};
+use tempus_testing::{fixture_identity, fixture_kem, fixture_key, make_test_token};
 
 // ---------------------------------------------------------------- frames nested to a given depth
 /// An integer inside `k` one-element tuples: as an argument it sits at depth 2 + k of the frame (the frame's map is 0,
@@ -64,7 +64,7 @@ fn the_nesting_limit_of_call_cast_and_result_frames() {
     // a limit below 6 bounds TRUST's frames below 6 too: the argument is at depth 2
     assert_eq!(body_kind_at(&call_frame("call", b"1", "m", "f", &[1]).unwrap(), 1), Err("too_deep".to_string()));
     assert_eq!(body_kind_at(&call_frame("call", b"1", "m", "f", &[1]).unwrap(), 2), Ok("call".to_string()));
-    // a frame of tempus/1 keeps the literal 6 whatever the limit
+    // a frame of tempus/2 keeps the literal 6 whatever the limit
     let sample = trust(vec![("t", Term::atom("sample")), ("store", Term::atom("tempus_edge")), ("n", nested(6, 1))]);
     assert_eq!(body_kind(&sample), Err("too_deep".to_string()));
     assert_eq!(body_kind_at(&sample, 128), Err("too_deep".to_string()));
@@ -150,7 +150,7 @@ fn the_forbidden_guard_the_specs_and_the_bounds() {
 // ---------------------------------------------------------------- configuration
 fn config(role: PeerType, port: i64, sentinel_port: i64) -> TempusConfig {
     let s = StoreConfig { capacity: 4, shuffle_length: 3, tick_ms: 1000 };
-    TempusConfig { role, listen_address: "127.0.0.1".into(), port, sentinels: vec![Sentinel { host: "127.0.0.1".into(), port: sentinel_port }],
+    TempusConfig { role, listen_address: "127.0.0.1".into(), port, sentinels: vec![Sentinel { host: "127.0.0.1".into(), port: sentinel_port, key: fixture_kem(64).public().to_vec() }],
                    edge: s, bridge: s, sentinel: s, producer_kid: b"k1".to_vec(), producer_key: fixture_key(0).public().to_vec(), whitelist: vec![],
                    shuffle_timeout_ms: 3000, inflight_max: 4, clock_skew_ms: 10000, clock_back: ClockBack::Follow, clock_back_limit_s: None,
                    clock_fail: ClockFail::Pause, clock_read_ms: 1000, join_retry_initial_ms: 200, join_retry_max_ms: 800,
@@ -213,7 +213,7 @@ fn export(module: &str, function: &str, arity: usize) -> Export {
 }
 
 fn desc_of(first: u8, addr: &str) -> Descriptor {
-    fixture_identity(first, "tempus_edge", 1000, 2000, Some(addr), "k1", None, None).unwrap().descriptor(None).unwrap()
+    fixture_identity(first, "tempus_edge", 1000, 2000, Some(addr), "k1", None).unwrap().descriptor(None).unwrap()
 }
 
 struct Node {
@@ -237,10 +237,9 @@ fn node_advertising(first: u8, role: PeerType, advertise: Option<String>, change
     let port = free_port();
     let mut c = config(role, port, free_port());
     change(&mut c);
-    let key = fixture_key(first);
+    let key = fixture_kem(first);
     let token = make_test_token(&fixture_key(0), "k1", key.public(), role.name(), 1000, 2000).unwrap();
-    let identity = NodeIdentity { seed: fixture_seed(first), certificate_der: test_certificate(&key, "bees tempus test node", 3).unwrap(), token: token.clone(),
-                                  address: advertise.unwrap_or_else(|| format!("127.0.0.1:{}", port)) };
+    let identity = NodeIdentity { key: Arc::new(key), token: token.clone(), address: advertise.unwrap_or_else(|| format!("127.0.0.1:{}", port)) };
     let lines = Arc::new(Mutex::new(Vec::new()));
     let sink = lines.clone();
     let say: tempus::node::Lines = Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string()));
@@ -283,7 +282,7 @@ fn event(n: &Node, want: impl Fn(&NodeEvent) -> bool) -> NodeEvent {
 }
 
 fn options() -> DialOptions {
-    DialOptions { timeout: Duration::from_secs(5), nonce: None, shuffle_length: 3, verify_entries: true, expect: None }
+    DialOptions { timeout: Duration::from_secs(5), shuffle_length: 3, verify_entries: true }
 }
 
 fn verifier() -> Verifier {
@@ -291,7 +290,12 @@ fn verifier() -> Verifier {
 }
 
 fn caller(first: u8) -> tempus::admission::Identity {
-    fixture_identity(first, "tempus_edge", 1000, 2000, Some("127.0.0.1:25799"), "k1", None, None).unwrap()
+    fixture_identity(first, "tempus_edge", 1000, 2000, Some("127.0.0.1:25799"), "k1", None).unwrap()
+}
+
+/// "peer=" and the first 8 bytes of the peer id of the caller of seed `first`, as an audit line writes it.
+fn peer_of(first: u8) -> String {
+    format!("peer={}", tempus::crypto::hex(&caller(first).peer_id()[..8]))
 }
 
 fn serving_options() -> NodeOptions {
@@ -308,9 +312,9 @@ fn b_config(c: &mut TempusConfig) {
 fn a_node_that_serves_no_call_refuses_with_permission_denied_and_scores_nothing() {
     let n = node(32, PeerType::Edge, |_| {}, NodeOptions::default()).expect("the node is made");
     wait_for(&n, "listening on");
-    let p = "peer=1fae2ad7f75a0ded";
+    let p = peer_of(64);
     let send = |body: Vec<u8>| {
-        let out = dial(&n.at, &caller(64), &verifier(), &body, options());
+        let out = dial(&n.at, n.node.public_key(), &caller(64), &verifier(), &body, options());
         assert_eq!((out.what.as_str(), out.stage.as_str()), ("closed", "reply"));
     };
     send(call_frame("call", b"r1", "erlang", "ok", &[1]).unwrap());
@@ -332,8 +336,8 @@ fn a_node_that_serves_no_call_refuses_with_permission_denied_and_scores_nothing(
 fn a_tempus_node_that_serves_calls() {
     let b = node(32, PeerType::Edge, b_config, serving_options()).expect("the node is made");
     wait_for(&b, "listening on");
-    let p = "peer=1fae2ad7f75a0ded";
-    let send = |body: Vec<u8>| dial(&b.at, &caller(64), &verifier(), &body, options());
+    let p = peer_of(64);
+    let send = |body: Vec<u8>| dial(&b.at, b.node.public_key(), &caller(64), &verifier(), &body, options());
     // a call, run by the node in a worker: the result goes back
     let out = send(call_frame("call", b"r1", "demo", "add", &[1, 2]).unwrap());
     assert_eq!(out.what, "reply", "{}", out.line());
@@ -370,8 +374,8 @@ fn a_tempus_node_that_serves_calls() {
     assert_eq!(out.what, "reply");
     wait_for(&b, &format!("[tempus audit] bridge_score {} lowered to 6 a", p));
     // the call timeout: the application does not answer demo:slow (the fifth admitted request)
-    let at = b.at.clone();
-    let slow = std::thread::spawn(move || dial(&at, &caller(64), &verifier(), &call_frame("call", b"r9", "demo", "slow", &[1]).unwrap(), options()));
+    let (at, key) = (b.at.clone(), b.node.public_key().to_vec());
+    let slow = std::thread::spawn(move || dial(&at, &key, &caller(64), &verifier(), &call_frame("call", b"r9", "demo", "slow", &[1]).unwrap(), options()));
     wait_for(&b, &format!("[tempus audit] bridge_admitted {} call demo:slow/1 a", p));
     // the timer is armed just after the line is written
     let mut fired = false;
@@ -404,10 +408,10 @@ fn served(n: &Node) -> ServedRequest {
 fn a_served_request_carries_the_admitted_callers_peer_id_and_type() {
     let b = node(32, PeerType::Edge, b_config, serving_options()).expect("the node is made");
     wait_for(&b, "listening on");
-    let send = |who: u8, kind: &str, req_id: &[u8]| dial(&b.at, &caller(who), &verifier(), &call_frame(kind, req_id, "demo", "add", &[1, 2]).unwrap(), options());
+    let send = |who: u8, kind: &str, req_id: &[u8]| dial(&b.at, b.node.public_key(), &caller(who), &verifier(), &call_frame(kind, req_id, "demo", "add", &[1, 2]).unwrap(), options());
     assert_eq!(send(64, "call", b"r1").what, "reply");
     let first = served(&b);
-    assert_eq!(first.peer_id, sha512(fixture_key(64).public()), "the peer id is the SHA-512 of the caller's public key");
+    assert_eq!(first.peer_id, sha512(fixture_kem(64).public()), "the peer id is the SHA-512 of the caller's public key");
     assert_eq!(first.peer_id.len(), 64);
     assert_eq!(first.peer_type, "tempus_edge", "the type is the caller's token type");
     assert_eq!(send(64, "call", b"r2").what, "reply");
@@ -426,14 +430,16 @@ fn a_served_request_carries_the_admitted_callers_peer_id_and_type() {
     let forger = caller(96);
     let mut claimed = forger.descriptor(None).unwrap();
     claimed.id = caller(64).peer_id();
-    let out = dial_with_advert(&b.at, &forger, &claimed, &verifier(), &call_frame("call", b"r5", "demo", "add", &[1, 2]).unwrap(), options());
+    let out = dial_with_advert(&b.at, b.node.public_key(), &forger, &claimed, &verifier(), &call_frame("call", b"r5", "demo", "add", &[1, 2]).unwrap(), options());
     assert_ne!(out.what, "reply", "{}", out.line());
-    wait_for(&b, "admission_refused");
-    wait_for(&b, "id is not the SHA-512 of pub");
+    // the audit line names the PROVEN caller (the SHA-512 of the key of its handshake), never the id it claimed
+    wait_for(&b, &format!("[tempus audit] admission_refused peer={} id is not the SHA-512 of pub", tempus::crypto::hex(&forger.peer_id()[..8])));
+    assert!(!b.lines.lock().unwrap().iter().any(|l| l.contains(&format!("admission_refused peer={}", tempus::crypto::hex(&caller(64).peer_id()[..8])))),
+            "a line names the claimed id:\n{}", b.lines.lock().unwrap().join("\n"));
     match event(&b, |e| matches!(e, NodeEvent::PeerRefused { .. } | NodeEvent::Served(_))) {
         NodeEvent::PeerRefused { event, peer_id, .. } => {
             assert_eq!(event, "admission_refused");
-            assert_eq!(peer_id, forger.peer_id(), "the refused peer is named by the key of its certificate, not the id it claimed");
+            assert_eq!(peer_id, forger.peer_id(), "the refused peer is named by the key of its handshake, not the id it claimed");
         }
         other => panic!("the forger reached the application: {:?}", other),
     }
@@ -441,6 +447,14 @@ fn a_served_request_carries_the_admitted_callers_peer_id_and_type() {
     while let Ok(e) = b.events.try_recv() {
         assert!(!matches!(e, NodeEvent::Served(_)), "the forger reached the application: {:?}", e);
     }
+    // the same forger with the whole descriptor of the peer of seed 64: the binding is refused, and that line too names
+    // the forger's proven id
+    let out = dial_with_advert(&b.at, b.node.public_key(), &forger, &caller(64).descriptor(None).unwrap(), &verifier(),
+                               &call_frame("call", b"r6", "demo", "add", &[1, 2]).unwrap(), options());
+    assert_ne!(out.what, "reply", "{}", out.line());
+    wait_for(&b, &format!("[tempus audit] binding_refused peer={} the advert's pub is not the key of the handshake", tempus::crypto::hex(&forger.peer_id()[..8])));
+    assert!(!b.lines.lock().unwrap().iter().any(|l| l.contains(&format!("_refused peer={}", tempus::crypto::hex(&caller(64).peer_id()[..8])))),
+            "a line names the claimed id:\n{}", b.lines.lock().unwrap().join("\n"));
     b.node.stop();
 }
 
@@ -507,17 +521,18 @@ fn a_tempus_node_calls_another() {
     b.node.stop();
 }
 
-// ---------------------------------------------------------------- the callee is checked before the request is sent
+// ---------------------------------------------------------------- a dial reaches the holder of a key or nobody
+/// `dial` is given the key of the peer it means to reach: the request goes to the holder of that key or to no one
+/// (tempus/2: the handshake succeeds only with that holder).
 #[test]
-fn dial_with_an_expected_peer_sends_only_to_that_peer() {
+fn dial_reaches_the_holder_of_the_key_or_nobody() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempus::listener::{Answer, ListenOptions, Listener};
-    let me = fixture_identity(64, "tempus_edge", 1000, 2000, Some("127.0.0.1:25798"), "k1", None, None).unwrap();
+    let me = fixture_identity(64, "tempus_edge", 1000, 2000, Some("127.0.0.1:25798"), "k1", None).unwrap();
     let requests = Arc::new(AtomicUsize::new(0));
     let counted = requests.clone();
     let reply = result_frame(b"e1", &Term::Int(3)).unwrap();
-    let lo = ListenOptions { host: "127.0.0.1".into(), port: 0, timeout: Duration::from_secs(5), shuffle_length: 3, verify_entries: true,
-                             nonce: None, on_outcome: None };
+    let lo = ListenOptions { host: "127.0.0.1".into(), port: 0, timeout: Duration::from_secs(5), shuffle_length: 3, verify_entries: true, on_outcome: None };
     let mut l = Listener::new(me.clone(), verifier(), lo, Box::new(move |_| {
         counted.fetch_add(1, Ordering::SeqCst);
         Answer::Reply(reply.clone())
@@ -525,36 +540,37 @@ fn dial_with_an_expected_peer_sends_only_to_that_peer() {
     l.start();
     let at = l.address().to_string();
     let request = call_frame("call", b"e1", "demo", "add", &[1, 2]).unwrap();
-    let with = |expect: Vec<u8>| DialOptions { expect: Some(expect), ..options() };
-    let right = dial(&at, &caller(96), &verifier(), &request, with(me.peer_id()));
-    assert_eq!(right.what, "reply", "the expected peer answers: {}", right.line());
-    let wrong = dial(&at, &caller(96), &verifier(), &request, with(caller(160).peer_id()));
-    assert_eq!((wrong.what.as_str(), wrong.stage.as_str(), wrong.reason.as_str()), ("refused", "advert", "not the expected peer"), "{}", wrong.line());
-    assert_eq!(wrong.advert.as_ref().map(|d| d.id.clone()), Some(me.peer_id()), "who answered is still told");
-    let short = dial(&at, &caller(96), &verifier(), &request, with(me.peer_id()[..63].to_vec()));
-    assert_eq!((short.what.as_str(), short.stage.as_str(), short.reason.as_str()),
-               ("unreachable", "tls", "the expected peer id is not 64 bytes"));
+    let right = dial(&at, me.public_key(), &caller(96), &verifier(), &request, options());
+    assert_eq!(right.what, "reply", "the holder of the key answers: {}", right.line());
+    assert_eq!(right.advert.as_ref().map(|d| d.id.clone()), Some(me.peer_id()));
+    // the same address, another peer's key: no session, so no advert of this side and no request reach anyone
+    let wrong = dial(&at, caller(160).public_key(), &caller(96), &verifier(), &request, options());
+    assert_eq!((wrong.what.as_str(), wrong.stage.as_str()), ("handshake_failed", "handshake"), "{}", wrong.line());
+    assert!(wrong.advert.is_none());
+    let short = dial(&at, &me.public_key()[..1567], &caller(96), &verifier(), &request, options());
+    assert_eq!((short.what.as_str(), short.stage.as_str(), short.reason.as_str()), ("unreachable", "handshake", "the peer's key is not 1568 bytes"));
     assert!(short.advert.is_none(), "nothing was dialed");
     let heard = l.outcomes(3, Duration::from_millis(500));
     l.stop();
-    assert_eq!(heard.len(), 2, "the listener accepted the right dial and the wrong one, not the 63-byte one");
+    assert_eq!(heard.len(), 2, "the listener accepted the right dial and the wrong one, not the one with a short key");
     assert_eq!(heard[0].what, "served");
-    assert_ne!(heard[1].what, "served", "the wrong dial sent no request: {}", heard[1].line());
+    assert_eq!((heard[1].what.as_str(), heard[1].stage.as_str()), ("handshake_failed", "handshake"), "{}", heard[1].line());
     assert_eq!(requests.load(Ordering::SeqCst), 1, "the listener read one request: the right dial's");
 }
 
-/// A sentinel S, a node D that serves calls, a node B that advertises D's address, and a node A. B and A join through
-/// S, so A holds B's descriptor with D's address. A's call to B is answered by D: closed before the request, removed,
-/// "not the expected peer", and D's application is handed nothing. A's call to D itself is answered as before.
+/// A call is dialed to the callee's KEY. A sentinel S, a node D that serves calls, a node B that advertises D's
+/// address, and a node A. B and A join through S, so A holds B's descriptor with D's address. A calls B: D answers
+/// the TCP connection but does not hold B's key, so the handshake fails. No session, no advert, no request: D learns
+/// nothing of the call. The callee is lost and removed. A's call to D itself is answered as before.
 #[test]
-fn a_call_answered_by_another_node_is_closed_before_the_request() {
+fn a_call_dialed_to_another_nodes_address_reaches_nobody() {
     let s = node(64, PeerType::Sentinel, |c| c.sentinels.clear(), NodeOptions::default()).expect("S is made");
     wait_for(&s, "listening on");
     let s_port: i64 = s.at.rsplit(':').next().unwrap().parse().unwrap();
-    let s_cert = test_certificate(&fixture_key(64), "bees tempus test node", 3).unwrap();
+    let s_key = s.node.public_key().to_vec();
     let joins = |c: &mut TempusConfig| {
-        c.sentinels = vec![Sentinel { host: "127.0.0.1".into(), port: s_port }];
-        c.whitelist = vec![s_cert.clone()];
+        c.sentinels = vec![Sentinel { host: "127.0.0.1".into(), port: s_port, key: s_key.clone() }];
+        c.whitelist = vec![s_key.clone()];
     };
     let d = node(32, PeerType::Edge, |c| {
         b_config(c);
@@ -568,22 +584,23 @@ fn a_call_answered_by_another_node_is_closed_before_the_request() {
     wait_for(&a, "join: done");
     let bd = a.node.peers(PeerType::Edge, 8).into_iter().find(|p| p.id == b_id).expect("A holds B");
     assert_eq!(bd.addr, d.at.as_bytes().to_vec(), "B's descriptor names D's address");
-    let (b8, d8) = (tempus::crypto::hex(&b_id[..4]), tempus::crypto::hex(&d.node.peer_id()[..4]));
+    let (a8, b8) = (tempus::crypto::hex(&a.node.peer_id()[..8]), tempus::crypto::hex(&b_id[..4]));
     a.node.call(PeerType::Edge, &bd, call_frame("call", b"x1", "demo", "add", &[1, 2]).unwrap(), 1);
     match event(&a, |e| matches!(e, NodeEvent::CallAnswered { .. } | NodeEvent::CallClosed { .. })) {
-        NodeEvent::CallClosed { tag, why, removed } => assert_eq!((tag, why.as_str(), removed), (1, "not the expected peer", true)),
-        other => panic!("the call answered by another node: {:?}", other),
+        NodeEvent::CallClosed { tag, why, removed } => assert_eq!((tag, why.as_str(), removed), (1, "connect_failed", true)),
+        other => panic!("the call dialed to another node's address: {:?}", other),
     }
-    let (head, tail) = (format!("call: to {} at {} d", b8, d.at), format!(": not the expected peer (answered by {})", d8));
-    assert!(a.lines.lock().unwrap().iter().any(|l| l.starts_with(&head) && l.ends_with(&tail)),
-            "the node's line names both ids; its lines:\n{}", a.lines.lock().unwrap().join("\n"));
+    wait_for(&a, &format!("call: {} closed, connect_failed d", b8));
     wait_for(&a, &format!("call: {} is removed from the tempus_edge store", b8));
     assert!(!a.node.peers(PeerType::Edge, 8).iter().any(|p| p.id == b_id), "B is gone from A's store");
+    wait_for(&d, "[tempus audit] pq_refused peer=- ");
     std::thread::sleep(Duration::from_millis(300));
     while let Ok(e) = d.events.try_recv() {
         assert!(!matches!(e, NodeEvent::Served(_)), "the node that answered was handed the request: {:?}", e);
     }
-    assert!(!d.lines.lock().unwrap().iter().any(|l| l.contains("bridge_admitted")), "the node that answered admitted no call");
+    let d_lines = d.lines.lock().unwrap().join("\n");
+    assert!(!d_lines.contains("bridge_"), "the node at the address admitted no call and kept no score:\n{}", d_lines);
+    assert!(!d_lines.contains(&format!("admitted peer={}", a8)), "the node at the address did not admit the caller:\n{}", d_lines);
     // the call to the node that is at its own address is unchanged
     let dd = Descriptor { id: d.node.peer_id().to_vec(), public_key: d.node.public_key().to_vec(), addr: d.at.as_bytes().to_vec(), token: d.token.clone() };
     a.node.call(PeerType::Edge, &dd, call_frame("call", b"x2", "demo", "add", &[2, 3]).unwrap(), 2);
@@ -595,6 +612,15 @@ fn a_call_answered_by_another_node_is_closed_before_the_request() {
         other => panic!("the call to the right node was not answered: {:?}", other),
     }
     assert_eq!(served(&d).mfa, "demo:add/2", "the right node's application is handed the call");
+    // a descriptor whose id is not the SHA-512 of its key: the holder of the key answers, and the call is closed
+    // before the request, "not the expected peer"
+    let mut odd = dd.clone();
+    odd.id = b_id.clone();
+    a.node.call(PeerType::Edge, &odd, call_frame("call", b"x3", "demo", "add", &[2, 3]).unwrap(), 3);
+    match event(&a, |e| matches!(e, NodeEvent::CallAnswered { .. } | NodeEvent::CallClosed { .. })) {
+        NodeEvent::CallClosed { tag, why, removed } => assert_eq!((tag, why.as_str(), removed), (3, "not the expected peer", true)),
+        other => panic!("the call to a descriptor whose id is another peer's: {:?}", other),
+    }
     for n in [&a, &b, &d, &s] {
         n.node.stop();
     }

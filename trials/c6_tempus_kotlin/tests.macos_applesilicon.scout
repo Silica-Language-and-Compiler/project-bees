@@ -1,13 +1,13 @@
 ok    frames golden: there is a recorded output to compare with
-ok    frames golden frames.linux_aarch64.scout: the same bytes from the same inputs (27 frames and tokens)
+ok    frames golden frames.linux_aarch64.scout: the same bytes from the same inputs (23 frames and tokens)
 ok    frames golden frames.linux_aarch64.scout: the same verdict on every frame the library reads
 ok    frames golden frames.linux_aarch64.scout: the test unit's frames (tick, clock) and their answer (done) are frames of no kind to this client
 ok    frames golden frames.linux_aarch64.scout: the same fields read
-ok    frames golden frames.linux_x86_64.scout: the same bytes from the same inputs (27 frames and tokens)
+ok    frames golden frames.linux_x86_64.scout: the same bytes from the same inputs (23 frames and tokens)
 ok    frames golden frames.linux_x86_64.scout: the same verdict on every frame the library reads
 ok    frames golden frames.linux_x86_64.scout: the test unit's frames (tick, clock) and their answer (done) are frames of no kind to this client
 ok    frames golden frames.linux_x86_64.scout: the same fields read
-ok    frames golden frames.macos_applesilicon.scout: the same bytes from the same inputs (27 frames and tokens)
+ok    frames golden frames.macos_applesilicon.scout: the same bytes from the same inputs (23 frames and tokens)
 ok    frames golden frames.macos_applesilicon.scout: the same verdict on every frame the library reads
 ok    frames golden frames.macos_applesilicon.scout: the test unit's frames (tick, clock) and their answer (done) are frames of no kind to this client
 ok    frames golden frames.macos_applesilicon.scout: the same fields read
@@ -22,31 +22,37 @@ ok    codec, TERM profile: each term against the bytes term_to_binary/1 writes f
 ok    codec, TERM profile: other encodings of the same value are read as that value
 ok    codec, TERM profile: pids, references, ports and funs are carried as their own bytes
 ok    codec, TERM profile: the reader's refusals and the writer's
-ok    codec: the TEMPUS profile is unchanged: it neither writes nor reads the terms outside tempus/1
+ok    codec: the TEMPUS profile is unchanged: it neither writes nor reads the terms outside tempus/2
 ok    codec: TRUST's frames with arguments and values of any shape
 ok    codec, TRUST profile: TRUST's frames carry TRUST's subset only, as a Silica bridge does
 ok    codec: the TRUST profile nests a frame to 128 (ruling NQ-28), the TERM profile keeps 64
-ok    identities: the eight TEST ONLY certificates are Ed25519 and self-signed, and their keys, identifiers and fingerprints are those of tools/bees_tempus_ids.py
-ok    identities: each key file is the key of its seed and of its certificate
-ok    identities: the 112 tokens of tools/bees_tempus_ids.py, made here from the same seeds, are the same bytes
-ok    identities: a real token is verified, and refused outside its time, under another kid, under another key and when changed
+ok    identities: the keys of fixed seeds are the keys the Python extension makes of the same seeds (8 ML-KEM-1024, 4 ML-DSA-87)
+ok    identities: a key file is written for its owner only and read back as the same key; a key file the Python extension wrote is read as the same key
+ok    identities: the three forms a key file may have (the seed, the expanded key, both) give the same public key
+ok    identities: a private key that is not the public key's is refused, and a key or a token of another size
+ok    identities: a real token is verified, and refused outside its time, under another kid, under another key, when changed, and without the context
 ok    identities: the channel binding and the whitelist rule
-ok    admission cases dangerous_admit.linux_aarch64.scout: the 20 cases get the verdict, and the reason, the Silica node gave
-ok    admission cases dangerous_admit.linux_x86_64.scout: the 20 cases get the verdict, and the reason, the Silica node gave
-ok    admission cases dangerous_admit.macos_applesilicon.scout: the 20 cases get the verdict, and the reason, the Silica node gave
+ok    admission cases: there is a recorded output to compare with, and the cases the Python extension made (18)
+ok    admission cases dangerous_admit.linux_aarch64.scout: the 18 cases get the verdict, and the reason, the Silica node gave
+ok    admission cases dangerous_admit.linux_x86_64.scout: the 18 cases get the verdict, and the reason, the Silica node gave
+ok    admission cases dangerous_admit.macos_applesilicon.scout: the 18 cases get the verdict, and the reason, the Silica node gave
 ok    loopback: admission both ways, a sample and its reply
 ok    loopback: a shuffle and its reply, entry for entry
+ok    loopback: a frame larger than one sealed message is cut into several and put together again (64 entries, more than 4 * 65535 bytes)
 ok    loopback: a handler that answers nothing closes with no reply
 ok    loopback: a call and a cast are not sent to a sentinel; a tempus node and a peer with a bridge token get them, and this client's listener answers neither
 ok    loopback: each cause of refusing a dialer's token, seen by the listener; the dialer sees only the close
 ok    loopback: the dialer refuses a listener whose token has expired or was signed by another key
 ok    loopback: key_rotated, in both directions, and before every other fault of the token
-ok    loopback: a sentinel is admitted only with its certificate in the whitelist
+ok    loopback: a sentinel is admitted only with its peer id in the whitelist
 ok    loopback: a reply is refused whole when one entry does not verify, is of another store's type, or the reply is not what was asked for
 ok    loopback: a listener refuses a shuffle whose entry does not verify, and its handler is not asked
 ok    loopback: a listener serves several connections in order
-ok    loopback: dial with expect sends only to the expected peer; another id is refused at advert with no request; a 63-byte id dials nothing
+ok    loopback: a connection is dialed to a key: an address dialed with another peer's key reaches nobody, and a key that is not 1568 bytes dials nothing
+ok    loopback: the session's refusals at a listener: another prologue, bytes that are no message 1, a first sealed message that was changed, a close, silence
+ok    loopback: a listener with another prologue: the dialer cannot read message 2
 ok    loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection
 ok    loopback: a request this client cannot make is refused before anything is sent
-[kotlin client tests] 50 passed, 0 failed
+[kotlin client tests] 55 passed, 0 failed
+[kotlin fixtures, checked by the Python extension] 3 checked, 0 failed
 exit=0

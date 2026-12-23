@@ -13,14 +13,20 @@
 #   csharp       the transcript (Net.cs): one line per step, each step checked by the C# program
 # walk.py starts the Silica node processes, sends the Silica test nodes the test-only tick frame and plays the peers
 # that misbehave, with the Python test support.
-# Needs the .NET SDK 11 (dotnet) and OpenSSL 4.1.0 or later, which the extension calls for TLS and Ed25519. This trial
-# never skips: without them it fails and says so. DOTNET may be given on the command line. Nothing is fetched: see the
-# Makefile of the extension. The Silica nodes are built by nodes.mk beside this file. Post-processing of the Silica
+# tempus/2 (development-plan/semp-pqnoise.md 14.12): a Silica node's identity is made by a provisioning run in its own
+# directory (nodes/NAME: its key store is there) and is new in every run; its peer id is written <s>, <a> or <q> in
+# every output. The C# nodes' identity keys are made from fixed seeds by the extension's TEST ONLY support.
+# Needs the .NET SDK 11 (dotnet), OpenSSL 4.1.0 or later, which the extension calls for ML-KEM-1024 and ML-DSA-87, and
+# Python 3 with the `cryptography` package, 50.0.2 or later (the peers that misbehave). This trial never skips: without
+# them it fails and says so. DOTNET is the dotnet command, as in the Makefile of the extension: the `dotnet` on PATH,
+# else `dotnet` in the directory DOTNET_ROOT names, else what is given on the command line. Nothing is fetched: see
+# the Makefile of the extension. The Silica nodes are built by nodes.mk beside this file. Post-processing of the Silica
 # nodes' outputs: tools/bees_tempus_reports.py.
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
-DOTNET ?= dotnet
+include $(BEES_ROOT)/tools/pqc_run.mk
+DOTNET ?= $(or $(shell command -v dotnet 2> /dev/null),$(if $(DOTNET_ROOT),$(DOTNET_ROOT)/dotnet),dotnet)
 EXT := $(BEES_ROOT)/example_tempus_clients/csharp
 export DOTNET_CLI_TELEMETRY_OPTOUT := 1
 export DOTNET_NOLOGO := 1
@@ -39,16 +45,11 @@ CSHARP_OUTS := ce cs ch cc cs2 cp
 OUTS := tests $(SILICA_OUTS) $(CSHARP_OUTS) csharp
 N := c13_tempus_node_csharp
 .DEFAULT_GOAL := build
-.PHONY: build run integrate record-golden clean tools natives fixtures nodes csharp
+.PHONY: build run integrate record-golden clean tools nodes csharp
 tools:
-	@command -v "$(DOTNET)" > /dev/null && "$(DOTNET)" --version > /dev/null 2>&1 || { echo "FAIL: [$(N)] the .NET SDK (dotnet) is not installed or not on PATH; this trial needs it (example_tempus_clients/csharp/README.md says what to install)"; exit 1; }
-natives:
-	@out=$$($(MAKE) --no-print-directory -C "$(BEES_ROOT)/native" tempus tls 2>&1); rc=$$?; \
-	[ -z "$$out" ] || printf '%s\n' "$$out" | grep -v '^ar \|^cc \|^mkdir ' ; \
-	if [ "$$rc" != 0 ]; then echo "FAIL: [$(N)] needs the TEMPUS native edge and the TLS engine (make -C native tempus tls; OpenSSL 4.1.0 or later)"; exit 1; fi
-fixtures:
-	@python3 "$(BEES_ROOT)/tools/bees_tempus_certs.py" check > /dev/null && python3 "$(BEES_ROOT)/tools/bees_tempus_ids.py" check "$(HERE)/lib/tempus_ids.silica" ../t5_tempus_tls/certs/ > /dev/null || { echo "FAIL: [$(N)] the certificates or lib/tempus_ids.silica are not what the tools write"; exit 1; }
-nodes: tools natives fixtures
+	@command -v "$(DOTNET)" > /dev/null && "$(DOTNET)" --version > /dev/null 2>&1 || { echo "FAIL: [$(N)] the .NET SDK was not found (looked for: $(DOTNET)); put dotnet on PATH, set DOTNET_ROOT to the SDK's directory, or give DOTNET=/path/to/dotnet; see example_tempus_clients/csharp/README.md"; exit 1; }
+	@python3 -c "from cryptography.hazmat.primitives.asymmetric import mlkem, mldsa" 2> /dev/null || { echo "FAIL: [$(N)] needs Python 3 with the cryptography package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87)"; exit 1; }
+nodes: tools
 	@$(MAKE) --no-print-directory -C "$(HERE)" -f nodes.mk build SILICA_COMPILER="$(SILICA_COMPILER)"
 csharp: tools
 	@$(MAKE) --no-print-directory -C "$(EXT)" build test-build "$(CASES)" DOTNET="$(DOTNET)" > /dev/null || { $(MAKE) --no-print-directory -C "$(EXT)" build test-build "$(CASES)" DOTNET="$(DOTNET)" 2>&1 | grep -E 'FAIL|error' | head -20; echo "FAIL: [$(N)] the C# extension did not compile (make -C example_tempus_clients/csharp build test-build)"; exit 1; }
@@ -60,7 +61,7 @@ run: build
 	@cd "$(HERE)" && for o in $(OUTS); do : > "$$o.sout"; done; \
 	( cd "$(BEES_ROOT)" && "$(DOTNET)" "$(TEST_DLL)" node "$(BEES_ROOT)" "$(CASES)" ) > tests.sout 2>&1; rc=$$?; printf 'exit=%s\n' "$$rc" >> tests.sout; \
 	if [ "$$rc" != 0 ]; then grep '^FAIL' tests.sout; echo "FAIL: [$(N)] the C# extension's node tests failed (tests.sout)"; exit 1; fi; \
-	python3 walk.py . "$(DOTNET)" "$(NET_DLL)" || exit 1; \
+	$(PQC_TPM_RUN) python3 walk.py . "$(DOTNET)" "$(NET_DLL)" || exit 1; \
 	python3 "$(BEES_ROOT)/tools/bees_tempus_reports.py" $(addsuffix .sout,$(SILICA_OUTS))
 integrate: run
 	@cd "$(HERE)" && ok=0; ko=0; for o in $(OUTS); do g="$$o$(GOLD_SUFFIX).scout"; \

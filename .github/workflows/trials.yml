@@ -56,7 +56,9 @@ jobs:
           silica version
 
       - name: Install OpenSSL 4.1
-        # The TLS engine refuses any OpenSSL older than 4.1 and the TLS trials link it. The
+        # OpenSSL is for BEAM mode's TLS engine, which refuses any OpenSSL older than 4.1 and which the
+        # BEAM-mode TLS trials link, for the test producer that signs the TEMPUS trials' tokens, and for the
+        # example clients in other languages. TRUST and TEMPUS themselves use no TLS. The
         # macOS runner gets Homebrew's openssl@4; Linux builds 4.1.0 from its source.
         shell: bash
         run: |
@@ -76,6 +78,16 @@ jobs:
             )
             echo "OPENSSL_PREFIX=${prefix}" >> "${GITHUB_ENV}"
           fi
+
+      - name: Install the latest PQC_encrypt
+        # SEMP mode (TRUST, TEMPUS, bridges) takes all of its cryptography from the Silica extension
+        # PQC_encrypt. It is not in this repository: `make ext` installs the latest release into ext/
+        # with the silica command line. BEES pins no release.
+        shell: bash
+        run: |
+          set -euo pipefail
+          make ext
+          make check-pqc
 
       - name: Build the trials with the latest compiler
         # The committed trial links point at the Silica checkout next to this repository

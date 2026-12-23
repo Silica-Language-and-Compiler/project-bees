@@ -1,0 +1,84 @@
+// T4: TEMPUS admission, one process. A driver judges the cases it is told when it starts, one after another, as a
+// connection judges a descriptor: the rules that need no key (bees_tempus_admit@pre), then the two key operations,
+// each a question to PQC_encrypt through a short-lived actor (bees_tempus_pq@tpq): the SHA-512 of the public key
+// (:pqc_hasher) against the id, and the producer's ML-DSA-87 signature over the token's payload with the context
+// "tempus/2 token" (:pqc_signer). One line per case; the driver is the only actor that prints.
+//   arguments: PRODUCER_PUB NOW, then for each case NAME WANT ID PUB TOKEN
+//     WANT   the type of the store the descriptor is for (1 edge, 2 bridge, 3 sentinel)
+// TEST ONLY: NOW is a fixed value. The cases are made by tools/bees_tempus_fixtures.py, which also says what a correct
+// verifier answers for each (computed with the Python extension's own checks and the `cryptography` package):
+// tools/test_bees_tempus_admission.py compares the two.
+//$ AS = { args: List[string, mem(normal)], k: int64, n: int64, phase: int64 }
+fn verdict(why: string) -> string { case length_bytes(why) == 0 of { true -> "admitted"; false -> concat("refused: ", why) } }
+fn field(st: $AS$, i: int64) -> string { arg(st.args, 2 + 5 * st.k + i) }
+fn line(st: $AS$, text: string) -> atom { say(concat(concat(field(st, 0), ": "), text)) }
+fn pre_of(st: $AS$) -> { why: string, payload: string, sig: string } {
+    d: { addr: string, id: string, pub: string, token: string } <- bees_tempus_frame@desc(hx(field(st, 2)), hx(field(st, 3)), "127.0.0.1:22801", hx(field(st, 4)));
+    bees_tempus_admit@pre(d, "k1", arg_num(arg(st.args, 1), 0, 0), 10, arg_num(field(st, 1), 0, 0))
+}
+fn question(me: actor_ref, op: int64, input: string) -> boolean {
+    sequence proc[concurrency]
+        a: actor_ref <- spawn({ to: me, op: op, input: "" }, bees_tempus_pq@tpq, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: boolean <- bees_tempus_pq@ask(a, op, input)
+    produces pure ok end
+}
+fn step(st: $AS$, k: int64, phase: int64) -> $AS$ { { args: st.args, k: k, n: st.n, phase: phase } }
+// judge cases from st.k until one needs a key operation (phase 1: its hash was asked) or all are done
+fn advance(st: $AS$, me: actor_ref) -> $AS$ {
+    case st.k >= st.n of {
+        true -> { sequence _: atom <- say("done") produces pure step(st, st.k, 9) end };
+        false -> {
+            p: { why: string, payload: string, sig: string } <- pre_of(st);
+            case length_bytes(p.why) == 0 of {
+                false -> { sequence _: atom <- line(st, verdict(p.why)) produces pure advance(step(st, st.k + 1, 0), me) end };
+                true -> { sequence _: boolean <- question(me, 4, hx(field(st, 3))) produces pure step(st, st.k, 1) end }
+            }
+        }
+    }
+}
+fn told(st: $AS$, me: actor_ref, why: string) -> $AS$ {
+    sequence
+        _: atom <- line(st, verdict(why))
+    produces pure advance(step(st, st.k + 1, 0), me) end
+}
+fn hashed(st: $AS$, me: actor_ref, digest: string) -> $AS$ {
+    case digest == hx(field(st, 2)) of {
+        false -> told(st, me, "id is not the SHA-512 of pub");
+        true -> {
+            p: { why: string, payload: string, sig: string } <- pre_of(st);
+            sequence
+                _: boolean <- question(me, 1, bees_tempus_admit@producer_input(hx(arg(st.args, 0)), p.sig, p.payload))
+            produces pure step(st, st.k, 2) end
+        }
+    }
+}
+fn answered(st: $AS$, me: actor_ref, kind: int64, body: string, n: int64) -> $AS$ {
+    case kind of {
+        100 -> advance(st, me);
+        34 -> case st.phase == 1 of { true -> hashed(st, me, body); false -> st };
+        31 -> case st.phase == 2 of {
+            false -> st;
+            true -> told(st, me, case n of { 1 -> ""; 0 -> "the signature does not verify"; _: int64 -> "the signature could not be checked" })
+        };
+        _: int64 -> st
+    }
+}
+fn driver(msg: (:bees, int64, string, string, int64), st: $AS$) -> (:no_reply, $AS$) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        nxt: $AS$ <- case msg of { (:bees, kind: int64, body: string, _x: string, n: int64) -> answered(st, me, kind, body, n) }
+    produces pure (:no_reply, nxt) end
+}
+fn count(xs: List[string, mem(normal)], acc: int64) -> int64 {
+    case xs of { []: List[string, mem(normal)] -> acc; [_h: string, rest: List[string, mem(normal)]] -> count(rest, acc + 1) }
+}
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        args: List[string, mem(normal)] <- program_args();
+        _: atom <- bees_reporter@start();
+        _: atom <- tempus_engine();
+        d: actor_ref <- spawn({ args: args, k: 0, n: (count(args, 0) - 2) / 5, phase: 0 }, driver, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- cast(d, (:bees, 100, "", "", 0) impl ActorMessage {});
+        _: int64 <- wait_for_exit()
+    produces pure 0 end
+}

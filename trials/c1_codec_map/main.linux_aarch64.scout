@@ -82,7 +82,7 @@ a count of 5 and one pair: rejected truncated
 a trailing byte: rejected trailing_bytes
 a key of another type: #{im=>a}: rejected bad_tag
 a value of another type: #{1=>2}: rejected bad_tag
-a key that does not fit int64: #{18446744073709551616=>a}: rejected unsupported
+a key that does not fit int64: #{18446744073709551616=>a}: rejected out_of_range
 a frame of 70013 bytes, above the cap of 65536: rejected too_large
 -- refusals inside other types
 sm, a record value with an unknown field: rejected unknown_field

@@ -96,10 +96,10 @@ def spec_fn(name, _unused, raw):
 
 
 # the record bees_check_beam describes (config-passed-in step 2): what the configuration says, nothing derived
-B_TYPE = ("{ auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, "
+B_TYPE = ("{ auth: { auth: string, cookie_file: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, tls_verify: string, transport: string }, "
           "links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], "
           "net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, "
-          "time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }")
+          "time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 }, tls: { ca_file: string, cert_file: string, key_file: string } }")
 L_TYPE = "{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }"
 
 
@@ -132,7 +132,7 @@ def cfg_fns(eff, tls, lit):
             f"        xs: List[{L_TYPE}, mem(normal)] <- [{', '.join(links)}]", "    produces pure xs end", "}",
             f"fn cfg_with(io_ms: uint64, tick_ms: uint64, cookie: string) -> {B_TYPE} {{",
             f"    xs: List[{L_TYPE}, mem(normal)] <- cfg_links();",
-            "    " + rec("to_int64(io_ms)", "to_int64(tick_ms)", "cookie"), "}",
+            "    " + rec("io_ms", "tick_ms", "cookie"), "}",
             f"fn cfg() -> {B_TYPE} {{ cfg_with(io_ms(), tick_ms(), cookie_path()) }}"]
 
 
@@ -165,7 +165,7 @@ def gen_conf(out_dir, eff, cfg_path):
         ("epmd_external", "boolean", b(eff["epmd"] == "external")),
         ("epmd_address", "string", lit(f"127.0.0.1:{eff['epmd_port']}:{eff['open_ms']}")),
         ("open_text", "string", lit(str(eff["open_ms"]))),
-        ("open_ms", "int64", str(eff["open_ms"])),
+        ("open_ms", "uint64", str(eff["open_ms"])),
         ("epmd_port", "int64", str(eff["epmd_port"])),
         ("epmd_lookup_address", "string", lit(f"{eff['link_host']}:{eff['epmd_port']}:{eff['open_ms']}")),
         ("io_ms", "uint64", str(eff["io_ms"])),
@@ -184,8 +184,8 @@ def gen_conf(out_dir, eff, cfg_path):
         ("summary", "string", lit(summary)),
         ("banner", "string", lit(banner)),
         ("redial", "boolean", b(eff["redial"])),
-        ("redial_initial_ms", "int64", str(eff["redial_initial_ms"])),
-        ("redial_max_ms", "int64", str(eff["redial_max_ms"])),
+        ("redial_initial_ms", "uint64", str(eff["redial_initial_ms"])),
+        ("redial_max_ms", "uint64", str(eff["redial_max_ms"])),
         ("listens", "boolean", b(eff["listens"])),
         ("listener_address", "string", lit(eff["listener_address"])),
         ("tls", "boolean", b(tls)),

@@ -10,11 +10,11 @@ use bees_place;
 // Needs at least four carriers (core c is carrier c mod the carrier count).
 // Expected: workers per core: 2 2 2 2 / placed process on core 1: true
 
-fn worker(msg: :tick | (:where, actor_ref, int64), state: { rq: actor_ref, pl: int64 }) -> (:no_reply, { rq: actor_ref, pl: int64 }) {
+fn worker(msg: :tick | (:where, actor_ref, int64), state: { rq: actor_ref, pl: uint64 }) -> (:no_reply, { rq: actor_ref, pl: uint64 }) {
     case msg of {
         :tick -> {
             sequence proc[concurrency]
-                r: { rq: actor_ref, pl: int64 } <- bees_place@turn(state.rq, state.pl);
+                r: { rq: actor_ref, pl: uint64 } <- bees_place@turn(state.rq, state.pl);
                 _: boolean <- cast(self(), :tick impl ActorMessage {})
             produces pure (:no_reply, { rq: r.rq, pl: r.pl }) end
         };

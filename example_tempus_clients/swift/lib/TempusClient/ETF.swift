@@ -1,7 +1,7 @@
 // The Erlang external term format, in three profiles.
 //
-//   .tempus  the subset tempus/1 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
-//            Every tempus/1 frame and the token are read and written in this profile. Its bytes and its refusals are
+//   .tempus  the subset tempus/2 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
+//            Every tempus/2 frame and the token are read and written in this profile. Its bytes and its refusals are
 //            those of the other example clients (the Python example is the reference on the wire).
 //   .term    every term BEES's Silica codec carries (src/inter_nodal/bees_term_wire.silica, the dynamic term codec,
 //            and the typed codec of tools/bees_wire_gen.py, which writes a subset of the same forms): integers of any
@@ -52,7 +52,7 @@ public typealias Bytes = [UInt8]
 
 /// Which part of the term format a reader accepts and a writer may write.
 public enum ETFProfile: Equatable, Sendable {
-    /// tempus/1's subset.
+    /// tempus/2's subset.
     case tempus
     /// Every term the Silica codec carries.
     case term
@@ -124,7 +124,8 @@ public indirect enum Term: Equatable, Sendable {
     }
 }
 
-public let frameMax = 131072
+/// The ceiling of a frame's body (tempus/2: an entry carries an ML-KEM-1024 key and an ML-DSA-87 signature).
+public let frameMax = 1048576
 /// The .term (and .trust) profile's limits, those of bees_term_wire: nesting, elements of one term, pairs of one map,
 /// atom length. The .trust profile's nesting is its own, `trustNestingMax`.
 public let termNestingMax = 64
@@ -167,14 +168,14 @@ private struct Writer {
     var out: Bytes = []
 
     func needTerm(_ what: String) throws {
-        guard profile != .tempus else { throw Unencodable("\(what) has no tempus/1 form") }
+        guard profile != .tempus else { throw Unencodable("\(what) has no tempus/2 form") }
     }
 
     mutating func atom(_ name: String) throws {
         let raw = Array(name.utf8)
         switch profile {
         case .tempus:
-            guard raw.count <= 255 else { throw Unencodable("atom too long for tempus/1") }
+            guard raw.count <= 255 else { throw Unencodable("atom too long for tempus/2") }
         case .term, .trust:
             guard name.unicodeScalars.count <= atomCharsMax else { throw Unencodable("an atom of more than 255 characters") }
         }
@@ -354,7 +355,7 @@ func canonical(_ t: Term) throws -> Bytes {
     }
 }
 
-/// The bytes of a term, beginning with the version byte 131. `.tempus` (the default) writes tempus/1's subset and
+/// The bytes of a term, beginning with the version byte 131. `.tempus` (the default) writes tempus/2's subset and
 /// refuses anything else; `.term` writes every term the Silica codec carries; `.trust` writes TRUST's subset and refuses
 /// the rest.
 public func etfEncode(_ term: Term, profile: ETFProfile = .tempus) throws -> Bytes {
@@ -453,7 +454,7 @@ private struct Reader {
             guard profile != .tempus || tag == 0x6e else { throw outside(tag) }
             let n = try tag == 0x6e ? Int(byte()) : u32()
             let sign = try byte()
-            // tempus/1 keeps integers in 64 signed bits; every number of it is far inside them
+            // tempus/2 keeps integers in 64 signed bits; every number of it is far inside them
             guard profile != .tempus || n <= 8 else { throw Refused("unsupported") }
             let mag = Array(try take(n))
             switch profile {
@@ -571,7 +572,7 @@ private struct Reader {
 }
 
 /// One term from bytes that begin with the version byte 131 and hold nothing after the term. `.tempus` (the default)
-/// reads tempus/1's subset; `.term` reads every term the Silica codec carries; `.trust` reads TRUST's subset. `depthMax`
+/// reads tempus/2's subset; `.term` reads every term the Silica codec carries; `.trust` reads TRUST's subset. `depthMax`
 /// defaults to 6 for .tempus, 64 for .term and, for .trust, the level of a frame nested 128 deep (`trustNestingMax + 1`).
 public func etfDecode(_ data: Bytes, depthMax: Int? = nil, sizeMax: Int = frameMax,
                       profile: ETFProfile = .tempus) throws -> Term {

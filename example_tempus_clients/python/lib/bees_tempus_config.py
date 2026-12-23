@@ -4,24 +4,25 @@ The application builds a mapping (a dict) with the keys of the `tempus` section 
 node_config(), which answers a NodeConfig or raises ConfigRefused. The keys, their meanings and their bounds are those
 of the Silica node's configuration (tools/bees_tempus_conf.py), and a refusal says the same thing in the same words:
 "tempus.KEY: what is wrong". Nothing is clamped and nothing has a default. A required key that is missing is a
-refusal, never a guess. This module reads no file but the certificates of the tempus whitelist.
+refusal, never a guess. This module reads no file but the public key files of the tempus whitelist and the producer's.
 
     role                    "edge" or "sentinel". "bridge" is refused: a bridge is also a member of a TRUST network,
                             and this extension has no TRUST.
     listen_address, port    the address the node listens on: an IPv4 literal ("0.0.0.0" for every interface) or
                             "localhost"; port 1 to 65535
-    sentinels               a list of (host, port, cert_name), 1 to 16, required unless the role is "sentinel";
-                            host is an IPv4 literal; cert_name names a certificate file of whitelist_cert_dir
+    sentinels               a list of (host, port, key_name), 1 to 16, required unless the role is "sentinel";
+                            host is an IPv4 literal; key_name names a public key file of whitelist_key_dir. A
+                            sentinel is an address AND a key: a tempus/2 connection is dialed to a key
     edge, bridge, sentinel  each a mapping {capacity 1 to 256, shuffle_length 1 to 64 and at most the capacity,
                             tick_ms 100 to 3600000}: one per store
-    producer_key            (kid, key): kid 1 to 64 bytes (text or bytes), key 32 bytes (bytes, or 64 hex digits)
-    identity_keyfile, identity_certfile
-                            paths of the node's Ed25519 identity key (PEM, PKCS8) and of its certificate, self-signed
-                            over that key
-    whitelist_cert_dir      optional: a directory of PEM certificates, the tempus whitelist (the TEMPUS certificates
-                            of the bridges and sentinels this node accepts). Every file whose name ends in ".pem" and
-                            not in "-key.pem" is one entry, named by its file name; the entries are numbered in the
-                            order of their names.
+    producer_key            (kid, key): kid 1 to 64 bytes (text or bytes); key the producer's ML-DSA-87 public key,
+                            2592 bytes: bytes, or the path of a file that holds it as 5184 hex digits
+    identity_keyfile        the path of the node's ML-KEM-1024 identity key (PEM, PKCS8, not encrypted)
+    whitelist_key_dir       optional: a directory of public key files, the tempus whitelist (the keys of the bridges
+                            and sentinels this node accepts). Every file whose name ends in ".pub" is one entry,
+                            named by its file name; it holds an ML-KEM-1024 public key (1568 bytes) as 3136 hex
+                            digits, the form a node's provisioning run prints. The entries are numbered in the order
+                            of their names; an entry's peer id is the SHA-512 of its key.
     shuffle_timeout_ms      100 to 60000: ONE bound for a whole connection, from the dial or the accept to the close
     inflight_max            1 to 64: accepted connections served at once
     clock_skew_ms           0 to 300000
@@ -40,8 +41,8 @@ refusal, never a guess. This module reads no file but the certificates of the te
                             sentinel all three must be none (ruling NQ-27).
     term_depth_max          1 to 128: the nesting limit of a whole call, cast or result frame (ruling NQ-28 of
                             2026-11-30); required when one of the three specs is not none. Without the key the node is
-                            given 6, the literal of every tempus/1 frame (no default of the key: such a node takes a
-                            call frame exactly as it takes every other frame). The frames of tempus/1 keep 6.
+                            given 6, the literal of every tempus/2 frame (no default of the key: such a node takes a
+                            call frame exactly as it takes every other frame). The frames of tempus/2 keep 6.
 
 Refused by name: control_test_only (no configuration turns the test frames on; they are in no part of the extension),
 and whitelist_file (TRUST's file of permission specs: it says what a TRUST peer may call on a bridge, and this
@@ -50,8 +51,7 @@ extension runs no bridge and does not read it; what tempus nodes may call here i
 import os
 import re
 
-from bees_tempus_admission import certificate_der, fingerprint
-from bees_tempus_codec import Refused
+import hashlib
 
 ROLES = ("edge", "bridge", "sentinel")
 TYPE_OF_ROLE = {"edge": "tempus_edge", "bridge": "tempus_bridge", "sentinel": "tempus_sentinel"}
@@ -63,19 +63,19 @@ CLOCK_BACK = ("follow", "hold", "stop")
 CLOCK_FAIL = ("continue", "pause")
 CLOCK_BACK_LIMIT_S = (0, 86400)
 REQUIRED = ("role", "listen_address", "port", "edge", "bridge", "sentinel", "producer_key", "identity_keyfile",
-            "identity_certfile", "shuffle_timeout_ms", "inflight_max", "clock_skew_ms", "join_retry_initial_ms",
+            "shuffle_timeout_ms", "inflight_max", "clock_skew_ms", "join_retry_initial_ms",
             "join_retry_max_ms", "clock_back", "clock_fail", "clock_read_ms")
 SPECS = ("edge_spec", "bridge_spec", "sentinel_spec")
 SPEC_TYPE = {"edge_spec": "tempus_edge", "bridge_spec": "tempus_bridge", "sentinel_spec": "tempus_sentinel"}
 TERM_DEPTH = (1, 128)          # the literal ceiling is TRUST's (src/tempus/bees_tempus_frame.silica: depth_max)
-TERM_DEPTH_TEMPUS_1 = 6        # the literal of a tempus/1 frame's walk: what a node without the key is given
-KEYS = REQUIRED + ("clock_back_limit_s", "sentinels", "whitelist_cert_dir", "term_depth_max") + SPECS
+TERM_DEPTH_TEMPUS = 6        # the literal of a tempus/2 frame's walk: what a node without the key is given
+KEYS = REQUIRED + ("clock_back_limit_s", "sentinels", "whitelist_key_dir", "term_depth_max") + SPECS
 REMOVED = {
     "control_test_only": "no such key any more: the test-only tick and clock frames are not in the library; a test "
                          "program lists the test unit (src/tempus_test/bees_tempus_test.silica) in its build, and no "
                          "configuration turns them on (ruling of 2026-11-20 on OQ-20)",
     "whitelist_file": "not read by the Python extension: it gives what each whitelisted TRUST peer may call on a "
-                      "bridge, and this extension runs no bridge; give the certificates in whitelist_cert_dir (what "
+                      "bridge, and this extension runs no bridge; give the public keys in whitelist_key_dir (what "
                       "tempus nodes may call here is edge_spec)",
 }
 _IPV4 = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})")
@@ -141,46 +141,59 @@ def _producer(v):
     if not isinstance(kid, (bytes, bytearray)) or not 1 <= len(kid) <= 64:
         raise ConfigRefused(key, "the kid is not 1 to 64 bytes")
     if isinstance(pub, str):
-        if not re.fullmatch(r"[0-9a-fA-F]{64}", pub):
-            raise ConfigRefused(key, "the public key is not 32 bytes as 64 hex digits")
-        pub = bytes.fromhex(pub)
-    if not isinstance(pub, (bytes, bytearray)) or len(pub) != 32:
-        raise ConfigRefused(key, "the public key is not 32 bytes")
+        pub = _hex_file(pub, 2592)
+        if pub is None:
+            raise ConfigRefused(key, "the public key file does not hold an ML-DSA-87 public key (2592 bytes) as 5184 "
+                                "hex digits")
+    if not isinstance(pub, (bytes, bytearray)) or len(pub) != 2592:
+        raise ConfigRefused(key, "the public key is not 2592 bytes")
     return bytes(kid), bytes(pub)
 
 
+def _hex_file(path, size):
+    """the `size` bytes a file holds as hex digits (white space is ignored), or None"""
+    try:
+        with open(path, "rb") as f:
+            text = b"".join(f.read().split())
+    except OSError:
+        return None
+    if len(text) != 2 * size or not re.fullmatch(rb"[0-9a-f]+", text):
+        return None
+    return bytes.fromhex(text.decode("ascii"))
+
+
 def _whitelist(directory):
-    """[(name, fingerprint)] in the order of the names"""
-    key = "whitelist_cert_dir"
+    """[(name, public key)] in the order of the names"""
+    key = "whitelist_key_dir"
     if not os.path.isdir(directory):
         raise ConfigRefused(key, '"%s" is not a directory' % directory)
     out = []
     for name in sorted(os.listdir(directory)):
-        if not name.endswith(".pem") or name.endswith("-key.pem"):
+        if not name.endswith(".pub"):
             continue
-        try:
-            with open(os.path.join(directory, name), "rb") as f:
-                out.append((name, fingerprint(certificate_der(f.read()))))
-        except (OSError, Refused):
-            raise ConfigRefused(key, '"%s" is not a certificate that can be read' % name)
+        pub = _hex_file(os.path.join(directory, name), 1568)
+        if pub is None:
+            raise ConfigRefused(key, '"%s": a public key file holds an ML-KEM-1024 public key (1568 bytes) as 3136 hex '
+                                'digits, the form a node\'s provisioning run prints' % name)
+        out.append((name, pub))
     return out
 
 
-def _sentinels(v, names):
+def _sentinels(v, names, keys):
     key = "sentinels"
     if not isinstance(v, (list, tuple)) or not 1 <= len(v) <= 16:
-        raise ConfigRefused(key, "expected a list of 1 to 16 {Host, Port, CertName}")
+        raise ConfigRefused(key, "expected a list of 1 to 16 {Host, Port, KeyName}")
     out = []
     for it in v:
         if not isinstance(it, (list, tuple)) or len(it) != 3 or not isinstance(it[0], str) or not isinstance(it[2], str):
-            raise ConfigRefused(key, "a sentinel is {Host, Port, CertName}")
+            raise ConfigRefused(key, "a sentinel is {Host, Port, KeyName}")
         host, port, cert = it
         if not is_ipv4(host):
             raise ConfigRefused(key, '"%s" is not an IPv4 literal (the Python extension dials IPv4 literals only, as '
                                 'the Silica node does)' % host)
         if cert not in names:
-            raise ConfigRefused(key, '"%s" names no certificate of the tempus whitelist (whitelist_cert_dir)' % cert)
-        out.append(("%s:%d" % (host, _int(port, key, 1, 65535)), cert))
+            raise ConfigRefused(key, '"%s" names no public key file of the tempus whitelist (whitelist_key_dir)' % cert)
+        out.append(("%s:%d" % (host, _int(port, key, 1, 65535)), cert, keys[names.index(cert)]))
     return out
 
 
@@ -266,7 +279,7 @@ class NodeConfig:
     @property
     def depth(self):
         """the nesting limit of a call, cast or result frame: term_depth_max, or 6 when the configuration has none"""
-        return self.term_depth_max if self.term_depth_max is not None else TERM_DEPTH_TEMPUS_1
+        return self.term_depth_max if self.term_depth_max is not None else TERM_DEPTH_TEMPUS
 
 
 def node_config(values):
@@ -308,13 +321,13 @@ def node_config(values):
         v["clock_back_limit_s"] = None
     v["stores"] = dict(("tempus_" + s, _store(values[s], s)) for s in STORES)
     v["producer_kid"], v["producer_pub"] = _producer(values["producer_key"])
-    for k in ("identity_keyfile", "identity_certfile"):
-        v[k] = _str(values[k], k)
-    entries = _whitelist(_str(values["whitelist_cert_dir"], "whitelist_cert_dir")) if "whitelist_cert_dir" in values else []
-    v["whitelist_names"] = [name for name, _fp in entries]
-    v["whitelist"] = [fp for _name, fp in entries]
+    v["identity_keyfile"] = _str(values["identity_keyfile"], "identity_keyfile")
+    entries = _whitelist(_str(values["whitelist_key_dir"], "whitelist_key_dir")) if "whitelist_key_dir" in values else []
+    v["whitelist_names"] = [name for name, _pub in entries]
+    v["whitelist_keys"] = [pub for _name, pub in entries]
+    v["whitelist"] = [hashlib.sha512(pub).digest() for _name, pub in entries]
     if "sentinels" in values:
-        v["sentinels"] = _sentinels(values["sentinels"], v["whitelist_names"])
+        v["sentinels"] = _sentinels(values["sentinels"], v["whitelist_names"], v["whitelist_keys"])
     elif v["role"] != "sentinel":
         raise ConfigRefused("sentinels", "required unless the node is the first sentinel (role sentinel)")
     else:

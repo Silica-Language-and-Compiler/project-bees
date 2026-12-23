@@ -3,7 +3,9 @@
 //! bees_tempus_node@boot_why. Nothing has a default and nothing is clamped: a value outside its bounds refuses the
 //! start. Every field must be given: the struct has no Default, so leaving one out does not compile.
 use super::clock::{ClockBack, ClockFail};
+use crate::crypto::KemKey;
 use crate::frames::read_token;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PeerType {
@@ -50,11 +52,14 @@ pub struct StoreConfig {
     pub tick_ms: i64,
 }
 
-/// A sentinel the node joins through: an IPv4 literal and a port. Its TEMPUS certificate must be in the whitelist.
+/// A sentinel the node joins through: an IPv4 literal, a port and the sentinel's ML-KEM-1024 public key (1568 bytes).
+/// A sentinel is an address AND a key: a tempus/2 connection is dialed to a key. The key must also be in the
+/// whitelist, or the sentinel is refused at admission (whitelist_reject).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sentinel {
     pub host: String,
     pub port: i64,
+    pub key: Vec<u8>,
 }
 
 /// What one module of a permission spec permits: every function of it, or the functions listed with their arities.
@@ -110,9 +115,9 @@ impl Spec {
 }
 
 /// The nesting limit of a call, cast or result frame of a node whose configuration has no term_depth_max: the literal
-/// of every tempus/1 frame, so that such a node takes a call frame exactly as it takes every other frame (ruling NQ-28).
+/// of every tempus/2 frame, so that such a node takes a call frame exactly as it takes every other frame (ruling NQ-28).
 /// It is no default of the key: a node that serves calls must state the key.
-pub const TERM_DEPTH_TEMPUS_1: i64 = 6;
+pub const TERM_DEPTH_TEMPUS: i64 = 6;
 
 /// A configuration, or an identity, that the node refuses to start with. The text is what an operator reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,10 +143,11 @@ pub struct TempusConfig {
     pub edge: StoreConfig,
     pub bridge: StoreConfig,
     pub sentinel: StoreConfig,
-    /// The one current producer key: its kid (1 to 64 bytes) and the 32-byte Ed25519 public key.
+    /// The one current producer key: its kid (1 to 64 bytes) and the ML-DSA-87 public key, 2592 bytes.
     pub producer_kid: Vec<u8>,
     pub producer_key: Vec<u8>,
-    /// The `tempus` whitelist: the TEMPUS certificates (DER) of the bridges and sentinels this node accepts.
+    /// The `tempus` whitelist: the ML-KEM-1024 public keys (1568 bytes each) of the bridges and sentinels this node
+    /// accepts, in the order the audit lines number them. An entry's peer id is the SHA-512 of its key.
     pub whitelist: Vec<Vec<u8>>,
     pub shuffle_timeout_ms: i64,
     pub inflight_max: i64,
@@ -161,7 +167,7 @@ pub struct TempusConfig {
     pub bridge_spec: Spec,
     pub sentinel_spec: Spec,
     /// tempus.term_depth_max (ruling NQ-28): the nesting limit of a whole call, cast or result frame, 1 to 128. Required
-    /// when a spec is not Spec::None; None otherwise means TERM_DEPTH_TEMPUS_1 (6).
+    /// when a spec is not Spec::None; None otherwise means TERM_DEPTH_TEMPUS (6).
     pub term_depth_max: Option<i64>,
 }
 
@@ -194,7 +200,7 @@ impl TempusConfig {
 
     /// The nesting limit of call, cast and result frames: term_depth_max, or 6 when it is not stated.
     pub fn depth(&self) -> usize {
-        self.term_depth_max.unwrap_or(TERM_DEPTH_TEMPUS_1).max(1) as usize
+        self.term_depth_max.unwrap_or(TERM_DEPTH_TEMPUS).max(1) as usize
     }
 
     /// True when the listen address is a loopback address.
@@ -249,15 +255,18 @@ impl TempusConfig {
         if self.producer_kid.is_empty() || self.producer_kid.len() > 64 {
             return Some("tempus.producer_key: the kid is not 1 to 64 bytes".into());
         }
-        if self.producer_key.len() != 32 {
-            return Some("tempus.producer_key: the public key is not 32 bytes".into());
+        if self.producer_key.len() != 2592 {
+            return Some("tempus.producer_key: the public key is not 2592 bytes".into());
+        }
+        if self.whitelist.iter().any(|key| key.len() != 1568) {
+            return Some("tempus.whitelist: an entry is not an ML-KEM-1024 public key (1568 bytes)".into());
         }
         if self.sentinels.is_empty() {
             if self.role != PeerType::Sentinel {
                 return Some("tempus.sentinels: required unless the node is the first sentinel (role sentinel)".into());
             }
         } else if self.sentinels.len() > 16 {
-            return Some("tempus.sentinels: expected a list of 1 to 16 {Host, Port}".into());
+            return Some("tempus.sentinels: expected a list of 1 to 16 {Host, Port, KeyName}".into());
         }
         for s in &self.sentinels {
             if !is_ipv4(&s.host) {
@@ -265,6 +274,9 @@ impl TempusConfig {
             }
             if let Some(why) = bound("sentinels", s.port, 1, 65535) {
                 return Some(why);
+            }
+            if s.key.len() != 1568 {
+                return Some(format!("tempus.sentinels: the key of \"{}:{}\" is not an ML-KEM-1024 public key (1568 bytes)", s.host, s.port));
             }
         }
         const SPECS: [(&str, PeerType); 3] = [("edge_spec", PeerType::Edge), ("bridge_spec", PeerType::Bridge), ("sentinel_spec", PeerType::Sentinel)];
@@ -295,13 +307,12 @@ impl TempusConfig {
     }
 }
 
-/// The node's TEMPUS identity, passed by the application as bytes: the 32-byte Ed25519 private seed, the certificate
-/// self-signed over that key (DER), the producer's token, and the address other nodes dial ("a.b.c.d:port").
-/// The node makes its key from the seed when it is created and keeps no copy of the seed.
+/// The node's TEMPUS identity, passed by the application: its ML-KEM-1024 key (made once with KemKey::generate, kept
+/// as a PKCS#8 PEM file with KemKey::to_pkcs8_pem and read back with KemKey::from_pkcs8_pem), the producer's token
+/// for that key, and the address other nodes dial ("a.b.c.d:port"). The key is shared with the node, never copied out.
 #[derive(Clone)]
 pub struct NodeIdentity {
-    pub seed: Vec<u8>,
-    pub certificate_der: Vec<u8>,
+    pub key: Arc<KemKey>,
     pub token: Vec<u8>,
     pub address: String,
 }

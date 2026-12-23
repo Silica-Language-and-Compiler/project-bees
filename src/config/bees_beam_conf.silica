@@ -16,8 +16,8 @@
 // K:
 // { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64,
 //   frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)],
-//   listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean,
-//   redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean,
+//   listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean,
+//   redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean,
 //   tls_server_spec: string }
 //
 //   listener_address   the carrier's listen text: "listen:PORT" (127.0.0.1 or localhost) or "listen:any:PORT" (0.0.0.0), ""
@@ -43,6 +43,7 @@ fn at(s: string, i: int64) -> int64 {
     produces pure b end
 }
 fn num(n: int64) -> string { bees_check@num(n) }
+fn unum(n: uint64) -> string { bees_check@unum(n) }
 fn nul() -> string {
     sequence proc[mem(normal), transport]
         xs: List[int64, mem(normal)] <- [0];
@@ -83,8 +84,8 @@ fn count(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name: string
 }
 
 // one link's values: a dial-role link's own address; a listen-role link's the listener's
-fn one_link(l: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, listener: string, lport: int64, open_ms: int64, epmd_port: int64, own: string) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
-    tail: string <- concat(":", num(open_ms));
+fn one_link(l: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, listener: string, lport: int64, open_ms: uint64, epmd_port: int64, own: string) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
+    tail: string <- concat(":", unum(open_ms));
     addr: string <- case l.dials of {
         true -> case l.by_epmd of { true -> ""; false -> concat(cat3(l.host, ":", num(l.port)), tail) };
         false -> listener
@@ -121,7 +122,7 @@ fn no_in() -> List[{ by_epmd: boolean, dials: boolean, host: string, name: strin
         e: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] <- []
     produces pure e end
 }
-fn links_from(rev: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], listener: string, lport: int64, open_ms: int64, epmd_port: int64, own: string, acc: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)]) -> List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] {
+fn links_from(rev: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], listener: string, lport: int64, open_ms: uint64, epmd_port: int64, own: string, acc: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)]) -> List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)] {
     case rev of {
         []: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)] -> acc;
         [h: { by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, t: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)]] ->
@@ -162,11 +163,11 @@ fn link_summary(xs: List[{ by_epmd: boolean, dials: boolean, host: string, name:
     }
 }
 
-fn derive(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
+fn derive(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, tls_verify: string, transport: string }, links: List[{ by_epmd: boolean, dials: boolean, host: string, name: string, port: int64 }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64 }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 }, tls: { ca_file: string, cert_file: string, key_file: string } }) -> { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string } {
     tls: boolean <- c.auth.transport == "tls";
     cookie: boolean <- c.auth.auth == "cookie";
     listens: boolean <- any_listen(c.links);
-    open_ms: int64 <- c.time.open_ms;
+    open_ms: uint64 <- c.time.open_ms;
     epmd_port: int64 <- c.net.epmd.port;
     listener: string <- case listens of { true -> concat(listen_form(c.net.listen_address), num(c.net.listen_port)); false -> "" };
     own: string <- case tls of { true -> concat(concat(z(c.tls.cert_file), z(c.tls.key_file)), concat(z(c.tls.ca_file), z("0"))); false -> "" };
@@ -181,21 +182,21 @@ fn derive(c: { auth: { auth: string, cookie_file: string, redial: { initial_ms: 
     };
     transport: string <- case tls of { true -> concat("tls tls_verify=", c.auth.tls_verify); false -> "tcp" };
     s1: string <- cat3(cat3("[bees] mode=beam node=", c.node.name, " transport="), transport, cat3(" auth=", c.auth.auth, cat3(" creation=", num(c.node.creation), "")));
-    s2: string <- cat3(cat3(" epmd=", c.net.epmd.mode, " epmd_port="), num(epmd_port), cat3(" net_tick io_ms=", num(c.time.io_ms), cat3(" tick_ms=", num(c.time.tick_ms), " ")));
+    s2: string <- cat3(cat3(" epmd=", c.net.epmd.mode, " epmd_port="), num(epmd_port), cat3(" net_tick io_ms=", unum(c.time.io_ms), cat3(" tick_ms=", unum(c.time.tick_ms), " ")));
     s3: string <- cat3(link_summary(c.links), " frame_size_max=", num(c.time.frame_max));
     { auth_cookie: cookie, banner: banner, cookie_path: c.auth.cookie_file, creation: c.node.creation,
-      epmd_address: cat3(cat3("127.0.0.1:", num(epmd_port), ":"), num(open_ms), ""), epmd_port: epmd_port, frame_max: c.time.frame_max,
-      io_ms: to_uint64(c.time.io_ms), links: links_from(rev_in(c.links, no_in()), listener, c.net.listen_port, open_ms, epmd_port, own, no_links()),
-      listener_address: listener, listens: listens, node_short: short(c.node.name), open_ms: open_ms, open_text: num(open_ms),
+      epmd_address: cat3(cat3("127.0.0.1:", num(epmd_port), ":"), unum(open_ms), ""), epmd_port: epmd_port, frame_max: c.time.frame_max,
+      io_ms: c.time.io_ms, links: links_from(rev_in(c.links, no_in()), listener, c.net.listen_port, open_ms, epmd_port, own, no_links()),
+      listener_address: listener, listens: listens, node_short: short(c.node.name), open_ms: open_ms, open_text: unum(open_ms),
       redial: c.auth.redial.on, redial_initial_ms: c.auth.redial.initial_ms, redial_max_ms: c.auth.redial.max_ms,
-      register_epmd: listens and c.net.epmd.mode == "external", summary: cat3(s1, s2, s3), tick_ms: to_uint64(c.time.tick_ms), tls: tls,
+      register_epmd: listens and c.net.epmd.mode == "external", summary: cat3(s1, s2, s3), tick_ms: c.time.tick_ms, tls: tls,
       tls_server_spec: own }
 }
 
-fn link_of(k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, i: int64) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
+fn link_of(k: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, i: int64) -> { address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean } {
     nth(k.links, i)
 }
 
-fn hold(m: int64, st: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> (:reply, { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: int64, open_text: string, redial: boolean, redial_initial_ms: int64, redial_max_ms: int64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) {
+fn hold(m: int64, st: { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) -> (:reply, { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }, { auth_cookie: boolean, banner: string, cookie_path: string, creation: int64, epmd_address: string, epmd_port: int64, frame_max: int64, io_ms: uint64, links: List[{ address: string, by_epmd: boolean, client_spec: string, dials: boolean, epmd_lookup_address: string, host: string, name: string, peer_short: string, port: int64, resolve: boolean }, mem(normal)], listener_address: string, listens: boolean, node_short: string, open_ms: uint64, open_text: string, redial: boolean, redial_initial_ms: uint64, redial_max_ms: uint64, register_epmd: boolean, summary: string, tick_ms: uint64, tls: boolean, tls_server_spec: string }) {
     (:reply, st, st)
 }

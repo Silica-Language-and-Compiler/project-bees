@@ -1,9 +1,15 @@
 // A usable example, to be used carefully. See README.md in the directory above.
 //
-// One tempus/1 connection of a node (design sections 4, 5, 8 and 10), dialed or accepted: the same until the request.
-// The order, the checks, the audit events and their texts are those of src/tempus/dangerous_bees_tempus_conn.silica
-// and of the TLS link under it. Any violation closes with no reply (the one exception is key_rotated) and writes one
-// audit line. It runs on a thread of its own with copies of the node's values (ConnValues), and blocks only on its
+// One tempus/2 connection of a node (design sections 4, 5, 8 and 10; development-plan/semp-pqnoise.md 14.12), dialed
+// or accepted: the same until the request. The order, the checks, the audit events and their texts are those of the
+// Silica node (src/tempus/dangerous_bees_tempus_conn.silica and the session link under it), as the Python extension's
+// node writes them and as the recorded outputs of the trials show them. Any violation closes with no reply (the one exception is key_rotated) and writes one
+// audit line. An audit line about the connection names the PROVEN peer: the first 16 hex digits of the SHA-512 of the
+// ML-KEM-1024 key the pqIK handshake proved the other side holds (accepted: the initiator's static key; dialed: the
+// key that was dialed), from the moment admission begins and before the peer's advert is read. Never an id that an
+// advert, a descriptor or a frame claims: a caller cannot put another peer's id into this node's lines. peer=- stays
+// where no handshake has completed and on pq_established, inflight_refused, clock_refused and clock_stopped, as on
+// the Silica node and the Python node. It runs on a thread of its own with copies of the node's values (ConnValues), and blocks only on its
 // own connection, which has ONE time bound from the dial or the accept to the close (ruling NQ-14).
 using System;
 using System.Collections.Generic;
@@ -33,7 +39,7 @@ namespace Bees.Tempus
             string why = PreWhy(d, kid, now, skew, store, out Token t);
             if (why != null) return why;
             if (!Crypto.PeerId(d.Pub).AsSpan().SequenceEqual(d.Id)) return "id is not the SHA-512 of pub";
-            if (!Crypto.Ed25519Verify(producerKey, t.Payload, t.Sig)) return "the signature does not verify";
+            if (!Crypto.MlDsa87Verify(producerKey, t.Payload, t.Sig, Crypto.TokenContext())) return "the signature does not verify";
             return null;
         }
 
@@ -43,7 +49,7 @@ namespace Bees.Tempus
         // this node say the same.
         static readonly HashSet<string> WireAtoms = new HashSet<string>
         {
-            "advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done",
+            "advert", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done",
             "tempus_edge", "tempus_bridge", "tempus_sentinel", "d", "id", "pub", "addr", "nonce", "sig", "kid", "store", "entries", "age", "n", "sub", "typ",
             "nbf", "exp", "t", "ver", "req_id", "m", "f", "a", "args", "opts", "value", "token", "deadline_ms", "hello", "token_present", "token_issue",
             "call", "cast", "result", "goaway", "erlang", "bad_version", "truncated", "trailing_bytes", "bad_tag", "too_large", "too_deep", "too_long",
@@ -60,9 +66,9 @@ namespace Bees.Tempus
         // none of the keys of OnceKeys twice, nested at most `depth` deep, with no trailing bytes. Depth is counted as
         // check counts it: a value of the frame's map is at depth 1, each list, tuple or map adds one for its elements.
         // The same walk as structure_reason of the Python extension (bees_tempus_codec.py), check by check and in the
-        // same order. (check also bounds args at 131072 bytes; a body is at most 131072 bytes, so no args is ever longer.)
+        // same order. (check also bounds args at 1048576 bytes; a body is at most 1048576 bytes, so no args is ever longer.)
         //
-        // The nesting limit (ruling NQ-28 of 2026-11-30): a frame of tempus/1 is nested at most 6 (TempusDepth), a
+        // The nesting limit (ruling NQ-28 of 2026-11-30): a frame of tempus/2 is nested at most 6 (TempusDepth), a
         // literal. TRUST's frames (call, cast, result) are nested at most the node's term_depth_max, under the literal
         // ceiling DepthCeiling (128, TRUST's). The walk runs before `t` is known, so KindAt walks with 6 and only when
         // that walk says too_deep walks again with the limit, and takes the frame only when its t is call, cast or result.
@@ -72,7 +78,7 @@ namespace Bees.Tempus
         // The atoms a node holds: those of WireAtoms, and, on a node that serves calls, the atoms of its call table (the
         // modules and functions it exports and the atoms its application lists, as a Silica program's own atoms file).
 
-        /// The literal nesting limit of every frame of tempus/1.
+        /// The literal nesting limit of every frame of tempus/2.
         public const int TempusDepth = 6;
         /// The literal ceiling of the nesting of a call, cast or result frame (TRUST's term_depth_max ceiling; ruling NQ-28).
         public const int DepthCeiling = 128;
@@ -205,7 +211,7 @@ namespace Bees.Tempus
         }
 
         /// The structure check a node makes on every frame before it looks at its kind, in the Silica node's order and
-        /// with its reasons, with the literal limit of tempus/1 (6) and the atoms of WireAtoms: "" when the body passes,
+        /// with its reasons, with the literal limit of tempus/2 (6) and the atoms of WireAtoms: "" when the body passes,
         /// else the reason.
         public static string StructureReason(byte[] body) => StructureReason(body, TempusDepth, null);
 
@@ -242,8 +248,8 @@ namespace Bees.Tempus
         /// The name of a frame's kind (the atom under `t`), or null when the body is refused by the walk with the
         /// literal ceiling for TRUST's frames (bees_tempus_frame@kind). why says why such a body is no request, in the
         /// Silica node's words: the walk's reason, or "unknown kind" for a body that passes it. Every frame is walked
-        /// first, whatever its kind: a call or a cast whose args hold tuples or floats is a call or a cast; a tempus/1
-        /// frame that passes the walk is then read by its kind's decoder (Frames.ReadBody), which reads tempus/1's
+        /// first, whatever its kind: a call or a cast whose args hold tuples or floats is a call or a cast; a tempus/2
+        /// frame that passes the walk is then read by its kind's decoder (Frames.ReadBody), which reads tempus/2's
         /// subset only and says what it refuses.
         public static string KindOf(byte[] bytes, out string why) => KindAt(bytes, DepthCeiling, null, out why);
 
@@ -362,23 +368,28 @@ namespace Bees.Tempus
             public Ended(string ev, byte[] kid = null) { Event = ev; Kid = kid; }
         }
 
+        const string PqRefused = "the session engine refused a handshake message or a transport message; the connection is closed";
+        const string PqTimeout = "the handshake was not finished in time; the connection is closed";
+
         readonly TempusNode node;
         readonly ConnValues v;
         readonly string tag;
         Descriptor peer;
+        // the proven peer: SHA-512 of the key of the handshake, set when admission begins (before the peer's advert is
+        // read); null until then. The only id an audit line of this connection names.
+        byte[] proven;
         Conn conn;
-        Certificate certificate;
         // Ruling NQ-19: an accepted peer's refusals are told to the node, which on a node that serves calls raises that
         // peer's score. accepted: this is an accepted connection past the node's own refusals (inflight, clock); cid its
         // number; stage, as the phases of src/tempus/dangerous_bees_tempus_conn.silica: 2 the advert and its checks, 3 the
-        // identity hash, 4 the producer's signature, 5 and on from the proof of possession (the token is then verified).
+        // identity hash, 4 the producer's signature, 5 and on once the peer is admitted (the token is then verified).
         bool accepted;
         int cid;
         int stage;
 
         internal NodeConn(TempusNode node, ConnValues v, string tag) { this.node = node; this.v = v; this.tag = tag; }
 
-        void Audit(string ev, string what) => node.Say("[tempus audit] " + ev + " peer=" + (peer?.Id8() ?? "-") + " " + what + " " + tag);
+        void Audit(string ev, string what) => node.Say("[tempus audit] " + ev + " peer=" + (proven == null ? "-" : Hex.Of(proven, 8)) + " " + what + " " + tag);
 
         Ended Refuse(string ev, string what)
         {
@@ -387,15 +398,15 @@ namespace Bees.Tempus
             return new Ended(ev);
         }
 
-        // report() of the Silica connection actor: only an accepted peer whose certificate key is known; not this node's
-        // own failure (internal_error) and not a peer's close (closed_by_peer is no refusal). Before the producer's
-        // signature has verified only the id goes (the SHA-512 of the certificate's key; at stage 4 the advert's id,
-        // which was checked to be that hash); from the proof of possession on, the descriptor. Stage 3 (the id is not
-        // the hash of pub) is not told, as in the Silica actor.
+        // report() of the Silica connection actor: only an accepted peer whose key the handshake proved; not this node's
+        // own failure (internal_error) and not a peer's close (closed_by_peer is no refusal). The identity is never the
+        // advert's word alone. Before the producer's signature has verified only the id goes (the SHA-512 of the key
+        // of the handshake; at stage 4 the advert's id, which was checked to be that hash); once the peer is admitted,
+        // the descriptor. Stage 3 (the id is not the hash of pub) is not told here.
         void Report(string ev)
         {
-            if (!accepted || ev == "internal_error" || ev == "closed_by_peer" || certificate?.Ed25519Key == null || certificate.Ed25519Key.Length != 32) return;
-            if (stage == 2) node.PeerRefused(ev, Crypto.PeerId(certificate.Ed25519Key), null, cid);
+            if (!accepted || ev == "internal_error" || ev == "closed_by_peer" || conn?.PeerKey == null || conn.PeerKey.Length != Crypto.PubBytes) return;
+            if (stage == 2) node.PeerRefused(ev, proven ?? Crypto.PeerId(conn.PeerKey), null, cid);
             else if (stage == 4) node.PeerRefused(ev, peer.Id, null, cid);
             else if (stage >= 5) node.PeerRefused(ev, null, peer, cid);
         }
@@ -403,34 +414,18 @@ namespace Bees.Tempus
         /// The kind of a received frame, walked with the literal ceiling for TRUST's frames and the atoms the node holds.
         string Kind(byte[] bytes, out string why) => NodeChecks.KindAt(bytes, NodeChecks.DepthCeiling, v.Atoms, out why);
 
-        // TLS on a connected socket, and what tempus/1 requires of it; Ended after the audit line.
-        void Handshake(Socket socket, bool client)
+        // The PQNoise handshake on a connected socket; Ended after the audit line. Dialing: to the holder of key, with
+        // this node's token as the payload of message 1. Listening: the handshake, and then the dialer's first sealed
+        // message is read, so that the key is the peer's. A connection that ends before that leaves no line, as on
+        // the Silica node: until then nothing says who the peer is, and anyone can open and close a connection.
+        void Handshake(Socket socket, bool client, byte[] key)
         {
-            string side = client ? "client" : "server";
-            conn = new Conn(socket, client ? node.ClientContext : node.ServerContext, client, v.Deadline);
-            var stop = conn.Handshake();
-            if (stop != Stop.None)
-            {
-                string why = conn.Why;
-                if (stop == Stop.Timeout) throw Refuse("timeout", "stage tls_handshake, as " + side);
-                if (stop == Stop.TlsFailed)
-                {
-                    // the listener's own refusal of the dialer's protocols (the fatal alert of the ALPN callback)
-                    if (why.Contains("no application protocol") || why.Contains("callback failed"))
-                        throw Refuse("alpn_mismatch", "the peer did not agree on ALPN tempus/1, as " + side);
-                    if (why.Contains("peer did not return a certificate"))
-                        throw Refuse("tls_verify_failed", "the peer presented no certificate, as " + side);
-                    throw Refuse("tls_handshake_failed", "the TLS 1.3 handshake failed (alert, version, group, suite or signature outside the tempus/1 profile), as " + side);
-                }
-                throw Refuse("closed_by_peer", "stage tls_handshake, as " + side);
-            }
-            if (conn.SelectedAlpn != Tls.Alpn) throw Refuse("alpn_mismatch", "the peer did not agree on ALPN tempus/1, as " + side);
-            certificate = conn.PeerCertificate();
-            if (certificate == null) throw Refuse("tls_verify_failed", "the peer presented no certificate, as " + side);
-            if (!string.Equals(conn.GroupName, Tls.Group, StringComparison.OrdinalIgnoreCase))
-                throw Refuse("tls_group_refused", "the connection did not negotiate X25519MLKEM768, the only key exchange of the tempus/1 profile, as " + side);
-            if (certificate.Ed25519Key == null) throw Refuse("tempus_cert_key", "the peer certificate's key is not Ed25519, as " + side);
-            Audit("tls_established", conn.TlsVersion + " " + Tls.Group + " " + conn.SuiteName + " alpn " + Tls.Alpn + ", mutual, as " + side);
+            conn = new Conn(socket, v.Deadline);
+            var stop = client ? conn.Initiate(v.Me.Key, key, v.Me.Token) : conn.Respond(v.Me.Key);
+            if (stop == Stop.Timeout) throw Refuse("pq_handshake_timeout", PqTimeout);
+            if (stop == Stop.Failed) throw Refuse("pq_refused", PqRefused);
+            if (stop != Stop.None) throw new Ended("closed_by_peer");
+            Audit("pq_established", Wire.Protocol + ", prologue " + Wire.Prologue + ", mutual, as " + (client ? "initiator" : "responder: the initiator's first message opened"));
         }
 
         byte[] Next(string stage)
@@ -449,17 +444,21 @@ namespace Bees.Tempus
             catch (InvalidCastException) { throw Refuse(ev, "unknown kind"); }
         }
 
-        // Admission, the same at both ends (design sections 4 and 5). Returns the type in the peer's token.
+        // Admission, the same at both ends (design sections 4 and 5; semp-pqnoise.md 14.12): this node's advert at once
+        // (a dialer's is the first sealed message of the session; a listener has read that message by now), then the
+        // peer's advert, checked against the key of the handshake. There is no challenge and no response: the session
+        // is the proof of possession. Returns the type in the peer's token.
         string Admit()
         {
             stage = 2;
+            proven = Crypto.PeerId(conn.PeerKey);
             conn.Send(Frames.Frame(Frames.Advert(v.Me.Descriptor())));
             var first = Next("advert");
             if (Kind(first, out _) != "advert") throw Refuse("protocol_error", "the first frame is not an advert");
             var d = Read<Body.Advert>("protocol_error", first, Frames.EntriesMax).D;
             peer = d;
-            // the channel binding: the advert's pub must be the key of the certificate the handshake proved the peer holds
-            if (!certificate.Ed25519Key.AsSpan().SequenceEqual(d.Pub)) throw Refuse("binding_refused", "the advert's pub is not the key of the peer's TLS certificate");
+            // the channel binding: the advert's pub must be the key the handshake proved the peer holds
+            if (!conn.PeerKey.AsSpan().SequenceEqual(d.Pub)) throw Refuse("binding_refused", "the advert's pub is not the key of the handshake");
             string why = NodeChecks.PreWhy(d, v.Kid, v.Now, v.Skew, null, out Token token);
             if (why == "key_rotated")
             {
@@ -467,42 +466,31 @@ namespace Bees.Tempus
                 // until it closes or the connection's bound passes, so that a reset cannot destroy the frame
                 conn.Send(Frames.Frame(Frames.KeyRotated(v.Kid)));
                 Audit("key_rotated", "the peer's token is under another kid; it was told the current one");
-                while (conn.Read(out _) != null) { }
+                conn.Drain();
                 throw new Ended("key_rotated_sent");
             }
             if (why != null) throw Refuse("admission_refused", why);
             string typ = token.Typ;
-            int listed = v.Whitelist.ToList().IndexOf(certificate.Fingerprint);
-            if (typ == "tempus_edge" && listed >= 0) throw Refuse("whitelist_reject", "a certificate of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel");
-            if (typ != "tempus_edge" && listed < 0) throw Refuse("whitelist_reject", "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist");
+            int listed = v.Whitelist.ToList().IndexOf(Hex.Of(Crypto.PeerId(conn.PeerKey)));
+            if (typ == "tempus_edge" && listed >= 0) throw Refuse("whitelist_reject", "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel");
+            if (typ != "tempus_edge" && listed < 0) throw Refuse("whitelist_reject", "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist");
             stage = 3;
             if (!Crypto.PeerId(d.Pub).AsSpan().SequenceEqual(d.Id)) throw Refuse("admission_refused", "id is not the SHA-512 of pub");
             stage = 4;
-            if (!Crypto.Ed25519Verify(v.ProducerKey, token.Payload, token.Sig)) throw Refuse("admission_refused", "the signature does not verify");
+            if (!Crypto.MlDsa87Verify(v.ProducerKey, token.Payload, token.Sig, Crypto.TokenContext())) throw Refuse("admission_refused", "the signature does not verify");
             stage = 5;
-            var nonce = node.Nonce();
-            if (nonce == null || nonce.Length != 32) throw Refuse("internal_error", "random bytes refused");
-            conn.Send(Frames.Frame(Frames.Challenge(nonce)));
-            var second = Next("challenge");
-            switch (Kind(second, out _))
-            {
-                case "key_rotated":
-                {
-                    var named = Read<Body.KeyRotated>("protocol_error", second, Frames.EntriesMax).Kid;
-                    Audit("key_rotated", "the peer says this node's token is under another kid than its current one");
-                    throw new Ended("key_rotated", named);
-                }
-                case "pop_challenge": break;
-                default: throw Refuse("protocol_error", "a challenge was expected");
-            }
-            var theirs = Read<Body.Challenge>("protocol_error", second, Frames.EntriesMax).Nonce;
-            conn.Send(Frames.Frame(Frames.Response(v.Me.Prove(theirs))));
-            var third = Next("response");
-            if (Kind(third, out _) != "pop_response") throw Refuse("pop_failed", "a response was expected");
-            var sig = Read<Body.Response>("pop_failed", third, Frames.EntriesMax).Sig;
-            if (!Crypto.Ed25519Verify(d.Pub, Crypto.Concat(nonce, d.Token), sig)) throw Refuse("pop_failed", "the proof of possession does not verify");
-            Audit("admitted", typ + (listed >= 0 ? ", tempus whitelist entry " + listed : ", token and proof of possession"));
+            Audit("admitted", typ + (listed >= 0 ? ", tempus whitelist entry " + listed : ", token and handshake"));
             return typ;
+        }
+
+        // The frame read after admission (a dialer's reply, a listener's request), unless it is the peer's key_rotated
+        // frame: the peer says this node's token is under another kid than its current one. Ended with the kid then.
+        byte[] RotatedOr(byte[] bytes)
+        {
+            if (Kind(bytes, out _) != "key_rotated") return bytes;
+            var named = Read<Body.KeyRotated>("protocol_error", bytes, Frames.EntriesMax).Kid;
+            Audit("key_rotated", "the peer says this node's token is under another kid than its current one");
+            throw new Ended("key_rotated", named);
         }
 
         // A frame of entries: its bounds, then every entry verified without contact. One bad entry refuses the whole frame.
@@ -517,23 +505,26 @@ namespace Bees.Tempus
             return b;
         }
 
-        // expect: the callee's id for a call (the request goes to that peer or to no one), null for gossip's own dials
-        internal Dialed Dial(string addr, byte[] request, byte[] expect = null)
+        // key: the public key of the peer dialed (a tempus/2 connection is dialed to a key: a sentinel's is in the
+        // configuration, any other peer's in its descriptor). expect: the callee's id for a call (the request goes to
+        // that peer or to no one), null for gossip's own dials
+        internal Dialed Dial(string addr, byte[] key, byte[] request, byte[] expect = null)
         {
-            var socket = Client.Connect(Tls.EndPoint(addr), v.Deadline, out _);
+            if (key == null || key.Length != Crypto.PubBytes) return new Dialed { Failed = "connect_failed" };
+            var socket = Client.Connect(Wire.EndPoint(addr), v.Deadline, out _);
             if (socket == null) return new Dialed { Failed = "connect_failed" };
             // sent: the peer was admitted and the request sent (the Silica actor's phase 10 and on: m 1 of its message 61)
             bool sent = false;
             try
             {
-                try { Handshake(socket, true); }
+                try { Handshake(socket, true, key); }
                 catch (Ended) { return new Dialed { Failed = "connect_failed" }; }
                 string typ = Admit();
-                // the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+                // the id admission established (SHA-512 of the handshake's key, checked against the advert), never one a frame claims
                 if (expect != null && !peer.Id.AsSpan().SequenceEqual(expect)) return new Dialed { Failed = Dialed.Unexpected, Peer = peer };
                 conn.Send(Frames.Frame(request));
                 sent = true;
-                var reply = Next("reply");
+                var reply = RotatedOr(Next("reply"));
                 switch (Kind(reply, out _))
                 {
                     case "shuffle_reply":
@@ -566,7 +557,7 @@ namespace Bees.Tempus
             this.cid = cid;
             try
             {
-                Handshake(raw, false);
+                Handshake(raw, false, null);
                 switch (refusal)
                 {
                     case "inflight_refused": throw Refuse(refusal, "more accepted connections than inflight_max: closed at once");
@@ -575,7 +566,7 @@ namespace Bees.Tempus
                 }
                 accepted = true;
                 string typ = Admit();
-                var bytes = Next("request");
+                var bytes = RotatedOr(Next("request"));
                 string kind = Kind(bytes, out string why);
                 PeerRequest rq;
                 switch (kind)
@@ -596,7 +587,7 @@ namespace Bees.Tempus
                         rq = new PeerRequest { Cid = cid, Kind = kind, Bytes = bytes, Peer = peer, Typ = typ };
                         break;
                     default:
-                        // a frame of no kind of tempus/1, the test unit's tick and clock among them: refused like any
+                        // a frame of no kind of tempus/2, the test unit's tick and clock among them: refused like any
                         // frame that is not a request. This extension holds no code that could do otherwise.
                         throw Refuse("protocol_error", "not a request: " + why);
                 }

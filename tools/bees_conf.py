@@ -240,14 +240,13 @@ BEAM_OPTS = {
 TRUST_OPTS = {
     "port": Opt("int", 6469, 1, 65535),
     "listen_address": Opt("str", required="in the selected mode's section (R6)"),
-    "tls_opts": Opt("tls", required="unless plaintext_test_only"),
-    "client_tls_opts": Opt("tls"),
+    "identity_handle": Opt("int", None, 1, 9223372036854775807, required="in mode trust"),
+    "identity_fingerprint": Opt("str", required="in mode trust"),
     "whitelist_file": Opt("path", when="build", why="the stand-in compiles the whitelist into the permission gate and one "
                           "registered name per entry (atoms, D16); a boot reader needs a data-driven gate and a name pool"),
-    "whitelist_cert_dir": Opt("str", "certs", when="build", why="read with the whitelist"),
+    "whitelist_key_dir": Opt("str", "keys", when="build", why="read with the whitelist"),
     "whitelist_default_spec": Opt("spec", "none"),
     "whitelist_autoload": Opt("bool", False),
-    "classical_allowed_certs": Opt("strlist", [], when="build", why="D44: the marker is compiled into the generated peer table with the whitelist"),
     "server_pins_file": Opt("path", when="build", why="one registered client cache per pinned server (atoms)"),
     "call_timeout_ms": Opt("int", 5000, 1, 600000),
     "suspicion_limit": Opt("int", 3, 0, 1000),
@@ -265,7 +264,6 @@ TRUST_OPTS = {
     "session": Opt("session"),
     "acceptors": Opt("int", None, 1, 1024),
     "session_slots_max": Opt("int", None, 1, 1000000),
-    "plaintext_test_only": Opt("bool", False),
 }
 # THE ONE SWITCH of the owner's ruling on N5 Q1 (2026-11-18): "a node without a `session` key multiplexes, with the defaults
 # of bees-config-file.md 5.3". False: such a node serves and calls one request per connection (B1, N3's actors), as before N5.
@@ -281,7 +279,12 @@ TLS_KEYS = ("certfile", "keyfile", "cacertfile")
 TLS_REQUIRED = ("certfile", "keyfile")   # D43: cacertfile is optional; without it peer trust is the pin and the whitelist alone
 SEMP_RENAMED = {"token_ttl_ms": "token_ttl_sec (seconds; bees-config-file.md section 7)",
                 "rpc_api": "nothing: the module table is built at build time", "host_app": "nothing: paths are relative to bees.config",
-                "unsafe": "nothing", "unsafe_cookie": "nothing", "alpn": "nothing: the ALPN is fixed at trust/1",
+                "unsafe": "nothing", "unsafe_cookie": "nothing", "alpn": "nothing: TRUST has no TLS (roadmap D60)",
+                "tls_opts": "nothing: TRUST has no TLS (roadmap D60); the node's identity is identity_handle and identity_fingerprint",
+                "client_tls_opts": "nothing: TRUST has no TLS (roadmap D60); a node has one identity",
+                "whitelist_cert_dir": "whitelist_key_dir: a peer is known by its public key file, not a certificate",
+                "classical_allowed_certs": "nothing: TRUST has no classical key exchange (roadmap D60)",
+                "plaintext_test_only": "nothing: TRUST's only link is PQNoise through PQC_encrypt",
                 "enabled": "the top-level mode (section 5.2)", "sname": "node.name (section 5.2)"}
 SECTIONS = (("node", NODE_OPTS), ("beam", BEAM_OPTS), ("trust", TRUST_OPTS))
 
@@ -412,15 +415,21 @@ def check_file(base, rel, line, path, what):
     return full
 
 
-def fingerprint(path):
-    """SHA-512 of the certificate's full DER (D11): the DER inside a PEM file, else the file's bytes"""
-    import base64
-    with open(path, "rb") as fh:
-        data = fh.read()
-    m = re.search(rb"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", data, re.S)
-    if m:
-        data = base64.b64decode(b"".join(m.group(1).split()))
-    return hashlib.sha512(data).hexdigest()
+PUBLIC_KEY_FORM = ("a public key file holds an ML-KEM-1024 public key (1568 bytes) as 3136 hex digits, the form a node's "
+                   "provisioning run prints")
+
+
+def public_key(path):
+    """The ML-KEM-1024 public key (1568 bytes) a public key file holds, or None when the file is not one. The file is text:
+    3136 hex digits, as a node's provisioning run prints the key (`[trust] public key: ...`); white space is ignored."""
+    try:
+        with open(path, "rb") as fh:
+            text = b"".join(fh.read().split())
+    except OSError:
+        return None
+    if len(text) != 3136 or not re.fullmatch(rb"[0-9a-f]+", text):
+        return None
+    return bytes.fromhex(text.decode("ascii"))
 
 
 # ---------------------------------------------------------------- addresses (N1: what the language's carrier can do)
@@ -847,16 +856,6 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
             v[k] = want_r(want_bool, E, node, p)
         elif o.kind == "spec":
             v[k] = want_r(parse_spec, E, node, p)
-        elif o.kind == "strlist":
-            if node.kind != "list":
-                raise E(line, p, "expected a list of certificate names, for example [\"board.pem\"]")
-            names = [want_r(want_str, E, it, p) for it in node.value]
-            if len(set(names)) != len(names):
-                raise E(line, p, "a certificate is named twice")
-            v[k] = names
-        elif o.kind == "tls":
-            d = proplist_r(node, p, TLS_KEYS, E)
-            v[k] = {kk: (want_r(want_str, E, vv, f"{p}.{kk}"), ln) for kk, (vv, ln) in d.items()}
         elif o.kind == "session":
             if node.kind != "map":
                 raise E(line, p, "expected a map of max_inflight, max_age_ms, idle_ms, max_calls, drain_ms")
@@ -896,37 +895,23 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
     v["active"] = True
     if v["listen_address"] is None:
         raise E(sl, "trust.listen_address", "required in mode trust; there is no default (R6)")
-    # N4.1: without plaintext_test_only the node speaks TRUST over mutual TLS 1.3 (the engine over the programmer's OpenSSL,
-    # native/tls; the profile is fixed, inter-nodal-modes 3.2); tls_opts is then required with all three keys
-    v["tls"] = not v["plaintext_test_only"]
-    if v["plaintext_test_only"] and not is_loopback(v["listen_address"]):
-        raise E(lines["listen_address"], "trust.listen_address",
-                f"plaintext_test_only binds a loopback address only ({v['listen_address']} is not loopback; no "
-                "authentication, no encryption)")
-    if v["tls"]:
-        if v["tls_opts"] is None:
-            raise E(sl, "trust.tls_opts", "required in mode trust unless plaintext_test_only (certfile and keyfile; cacertfile is optional, D43)")
-        for k in ("tls_opts", "client_tls_opts"):
-            if v[k] is not None:
-                missing = [kk for kk in TLS_REQUIRED if kk not in v[k]]
-                if missing:
-                    raise E(lines.get(k, sl), f"trust.{k}", f"needs certfile and keyfile ({', '.join(missing)} missing); cacertfile is optional")
+    # TRUST's only link is PQNoise through PQC_encrypt (roadmap D60). The node's identity was made by a provisioning run of
+    # the node's own program (trust_new_identity), which printed its handle in PQC_encrypt's key store and its fingerprint;
+    # the file names both. A peer is known by its public key file.
+    if v["identity_handle"] is None:
+        raise E(sl, "trust.identity_handle", "required in mode trust: the handle of this node's identity in PQC_encrypt's key "
+                "store, as the node's provisioning run printed it")
+    if v["identity_fingerprint"] is None:
+        raise E(sl, "trust.identity_fingerprint", "required in mode trust: this node's fingerprint, as the node's provisioning "
+                "run printed it")
+    if not re.fullmatch(r"[0-9a-f]{128}", v["identity_fingerprint"]):
+        raise E(lines["identity_fingerprint"], "trust.identity_fingerprint",
+                "a fingerprint is the SHA-512 of the public key as 128 lowercase hex digits")
     v["listen_prefix"] = listen_form(v["listen_address"], lines["listen_address"], "trust.listen_address")
-    v["tls_paths"] = {}
-    for k in ("tls_opts", "client_tls_opts"):
-        if v[k] is not None:
-            for kk, (rel, ln) in v[k].items():
-                full = check_file(base, rel, ln, f"trust.{k}.{kk}", "file")
-                if kk == "keyfile" and os.stat(full).st_mode & 0o077:
-                    raise E(ln, f"trust.{k}.{kk}", f'key file "{rel}" is readable or writable by group or others (mode '
-                            f'{os.stat(full).st_mode & 0o777:o}; rule 8)')
-                v["tls_paths"][(k, kk)] = os.path.abspath(full)
-    certdir = os.path.join(base, v["whitelist_cert_dir"])
-    own = (v["client_tls_opts"] or v["tls_opts"] or {}).get("certfile")
-    # the TEST-ONLY stand-in identity (R5) exists only under plaintext_test_only; over TLS the identity is the certificate
-    v["self_fp"] = fingerprint(os.path.join(base, own[0])) if (own and not v["tls"]) else ""
-    v["peers"] = []
-    v["peer_paths"] = []        # each whitelist entry's certificate path, beside peers (the record an application passes names it)
+    keydir = os.path.join(base, v["whitelist_key_dir"])
+    v["self_fp"] = v["identity_fingerprint"]
+    v["peers"] = []             # (name, fp, spec)
+    v["peer_keys"] = []         # each whitelist entry's public key (1568 bytes), beside peers
     if v["whitelist_file"] is not None:
         wl_full = check_file(base, v["whitelist_file"], lines["whitelist_file"], "trust.whitelist_file", "whitelist file")
         try:
@@ -939,39 +924,32 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
             entries = []
             for it in wl.value:
                 if it.kind != "tuple" or len(it.value) != 2:
-                    raise ConfError(it.line, "(whitelist)", "an entry is {\"cert.pem\", Spec}", v["whitelist_file"])
+                    raise ConfError(it.line, "(whitelist)", "an entry is {\"peer.pub\", Spec}", v["whitelist_file"])
                 entries.append((it.value[0], it.value[1]))
         else:
-            raise ConfError(wl.line, "(whitelist)", "the whitelist is a map #{\"cert.pem\" => Spec} or a list", v["whitelist_file"])
+            raise ConfError(wl.line, "(whitelist)", "the whitelist is a map #{\"peer.pub\" => Spec} or a list", v["whitelist_file"])
         seen = {}
         for kn, sn in entries:
-            cert = want_str(kn, f"{v['whitelist_file']}: certificate name")
-            spec = parse_spec(sn, f"{v['whitelist_file']}: {cert}")
-            cpath = os.path.join(certdir, cert)
-            if not (os.path.isfile(cpath) and os.access(cpath, os.R_OK)):
-                notes.append(f"whitelist: certificate {cert} is missing or unreadable, entry skipped (as SEMP does)")
+            name = want_str(kn, f"{v['whitelist_file']}: public key file name")
+            spec = parse_spec(sn, f"{v['whitelist_file']}: {name}")
+            kpath = os.path.join(keydir, name)
+            if not (os.path.isfile(kpath) and os.access(kpath, os.R_OK)):
+                notes.append(f"whitelist: public key file {name} is missing or unreadable, entry skipped (as SEMP does)")
                 continue
-            fp = fingerprint(cpath)
+            key = public_key(kpath)
+            if key is None:
+                raise ConfError(kn.line, "(whitelist)", f"{name}: {PUBLIC_KEY_FORM}", v["whitelist_file"])
+            fp = hashlib.sha512(key).hexdigest()
             if fp in seen:
-                notes.append(f"whitelist: {cert} has the same fingerprint as {seen[fp]} (one certificate per node, 3.3)")
+                notes.append(f"whitelist: {name} has the same fingerprint as {seen[fp]} (one key per node, 3.3)")
                 continue
-            seen[fp] = cert
-            v["peers"].append((cert, fp, spec))
-            v["peer_paths"].append(os.path.abspath(cpath))
-        names = [c for c, _, _ in v["peers"]]
-        for c in v["classical_allowed_certs"]:
-            if c not in names:
-                raise E(lines["classical_allowed_certs"], "trust.classical_allowed_certs",
-                        f'"{c}" names no whitelist entry with a readable certificate (the marker is per whitelist entry, D44)')
+            seen[fp] = name
+            v["peers"].append((name, fp, spec))
+            v["peer_keys"].append(key)
     else:
-        if v["classical_allowed_certs"]:
-            raise E(lines["classical_allowed_certs"], "trust.classical_allowed_certs", "needs a whitelist_file to mark entries of (D44)")
         notes.append("TRUST standalone: no whitelist file configured, no inbound connections accepted")
-    if v["classical_allowed_certs"] and not v["tls"]:
-        raise E(lines["classical_allowed_certs"], "trust.classical_allowed_certs", "has no meaning under plaintext_test_only (no TLS)")
-    v["peer_classical"] = [c in v["classical_allowed_certs"] for c, _, _ in v["peers"]]
-    v["servers"] = []
-    v["server_paths"] = []      # each pinned server's certificate path, beside servers
+    v["servers"] = []           # (addr, fp)
+    v["server_keys"] = []       # each pinned server's public key, beside servers
     if v["server_pins_file"] is not None:
         pf = check_file(base, v["server_pins_file"], lines["server_pins_file"], "trust.server_pins_file", "pin file")
         try:
@@ -979,25 +957,24 @@ def trust_section(top, mode, base, E, sec_line, notes, fname):
         except ConfError as e:
             raise E(lines["server_pins_file"], "trust.server_pins_file", f'pin file "{v["server_pins_file"]}" does not parse: {e.text}')
         if pins.kind != "map":
-            raise ConfError(pins.line, "(pins)", "the pin file is a map #{\"host:port\" => \"server-cert.pem\"}", v["server_pins_file"])
+            raise ConfError(pins.line, "(pins)", "the pin file is a map #{\"host:port\" => \"server.pub\"}", v["server_pins_file"])
         for kn, cn in pins.value:
             addr = want_str(kn, f"{v['server_pins_file']}: address")
             if not re.fullmatch(r"[^:]+:[0-9]{1,5}", addr):
                 raise ConfError(kn.line, "(pins)", f"{addr} is not host:port", v["server_pins_file"])
             host = addr.rsplit(":", 1)[0]
             dial_check(host, kn.line, f"{v['server_pins_file']}: {addr}")
-            if not is_loopback(host) and not v["tls"]:
-                raise ConfError(kn.line, "(pins)", f"{addr}: {host} is not a loopback address, and plaintext_test_only is a "
-                                "loopback-only test setting (no authentication, no encryption)", v["server_pins_file"])
-            cert = want_str(cn, f"{v['server_pins_file']}: {addr}")
-            cpath = os.path.join(certdir, cert)
-            fp = fingerprint(cpath) if os.path.isfile(cpath) else ""
-            if v["tls"] and not fp:
-                # over TLS a pin is the server's identity: a pin without its certificate could never match (rule 8)
-                raise ConfError(cn.line, "(pins)", f'{addr}: pinned certificate "{cert}" is missing or unreadable '
-                                f'(in {v["whitelist_cert_dir"]})', v["server_pins_file"])
-            v["servers"].append((addr, fp))
-            v["server_paths"].append(os.path.abspath(cpath))
+            name = want_str(cn, f"{v['server_pins_file']}: {addr}")
+            kpath = os.path.join(keydir, name)
+            if not (os.path.isfile(kpath) and os.access(kpath, os.R_OK)):
+                # a pin is the server's identity: a pin without its key could never match (rule 8)
+                raise ConfError(cn.line, "(pins)", f'{addr}: pinned public key file "{name}" is missing or unreadable '
+                                f'(in {v["whitelist_key_dir"]})', v["server_pins_file"])
+            key = public_key(kpath)
+            if key is None:
+                raise ConfError(cn.line, "(pins)", f"{addr}: {name}: {PUBLIC_KEY_FORM}", v["server_pins_file"])
+            v["servers"].append((addr, hashlib.sha512(key).hexdigest()))
+            v["server_keys"].append(key)
     return v
 
 

@@ -6,8 +6,12 @@ first: everything it requires of a client is also required of a node, because a 
 every connection. This document adds what a node does beyond that: it keeps stores, joins, shuffles on its own timers,
 answers other members, reads a clock, and tells its application what happened.
 
-The authority for what a node does is the ruled design, `development-plan/tempus-design.md`. "Design section 3" below
-means a section of that document. Every statement here was checked against the code of the BEES node that runs TEMPUS, the
+This document describes `tempus/2` (roadmap D60, 2026-12-22): a connection is a PQNoise pqIK session, an identity is an
+ML-KEM-1024 key pair, a token is signed with ML-DSA-87, and there is no TLS, no certificate, no Ed25519 and no
+proof-of-possession frame.
+
+The authority for what a node does is the ruled design, `development-plan/tempus-design.md`, whose head note says what
+`tempus/2` changed against its text. "Design section 3" below means a section of that document. Every statement here was checked against the code of the BEES node that runs TEMPUS, the
 Silica library in `src/tempus/`, and where a file is named in brackets that is where it was checked. The node of the
 Python extension (the modules `python/lib/bees_tempus_*.py`) was written from this list, and the trial
 `trials/c7_tempus_node_python` runs its nodes and Silica nodes in one network; where that trial shows a statement, the
@@ -36,7 +40,8 @@ frame and audit line. A node needs these as well:
 - A store of the node's own type is the store whose type is the node's own type. The other two are stores of another
   type.
 - To join is to become known to the network: a starting node asks a sentinel for entries of each store.
-- The `tempus` whitelist is the list of TEMPUS certificates of the bridges and sentinels a node accepts.
+- The `tempus` whitelist is the list of the peer ids of the bridges and sentinels a node accepts. A peer id is the
+  SHA-512 of the peer's ML-KEM-1024 public key. There are no certificates in `tempus/2`.
 - A test node is a node whose clock, timers and draws are given to it by a test. A node that is not a test node reads
   the machine's clock, runs its own timers and takes its draws from the operating system.
 
@@ -45,7 +50,7 @@ frame and audit line. A node needs these as well:
 The design has three roles: `edge`, sentinel and bridge (design section 11). A node of role `edge` is a tempus node.
 
 - A tempus node is an ordinary member. It needs at least one sentinel in its configuration.
-- A sentinel is a member whose address and certificate other nodes know in advance. New nodes join through it. A
+- A sentinel is a member whose address and public key other nodes know in advance. New nodes join through it. A
   sentinel may have sentinels of its own, or none: the first sentinel of a network has none. A sentinel is not also a
   member of TRUST, so an extension without TRUST can be one. The Silica node treats a sentinel differently from a
   tempus node in exactly one place: when it answers a sample (section 9).
@@ -55,8 +60,8 @@ The design has three roles: `edge`, sentinel and bridge (design section 11). A n
 
 Since the owner's ruling of 2026-11-30 the design also lets a tempus node run functions its application exported for
 other tempus nodes, with the same frames and checks as a bridge but with no TRUST side (design section 7, OQ-26).
-The Silica node is written to do this (design milestone T9; written 2026-11-30, not yet run), and no extension does:
-section 17 says what it needs. A node that does not do it refuses a call and a cast with the audit event
+The Silica node does this (design milestone T9; built, and run by `trials/c20_tempus_calls`), and so does the node of
+each extension: section 17 says what it needs. A node that does not do it refuses a call and a cast with the audit event
 `permission_denied` and the `m:f/arity` text (design NQ-25), not with `request_refused` as before that day.
 
 ## 3. What a node must have before it starts
@@ -64,14 +69,16 @@ section 17 says what it needs. A node that does not do it refuses a call and a c
 Everything the client document lists in its section 2, and in addition:
 
 1. A configuration with every value of section 4 below. No value has a default.
-2. The `tempus` whitelist: for each bridge and sentinel the node accepts, the SHA-512 hash of that node's certificate
-   in DER form, 64 bytes. An entry names one certificate, not one key: a new certificate over the same key is another
-   entry. The order of the list matters only for the node's audit lines, which name an entry by its position.
-   [`dangerous_bees_tempus_conn.silica`, `wl_index`; `dangerous_bees_tempus_tls.silica`, head]
+2. The `tempus` whitelist: for each bridge and sentinel the node accepts, its peer id, the SHA-512 hash of that
+   node's ML-KEM-1024 public key, 64 bytes. An entry names one key: one key, one peer id. The order of the list
+   matters only for the node's audit lines, which name an entry by its position.
+   [`dangerous_bees_tempus_conn.silica`, `wl_index`]
+   The public key of each configured sentinel, 1568 bytes, is needed too: a connection is dialed to a key.
 3. A clock that answers the whole seconds since 1970 UTC, or says that it cannot be read. A node reads the machine's
    clock itself. Its application does not pass it the time.
 4. Timers: one per store, one for reading the clock, and one for retrying the join.
-5. A secure random source, for the nonces of admission and for the draws of the stores.
+5. A secure random source, for the handshake of each session and for the draws of the stores. (The Silica node's
+   handshakes are made by PQC_encrypt, which has its own; the node's own source gives the draws.)
 6. A way to tell its application what happened (section 14) and a place to write its audit lines (section 15).
 
 ## 4. Configuration
@@ -85,10 +92,10 @@ refuses the start.
 | --- | --- | --- |
 | `role` | `edge`, `sentinel`, `bridge` | the node's own type; its token must carry the same type |
 | `listen_address`, `port` | port 1 to 65535 | where the node listens. Every node running TEMPUS listens. |
-| `sentinels` | 1 to 16, each a host, a port and the name of a whitelist entry | required unless the role is `sentinel` |
+| `sentinels` | 1 to 16, each a host, a port and the name of the sentinel's public key file (a key of 1568 bytes) | required unless the role is `sentinel` |
 | `edge`, `bridge`, `sentinel` | each: `capacity` 1 to 256; `shuffle_length` 1 to 64 and at most the capacity; `tick_ms` 100 to 3600000 | one set per store |
-| `producer_key` | a `kid` of 1 to 64 bytes and a key of 32 bytes | the producer's one current key |
-| the identity key and certificate | an Ed25519 key; a certificate self-signed over it | the node's TEMPUS identity |
+| `producer_key` | a `kid` of 1 to 64 bytes and an ML-DSA-87 public key of 2592 bytes | the producer's one current key |
+| the identity | an ML-KEM-1024 key pair. The Silica node names it by its handle in PQC_encrypt's key store (`identity_handle`, 1 or more) and states its public key (`identity_public_key`, 1568 bytes); the private key never leaves the key store. There is no certificate | the node's TEMPUS identity |
 | the `tempus` whitelist | | section 3, item 2 |
 | `shuffle_timeout_ms` | 100 to 60000 | one bound for a whole connection (section 11) |
 | `inflight_max` | 1 to 64 | accepted connections served at once |
@@ -109,6 +116,13 @@ The start is also refused when the node's own token does not have the structure 
 the node's role, or names another key than the node's identity key. [`bees_tempus_node.silica.in`, `boot_why`] The
 Silica node's words for these are `the node's token does not read: ...`, `the node's token is for another peer type
 than the node's` and `the node's token names another key`, each after `tempus: boot refused: `.
+
+The start is refused, last, when the identity the configuration states is not the identity the node holds. The Silica
+node asks PQC_encrypt's key store for the identity under the configured handle and compares. Its words, after the same
+prefix, are `the public key given is not the key of the identity that PQC_encrypt's key store holds under the handle
+given`, `PQC_encrypt's key store holds no identity under the handle given` and `the peer id given is not the SHA-512
+of the public key given` (specification section 7.6.5). An extension that reads its key from a file makes the same
+comparison: the public key it advertises must be the public key of the private key it holds.
 
 ## 5. A store
 
@@ -213,7 +227,8 @@ implementation. The Python extension does this in `python/test_bees_tempus_node.
 
 In this order [`bees_tempus_node.part`, `tn_start`, `tn_clock`, `tn_up`]:
 
-1. The node checks its configuration and its own token. Any fault refuses the start.
+1. The node checks its configuration, its own token and that its configured public key is the key of the identity
+   it holds (section 4). Any fault refuses the start.
 2. It reads its clock. Until the first reading succeeds it does not listen, does not join and does not tick. If the
    first reading fails it says so in one line, tells its application, and begins when a later reading succeeds.
 3. At the first good reading it opens its listen address.
@@ -231,7 +246,8 @@ tick (section 12) does nothing.
 A node with no sentinel in its configuration writes `join: no sentinel is configured` and is done.
 
 Otherwise it asks one sentinel for each store, one store after another, in the order tempus, bridge, sentinel. Each
-request is one connection: admission, then `sample` for that store with `n` equal to that store's shuffle length.
+request is one connection, dialed to the sentinel's address and configured public key: the handshake, admission,
+then `sample` for that store with `n` equal to that store's shuffle length.
 
 When the sentinel answers with a `sample_reply`:
 
@@ -276,8 +292,10 @@ When a store's timer fires, the node arms it again and, if the clock's state let
    - a shuffle of this store is already under way: the ages rose and nothing else happens;
    - the view is empty: nothing to shuffle; the node may ask a sentinel again (section 7);
    - a shuffle: the node dials the partner.
-4. The partner's address is the `addr` of its descriptor. The Silica node dials only an address that is a dotted IPv4
-   address, a colon and a port from 1 to 65535. Any other address fails the shuffle without a connection.
+4. The partner's address is the `addr` of its descriptor, and the key the node dials is the `pub` of the same
+   descriptor: the handshake completes only with the holder of that key. The Silica node dials only an address that
+   is a dotted IPv4 address, a colon and a port from 1 to 65535. Any other address fails the shuffle without a
+   connection.
 5. On the connection: admission, then the `shuffle` frame, then one reply. The reply is accepted for the merge only
    when it is a `shuffle_reply`, for this store, with at most the shuffle length, and every entry verifies (section
    10). Anything else fails the shuffle (5.4).
@@ -291,13 +309,15 @@ One connection is one shuffle. The connection is bounded by `shuffle_timeout_ms`
 
 For each accepted connection, the node decides at the accept, in this order:
 
-1. If the clock's state closes connections (section 12), the connection is closed as soon as its TLS handshake is
-   done, with the audit event `clock_refused` or `clock_stopped`.
-2. If the node already serves `inflight_max` accepted connections, the connection is closed as soon as its TLS
-   handshake is done, with the audit event `inflight_refused`. It does not count as served.
+1. If the clock's state closes connections (section 12), the connection is closed as soon as its session is up,
+   with the audit event `clock_refused` or `clock_stopped`.
+2. If the node already serves `inflight_max` accepted connections, the connection is closed as soon as its session
+   is up, with the audit event `inflight_refused`. It does not count as served.
 3. Otherwise it is served and counts until it closes.
 
-A connection that is closed in this way gets no advert and no frame. Its TLS handshake is still completed.
+For a listener the session is up when the handshake is done and the dialer's first sealed message has opened. A
+connection that is closed in this way gets no advert and no frame. Its handshake is still completed. The Silica node
+writes these three lines with `peer=-` (section 15).
 
 A served connection runs admission (section 10) and then reads one request:
 
@@ -310,7 +330,7 @@ A served connection runs admission (section 10) and then reads one request:
   type, at age 0, whoever asks and whichever store was asked. The sample is taken first and the insert follows, so a
   node that joins is not answered with itself the first time.
 - `call` and `cast`: a node that serves no call refuses both (a tempus node may serve them, section 17; the Silica
-  node is written to, design milestone T9). Which refusal depends on the frame, because the structure check of
+  node does, design milestone T9). Which refusal depends on the frame, because the structure check of
   section 10 comes before the frame's kind is looked at. A `call` or `cast` that names an atom the node does not hold,
   for example a module or function name as an atom, is refused with the audit event `protocol_error` and the text
   `not a request: unknown_atom`; one nested deeper than the node's `term_depth_max` (6 when its configuration does
@@ -326,34 +346,37 @@ After the reply, or with no reply after a refusal, the node closes. A connection
 
 ## 10. Admission and the checks of entries, with the node's reasons
 
-The client document's section 6 gives the order of a connection. The node's checks of the peer's advert are, in this
-order [`dangerous_bees_tempus_conn.silica`, `c_advert`, `c_advert_ok`, `c_hash`, `c_prod`; `bees_tempus_admit.silica`]:
+The client document's section 6 gives the order of a connection: the pqIK handshake, the dialer's advert as its first
+sealed message, the listener's advert, one request, one reply, close. Before a node reads the peer's advert it has
+the key the handshake proved and that key's SHA-512, the proven id (section 15). The node's checks of the peer's
+advert are, in this order [`dangerous_bees_tempus_conn.silica`, `c_advert`, `c_advert_ok`, `c_hash`, `c_prod`; `bees_tempus_admit.silica`]:
 
 | Order | Check | Audit event | The Silica node's text |
 | --- | --- | --- | --- |
 | 1 | the first frame is an advert | `protocol_error` | `the first frame is not an advert` |
-| 2 | its structure and bounds | `protocol_error` | the bound, for example `id is not 64 bytes`, `ver is not 1` |
-| 3 | the binding: `pub` is the key of the TLS certificate | `binding_refused` | `the advert's pub is not the key of the peer's TLS certificate` |
+| 2 | its structure and bounds | `protocol_error` | the bound, for example `id is not 64 bytes`, `ver is not 2` |
+| 3 | the binding: `pub` is the key of the handshake (accepted: the key message 1 carried; dialed: the key that was dialed) | `binding_refused` | `the advert's pub is not the key of the handshake` |
 | 4 | the token's structure | `admission_refused` | the fault, for example `truncated` |
 | 5 | the token's `kid` is the current one | `key_rotated` | the peer is sent the `key_rotated` frame |
 | 6 | the time, `nbf - skew <= now < exp + skew` | `admission_refused` | `the token is not valid yet`, `the token has expired` |
 | 7 | the token's `sub` is `pub` | `admission_refused` | `sub is not the peer's key` |
 | 8 | the whitelist rule, both ways | `whitelist_reject` | see below |
-| 9 | `id` is the SHA-512 of `pub` | `admission_refused` | `id is not the SHA-512 of pub` |
-| 10 | the producer's signature on the token | `admission_refused` | `the signature does not verify` |
+| 9 | `id` is the SHA-512 of `pub`: the advert's `id` is the proven id | `admission_refused` | `id is not the SHA-512 of pub` |
+| 10 | the producer's ML-DSA-87 signature on the token, with the context string `tempus/2 token` | `admission_refused` | `the signature does not verify` |
 
 The `kid` is judged before the time: a token under another `kid` gets the `key_rotated` answer whatever else is wrong
 with it. After sending `key_rotated` the node reads and drops what the peer still sends, until the peer closes or the
 connection's bound passes, and only then closes.
 
-The whitelist rule has two sides. A peer whose token says `tempus_bridge` or `tempus_sentinel` must have presented a
-certificate of the whitelist. A peer whose certificate is in the whitelist must have a token that says
-`tempus_bridge` or `tempus_sentinel`. A node with an empty whitelist therefore accepts no bridge and no sentinel.
+The whitelist rule has two sides. A peer whose token says `tempus_bridge` or `tempus_sentinel` must have a peer id
+of the whitelist. A peer whose peer id is in the whitelist must have a token that says `tempus_bridge` or
+`tempus_sentinel`. A node with an empty whitelist therefore accepts no bridge and no sentinel.
 
-Then the proof of possession, in both directions. Where the peer's challenge is due, the node accepts a
-`pop_challenge` or a `key_rotated` and refuses anything else (`protocol_error`, `a challenge was expected`). Where the
-peer's response is due, anything that is not a well-formed response, and a signature that does not verify, are
-`pop_failed`.
+Then the peer is admitted. There is no proof of possession beside the handshake: the frames `pop_challenge` and
+`pop_response` of `tempus/1` do not exist, a node does not hold their atoms, and no node writes `pop_failed`. Only
+the holder of a public key's private key completes a pqIK session under it, and check 3 ties the advert to that key.
+A `key_rotated` frame from the peer is read where the peer's next frame is due: the reply for a dialer, the request
+for a listener.
 
 An entry of a received `shuffle`, `shuffle_reply` or `sample_reply` is checked without a connection: checks 4 to 7,
 then that the token's type is the type of the store the frame names (`typ is not the store's type`), then checks 9 and
@@ -370,23 +393,27 @@ why a production Silica node refuses a `tick` frame with `not a request: unknown
 unknown kind`. [`src/trust/bees_trust_frame.silica`, `check`; `bees_tempus_frame.silica`, `kind`, `why_refused`]
 
 The atoms a production Silica node holds are the atoms of two files together, `src/tempus/bees_tempus.atoms` and
-`src/trust/bees_trust.atoms`: 68 atoms. An extension's node must hold exactly that list, or its refusals differ from
+`src/trust/bees_trust.atoms`: 66 atoms. An extension's node must hold exactly that list, or its refusals differ from
 the Silica node's for some frame. Take the list from the two files and have a test that fails when the files and
 your list differ.
 
-Three trials send hostile cases to a Silica sentinel and to a sentinel of an extension, and require the audit lines
-of the two to be the same: `trials/c7_tempus_node_python` (44 cases, Python), `trials/c13_tempus_node_csharp` (42
-cases, C#) and `trials/c15_tempus_node_rust` (54 cases, Rust). The transcript of each, `walk.macos_applesilicon.scout`,
-is a list of the cases with the Silica node's exact line for each.
+Five trials send hostile cases to a Silica node and to a node of an extension, and require the audit lines of the
+two to be the same: `trials/c7_tempus_node_python` (41 cases, Python; part 2 of `walk.macos_applesilicon.scout`),
+`trials/c8_tempus_node_swift` (44 cases, Swift; the refusals of `walk.macos_applesilicon.scout`),
+`trials/c9_tempus_node_kotlin` (32 cases, Kotlin; section D of `kotlin.macos_applesilicon.scout`),
+`trials/c13_tempus_node_csharp` (45 cases, C#; section D of `csharp.macos_applesilicon.scout`) and
+`trials/c15_tempus_node_rust` (49 cases, Rust; the refusals of `walk.macos_applesilicon.scout`). Each transcript
+lists the cases with the line both nodes wrote for each.
 
 ## 11. Limits and timeouts
 
 - One time bound covers a whole connection: `shuffle_timeout_ms` from the dial, or from the accept, to the close. It
-  is one deadline, not one timer per step. The TCP connect, the TLS handshake and every wait for a frame of the peer
+  is one deadline, not one timer per step. The TCP connect, the session's handshake and every wait for a frame of the peer
   each get what is left of it. [`bees_tempus_link.part`, `tempus_deadline`]
 - When the bound passes while the node waits for the peer, the node closes and writes the audit event `timeout` with
   the step it waited at.
-- A frame longer than 131072 bytes is refused from its length alone, before any byte of its body is kept.
+- A frame longer than 1048576 bytes is refused from its length alone, before any byte of its body is kept. (The
+  ceiling was 131072 in `tempus/1`; a descriptor with an ML-KEM-1024 key and an ML-DSA-87 token is about 8.6 KB.)
 - The bounds on fields and on entries in a frame are those of the client document's section 4.
 - `inflight_max` bounds the accepted connections served at once (section 9).
 - A node keeps nothing for a peer outside its views: no table of peers seen, no cache of tokens. The number of tempus nodes
@@ -466,12 +493,36 @@ that calls a bridge has to choose one from its bridge store.
 
 ## 15. Audit lines
 
-A node writes one line for each refusal, each admitted peer and each TLS connection made. The Silica node's form is
+A node writes one line for each refusal, each admitted peer and each session made (`pq_established`). The Silica node's form is
 
 `[tempus audit] EVENT peer=PEER WHAT CONNECTION`
 
-where PEER is the first 16 hex digits of the peer's identifier once its advert was read, or `-`, and CONNECTION is
-`a` or `d` (accepted or dialed) and that connection's number, each kind counted from 1. The node's own lines (the
+where PEER is the proven peer, or `-`, and CONNECTION is `a` or `d` (accepted or dialed) and that connection's
+number, each kind counted from 1.
+
+**The peer a line names is the proven one** (owner's decision, 2026-12-22; the same in every node). From the moment
+the pqIK handshake has completed, every audit line about that connection names as `peer=` the first 16 hex digits of
+the SHA-512 of the ML-KEM-1024 key the handshake proved for the other side: on an accepted connection the
+initiator's static key, on a dialed connection the key that was dialed. Never take the id from an advert, a
+descriptor or a frame. A caller chooses what its advert says, so a line that named the advert's id would let any
+caller write another peer's id into your node's log. Where the advert claims another id, the refusal's text already
+says what was wrong (`id is not the SHA-512 of pub`, `the advert's pub is not the key of the handshake`), and the
+line names who really called. So:
+
+- A listener has the key when the dialer's first sealed message has opened; a dialer has it from the start. Compute
+  the hash then, before you read the peer's advert. If your hash is asynchronous, as the Silica node's is, read no
+  frame of the peer until it has come, so that no line can be due before the id is known.
+- `peer=-` is written only where no handshake has completed: the session link's own lines (`pq_established`,
+  `pq_refused`, `pq_handshake_timeout`), and `inflight_refused`, `clock_refused` and `clock_stopped`, which the
+  Silica node writes before it has the dialer's key. Every later line names the proven peer, also one written before
+  the advert was read or decoded (`protocol_error the first frame is not an advert`, `timeout stage advert`,
+  `closed_by_peer stage advert`) and `shuffle_refused`.
+- For an honest peer the advert's id is the proven id, so its lines are the same either way.
+- A line about a third party names that party: a gossip entry is named in the text (`entry K: ...`), and a serving
+  node's `bridge_table_full` and `bridge_forgot` name the table entry they are about. Scores (`bridge_score`,
+  `bridge_refused`) are counted and named by the proven id.
+
+The node's own lines (the
 join, the ticks, the clock) show a peer by the first 8 hex digits. An extension whose lines have the same events and
 texts lets an operator compare a mixed network line by line, and lets a trial compare the extension with the Silica
 node by machine. No line may hold a private key, a token, or a time of day.
@@ -499,9 +550,10 @@ same holds for an extension:
 Not built in any extension, and stated here so that nobody assumes it is small (design section 17; not traced through
 the code for this document, see section 18):
 
-- a TRUST implementation in the same language: TRUST's mutual TLS with pinned certificates, its whitelist with
-  permission specs, its reconnect token, its suspicion and quarantine rules, and its request frames;
-- two identities in one program: a TRUST certificate key and a separate TEMPUS identity key;
+- a TRUST implementation in the same language: TRUST's PQNoise pqKK session with pinned public keys (TRUST has no
+  TLS and no certificates), its whitelist with permission specs, its reconnect token, its suspicion and quarantine
+  rules, and its request frames;
+- two identities in one program: a TRUST identity and a separate TEMPUS identity, each an ML-KEM-1024 key pair;
 - serving `call` and `cast` from tempus nodes: the forbidden-module guard, a permission spec per peer type, a call
   timeout, no error body;
 - a per-peer table with a score, a limit, a rate bound and a bound on requests in progress, sized by values the bridge
@@ -512,13 +564,13 @@ A tempus node that serves `call` and `cast` from other tempus nodes, as the desi
 needs the last two items: the guard, a permission spec per peer type (`none` by default), a call timeout, no error
 body, and the per-peer table with the bounds its application passes (design NQ-29). It needs no TRUST implementation
 and no second identity. It also needs the nesting limit of a call frame, `term_depth_max` (1 to 128, required of a
-node that serves calls; the frames of `tempus/1` keep 6; design NQ-28), and `bridge_spec` and `sentinel_spec` must be
-`none` on it (design NQ-26). Written in the Silica node (design milestone T9: `src/tempus/bees_tempus_serve.part`; not
-yet run), in no extension.
+node that serves calls; the frames of `tempus/2` itself keep 6; design NQ-28), and `bridge_spec` and `sentinel_spec` must be
+`none` on it (design NQ-26). Built in the Silica node (design milestone T9: `src/tempus/bees_tempus_serve.part`; run by
+`trials/c20_tempus_calls`) and in the node of each extension.
 
 What the application of a node that serves calls is handed for each admitted call or cast: the arguments, the
 `m:f/arity` text, the function's place in its table, whether it is a call or a cast, a way to answer it once, and who
-called: the admitted caller's peer id, the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes), and
+called: the admitted caller's peer id, the SHA-512 of the ML-KEM-1024 key the pqIK handshake proved (64 bytes), and
 the type its token states. The id is the one admission established, never one a frame or an advert claims; a peer
 whose advert names an id that is not the SHA-512 of its key is refused at admission (`admission_refused`, "id is not
 the SHA-512 of pub") and its request never reaches the application. The Silica node tells the application
@@ -528,10 +580,13 @@ the SHA-512 of pub") and its request never reaches the application. The Silica n
 `PeerType`) carry the same two values. To call another tempus node, a node takes it from a sample of its own tempus store and
 removes one that cannot be reached (design NQ-24; `tempus_node_call` in `src/tempus/bees_tempus_node.part`).
 
-A node's call checks the callee before it sends anything. The callee's descriptor names a peer id; its address is only
-where that peer was last seen, and another node may hold it now. After admission, and before the request frame, the
-node compares the admitted peer's id (the one admission established from the TLS key) with the callee's `id`. When
-they differ the node closes without sending the request. The call ends `closed`, with the callee removed from the store
+A node's call reaches the callee or nobody. The callee's descriptor names a key; its address is only where that peer
+was last seen, and another node may hold it now. The node dials the address to the callee's `pub`, and the pqIK
+handshake completes only with the holder of that key. When another node holds the address the dial fails in the
+handshake: the call ends `closed`, with the reason `connect_failed`, and the callee is removed from the store it was
+taken from (`trials/c20_tempus_calls`, steps W1 to W3). The check that `tempus/1` needed is still in the Silica node
+and no `tempus/2` trial reaches it: after admission, and before the request frame, the node compares the admitted
+peer's id with the callee's `id`. When they differ the node closes without sending the request. The call ends `closed`, with the callee removed from the store
 it was taken from (its descriptor no longer leads to its key) and the word `not the expected peer`, and the node writes
 `call: to ID8 at ADDR dN: not the expected peer (answered by ID8)`, the second ID8 being the peer that answered. That
 peer passed admission and did nothing wrong: nothing is sent to it, and its score does not change. Every extension does
@@ -544,7 +599,7 @@ this. A node's own gossip dials (shuffles, samples, the join) carry no applicati
   limit. The rules of that report were not built into the Python extension and are not listed above as requirements.
 - `key_rotated` on an accepted connection. When a peer that dialed the node answers the node's advert with
   `key_rotated`, the Silica node writes the audit line and does not tell its application; it tells its application
-  only when the node itself dialed (`c_challenge` in `dangerous_bees_tempus_conn.silica` passes it on for a dialed
+  only when the node itself dialed (`c_rotated` in `dangerous_bees_tempus_conn.silica` passes it on for a dialed
   connection only). Design section 10 says without a condition that the node reports `key_rotated` to the
   application. The Python extension tells its application in both cases and says which. Which is intended is the
   owner's to say.
@@ -562,15 +617,19 @@ this. A node's own gossip dials (shuffles, samples, the join) carry no applicati
   node's application passes the address with the identity. An extension has to take it from the application too.
 - Host names. The configuration tool accepts a host name for a sentinel; the Silica node dials dotted IPv4 addresses
   only. Who resolves a name is not in the code read for this document.
-- The self-signature of a certificate. The Silica node checks that the certificate's key is Ed25519 and equals the
-  advert's `pub`. Whether its TLS engine also checks that the certificate is signed by its own key was not traced.
+- The id looked up in the whitelist. The Silica node looks up the id the advert states and then refuses the advert
+  if that id is not the proven id (check 9). The Python node looks up the proven id. Both refuse an advert that
+  states a whitelisted id its caller does not own; only the refusal's text differs, and no trial runs the case
+  (specification section 12.3).
 - The order in which a Silica node writes two lines that come from different actors, for example an audit line of a
   connection and a line of the node, is fixed by which message arrives first, not by a rule. The trials wait for each
   step to end before the next begins.
 - The bridge. Section 17 is from the design and from the head of `src/tempus/bees_tempus_bridge.silica`, not from
   every line of that unit.
 - Memory and time. Nothing in this document was measured: no soak, no number of peers, no rate of connections.
-- Platforms. The mixed trial was run on a Mac with Apple Silicon only.
+- Platforms. The trial of Python nodes among Silica nodes (`trials/c7_tempus_node_python`) has recorded results for
+  macOS on Apple Silicon, Linux x86-64 and Linux AArch64. The trials of the Swift, Kotlin, C# and Rust nodes were
+  run on a Mac with Apple Silicon only.
 
 ## 19. One node in each extension, and how to run one
 

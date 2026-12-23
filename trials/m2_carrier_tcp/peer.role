@@ -16,7 +16,7 @@ fn first_segment(xs: List[string, mem(normal)]) -> string {
 }
 fn framed(s: string) -> string {
     sequence
-        segs: List[string, mem(normal)] <- wireframe@frame(s, carrier@mtu((:tcp)), carrier@boundaries((:tcp)));
+        segs: List[string, mem(normal)] <- wireframe@frame(s, Carrier@mtu((:tcp)), Carrier@boundaries((:tcp)));
         seg: string <- first_segment(segs)
     produces pure seg end
 }
@@ -137,7 +137,7 @@ fn main() -> int64 {
     sequence proc[concurrency, device_io]
         _: atom <- bees_reporter@start();
         c: dangerous_actor_ref <- carrier_new();
-        o: actor_ref <- spawn({ c: c, rx: wireframe@fresh(carrier@boundaries((:tcp))), got: 0, txc: 0, up: false, closed: false }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        o: actor_ref <- spawn({ c: c, rx: wireframe@fresh(Carrier@boundaries((:tcp))), got: 0, txc: 0, up: false, closed: false }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(c, (:open, o, address()) impl ActorMessage {});
         _: int64 <- wait_for_exit()
     produces pure 0 end

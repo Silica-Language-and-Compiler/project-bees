@@ -14,7 +14,7 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
-NODES := bl bd tt tc
+NODES := bl bd
 SEED ?= 20261118
 DURATION ?= 86400
 SLICE ?= 250
@@ -25,14 +25,8 @@ BEFORE ?= 0
 RUNS ?= $(HERE)/runs
 PORT_BASE := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port f2_fuzz_long 0)
 FUZZ = SILICA_COMPILER="$(SILICA_COMPILER)" python3 "$(BEES_ROOT)/tools/bees_fuzz.py"
-.PHONY: nodes fuzz-long replay clean tls
-tls:
-	@out=$$($(MAKE) --no-print-directory -C "$(BEES_ROOT)/native" tls); rc=$$?; \
-	if [ "$$rc" != 0 ] || ! grep -q '^ok ' "$(BEES_ROOT)/native/build/tls.status" 2>/dev/null; then \
-		echo "FAIL: [f2_fuzz_long] needs the TLS engine, which needs OpenSSL 4.1.0 or later: $$(cat "$(BEES_ROOT)/native/build/tls.status" 2>/dev/null)"; exit 1; fi
-
-nodes: tls
-	@chmod 600 "$(BEES_ROOT)"/trials/n4_trust_tls/certs/*-key.pem
+.PHONY: nodes fuzz-long replay clean
+nodes:
 	@$(FUZZ) prepare --from "$(BEES_ROOT)/trials/f1_fuzz_wire" --to "$(HERE)" --port-base $(PORT_BASE)
 	@for n in $(NODES); do ($(MAKE) -C "$(HERE)/nodes/$$n" build || $(MAKE) -C "$(HERE)/nodes/$$n" build) || exit 1; $(MAKE) -C "$(HERE)/nodes/$$n" build > /dev/null || exit 1; done
 

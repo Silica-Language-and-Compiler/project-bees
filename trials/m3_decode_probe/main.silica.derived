@@ -95,21 +95,27 @@ fn __tr_dec_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048
             (:rejected, r0: atom) -> (:rejected, r0);
             (:ok, ms: int64, p0: int64) -> case ms > 3 of {
                 true -> (:rejected, :unknown_field);
-                false -> __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p0, depth - 1, ms, :none, :none, :none)
+                false -> {
+                    sequence
+                        st0: { s_x: (:some, int16) | :none, s_y: (:some, int16) | :none, s_z: (:some, int16) | :none } <- { s_x: :none, s_y: :none, s_z: :none }
+                    produces
+                        pure __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p0, depth - 1, ms, st0)
+                    end
+                }
             }
         }
     }
 }
-fn __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs: string, pos: int64, depth: int64, n: int64, s_x: (:some, int16) | :none, s_y: (:some, int16) | :none, s_z: (:some, int16) | :none) -> (:ok, {x:int16,y:int16,z:int16}, int64) | (:rejected, atom) {
+fn __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs: string, pos: int64, depth: int64, n: int64, st: { s_x: (:some, int16) | :none, s_y: (:some, int16) | :none, s_z: (:some, int16) | :none }) -> (:ok, {x:int16,y:int16,z:int16}, int64) | (:rejected, atom) {
     case n == 0 of {
         true ->
-            case s_x of {
+            case st.s_x of {
                 :none -> (:rejected, :missing_field);
                 (:some, x_x: int16) ->
-                case s_y of {
+                case st.s_y of {
                     :none -> (:rejected, :missing_field);
                     (:some, x_y: int16) ->
-                    case s_z of {
+                    case st.s_z of {
                         :none -> (:rejected, :missing_field);
                         (:some, x_z: int16) ->
                         (:ok, { x: x_x, y: x_y, z: x_z }, pos)
@@ -120,25 +126,43 @@ fn __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_104
         false -> case wire_etf@dec_atom_name(bs, pos) of {
             (:rejected, rk: atom) -> (:rejected, rk);
             (:ok, key: string, pk: int64) -> case key of {
-                "x" -> case s_x of {
+                "x" -> case st.s_x of {
                     (:some, _d: int16) -> (:rejected, :duplicate_field);
                     :none -> case __tr_dec_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_2(bs, pk, depth) of {
                         (:rejected, r: atom) -> (:rejected, r);
-                        (:ok, x: int16, p: int64) -> __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p, depth, n - 1, (:some, x), s_y, s_z)
+                        (:ok, x: int16, p: int64) -> {
+                            sequence
+                                st2: { s_x: (:some, int16) | :none, s_y: (:some, int16) | :none, s_z: (:some, int16) | :none } <- { s_x: (:some, x), s_y: st.s_y, s_z: st.s_z }
+                            produces
+                                pure __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p, depth, n - 1, st2)
+                            end
+                        }
                     }
                 };
-                "y" -> case s_y of {
+                "y" -> case st.s_y of {
                     (:some, _d: int16) -> (:rejected, :duplicate_field);
                     :none -> case __tr_dec_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_2(bs, pk, depth) of {
                         (:rejected, r: atom) -> (:rejected, r);
-                        (:ok, x: int16, p: int64) -> __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p, depth, n - 1, s_x, (:some, x), s_z)
+                        (:ok, x: int16, p: int64) -> {
+                            sequence
+                                st2: { s_x: (:some, int16) | :none, s_y: (:some, int16) | :none, s_z: (:some, int16) | :none } <- { s_x: st.s_x, s_y: (:some, x), s_z: st.s_z }
+                            produces
+                                pure __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p, depth, n - 1, st2)
+                            end
+                        }
                     }
                 };
-                "z" -> case s_z of {
+                "z" -> case st.s_z of {
                     (:some, _d: int16) -> (:rejected, :duplicate_field);
                     :none -> case __tr_dec_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_2(bs, pk, depth) of {
                         (:rejected, r: atom) -> (:rejected, r);
-                        (:ok, x: int16, p: int64) -> __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p, depth, n - 1, s_x, s_y, (:some, x))
+                        (:ok, x: int16, p: int64) -> {
+                            sequence
+                                st2: { s_x: (:some, int16) | :none, s_y: (:some, int16) | :none, s_z: (:some, int16) | :none } <- { s_x: st.s_x, s_y: st.s_y, s_z: (:some, x) }
+                            produces
+                                pure __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_1(bs, p, depth, n - 1, st2)
+                            end
+                        }
                     }
                 };
                 _: string -> (:rejected, :unknown_field)
@@ -147,12 +171,6 @@ fn __tr_decm_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_104
     }
 }
 fn __tr_dec_etf___accel__x_int16_y_int16_z_int16___34_690890439_l1048576_64_1048576_0_2(bs: string, pos: int64, depth: int64) -> (:ok, int16, int64) | (:rejected, atom) {
-    case wire_etf@dec_int64(bs, pos) of {
-        (:rejected, r0: atom) -> (:rejected, r0);
-        (:ok, w: int64, p0: int64) -> case w < -32768 or w > 32767 of {
-            true -> (:rejected, :out_of_range);
-            false -> (:ok, to_int16(w), p0)
-        }
-    }
+    wire_etf@dec_int16(bs, pos)
 }
 

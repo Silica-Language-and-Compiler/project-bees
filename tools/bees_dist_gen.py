@@ -380,7 +380,7 @@ def generate(out_dir, paths, link=None):
     o, i, t = d["timing"]
     ln += [f"fn node_name() -> string {{ {lit(d['node'])} }}",
            f"fn node_creation() -> int64 {{ {d['creation']} }}",
-           f"fn open_ms() -> int64 {{ {o} }}", f"fn io_ms() -> uint64 {{ {i} }}", f"fn tick_ms() -> uint64 {{ {t} }}",
+           f"fn open_ms() -> uint64 {{ {o} }}", f"fn io_ms() -> uint64 {{ {i} }}", f"fn tick_ms() -> uint64 {{ {t} }}",
            f"fn frame_max() -> int64 {{ {link['frame_max']} }}"]
     # the language's carrier addresses (transport design 6.2, 6.3): "host:port" connects, "listen:port" listens on 127.0.0.1,
     # "listen:any:port" on every IPv4 interface
@@ -399,8 +399,8 @@ def generate(out_dir, paths, link=None):
     links = link["links"]
     tf = lambda v: "true" if v else "false"  # noqa: E731
     ln += [f"fn listens() -> boolean {{ {tf(link['listens'])} }}", f"fn listener_address() -> string {{ {lit(link['listener_address'])} }}",
-           f"fn redial_on() -> boolean {{ {tf(link['redial'])} }}", f"fn redial_initial_ms() -> int64 {{ {link['redial_initial_ms']} }}",
-           f"fn redial_max_ms() -> int64 {{ {link['redial_max_ms']} }}"]
+           f"fn redial_on() -> boolean {{ {tf(link['redial'])} }}", f"fn redial_initial_ms() -> uint64 {{ {link['redial_initial_ms']} }}",
+           f"fn redial_max_ms() -> uint64 {{ {link['redial_max_ms']} }}"]
     for name, ty, vals, dflt in [
             ("link_dials_of", "boolean", [tf(k["dials"]) for k in links], "false"),
             ("link_resolve_of", "boolean", [tf(k["resolve"]) for k in links], "false"),

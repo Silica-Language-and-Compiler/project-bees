@@ -8,6 +8,7 @@ package bees.tempus
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
+import java.util.LinkedHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -20,7 +21,8 @@ private const val USAGE = """bees-tempus-client: the driver of the Kotlin extens
                                       to know, `learned STORE ID16 HOST:PORT`.
                                       Runs until it is interrupted or ended, or for --run-ms; then prints, per store,
                                       `known STORE: ID16 ...` (every peer it ever learned of, sorted).
-  dial HOST:PORT OPTIONS REQUEST      connect, be admitted, send one request, print the outcome as one line
+  dial HOST:PORT OPTIONS REQUEST      connect to the holder of --peer-key, be admitted, send one request, print the
+                                      outcome as one line
       REQUEST: sample STORE N
                shuffle STORE                        offers this client's own entry at age 0
                call REQ_ID MODULE FUNCTION [INT]...  to a bridge; the arguments are integers
@@ -31,24 +33,29 @@ private const val USAGE = """bees-tempus-client: the driver of the Kotlin extens
   read-hex HEX SHUFFLE_LENGTH         read one frame body given as hex digits and print what it is
 
   OPTIONS, all required unless marked:
-      --cert FILE            this client's certificate, PEM, self-signed over its Ed25519 key
-      --key FILE             its private key, PEM (PKCS#8, not encrypted)
+      --key FILE             this client's identity key: ML-KEM-1024, PEM (PKCS#8, not encrypted)
       --token FILE           its token from the producer, as hex digits in a file
       --addr HOST:PORT       the listen address this client advertises
-      --producer-pub HEX     the producer's current public key, 64 hex digits
+      --producer-pub FILE    the producer's current public key (ML-DSA-87, 2592 bytes) as 5184 hex digits in a file
       --kid TEXT             the identifier of that key
       --skew SECONDS         the clock difference this client allows
       --timeout-ms MS        the time bound of a whole connection
       --shuffle-length N     dial and listen: the shuffle length of the network
-      --whitelist-cert FILE  optional, may be repeated: the certificate (PEM) of a bridge or sentinel this client accepts
+      --whitelist-key FILE   optional, may be repeated: the public key of a bridge or sentinel this client accepts
+                             (ML-KEM-1024, 1568 bytes, as 3136 hex digits in a file: the form a node's provisioning
+                             run prints)
       --now SECONDS          optional: the time for token checks, in seconds since 1970 UTC, in place of the system clock
-    gossip only (in place of --shuffle-length; --addr is also where the node listens; a --sentinel needs its
-    certificate among the --whitelist-cert files; --now, when given, is the node's clock):
+    dial only:
+      --peer-key FILE        the public key of the peer dialed, in a file as above: a connection is dialed to a key
+    gossip only (in place of --shuffle-length; --addr is also where the node listens; --now, when given, is the
+    node's clock):
       --store-edge CAP:LEN:TICK_MS      capacity, shuffle length and tick of the edge store
       --store-bridge CAP:LEN:TICK_MS    the same of the bridge store
       --store-sentinel CAP:LEN:TICK_MS  the same of the sentinel store
       --join-retry-ms FIRST:MAX         the join's first and greatest retry delay
-      --sentinel HOST:PORT   may be repeated; none for a first sentinel
+      --sentinel HOST:PORT=KEYFILE      may be repeated; none for a first sentinel. A sentinel is an address AND its
+                             public key (a file as for --whitelist-key); a sentinel named is accepted without
+                             --whitelist-key
       --run-ms MS            optional: stop after that long
   STORE is tempus_edge, tempus_bridge or tempus_sentinel.
 """
@@ -88,12 +95,16 @@ private fun fail(text: String): Nothing {
     exitProcess(2)
 }
 
+private fun identity(o: Options): Identity = Identity.load(Path.of(o.one("--key")),
+    unhex(String(Files.readAllBytes(Path.of(o.one("--token"))), Charsets.US_ASCII).trim()), o.one("--addr"))
+
+private fun producerPub(o: Options): ByteArray = readHexFile(Path.of(o.one("--producer-pub")), PRODUCER_PUB_BYTES, "the producer's ML-DSA-87 public key")
+
 private class Setup(o: Options) {
-    val me = Identity.load(Path.of(o.one("--cert")), Path.of(o.one("--key")),
-        unhex(String(Files.readAllBytes(Path.of(o.one("--token"))), Charsets.US_ASCII).trim()), o.one("--addr"))
+    val me = identity(o)
     val now: () -> Long = o.maybe("--now")?.toLong()?.let { fixed -> { fixed } } ?: { System.currentTimeMillis() / 1000 }
-    val verifier = Verifier(unhex(o.one("--producer-pub")), o.one("--kid").toByteArray(Charsets.UTF_8), now, o.one("--skew").toLong(),
-        o.many("--whitelist-cert").map { fingerprint(readCertificate(Files.readAllBytes(Path.of(it)))) }.toSet())
+    val verifier = Verifier(producerPub(o), o.one("--kid").toByteArray(Charsets.UTF_8), now, o.one("--skew").toLong(),
+        o.many("--whitelist-key").map { peerId(readPublicKeyFile(Path.of(it))) })
     val timeoutMs = o.one("--timeout-ms").toLong()
     val settings = Settings(timeoutMs, o.one("--shuffle-length").toInt())
 }
@@ -124,34 +135,34 @@ private fun say(line: String) {
 
 private fun gossip(o: Options) {
     if (o.rest.isNotEmpty()) fail("gossip OPTIONS")
-    val me = Identity.load(Path.of(o.one("--cert")), Path.of(o.one("--key")),
-        unhex(String(Files.readAllBytes(Path.of(o.one("--token"))), Charsets.US_ASCII).trim()), o.one("--addr"))
+    val me = identity(o)
     val retry = o.one("--join-retry-ms").split(":")
     if (retry.size != 2) fail("--join-retry-ms is FIRST:MAX")
     val at = me.addr.lastIndexOf(':')
     if (at <= 0) fail("an address is host:port")
-    // The whitelist's entries are named by their place on the command line. The command line does not say which
-    // certificate is which sentinel's, and the node does not need it: it requires only that a sentinel's name is an
-    // entry of the whitelist, and admits a sentinel when its certificate is any entry. So every sentinel is given the
-    // first name; with no --whitelist-cert the node refuses to start, since it could admit no sentinel.
-    val whitelist = o.many("--whitelist-cert").mapIndexed { k, file -> "cert${k + 1}" to readCertificate(Files.readAllBytes(Path.of(file))) }.toMap(LinkedHashMap())
-    val sentinels = o.many("--sentinel").map { text ->
-        val colon = text.lastIndexOf(':')
-        if (colon <= 0) fail("a sentinel is host:port")
-        SentinelAddress(text.substring(0, colon), text.substring(colon + 1).toInt(), whitelist.keys.firstOrNull() ?: "")
+    // The node's configuration takes its whitelist as named public keys and names one of them for each sentinel. The
+    // entries are named by their place: first each sentinel's key (a sentinel named is accepted), then the keys of
+    // --whitelist-key.
+    val whitelist = LinkedHashMap<String, ByteArray>()
+    val sentinels = o.many("--sentinel").mapIndexed { k, text ->
+        val eq = text.indexOf('=')
+        val colon = if (eq > 0) text.lastIndexOf(':', eq) else -1
+        if (eq <= 0 || colon <= 0) fail("a --sentinel is HOST:PORT=KEYFILE: a sentinel is an address and its public key")
+        whitelist["sentinel${k + 1}"] = readPublicKeyFile(Path.of(text.substring(eq + 1)))
+        SentinelAddress(text.substring(0, colon), text.substring(colon + 1, eq).toInt(), "sentinel${k + 1}")
     }
+    o.many("--whitelist-key").forEachIndexed { k, file -> whitelist["key${k + 1}"] = readPublicKeyFile(Path.of(file)) }
     val config = TempusConfig(
         role = readToken(me.token).typ.removePrefix("tempus_"), listenAddress = me.addr.substring(0, at), port = me.addr.substring(at + 1).toInt(),
         sentinels = sentinels, edge = storeConfig(o.one("--store-edge")), bridge = storeConfig(o.one("--store-bridge")),
         sentinel = storeConfig(o.one("--store-sentinel")), producerKid = o.one("--kid").toByteArray(Charsets.UTF_8),
-        producerKey = unhex(o.one("--producer-pub")), whitelist = whitelist, shuffleTimeoutMs = o.one("--timeout-ms").toLong(),
+        producerKey = producerPub(o), whitelist = whitelist, shuffleTimeoutMs = o.one("--timeout-ms").toLong(),
         inflightMax = GOSSIP_INFLIGHT_MAX, clockSkewMs = o.one("--skew").toLong() * 1000, clockBack = GOSSIP_CLOCK_BACK,
         clockBackLimitS = GOSSIP_CLOCK_BACK_LIMIT_S, clockFail = GOSSIP_CLOCK_FAIL, clockReadMs = GOSSIP_CLOCK_READ_MS,
         joinRetryInitialMs = retry[0].toLong(), joinRetryMaxMs = retry[1].toLong())
     // the node's clock: the machine's, or the fixed time of --now
-    val random = SecureRandom()
     val clock = o.maybe("--now")?.toLong()?.let { fixed -> WallClock { fixed } } ?: SystemWallClock
-    val environment = NodeEnvironment(clock, SystemTimers(), SecureDraws(random), random, ::say)
+    val environment = NodeEnvironment(clock, SystemTimers(), SecureDraws(SecureRandom()), ::say)
     // every peer this node ever held in a store, from the views the node reports; the listener runs on the node's thread
     val known = PEER_TYPES.associateWith { java.util.TreeSet<String>() }
     val listener = NodeListener { _, event ->
@@ -185,6 +196,8 @@ private fun ints(words: List<String>): List<Term> = words.map { TInt(it.toLong()
 
 fun main(argv: Array<String>) {
     if (argv.isEmpty()) { print(USAGE); exitProcess(2) }
+    // every command but read-hex verifies tokens, which needs OpenSSL's libcrypto (lib/OpenSsl.kt says why)
+    if (argv[0] in setOf("gossip", "dial", "listen")) OpenSsl.missing().let { if (it.isNotEmpty()) fail(it) }
     try {
         when (argv[0]) {
             "read-hex" -> {
@@ -209,7 +222,7 @@ fun main(argv: Array<String>) {
                     r[0] == "cast" && r.size >= 4 -> Request.Cast(r[1].toByteArray(Charsets.UTF_8), r[2], r[3], ints(r.drop(4)))
                     else -> fail("the request is: sample STORE N | shuffle STORE | call REQ_ID MODULE FUNCTION [INT]... | cast ...")
                 }
-                println(dial(o.rest[0], s.me, s.verifier, request, s.settings).line())
+                println(dial(o.rest[0], readPublicKeyFile(Path.of(o.one("--peer-key"))), s.me, s.verifier, request, s.settings).line())
             }
             "listen" -> {
                 val o = Options(argv.drop(1))

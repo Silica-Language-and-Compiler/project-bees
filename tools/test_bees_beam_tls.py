@@ -149,8 +149,8 @@ class EdgeGen(unittest.TestCase):
     def test_plaintext_beam_program_uses_no_tls_unit(self):
         unit = self.gen(["dangerous_beam_net"])
         self.assertIn("fn beam_tls_built() -> boolean { false }", unit)
-        self.assertIn("fn beam_tls_link(c: dangerous_actor_ref, peer: int64, tls: boolean, kh: actor_ref, ms: int64) -> dangerous_actor_ref { c }", unit)
-        self.assertIn("fn beam_tls_listen(c: dangerous_actor_ref, owner: actor_ref, address: string, tls: boolean, kh: actor_ref, ms: int64) -> boolean {", unit)
+        self.assertIn("fn beam_tls_link(c: dangerous_actor_ref, peer: int64, tls: boolean, kh: actor_ref, ms: uint64) -> dangerous_actor_ref { c }", unit)
+        self.assertIn("fn beam_tls_listen(c: dangerous_actor_ref, owner: actor_ref, address: string, tls: boolean, kh: actor_ref, ms: uint64) -> boolean {", unit)
         self.assertNotIn("dangerous_beam_tls", unit.replace("`--use dangerous_beam_tls`", ""))
 
     def test_tls_beam_program_wraps_its_carriers(self):
@@ -179,16 +179,21 @@ class Engine(unittest.TestCase):
         link = read(os.path.join(ROOT, "src", "inter_nodal", "dangerous_beam_tls.silica"))
         m = re.search(r"#define BEES_TLS_PROFILE_BEAM (\d+)", c)
         self.assertIsNotNone(m)
-        self.assertNotIn(m.group(1), ("0", "1", "2"))     # 0 TRUST, 1 TEMPUS; 2 is what TEMPUS's self-test opens as "no such profile"
+        self.assertNotIn(m.group(1), ("0", "1", "2"))     # 0 was TRUST's and 1 TEMPUS's while they used TLS: the number is kept
         self.assertIn("false -> 1 }, %s, spec_of(st.kh, st.role, st.peer)" % m.group(1), link)
-        # RSA is named once, used by the BEAM list only; the other profiles keep the TRUST list
+        # the engine has the BEAM profile alone (roadmap D60): every other profile number is refused
+        self.assertIn("static int profile_slot(int64_t profile) { return profile == BEES_TLS_PROFILE_BEAM ? 0 : -1; }", c)
+        self.assertIn("if (profile_slot(arg_b) < 0) return fail(BEES_TLS_E_STATE);", c)
+        for gone in ("ALPN_TRUST", "ALPN_TEMPUS", "bees_tls_peer_key", "bees_tls_peer_fp", "accept_any_chain_cb", "classical"):
+            self.assertNotIn(gone, c.split("*/", 1)[1].replace("classical X25519", "").replace("TRUST's classical flag", ""), gone)
+        # RSA is named once, in the one list
         self.assertEqual(c.count(":rsa_pss"), 6)     # the six entries of the one list (comments name the families without a colon)
         self.assertEqual(len(re.findall(r"^#define BEES_TLS_BEAM_RSA_SIGALGS ", c, re.M)), 1)
-        self.assertIn('beam ? BEES_TLS_BEAM_SIGALGS : "ed25519:ecdsa_secp256r1_sha256"', c)
+        self.assertIn("SSL_CTX_set1_sigalgs_list(c, BEES_TLS_BEAM_SIGALGS)", c)
         self.assertNotIn("rsa_pkcs1", c.split("#define BEES_TLS_BEAM_RSA_SIGALGS", 1)[1].split("\n", 1)[0])
-        self.assertIn("if (beam) SSL_CTX_set_security_level(c, 2);", c)
-        self.assertIn("if (beam) classical = 1;", c)
-        self.assertIn("if (beam && ca[0] == 0) return 0;", c)
+        self.assertIn("SSL_CTX_set_security_level(c, 2);", c)
+        self.assertIn('SSL_CTX_set1_groups_list(c, "X25519MLKEM768:X25519")', c)
+        self.assertIn("if (ca[0] == 0) return 0;", c)
 
 
 class Certs(unittest.TestCase):

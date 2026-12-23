@@ -2,6 +2,7 @@
 """Tests of tools/bees_bom.py: the real tree is in step, and each kind of drift is caught on a copy and named."""
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -28,10 +29,10 @@ class BeesBom(unittest.TestCase):
         for p in INPUTS:
             os.makedirs(os.path.dirname(os.path.join(self.tmp, p)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, p), os.path.join(self.tmp, p))
-        os.makedirs(os.path.join(self.tmp, "src", "trust"))
-        shutil.copy(os.path.join(ROOT, LINK), os.path.join(self.tmp, LINK))
-        os.makedirs(os.path.join(self.tmp, "src", "shim"))
-        shutil.copy(os.path.join(ROOT, PART), os.path.join(self.tmp, PART))
+        # every source that uses PQC_encrypt (TRUST's link and link part, TEMPUS's link part and its questions)
+        for u in bees_bom.pqc_users(ROOT):
+            os.makedirs(os.path.dirname(os.path.join(self.tmp, u)), exist_ok=True)
+            shutil.copy(os.path.join(ROOT, u), os.path.join(self.tmp, u))
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -41,6 +42,10 @@ class BeesBom(unittest.TestCase):
         text = open(path, encoding="utf-8").read()
         self.assertIn(old, text)
         open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+
+    def now(self):
+        """the release of PQC_encrypt the repository records now (BEES floats, so the tests name none)"""
+        return re.search(r'PQC_encrypt@v([0-9.]+)"', open(os.path.join(self.tmp, bees_bom.SILICA_BOM), encoding="utf-8").read()).group(1)
 
     def bom(self):
         return json.load(open(os.path.join(self.tmp, bees_bom.BOM)))
@@ -78,16 +83,18 @@ class BeesBom(unittest.TestCase):
         self.assertEqual(bees_bom.check(self.tmp), [])
 
     def test_another_pqc_encrypt_release_in_silica_bom_is_caught(self):
-        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.1", "PQC_encrypt@v9.8.7")
-        self.edit(bees_bom.CBOM, '"name": "PQC_encrypt",\n      "version": "0.1.1"', '"name": "PQC_encrypt",\n      "version": "9.8.7"')
+        now = self.now()
+        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v" + now, "PQC_encrypt@v9.8.7")
+        self.edit(bees_bom.CBOM, '"name": "PQC_encrypt",\n      "version": "%s"' % now, '"name": "PQC_encrypt",\n      "version": "9.8.7"')
         self.assertTrue(any("lib/pqc-encrypt is out of step with silica.bom" in p for p in bees_bom.check(self.tmp)))
         bees_bom.generate(self.tmp)
         self.assertEqual(self.component("lib/pqc-encrypt")["version"], "9.8.7")
 
     def test_a_cbom_that_names_another_pqc_encrypt_release_is_a_problem(self):
-        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v0.1.1", "PQC_encrypt@v0.2.0")
+        now = self.now()
+        self.edit(bees_bom.SILICA_BOM, "PQC_encrypt@v" + now, "PQC_encrypt@v9.8.7")
         problems = bees_bom.check(self.tmp)
-        self.assertTrue(any("says PQC_encrypt 0.1.1" in p and "lists 0.2.0" in p for p in problems), problems)
+        self.assertTrue(any("says PQC_encrypt %s" % now in p and "lists 9.8.7" in p for p in problems), problems)
 
     def test_pqc_encrypt_is_listed_once(self):
         refs = [c["bom-ref"] for c in self.bom()["components"]]
@@ -102,8 +109,8 @@ class BeesBom(unittest.TestCase):
         self.assertEqual(c["scope"], "required")
         self.assertIn(LINK, next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
         self.assertIn(PART, next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
-        os.remove(os.path.join(self.tmp, LINK))
-        os.remove(os.path.join(self.tmp, PART))
+        for u in bees_bom.pqc_users(self.tmp):
+            os.remove(os.path.join(self.tmp, u))
         self.assertTrue(any("lib/pqc-encrypt" in p for p in bees_bom.check(self.tmp)))
         bees_bom.generate(self.tmp)
         c = self.component("lib/pqc-encrypt")

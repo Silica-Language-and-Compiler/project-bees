@@ -17,7 +17,7 @@ and prints one line: the case name and `ok`, or `refused` followed by the field 
 - **The trust cases** (`bees_check_trust@check`, `src/config/bees_check_trust.silica`) cover:
   - the node, the listen address and port;
   - the limits against the decode ceiling and each other, the timeouts, the token and the session values;
-  - the node and client TLS paths;
+  - the node's identity (its fingerprint and its handle in PQC_encrypt's key store), and the public key of each whitelist entry and of each pin (an ML-KEM-1024 key of 1568 bytes);
   - whitelist fingerprints (form and repeats), and spec rules (`none`/`any`/`list`, arity, a whole module named twice);
   - pins (`host:port` form, the port's range, the wildcard, a repeat, a host name).
 
@@ -28,5 +28,6 @@ The last part checks the registered names the application passes for a trust nod
 prints the values `bees_trust_values@derive` works out for one record, one per connection and with sessions (step 3a).
 
 The ports in the records are values only: nothing listens or dials (`tools/trial_ports.py` lists the leaf in `DATA_ONLY`).
-Checks that need the file system or OpenSSL are not made yet: whether a file is readable, whether a key file is
-private, and whether a fingerprint matches its certificate. They are step 1b.
+Checks that need the file system or OpenSSL are not made yet: whether a file is readable, whether a BEAM-mode key file is
+private, and whether a BEAM-mode certificate reads. They are step 1b. A trust record has no file of TLS: whether a
+fingerprint is the SHA-512 of its public key is asked of PQC_encrypt when a node starts, not here.

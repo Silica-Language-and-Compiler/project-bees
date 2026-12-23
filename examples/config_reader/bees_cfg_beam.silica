@@ -85,41 +85,41 @@ fn why_net(v: { epmd: { mode: string, port: int64 }, listen_address: string, lis
 }
 
 // ---- time (schema 11, once) ----
-fn blank_time() -> { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } {
+fn blank_time() -> { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } {
     { frame_max: 0, io_ms: 0, open_ms: 0, tick_ms: 0 }
 }
-fn got_time(r: (:ok, { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }) | (:rejected, atom)) -> { ok: boolean, v: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } } {
+fn got_time(r: (:ok, { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 }) | (:rejected, atom)) -> { ok: boolean, v: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } } {
     case r of {
-        (:ok, v: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }) -> { ok: true, v: v };
+        (:ok, v: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 }) -> { ok: true, v: v };
         (:rejected, _w: atom) -> { ok: false, v: blank_time() }
     }
 }
-fn dec_time(e: string) -> { ok: boolean, v: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } } {
+fn dec_time(e: string) -> { ok: boolean, v: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } } {
     sequence proc[mem(normal), transport]
-        r: (:ok, { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }) | (:rejected, atom) <- decode((:etf), e, { max_bytes: 4294967295, max_depth: 2, max_length: 4294967295 })
+        r: (:ok, { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 }) | (:rejected, atom) <- decode((:etf), e, { max_bytes: 4294967295, max_depth: 2, max_length: 4294967295 })
     produces pure got_time(r) end
 }
-fn why_time(v: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }) -> string {
-    case v.frame_max < 1 or v.frame_max > 4294967295 of { true -> "beam.time.frame_max: outside 1..4294967295"; false -> case v.io_ms < 0 or v.io_ms > 2147483647 of { true -> "beam.time.io_ms: outside 0..2147483647"; false -> case v.open_ms < 0 or v.open_ms > 2147483647 of { true -> "beam.time.open_ms: outside 0..2147483647"; false -> case v.tick_ms < 0 or v.tick_ms > 2147483647 of { true -> "beam.time.tick_ms: outside 0..2147483647"; false -> "" } } } }
+fn why_time(v: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 }) -> string {
+    case v.frame_max < 1 or v.frame_max > 4294967295 of { true -> "beam.time.frame_max: outside 1..4294967295"; false -> case v.io_ms > 2147483647 of { true -> "beam.time.io_ms: outside 0..2147483647"; false -> case v.open_ms > 2147483647 of { true -> "beam.time.open_ms: outside 0..2147483647"; false -> case v.tick_ms > 2147483647 of { true -> "beam.time.tick_ms: outside 0..2147483647"; false -> "" } } } }
 }
 
 // ---- auth (schema 12, once) ----
-fn blank_auth() -> { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string } {
+fn blank_auth() -> { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string } {
     { auth: "", cookie: "", redial: { initial_ms: 0, max_ms: 0, on: false }, transport: "" }
 }
-fn got_auth(r: (:ok, { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }) | (:rejected, atom)) -> { ok: boolean, v: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string } } {
+fn got_auth(r: (:ok, { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }) | (:rejected, atom)) -> { ok: boolean, v: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string } } {
     case r of {
-        (:ok, v: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }) -> { ok: true, v: v };
+        (:ok, v: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }) -> { ok: true, v: v };
         (:rejected, _w: atom) -> { ok: false, v: blank_auth() }
     }
 }
-fn dec_auth(e: string) -> { ok: boolean, v: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string } } {
+fn dec_auth(e: string) -> { ok: boolean, v: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string } } {
     sequence proc[mem(normal), transport]
-        r: (:ok, { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }) | (:rejected, atom) <- decode((:etf), e, { max_bytes: 4294967295, max_depth: 3, max_length: 4294967295 })
+        r: (:ok, { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }) | (:rejected, atom) <- decode((:etf), e, { max_bytes: 4294967295, max_depth: 3, max_length: 4294967295 })
     produces pure got_auth(r) end
 }
-fn why_auth(v: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }) -> string {
-    case length_bytes(v.auth) < 1 or length_bytes(v.auth) > 16 of { true -> "beam.auth.auth: length outside 1..16"; false -> case length_bytes(v.cookie) > 255 of { true -> "beam.auth.cookie: length outside 0..255"; false -> case v.redial.initial_ms < 0 or v.redial.initial_ms > 2147483647 of { true -> "beam.auth.redial.initial_ms: outside 0..2147483647"; false -> case v.redial.max_ms < 0 or v.redial.max_ms > 2147483647 of { true -> "beam.auth.redial.max_ms: outside 0..2147483647"; false -> case length_bytes(v.transport) < 1 or length_bytes(v.transport) > 16 of { true -> "beam.auth.transport: length outside 1..16"; false -> "" } } } } }
+fn why_auth(v: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }) -> string {
+    case length_bytes(v.auth) < 1 or length_bytes(v.auth) > 16 of { true -> "beam.auth.auth: length outside 1..16"; false -> case length_bytes(v.cookie) > 255 of { true -> "beam.auth.cookie: length outside 0..255"; false -> case v.redial.initial_ms > 2147483647 of { true -> "beam.auth.redial.initial_ms: outside 0..2147483647"; false -> case v.redial.max_ms > 2147483647 of { true -> "beam.auth.redial.max_ms: outside 0..2147483647"; false -> case length_bytes(v.transport) < 1 or length_bytes(v.transport) > 16 of { true -> "beam.auth.transport: length outside 1..16"; false -> "" } } } } }
 }
 
 // ---- link (schema 13, many) ----
@@ -158,15 +158,15 @@ fn rev_link(xs: List[{ address: string, host: string, how: { by_epmd: boolean, d
     }
 }
 
-fn fresh() -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn fresh() -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     { cfg: { auth: blank_auth(), links: none_link(), net: blank_net(), node: blank_node(), time: blank_time() }, err: { record: 0, schema: 0, text: "" }, got: 0, seen: 0, want: 0 }
 }
-fn failed(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, schema: int64, text: string) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn failed(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, schema: int64, text: string) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     { cfg: a.cfg, err: { record: a.seen, schema: schema, text: text }, got: a.got, seen: a.seen, want: a.want }
 }
 fn has(got: int64, bit: int64) -> boolean { (got / bit) % 2 == 1 }
 
-fn take_index(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, schema: int64, d: { ok: boolean, v: { frames: int64, kind: string, mode: string, version: int64 } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn take_index(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, schema: int64, d: { ok: boolean, v: { frames: int64, kind: string, mode: string, version: int64 } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     case schema == 1 and d.ok of {
         false -> failed(a, schema, "index: the first record is not the index of a bees.config store");
         true -> case length_bytes(why_index(d.v)) > 0 of {
@@ -181,7 +181,7 @@ fn take_index(a: { cfg: { auth: { auth: string, cookie: string, redial: { initia
         }
     }
 }
-fn take_node(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { creation: int64, name: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn take_node(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { creation: int64, name: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     case d.ok of {
         false -> failed(a, 2, "node: the record does not decode as its kind");
         true -> case length_bytes(why_node(d.v)) > 0 of {
@@ -193,7 +193,7 @@ fn take_node(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial
         }
     }
 }
-fn take_net(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn take_net(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     case d.ok of {
         false -> failed(a, 10, "beam.net: the record does not decode as its kind");
         true -> case length_bytes(why_net(d.v)) > 0 of {
@@ -205,7 +205,7 @@ fn take_net(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_
         }
     }
 }
-fn take_time(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn take_time(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     case d.ok of {
         false -> failed(a, 11, "beam.time: the record does not decode as its kind");
         true -> case length_bytes(why_time(d.v)) > 0 of {
@@ -217,7 +217,7 @@ fn take_time(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial
         }
     }
 }
-fn take_auth(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn take_auth(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     case d.ok of {
         false -> failed(a, 12, "beam.auth: the record does not decode as its kind");
         true -> case length_bytes(why_auth(d.v)) > 0 of {
@@ -229,7 +229,7 @@ fn take_auth(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial
         }
     }
 }
-fn take_link(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn take_link(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, d: { ok: boolean, v: { address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string } }) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     case d.ok of {
         false -> failed(a, 13, "beam.link: the record does not decode as its kind");
         true -> case length_bytes(why_link(d.v)) > 0 of {
@@ -239,7 +239,7 @@ fn take_link(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial
     }
 }
 
-fn take(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, schema: int64, e: string) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
+fn take(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }, schema: int64, e: string) -> { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 } {
     case length_bytes(a.err.text) > 0 of {
         true -> a;
         false -> case a.seen == 0 of {
@@ -256,7 +256,7 @@ fn take(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: 
     }
 }
 
-fn lacks(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }) -> string {
+fn lacks(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }) -> string {
     case a.seen == 0 of {
         true -> "(store): no configuration (the store holds no readable record: it is empty, or damaged at its start)";
         false -> case a.seen != a.want of {
@@ -265,7 +265,7 @@ fn lacks(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms:
         }
     }
 }
-fn finish(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }) -> (:ok, { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) | (:error, { record: int64, schema: int64, text: string }) {
+fn finish(a: { cfg: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }, err: { record: int64, schema: int64, text: string }, got: int64, seen: int64, want: int64 }) -> (:ok, { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) | (:error, { record: int64, schema: int64, text: string }) {
     case length_bytes(a.err.text) > 0 of {
         true -> (:error, a.err);
         false -> case length_bytes(lacks(a)) > 0 of {
@@ -280,6 +280,13 @@ fn say_n(label: string, n: int64) -> atom {
     sequence proc[device_io]
         _: atom <- print(label);
         _: atom <- print_int64(n);
+        o: atom <- println("")
+    produces pure o end
+}
+fn say_u(label: string, n: uint64) -> atom {
+    sequence proc[device_io]
+        _: atom <- print(label);
+        _: atom <- print_uint64(n);
         o: atom <- println("")
     produces pure o end
 }
@@ -315,12 +322,12 @@ fn say_b(label: string, b: boolean) -> atom {
         o: atom <- println("")
     produces pure o end
 }
-fn show_auth(v: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }) -> atom {
+fn show_auth(v: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }) -> atom {
     sequence proc[device_io]
         _: atom <- say_s("beam.auth.auth = ", v.auth);
         _: atom <- say_secret("beam.auth.cookie = ", v.cookie);
-        _: atom <- say_n("beam.auth.redial.initial_ms = ", v.redial.initial_ms);
-        _: atom <- say_n("beam.auth.redial.max_ms = ", v.redial.max_ms);
+        _: atom <- say_u("beam.auth.redial.initial_ms = ", v.redial.initial_ms);
+        _: atom <- say_u("beam.auth.redial.max_ms = ", v.redial.max_ms);
         _: atom <- say_b("beam.auth.redial.on = ", v.redial.on);
         _: atom <- say_s("beam.auth.transport = ", v.transport);
         o: atom <- print("")
@@ -343,12 +350,12 @@ fn show_node(v: { creation: int64, name: string }) -> atom {
         o: atom <- print("")
     produces pure o end
 }
-fn show_time(v: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 }) -> atom {
+fn show_time(v: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 }) -> atom {
     sequence proc[device_io]
         _: atom <- say_n("beam.time.frame_max = ", v.frame_max);
-        _: atom <- say_n("beam.time.io_ms = ", v.io_ms);
-        _: atom <- say_n("beam.time.open_ms = ", v.open_ms);
-        _: atom <- say_n("beam.time.tick_ms = ", v.tick_ms);
+        _: atom <- say_u("beam.time.io_ms = ", v.io_ms);
+        _: atom <- say_u("beam.time.open_ms = ", v.open_ms);
+        _: atom <- say_u("beam.time.tick_ms = ", v.tick_ms);
         o: atom <- print("")
     produces pure o end
 }
@@ -370,7 +377,7 @@ fn show_links(xs: List[{ address: string, host: string, how: { by_epmd: boolean,
         [h: { address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, rest: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)]] -> { _: atom <- show_links_one(h); show_links(rest) }
     }
 }
-fn show(c: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) -> atom {
+fn show(c: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) -> atom {
     sequence proc[device_io]
         _: atom <- show_auth(c.auth);
         _: atom <- show_links(c.links);

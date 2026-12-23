@@ -1,5 +1,3 @@
-// T3 node trial: the sentinel (identity 2), the first one: it has no sentinel of its own.
-fn me() -> int64 { 2 }
+// T3 node trial: the sentinel, the first one: it is told no sentinel of its own.
 fn typ() -> int64 { 3 }
 fn port() -> string { "23800" }
-fn sents() -> string { "" }

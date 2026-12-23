@@ -10,7 +10,7 @@
 //                    with the same rule: applied before the permission spec, the arity not consulted.
 //   ExportedFunction, CallTable   the functions the node's application exports to tempus nodes, with an optional check
 //                    of their arguments (the role of the generated MFA table, tools/bees_trust_gen.py mfa), and the atoms
-//                    the program holds besides tempus/1's and TRUST's (a Silica program's own atoms file).
+//                    the program holds besides tempus/2's and TRUST's (a Silica program's own atoms file).
 //   ServeLimits      the bounds the application passes when it starts the node to serve (ruling NQ-29, as a bridge's,
 //                    ruling OQ-25): no defaults, each refused above its literal ceiling of design 17.5.
 //   ServeTable       the per-peer table and the checks of a call or cast, in the order, with the words and the audit
@@ -135,7 +135,7 @@ namespace Bees.Tempus
 
     /// <summary>
     /// The functions a tempus node's application exports to other tempus nodes, and the atoms the node holds besides
-    /// those of tempus/1 and TRUST: every module and function name of the table and the names in `atoms` (the atoms its
+    /// those of tempus/2 and TRUST: every module and function name of the table and the names in `atoms` (the atoms its
     /// arguments and results may carry). A frame that names any other atom is refused by the node's walk as
     /// unknown_atom, as a Silica program refuses an atom it does not hold.
     /// </summary>
@@ -381,7 +381,7 @@ namespace Bees.Tempus
         /// <summary>
         /// Ruling NQ-19: the node's connection refused this accepted peer before or instead of a request (ev: its audit
         /// event). verified: the peer's descriptor once the producer's signature on its token had verified; else null,
-        /// and id is the peer's id alone (the SHA-512 of its certificate's key). The score rises by one; a peer the table
+        /// and id is the peer's id alone (the SHA-512 of the key of its handshake). The score rises by one; a peer the table
         /// does not hold gets an entry only on a verified token.
         /// </summary>
         public void ConnRefused(string ev, byte[] id, Descriptor verified, int cid, long now)

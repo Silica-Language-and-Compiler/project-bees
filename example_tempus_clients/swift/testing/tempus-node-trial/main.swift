@@ -4,8 +4,10 @@
 // that takes its sources, and is refused on an address that is not loopback.
 //
 //   tempus-node-trial KEY=VALUE ...
-//     role=edge|sentinel  port=N  seed=FIRST_BYTE  token=TYP:NBF:EXP  cert=PEM_FILE (optional: else one is made)
-//     sentinels=127.0.0.1:PORT,...  whitelist=PEM_FILE,...  stores=CAP/LEN,CAP/LEN,CAP/LEN (edge, bridge, sentinel)
+//     role=edge|sentinel  port=N  seed=FIRST_BYTE (the TEST ONLY identity key of that seed)  token=TYP:NBF:EXP
+//     sentinels=127.0.0.1:PORT=KEY,...  whitelist=KEY,...  (KEY: a public key as 3136 hex digits, or @FILE holding
+//     them; a sentinel is an address and a key, and a sentinel named here is not put in the whitelist by itself)
+//     stores=CAP/LEN,CAP/LEN,CAP/LEN (edge, bridge, sentinel)
 //     inflight_max=N  shuffle_timeout_ms=N  clock_back=...  clock_back_limit_s=N  clock_fail=...  draws=3,0,7
 //     join_retry=INITIAL/MAX  now=SECONDS (optional: the first reading; without it the clock cannot be read at start)
 //   Commands, one per line:
@@ -42,20 +44,26 @@ for a in CommandLine.arguments.dropFirst() {
     return n
 }
 
-@MainActor func certificate(_ path: String) -> Bytes {
-    guard let pem = try? String(contentsOfFile: path, encoding: .utf8), let der = certificateDER(pem: pem) else { fail("no certificate in \(path)") }
-    return der
+/// A public key: 3136 hex digits, or @FILE holding them (white space ignored).
+@MainActor func publicKey(_ text: String) -> Bytes {
+    var digits = text
+    if text.hasPrefix("@") {
+        guard let held = try? String(contentsOfFile: String(text.dropFirst()), encoding: .utf8) else { fail("cannot read \(text.dropFirst())") }
+        digits = held.filter { !$0.isWhitespace }
+    }
+    guard let b = unhex(digits), b.count == publicKeyBytes else { fail("a public key is 1568 bytes as 3136 hex digits") }
+    return b
 }
 
 @MainActor func testToken(_ text: String, sub: Bytes) -> Bytes {
     let p = text.split(separator: ":").map(String.init)
-    guard p.count == 3, let nbf = Int64(p[1]), let exp = Int64(p[2]), let producer = try? SigningKey(seed: fixtureSeed(0)),
+    guard p.count == 3, let nbf = Int64(p[1]), let exp = Int64(p[2]), let producer = try? fixtureProducer(0),
           let t = try? makeTestToken(producer: producer, kid: "k1", sub: sub, typ: p[0], nbf: nbf, exp: exp) else { fail("a token is TYP:NBF:EXP") }
     return t
 }
 
 guard let role = PeerType(rawValue: "tempus_" + need("role")) else { fail("role") }
-guard let first = UInt8(need("seed")), let key = try? SigningKey(seed: fixtureSeed(first)) else { fail("seed") }
+guard let first = UInt8(need("seed")), let key = try? fixtureIdentityKey(seed: fixtureSeed(first)) else { fail("seed") }
 guard let back = ClockBack(rawValue: need("clock_back")), let clockFail = ClockFail(rawValue: need("clock_fail")) else { fail("the clock's choices") }
 let sizes = need("stores").split(separator: ",").map { $0.split(separator: "/").compactMap { Int($0) } }
 guard sizes.count == 3, sizes.allSatisfy({ $0.count == 2 }) else { fail("stores") }
@@ -63,10 +71,11 @@ let retry = need("join_retry").split(separator: "/").compactMap { Int($0) }
 guard retry.count == 2 else { fail("join_retry") }
 let port = number("port")
 let sentinels: [Sentinel] = (given["sentinels"] ?? "").split(separator: ",").map { text in
-    let p = text.split(separator: ":")
-    return Sentinel(host: String(p[0]), port: Int(p[1]) ?? 0)
+    guard let eq = text.firstIndex(of: "=") else { fail("a sentinel is 127.0.0.1:PORT=KEY") }
+    let p = text[..<eq].split(separator: ":")
+    return Sentinel(host: String(p[0]), port: p.count > 1 ? Int(p[1]) ?? 0 : 0, key: publicKey(String(text[text.index(after: eq)...])))
 }
-guard let producer = try? SigningKey(seed: fixtureSeed(0)) else { fail("the producer key") }
+guard let producer = try? fixtureProducer(0) else { fail("the producer key") }
 // the timers never run by themselves, so the tick and clock periods are only values that pass the bounds
 let config = TempusConfig(
     role: role, listenAddress: "127.0.0.1", port: port, sentinels: sentinels,
@@ -74,19 +83,11 @@ let config = TempusConfig(
     bridge: StoreConfig(capacity: sizes[1][0], shuffleLength: sizes[1][1], tickMs: 1000),
     sentinel: StoreConfig(capacity: sizes[2][0], shuffleLength: sizes[2][1], tickMs: 1000),
     producerKid: Array("k1".utf8), producerKey: producer.pub,
-    whitelist: (given["whitelist"] ?? "").split(separator: ",").map { certificate(String($0)) },
+    whitelist: (given["whitelist"] ?? "").split(separator: ",").map { publicKey(String($0)) },
     shuffleTimeoutMs: number("shuffle_timeout_ms"), inflightMax: number("inflight_max"), clockSkewMs: 10000,
     clockBack: back, clockBackLimitS: given["clock_back_limit_s"].map { _ in number("clock_back_limit_s") },
     clockFail: clockFail, clockReadMs: 1000, joinRetryInitialMs: retry[0], joinRetryMaxMs: retry[1])
-let certDER: Bytes
-if let path = given["cert"] {
-    certDER = certificate(path)
-} else {
-    guard let made = try? selfSignedCertificate(key: key, commonName: "bees tempus trial node", serial: 1) else { fail("the certificate") }
-    certDER = made
-}
-let identity = NodeIdentity(seed: fixtureSeed(first), certificateDER: certDER, token: testToken(need("token"), sub: key.pub),
-                            address: "127.0.0.1:\(port)")
+let identity = NodeIdentity(key: key, token: testToken(need("token"), sub: key.pub), address: "127.0.0.1:\(port)")
 
 let clock = ManualClock(given["now"].flatMap { Int64($0) }), timers = ManualTimers()
 let random = ListRandom(need("draws").split(separator: ",").compactMap { Int($0) })

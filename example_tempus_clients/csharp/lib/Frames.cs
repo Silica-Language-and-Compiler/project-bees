@@ -1,7 +1,7 @@
 // A usable example, to be used carefully. See README.md in the directory above.
 //
-// The tempus/1 messages a peer writes and reads, with every bound of the design's section 8, and the token's
-// structure (section 4). The two test-only frames (tick and clock) and their answer (done) are not here: they are no
+// The tempus/2 messages a peer writes and reads, with every bound of writing-a-tempus-client.md section 4, and the
+// token's structure (section 5). The two test-only frames (tick and clock) and their answer (done) are not here: they are no
 // part of the extension.
 using System;
 using System.Collections.Generic;
@@ -43,8 +43,6 @@ namespace Bees.Tempus
         public abstract string Kind { get; }
 
         public sealed class Advert : Body { public Descriptor D; public override string Kind => "advert"; }
-        public sealed class Challenge : Body { public byte[] Nonce; public override string Kind => "pop_challenge"; }
-        public sealed class Response : Body { public byte[] Sig; public override string Kind => "pop_response"; }
         public sealed class KeyRotated : Body { public byte[] Kid; public override string Kind => "key_rotated"; }
         /// <summary>Name is "shuffle", "shuffle_reply" or "sample_reply".</summary>
         public sealed class Entries : Body
@@ -72,6 +70,10 @@ namespace Bees.Tempus
         /// <summary>The ceiling of entries in one frame; a network's shuffle length is at or below it.</summary>
         public const int EntriesMax = 64;
         public const int ReqIdMax = 16;
+        /// <summary>The `ver` of an advert: tempus/2. (The `ver` of a call, a cast and a result is 1: those are TRUST's frames.)</summary>
+        public const int Ver = 2;
+        /// <summary>A token is the producer's signature (4627 bytes) and a payload of 1 to 2048 bytes.</summary>
+        public const int TokenMin = Crypto.SigBytes + 1, TokenMax = Crypto.SigBytes + 2048;
 
         // ---------------------------------------------------------------- what a peer writes
         static TAtom Store(string name)
@@ -91,11 +93,7 @@ namespace Bees.Tempus
             return o;
         }
 
-        public static byte[] Advert(Descriptor d) => Etf.Encode(new TMap(("t", new TAtom("advert")), ("ver", new TInt(1)), ("d", d.Term())));
-
-        public static byte[] Challenge(byte[] nonce) => Etf.Encode(new TMap(("t", new TAtom("pop_challenge")), ("nonce", new TBin(nonce))));
-
-        public static byte[] Response(byte[] sig) => Etf.Encode(new TMap(("t", new TAtom("pop_response")), ("sig", new TBin(sig))));
+        public static byte[] Advert(Descriptor d) => Etf.Encode(new TMap(("t", new TAtom("advert")), ("ver", new TInt(Ver)), ("d", d.Term())));
 
         public static byte[] KeyRotated(byte[] kid) => Etf.Encode(new TMap(("t", new TAtom("key_rotated")), ("kid", new TBin(kid))));
 
@@ -113,7 +111,7 @@ namespace Bees.Tempus
 
         /// <summary>
         /// TRUST's request frame, which an edge sends to a bridge: kind is "call" or "cast". The arguments are terms of
-        /// tempus/1's subset, written as the Python example writes them (a list of integers is LIST_EXT). `a` is the
+        /// tempus/2's subset, written as the Python example writes them (a list of integers is LIST_EXT). `a` is the
         /// number of arguments.
         /// </summary>
         public static byte[] RequestFrame(string kind, byte[] reqId, string module, string function, IReadOnlyList<Term> args) =>
@@ -166,8 +164,8 @@ namespace Bees.Tempus
         public static Descriptor ReadDescriptor(Term t)
         {
             var f = CheckKeys(t, new[] { "id", "pub", "addr", "token" }, "descriptor");
-            return new Descriptor(Bin(f, "id", 64, 64, "id is not 64 bytes"), Bin(f, "pub", 32, 32, "pub is not 32 bytes"),
-                Bin(f, "addr", 3, 261, "addr is not 3 to 261 bytes"), Bin(f, "token", 65, 1024, "token is not 65 to 1024 bytes"));
+            return new Descriptor(Bin(f, "id", 64, 64, "id is not 64 bytes"), Bin(f, "pub", Crypto.PubBytes, Crypto.PubBytes, "pub is not 1568 bytes"),
+                Bin(f, "addr", 3, 261, "addr is not 3 to 261 bytes"), Bin(f, "token", TokenMin, TokenMax, "token is not 4628 to 6675 bytes"));
         }
 
         static string StoreOf(TMap f)
@@ -178,8 +176,8 @@ namespace Bees.Tempus
 
         /// <summary>
         /// A body as a message, every bound checked; Refused(reason) otherwise. shuffleLength is the most entries one
-        /// frame may hold, and the most a sample may ask for. A tempus/1 frame is read only in tempus/1's subset.
-        /// TRUST's result is read in the Trust profile when tempus/1's subset does not hold it, so its value may be any
+        /// frame may hold, and the most a sample may ask for. A tempus/2 frame is read only in tempus/2's subset.
+        /// TRUST's result is read in the Trust profile when tempus/2's subset does not hold it, so its value may be any
         /// term of TRUST's subset (tuples, floats, and so on), never a big integer beyond 255 bytes, a bit string, an
         /// improper list, a pid, a reference, a port or a fun.
         /// </summary>
@@ -206,11 +204,9 @@ namespace Bees.Tempus
                 case "advert":
                 {
                     var f = CheckKeys(m, new[] { "t", "ver", "d" }, kind);
-                    if (!new TInt(1).Equals(f.Get("ver"))) throw new Refused("ver is not 1");
+                    if (!new TInt(Ver).Equals(f.Get("ver"))) throw new Refused("ver is not 2");
                     return new Body.Advert { D = ReadDescriptor(f.Get("d")) };
                 }
-                case "pop_challenge": return new Body.Challenge { Nonce = Bin(CheckKeys(m, new[] { "t", "nonce" }, kind), "nonce", 32, 32, "nonce is not 32 bytes") };
-                case "pop_response": return new Body.Response { Sig = Bin(CheckKeys(m, new[] { "t", "sig" }, kind), "sig", 64, 64, "sig is not 64 bytes") };
                 case "key_rotated": return new Body.KeyRotated { Kid = Bin(CheckKeys(m, new[] { "t", "kid" }, kind), "kid", 1, 64, "kid is not 1 to 64 bytes") };
                 case "shuffle":
                 case "shuffle_reply":
@@ -250,13 +246,13 @@ namespace Bees.Tempus
         /// <summary>The structure and bounds of a token. The signature is NOT verified here (Verifier does that).</summary>
         public static Token ReadToken(byte[] token)
         {
-            if (token.Length < 65 || token.Length > 1024) throw new Refused("token is not 65 to 1024 bytes");
-            var sig = token.AsSpan(0, 64).ToArray();
-            var payload = token.AsSpan(64).ToArray();
+            if (token.Length < TokenMin || token.Length > TokenMax) throw new Refused("token is not 4628 to 6675 bytes");
+            var sig = token.AsSpan(0, Crypto.SigBytes).ToArray();
+            var payload = token.AsSpan(Crypto.SigBytes).ToArray();
             if (!(Etf.Decode(payload, 2) is TMap m) || m.Fields.Count != 5) throw new Refused("the token is not a map of five keys");
             var f = CheckKeys(m, new[] { "kid", "sub", "typ", "nbf", "exp" }, "token");
             var kid = Bin(f, "kid", 1, 64, "kid is not 1 to 64 bytes");
-            var sub = Bin(f, "sub", 32, 32, "sub is not 32 bytes");
+            var sub = Bin(f, "sub", Crypto.PubBytes, Crypto.PubBytes, "sub is not 1568 bytes");
             if (!(f.Get("typ") is TAtom typ) || !PeerTypes.Contains(typ.Name)) throw new Refused("typ is not a peer type");
             if (!(f.Get("nbf") is TInt nbf) || !(f.Get("exp") is TInt exp) || nbf.Value < 0 || exp.Value < 0) throw new Refused("nbf or exp is not a time");
             if (exp.Value <= nbf.Value) throw new Refused("exp is not after nbf");

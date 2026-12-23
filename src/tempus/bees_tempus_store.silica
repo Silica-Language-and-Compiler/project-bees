@@ -28,7 +28,7 @@
 //                        entries received. It does not matter whether a shuffle of this store's own is in flight.
 //   sample(s, n)         up to n entries (at most count) drawn at random; the view is not changed. Refused with no reply draws.
 //   insert(s, e)         an admitted peer enters the view by the merge rules (a joiner at a sentinel).
-//   drop(s, id)          a peer leaves the view (failed proof of possession, expired token).
+//   drop(s, id)          a peer leaves the view (a callee that could not be reached, expired token).
 //   tick_draws(s, ds), reply_draws(s, ds)   the holder's refill.
 //   with_me(s, d)        the node's own descriptor replaced (a refreshed token, design section 6): the next buffer carries it.
 module bees_tempus_store;

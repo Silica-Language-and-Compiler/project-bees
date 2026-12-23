@@ -1,0 +1,22 @@
+# examples/trust_mesh: the atoms of a mesh node besides BEES's own. Every atom is known when the program is built.
+# the function every node offers to its TRUST peers: mesh:relay/2
+mesh
+relay
+# the registered name of the node's driver actor
+mesh_driver
+# the registered name of the actor that holds this node's number
+mesh_number
+# the registered names this application gives BEES's actors: one per whitelist entry, per pinned server and per
+# pinned server's session manager (roles/mesh.role, names)
+bees_trust_peer_0
+bees_trust_peer_1
+bees_trust_peer_2
+bees_trust_peer_3
+bees_trust_srv_0
+bees_trust_srv_1
+bees_trust_srv_2
+bees_trust_srv_3
+bees_trust_mgr_0
+bees_trust_mgr_1
+bees_trust_mgr_2
+bees_trust_mgr_3

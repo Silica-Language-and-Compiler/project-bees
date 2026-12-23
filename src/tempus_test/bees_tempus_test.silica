@@ -10,7 +10,7 @@
 //     clock_fail like a reading of the system clock;
 //   - a peer's `tick` frame is one tick of a store, answered `done` when the shuffle it started has ended.
 // Everything of the two frames is here: their atoms, their encoders (the clients of trials send them), their decoders,
-// and what is done with them. The node hands this actor every well-formed frame of no tempus/1 kind from an admitted peer
+// and what is done with them. The node hands this actor every well-formed frame of no tempus/2 kind from an admitted peer
 // and reads none of it.
 //
 // The safeguards (ruling OQ-20, kept): the node must listen on a loopback address (the node gives its own listen text
@@ -34,7 +34,7 @@
 //
 // The actor (tdrv): messages (:bees, op, s1, s2, n, m, who), state { node, on }.
 //   133  from the node, once, at its start: who the node, s1 its listen text
-//   68   from the node: an admitted peer's frame of no tempus/1 kind (s1 the body, s2 the peer's descriptor, n the
+//   68   from the node: an admitted peer's frame of no tempus/2 kind (s1 the body, s2 the peer's descriptor, n the
 //        accepted connection's number, who its connection actor, which is answered exactly once)
 //   131  from the node: the tick with tag n has ended (who: the connection actor)
 //   132  from the node: the reading with tag n is taken (who: the connection actor)
@@ -128,10 +128,10 @@ fn clock(ms: int64) -> string {
         s: string <- encode((:etf), m)
     produces pure s end
 }
-fn clock_later(ms: int64, w: int64, l: int64) -> string {
+fn clock_later(ms: int64, w: uint64, l: int64) -> string {
     sequence proc[mem(normal), transport]
         t: atom <- clock_atom();
-        m: { later: int64, ms: int64, t: atom, wait: int64 } <- { later: l, ms: ms, t: t, wait: w };
+        m: { later: int64, ms: int64, t: atom, wait: uint64 } <- { later: l, ms: ms, t: t, wait: w };
         s: string <- encode((:etf), m)
     produces pure s end
 }
@@ -157,8 +157,8 @@ fn dec_tick(body: string) -> { ok: boolean, why: string, store: int64 } {
     produces pure tick_read(r) end
 }
 fn ms_ok(ms: int64) -> boolean { ms >= 0 - 1 and ms <= 9007199254740992 }
-fn clock_bad(why: string) -> { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } { { ok: false, why: why, ms: 0, wait: 0, later: 0 } }
-fn clock_one(r: (:ok, { ms: int64, t: atom }) | (:rejected, atom)) -> { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } {
+fn clock_bad(why: string) -> { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } { { ok: false, why: why, ms: 0, wait: 0, later: 0 } }
+fn clock_one(r: (:ok, { ms: int64, t: atom }) | (:rejected, atom)) -> { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } {
     case r of {
         (:rejected, w: atom) -> clock_bad(said(w));
         (:ok, m: { ms: int64, t: atom }) -> case m.t != clock_atom() of {
@@ -170,10 +170,10 @@ fn clock_one(r: (:ok, { ms: int64, t: atom }) | (:rejected, atom)) -> { ok: bool
         }
     }
 }
-fn clock_two(r: (:ok, { later: int64, ms: int64, t: atom, wait: int64 }) | (:rejected, atom)) -> { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } {
+fn clock_two(r: (:ok, { later: int64, ms: int64, t: atom, wait: uint64 }) | (:rejected, atom)) -> { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } {
     case r of {
         (:rejected, w: atom) -> clock_bad(said(w));
-        (:ok, m: { later: int64, ms: int64, t: atom, wait: int64 }) -> case m.t != clock_atom() of {
+        (:ok, m: { later: int64, ms: int64, t: atom, wait: uint64 }) -> case m.t != clock_atom() of {
             true -> clock_bad("another kind");
             false -> case ms_ok(m.ms) and ms_ok(m.later) of {
                 false -> clock_bad("ms or later is not -1 (no time) or 0 to 2^53");
@@ -185,18 +185,18 @@ fn clock_two(r: (:ok, { later: int64, ms: int64, t: atom, wait: int64 }) | (:rej
         }
     }
 }
-fn dec_clock_two(body: string) -> { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } {
+fn dec_clock_two(body: string) -> { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } {
     sequence proc[mem(normal), transport]
-        r: (:ok, { later: int64, ms: int64, t: atom, wait: int64 }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 160, max_depth: 2, max_length: 32 })
+        r: (:ok, { later: int64, ms: int64, t: atom, wait: uint64 }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 160, max_depth: 2, max_length: 32 })
     produces pure clock_two(r) end
 }
-fn dec_clock_one(body: string) -> { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } {
+fn dec_clock_one(body: string) -> { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } {
     sequence proc[mem(normal), transport]
         r: (:ok, { ms: int64, t: atom }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 128, max_depth: 2, max_length: 32 })
     produces pure clock_one(r) end
 }
 // { ok, why, ms, wait, later }: wait 0 when the frame holds one reading
-fn dec_clock(body: string) -> { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } {
+fn dec_clock(body: string) -> { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } {
     c: int64 <- bees_trust_frame@check(body, 6, 131072);
     sp: string <- case c == 0 of { true -> bees_trust_frame@span(body, "wait"); false -> "" };
     case length_bytes(sp) > 0 of { true -> dec_clock_two(body); false -> dec_clock_one(body) }
@@ -223,9 +223,9 @@ fn done(who: actor_ref) -> boolean {
 // not a frame of this unit, or one that breaks a bound: the connection actor refuses it as it refuses any frame that is
 // not a request on a node without this unit (its audit line protocol_error, the node told, no reply)
 fn refuse(who: actor_ref, why: string) -> boolean { ans(who, 22, why) }
-fn arm_later(me: actor_ref, ms: int64, n: int64) -> boolean {
+fn arm_later(me: actor_ref, ms: uint64, n: int64) -> boolean {
     sequence proc[concurrency]
-        t: timer_ref <- send_after(to_uint64(ms), me, (:bees, 3, "", "", n, 0, me) impl ActorMessage {})
+        t: timer_ref <- send_after(ms, me, (:bees, 3, "", "", n, 0, me) impl ActorMessage {})
     produces pure true end
 }
 fn on_tick(node: actor_ref, body: string, cid: int64, who: actor_ref) -> boolean {
@@ -236,7 +236,7 @@ fn on_tick(node: actor_ref, body: string, cid: int64, who: actor_ref) -> boolean
     }
 }
 fn on_clock(node: actor_ref, me: actor_ref, body: string, cid: int64, who: actor_ref) -> boolean {
-    k: { ok: boolean, why: string, ms: int64, wait: int64, later: int64 } <- dec_clock(body);
+    k: { ok: boolean, why: string, ms: int64, wait: uint64, later: int64 } <- dec_clock(body);
     case k.ok of {
         false -> refuse(who, k.why);
         true -> {

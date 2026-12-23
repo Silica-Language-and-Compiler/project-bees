@@ -12,11 +12,9 @@ a bridge token where an edge is wanted: refused: typ is not the store's type
 a bridge token where a bridge is wanted: admitted
 id is not the hash of pub: refused: id is not the SHA-512 of pub
 payload changed after signing: refused: the signature does not verify
+signature changed after signing: refused: the signature does not verify
+signed by the producer without the context: refused: the signature does not verify
+signed by the producer with another context: refused: the signature does not verify
 token cut short: refused: truncated
-proof of possession: admitted
-proof for another nonce: refused: the signature does not verify
-proof by another key: refused: the signature does not verify
-proof over another token: refused: the signature does not verify
-the node signs nonce and token: the same 64 bytes as the fixture's signature
 done
 exit=0

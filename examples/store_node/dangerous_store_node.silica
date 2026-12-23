@@ -19,7 +19,7 @@
 // GENERATED from dangerous_store_node.silica.in by tools/bees_pack_gen.py root (it spells the configuration type; Silica
 // has no type alias). Edit the template.
 use bees_reporter;
-use carrier;
+use Carrier;
 use wireframe;
 use wire_etf;
 use storelog;
@@ -67,7 +67,7 @@ fn refused(e: { record: int64, schema: int64, text: string }) -> atom {
         o: atom <- println("done")
     produces pure o end
 }
-fn accepted(c: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) -> atom {
+fn accepted(c: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) -> atom {
     sequence proc[device_io]
         _: atom <- println("[node] configuration read from the store");
         o: atom <- bees_cfg_beam@show(c)
@@ -101,7 +101,7 @@ fn first_segment(xs: List[string, mem(normal)]) -> string {
 }
 fn answer(c: dangerous_actor_ref, name: string) -> boolean {
     sequence proc[concurrency]
-        segs: List[string, mem(normal)] <- wireframe@frame(name, carrier@mtu((:tcp)), carrier@boundaries((:tcp)));
+        segs: List[string, mem(normal)] <- wireframe@frame(name, Carrier@mtu((:tcp)), Carrier@boundaries((:tcp)));
         seg: string <- first_segment(segs);
         ok: boolean <- cast(c, (:tx, seg, self()) impl ActorMessage {})
     produces pure ok end
@@ -127,11 +127,11 @@ fn on_rx(seg: string, st: { c: dangerous_actor_ref, cap: int64, name: string, rx
 }
 
 fn node(
-    msg: (:ok, { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) | (:error, { record: int64, schema: int64, text: string }) | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom),
+    msg: (:ok, { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) | (:error, { record: int64, schema: int64, text: string }) | (:link_up, string) | (:accepted, int64, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom),
     st: { c: dangerous_actor_ref, cap: int64, name: string, rx: { mode: atom, expected: int64, pending: string }, where: string }
 ) -> (:no_reply, { c: dangerous_actor_ref, cap: int64, name: string, rx: { mode: atom, expected: int64, pending: string }, where: string }) {
     case msg of {
-        (:ok, c: { auth: { auth: string, cookie: string, redial: { initial_ms: int64, max_ms: int64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: int64, open_ms: int64, tick_ms: int64 } }) -> {
+        (:ok, c: { auth: { auth: string, cookie: string, redial: { initial_ms: uint64, max_ms: uint64, on: boolean }, transport: string }, links: List[{ address: string, host: string, how: { by_epmd: boolean, dials: boolean, port: int64, resolve: boolean }, name: string }, mem(normal)], net: { epmd: { mode: string, port: int64 }, listen_address: string, listen_port: int64, listener: string }, node: { creation: int64, name: string }, time: { frame_max: int64, io_ms: uint64, open_ms: uint64, tick_ms: uint64 } }) -> {
             _: atom <- accepted(c);
             _: boolean <- open_listener(st.c, c.net.listener);
             (:no_reply, { c: st.c, cap: c.time.frame_max, name: c.node.name, rx: st.rx, where: c.net.listener })
@@ -159,7 +159,7 @@ fn main() -> int64 {
         _: atom <- bees_reporter@start();
         // the listener's carrier, not opened until the configuration is in (its initial state spelled out, as BEES's nodes do)
         c: dangerous_actor_ref <- spawn_dangerous({ owner: actor_ref_of_word(0), fd: 0 - 1, rx_credit: 0, up: false, listening: false, link_spec: "" }, dangerous_tcp_carrier@carrier, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        me: actor_ref <- spawn({ c: c, cap: 0, name: "", rx: wireframe@fresh(carrier@boundaries((:tcp))), where: "" }, node, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        me: actor_ref <- spawn({ c: c, cap: 0, name: "", rx: wireframe@fresh(Carrier@boundaries((:tcp))), where: "" }, node, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         car: dangerous_actor_ref <- spawn_dangerous_carrier(config, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         rd: actor_ref <- spawn({ acc: bees_cfg_beam@fresh(), car: car, rx: wireframe@fresh(:storage), to: me, why: "" }, dangerous_bees_cfg_beam_store@reader, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(car, (:open, rd, "") impl ActorMessage {});

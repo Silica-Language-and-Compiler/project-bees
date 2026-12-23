@@ -36,7 +36,7 @@ kit:
 	@python3 "$(BEES_ROOT)/tools/test_run_trust_pq.py" 2>&1 | tail -3
 
 # PQC_encrypt (silica.bom, tools/bees_pqc.py). BEES pins no release. ext: move to the latest release, into ext/, with the silica command
-# line. check-pqc: ext/PQC_encrypt holds that release, with its hosted package and its CBOM. pqc-selftest: PQC_encrypt's own
+# line. check-pqc: ext/PQC_encrypt holds that release, with its packaging tool and its CBOM. pqc-selftest: PQC_encrypt's own
 # handshake and signature tests of that release, built with the compiler in use (slow; not part of `integrate`).
 # The Silica compiler (tools/bees_compiler.py): BEES pins none. compilers: move to the latest release with `silica update`
 # and record its generation in tools/silica.generation.

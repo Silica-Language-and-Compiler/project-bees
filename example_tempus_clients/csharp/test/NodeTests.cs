@@ -148,18 +148,17 @@ namespace Bees.Tempus.Tests
         // ---------------------------------------------------------------- group 3: the configuration
         static void Configuration(string root)
         {
-            var certs = new Certs(root);
             var store = new StoreConfig(4, 3, 1000);
             var small = new StoreConfig(4, 2, 1000);
-            var sentinelCert = certs.Cert("sentinel");
+            var sentinelCert = Named.Pub("sentinel");
             var one = new[] { new SentinelAddress("127.0.0.1", 24301, "s1") };
-            TempusConfig Conf(string role = "edge", string addr = "127.0.0.1", int port = 24300, IReadOnlyList<SentinelAddress> sentinels = null, StoreConfig edge = null, int keyBytes = 32,
+            TempusConfig Conf(string role = "edge", string addr = "127.0.0.1", int port = 24300, IReadOnlyList<SentinelAddress> sentinels = null, StoreConfig edge = null, int keyBytes = 2592,
                               string kid = "k1", long timeout = 2000, int inflight = 2, long skew = 10000, string back = "follow", long? limit = null, string fail = "pause",
                               long read = 1000, long jinit = 200, long jmax = 800) =>
                 new TempusConfig(role, addr, port, sentinels ?? one, edge ?? store, small, small, T.B(kid), new byte[keyBytes],
-                    new[] { new KeyValuePair<string, Certificate>("s1", sentinelCert) }, timeout, inflight, skew, back, limit, fail, read, jinit, jmax);
+                    new[] { new KeyValuePair<string, byte[]>("s1", sentinelCert) }, timeout, inflight, skew, back, limit, fail, read, jinit, jmax);
             var noSentinels = new SentinelAddress[0];
-            var me0 = certs.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
+            var me0 = Named.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
             void Refused(TempusConfig c, string part)
             {
                 string why = c.Refusal() ?? throw new Exception("not refused, wanted \"" + part + "\"");
@@ -177,7 +176,7 @@ namespace Bees.Tempus.Tests
             {
                 Refused(Conf(edge: new StoreConfig(257, 3, 1000)), "257 is above 256");
                 Refused(Conf(edge: new StoreConfig(4, 5, 1000)), "above the capacity 4");
-                Refused(Conf(keyBytes: 31), "32 bytes");
+                Refused(Conf(keyBytes: 32), "the public key is not 2592 bytes");
                 Refused(Conf(jmax: 150), "below join_retry_initial_ms");
                 Refused(Conf(edge: new StoreConfig(4, 3, 99)), "tempus.edge.tick_ms: 99 is below 100 (bounds 100 to 3600000; never clamped)");
                 Refused(Conf(timeout: 60001), "tempus.shuffle_timeout_ms: 60001 is above 60000");
@@ -187,7 +186,7 @@ namespace Bees.Tempus.Tests
             {
                 Refused(Conf(sentinels: noSentinels), "required unless the node is the first sentinel");
                 Refused(Conf(sentinels: Enumerable.Repeat(one[0], 17).ToList()), "1 to 16");
-                Refused(Conf(sentinels: new[] { new SentinelAddress("127.0.0.1", 24301, "nobody") }), "names no entry of the tempus whitelist");
+                Refused(Conf(sentinels: new[] { new SentinelAddress("127.0.0.1", 24301, "nobody") }), "names no public key of the tempus whitelist");
             });
             T.Check("configuration: the clock's choices are closed sets, and the limit belongs to stop alone", () =>
             {
@@ -205,8 +204,8 @@ namespace Bees.Tempus.Tests
             });
             // calls between tempus nodes (T9): the specs and term_depth_max, with the words of tools/bees_tempus_conf.py
             TempusConfig ConfS(string role, PermissionSpec e, PermissionSpec b, PermissionSpec s, int? depth) =>
-                new TempusConfig(role, "127.0.0.1", 24300, role == "sentinel" ? noSentinels : one, store, small, small, T.B("k1"), new byte[32],
-                    new[] { new KeyValuePair<string, Certificate>("s1", sentinelCert) }, 2000, 2, 10000, "follow", null, "pause", 1000, 200, 800,
+                new TempusConfig(role, "127.0.0.1", 24300, role == "sentinel" ? noSentinels : one, store, small, small, T.B("k1"), new byte[2592],
+                    new[] { new KeyValuePair<string, byte[]>("s1", sentinelCert) }, 2000, 2, 10000, "follow", null, "pause", 1000, 200, 800,
                     edgeSpec: e, bridgeSpec: b, sentinelSpec: s, termDepthMax: depth);
             T.Check("configuration: term_depth_max is 1 to 128, required when a spec is not none, and 6 without the key (ruling NQ-28)", () =>
             {
@@ -218,8 +217,8 @@ namespace Bees.Tempus.Tests
                     "tempus.term_depth_max: required when the node serves calls (edge_spec, bridge_spec or sentinel_spec is not none; no default)");
                 T.Eq(ConfS("edge", null, null, null, 129).Refusal(), "tempus.term_depth_max: 129 is above 128 (bounds 1 to 128; never clamped)");
                 T.Eq(ConfS("edge", null, null, null, 0).Refusal(), "tempus.term_depth_max: 0 is below 1 (bounds 1 to 128; never clamped)");
-                T.Eq(Boot.Why(1, 64, me0.Pub, 32, me0.Token, 2, 32, 2, 2000, 200, 800, 10, 128, new[] { store, small, small }, 1, 0, 2, 1000, 129), "term_depth_max is not 1 to 128");
-                T.Eq(Boot.Why(1, 64, me0.Pub, 32, me0.Token, 2, 32, 2, 2000, 200, 800, 10, 128, new[] { store, small, small }, 1, 0, 2, 1000, 128), null);
+                T.Eq(Boot.Why(1, 64, me0.Pub, me0.Token, 2, 2592, 2, 2000, 200, 800, 10, 128, new[] { store, small, small }, 1, 0, 2, 1000, 129), "term_depth_max is not 1 to 128");
+                T.Eq(Boot.Why(1, 64, me0.Pub, me0.Token, 2, 2592, 2, 2000, 200, 800, 10, 128, new[] { store, small, small }, 1, 0, 2, 1000, 128), null);
             });
             T.Check("configuration: on a tempus node only edge_spec may be other than none, on a sentinel none of the three (rulings NQ-26, NQ-27)", () =>
             {
@@ -236,34 +235,34 @@ namespace Bees.Tempus.Tests
             });
             // the start refusals of the Silica node (trials/c4_tempus_boot): the same fault gives the same line
             string leaf = Path.Combine(root, "trials", "c4_tempus_boot");
-            var me = certs.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
+            var me = Named.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
             var three = new[] { store, small, small };
-            string BootWhy(int typ = 1, byte[] token = null, int key = 32, StoreConfig[] stores = null, int back = 1) =>
-                Boot.Why(typ, 64, me.Pub, 32, token ?? me.Token, 2, key, 2, 2000, 200, 800, 10, 128, stores ?? three, back, 0, 2, 1000);
+            string BootWhy(int typ = 1, byte[] token = null, int key = 2592, StoreConfig[] stores = null, int back = 1) =>
+                Boot.Why(typ, 64, me.Pub, token ?? me.Token, 2, key, 2, 2000, 200, 800, 10, 128, stores ?? three, back, 0, 2, 1000);
             var faults = new List<(string, string)>
             {
                 ("capacity", BootWhy(stores: new[] { new StoreConfig(257, 3, 1000), small, small })),
                 ("shuffle", BootWhy(stores: new[] { new StoreConfig(4, 5, 1000), small, small })),
-                ("producer", BootWhy(key: 31)),
+                ("producer", BootWhy(key: 32)),
                 ("clockback", BootWhy(back: 4)),
-                ("token", BootWhy(token: certs.Identity("node", "tempus_bridge", 1000, 2000, "127.0.0.1:24300").Token)),
+                ("token", BootWhy(token: Named.Identity("node", "tempus_bridge", 1000, 2000, "127.0.0.1:24300").Token)),
             };
             T.Check("start refusals: a good set of values is not refused", () => T.Eq(BootWhy(), null));
             foreach (var (name, mine) in faults)
             {
-                var goldens = T.Goldens(leaf, @"^dangerous_" + name + @"\..*\.scout$");
-                T.Check("start refusals: the fault of trials/c4_tempus_boot dangerous_" + name + " is refused with the Silica node's line (" + goldens.Count + " goldens)", () =>
+                var goldens = T.Goldens(leaf, @"^boot\." + name + @"\..*\.scout$");
+                T.Check("start refusals: the fault of trials/c4_tempus_boot boot." + name + " is refused with the Silica node's line (" + goldens.Count + " goldens)", () =>
                 {
                     T.Eq(goldens.Count > 0, true);
-                    foreach (var g in goldens) T.Eq("tempus: boot refused: " + mine, File.ReadAllLines(g)[0]);
+                    foreach (var g in goldens) T.Eq(File.ReadAllLines(g).Contains("tempus: boot refused: " + mine), true, Path.GetFileName(g) + " has no line \"tempus: boot refused: " + mine + "\"");
                 });
             }
             T.Check("start refusals: a node's own token must read, be of the node's type and name the node's key; a refused start writes the line and starts nothing", () =>
             {
                 T.Eq(Conf().StartRefusal(me), null);
                 T.Eq(Conf(role: "sentinel", sentinels: noSentinels).StartRefusal(me), "the node's token is for another peer type than the node's");
-                T.Eq(Conf().StartRefusal(me.WithToken(certs.Identity("other", "tempus_edge", 1000, 2000, "127.0.0.1:1").Token)), "the node's token names another key");
-                T.Eq(Conf().StartRefusal(me.WithToken(new byte[70])), "the node's token does not read: bad_version");
+                T.Eq(Conf().StartRefusal(me.WithToken(Named.Identity("other", "tempus_edge", 1000, 2000, "127.0.0.1:1").Token)), "the node's token names another key");
+                T.Eq(Conf().StartRefusal(me.WithToken(new byte[4700])), "the node's token does not read: bad_version");
                 var lines = new Lines();
                 try { TempusNode.Start(Conf(role: "bridge"), me, null, TestEnvironment.Of(new TestClock(1500), new ManualTimers(), new long[0], lines)); throw new Exception("started"); }
                 catch (ConfigRefused e) { T.Eq(e.Why.Contains("cannot be a bridge"), true); }
@@ -274,36 +273,65 @@ namespace Bees.Tempus.Tests
         // ---------------------------------------------------------------- group 4: the node's judgement of an entry
         static void Admission(string root)
         {
+            // The cases of trials/t4_tempus_admission (tools/bees_tempus_fixtures.py: cases), made here from the same
+            // seeds. The tokens of a run are other bytes than the trial's: an ML-DSA signature is new every time. What
+            // is compared is the verdict, with the recorded output of the Silica trial, line for line.
             string leaf = Path.Combine(root, "trials", "t4_tempus_admission");
-            string text = File.ReadAllText(Path.Combine(leaf, "lib", "tempus_fixtures.silica"));
             var goldens = T.Goldens(leaf, @"^dangerous_admit\..*\.scout$");
-            var stores = new Dictionary<string, string> { ["1"] = "tempus_edge", ["2"] = "tempus_bridge", ["3"] = "tempus_sentinel" };
-            byte[] kid = T.B(Fixtures.Constant(text, "kid")), producer = Hex.Parse(Fixtures.Constant(text, "producer_pub_hex"));
-            long now = long.Parse(Fixtures.Constant(text, "now")), skew = long.Parse(Fixtures.Constant(text, "skew"));
-            var names = Fixtures.Table(text, "name"); var kinds = Fixtures.Table(text, "kind"); var ids = Fixtures.Table(text, "id_hex"); var pubs = Fixtures.Table(text, "pub_hex");
-            var tokens = Fixtures.Table(text, "token_hex"); var wants = Fixtures.Table(text, "want");
+            byte[] kid = T.B("k1");
+            const long now = 1500, skew = 10;
+            SigningKey producerKey = Fixtures.Key(0), old = Fixtures.Key(96), otherProducer = Fixtures.Key(64);
+            byte[] producer = producerKey.Pub, nodePub = Named.Pub("node"), otherPub = Named.Pub("other");
+            byte[] Tok(SigningKey signer = null, string k = "k1", byte[] sub = null, string typ = "tempus_edge", long nbf = 1000, long exp = 2000) =>
+                Fixtures.MakeToken(signer ?? producerKey, k, sub ?? nodePub, typ, nbf, exp);
+            var cases = new List<(string Name, byte[] Id, byte[] Pub, byte[] Token, string Want)>();
+            void Case(string name, byte[] token, string want = "tempus_edge", byte[] pub = null, byte[] id = null) =>
+                cases.Add((name, id ?? Crypto.PeerId(pub ?? nodePub), pub ?? nodePub, token, want));
+            var good = Tok();
+            Case("a good edge token", good);
+            Case("expired", Tok(exp: 1400));
+            Case("not valid yet", Tok(nbf: 1600));
+            Case("expired, inside the skew", Tok(exp: 1495));
+            Case("not valid yet, inside the skew", Tok(nbf: 1505));
+            Case("expired at exactly exp plus skew", Tok(exp: 1490));
+            Case("under another kid", Tok(signer: old, k: "k0"));
+            Case("under another kid and expired too", Tok(signer: old, k: "k0", exp: 1400));
+            Case("signed by a key that is not the producer's", Tok(signer: otherProducer));
+            Case("sub is another key", Tok(sub: otherPub));
+            Case("a bridge token where an edge is wanted", Tok(typ: "tempus_bridge"));
+            Case("a bridge token where a bridge is wanted", Tok(typ: "tempus_bridge"), want: "tempus_bridge");
+            Case("id is not the hash of pub", good, id: Crypto.PeerId(otherPub));
+            // the payload changed after signing: sub (and the descriptor's pub and id with it) is another key, the signature is the old one
+            Case("payload changed after signing", Crypto.Concat(good.AsSpan(0, Crypto.SigBytes).ToArray(), Fixtures.TokenPayload("k1", otherPub, "tempus_edge", 1000, 2000)), pub: otherPub);
+            var bit = (byte[])good.Clone(); bit[0] ^= 1;
+            Case("signature changed after signing", bit);
+            // the producer's own key, but the signature is made without the context every token is signed with, or with another
+            var payload = Fixtures.TokenPayload("k1", nodePub, "tempus_edge", 1000, 2000);
+            Case("signed by the producer without the context", Crypto.Concat(producerKey.Sign(payload, new byte[0]), payload));
+            Case("signed by the producer with another context", Crypto.Concat(producerKey.Sign(payload, T.B("tempus/1 token")), payload));
+            Case("token cut short", good.AsSpan(0, good.Length - 1).ToArray());
+            T.Check("the node's entry check: there is a recorded output of trials/t4_tempus_admission to compare with", () => T.Eq(goldens.Count > 0, true));
             foreach (var path in goldens)
             {
                 var said = new Dictionary<string, string>();
                 foreach (var line in File.ReadAllLines(path)) { int at = line.IndexOf(": ", StringComparison.Ordinal); if (at >= 0 && !said.ContainsKey(line.Substring(0, at))) said[line.Substring(0, at)] = line.Substring(at + 2); }
-                T.Check("the node's entry check, " + Path.GetFileName(path) + ": the verdict and the reason the Silica node gave, on every descriptor case", () =>
+                T.Check("the node's entry check, " + Path.GetFileName(path) + ": the verdict and the reason the Silica node gave, on every descriptor case (" + cases.Count + ")", () =>
                 {
-                    int n = 0;
-                    for (int i = 0; i < names.Count; i++)
+                    foreach (var c in cases)
                     {
-                        if (kinds[i] != "1") continue;
                         string mine;
                         try
                         {
-                            var d = Frames.ReadDescriptor(new Descriptor(Hex.Parse(ids[i]), Hex.Parse(pubs[i]), T.B(Fixtures.Constant(text, "addr")), Hex.Parse(tokens[i])).Term());
-                            string why = NodeChecks.EntryWhy(d, stores[wants[i]], kid, producer, now, skew);
+                            var d = Frames.ReadDescriptor(new Descriptor(c.Id, c.Pub, T.B("127.0.0.1:22801"), c.Token).Term());
+                            string why = NodeChecks.EntryWhy(d, c.Want, kid, producer, now, skew);
                             mine = why == null ? "admitted" : "refused: " + why;
                         }
                         catch (Refused e) { mine = "refused: " + e.Why; }
-                        T.Eq(mine, said[names[i]], names[i]);
-                        n += 1;
+                        if (!said.ContainsKey(c.Name)) throw new Exception("the recorded output has no case \"" + c.Name + "\"");
+                        T.Eq(mine, said[c.Name], c.Name);
                     }
-                    if (n < 10) throw new Exception("only " + n + " cases");
+                    // every case of the recorded output is one of these
+                    foreach (var name in said.Keys) if (!cases.Any(c => c.Name == name)) throw new Exception("the recorded output has a case this test does not make: " + name);
                 });
             }
             T.Check("the node's reader: a frame of the test unit names an atom a production node does not hold", () =>
@@ -347,7 +375,7 @@ namespace Bees.Tempus.Tests
                 T.Eq(NodeChecks.KindOf(pidCall, out why), null);
                 T.Eq(why, "unsupported");
                 // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads
-                // tempus/1's subset only and refuses the float as bad_tag, the word the node then writes (as the Python
+                // tempus/2's subset only and refuses the float as bad_tag, the word the node then writes (as the Python
                 // node does)
                 var sampleFloat = Hex.Parse("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000");
                 T.Eq(NodeChecks.StructureReason(sampleFloat), "", "a sample whose n is a float passes the walk");
@@ -400,7 +428,7 @@ namespace Bees.Tempus.Tests
                 T.Eq(What(("t", new TAtom("call")), ("ver", new TInt(1)), ("req_id", rid), ("m", new TAtom("m")), ("f", new TAtom("f")), ("a", new TInt(0)), ("args", new TList()), ("opts", new TMap())),
                      "request");
             });
-            T.Check("calls: the nesting limit: tempus/1 keeps 6, a call, cast or result is walked with term_depth_max under the ceiling 128 (ruling NQ-28)", () =>
+            T.Check("calls: the nesting limit: tempus/2 keeps 6, a call, cast or result is walked with term_depth_max under the ceiling 128 (ruling NQ-28)", () =>
             {
                 string K(byte[] b, int d) { string k = NodeChecks.KindAt(b, d, null, out string w); return k ?? "refused: " + w; }
                 T.Eq(K(DeepCall(6), 6), "call", "depth 6 under 6");
@@ -414,7 +442,7 @@ namespace Bees.Tempus.Tests
                 T.Eq(K(DeepCall(2), 2), "call", "depth 2 under 2");
                 T.Eq(NodeChecks.KindOf(DeepCall(40), out _), "call", "the connection's walk takes a call under the ceiling");
                 T.Eq(NodeChecks.WhyRefusedAt(DeepCall(13), 12, null), "too_deep");
-                // a frame of tempus/1 nested 7 is refused at any limit: #{t => sample, store => tempus_edge, n => [[[[[[ok]]]]]]}
+                // a frame of tempus/2 nested 7 is refused at any limit: #{t => sample, store => tempus_edge, n => [[[[[[ok]]]]]]}
                 Term n = new TAtom("ok");
                 for (int i = 0; i < 6; i++) n = new TList(n);
                 var sample = Etf.Encode(new TMap(("t", new TAtom("sample")), ("store", new TAtom("tempus_edge")), ("n", n)));
@@ -447,10 +475,8 @@ namespace Bees.Tempus.Tests
                 T.Eq(new ServeLimits(0, 1, 1, 1, 1, 1, 0).Why(), "call_timeout_ms is not 1 to 3600000");
                 T.Eq(new ServeLimits(0, 4096, 1000000, 3600000, 64, 64, 3600000).Why(), null);
             });
-
-            var certs = new Certs(root);
-            var a = certs.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300").Descriptor();
-            var b = certs.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:24301").Descriptor();
+            var a = Named.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300").Descriptor();
+            var b = Named.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:24301").Descriptor();
             string A8 = a.Id8(), B8 = b.Id8();
             var fns = new CallTable(new[]
             {
@@ -519,8 +545,8 @@ namespace Bees.Tempus.Tests
                 var r5 = st.Request(Req("demo", "relay", five), a, "tempus_edge", 5, 1500);
                 T.Eq(st.Outcome(r5, 0, null), null);
                 var r6 = st.Request(Req("demo", "relay", five), b, "tempus_edge", 6, 1500);
-                st.ConnRefused("pop_failed", a.Id, null, 7, 1500);
-                st.ConnRefused("pop_failed", b.Id, null, 8, 1500);
+                st.ConnRefused("protocol_error", a.Id, null, 7, 1500);
+                st.ConnRefused("protocol_error", b.Id, null, 8, 1500);
                 st.ConnRefused("admission_refused", null, a, 9, 1500);
                 T.Eq(st.Outcome(r6, 0, reply), reply);
                 st.ConnRefused("timeout", b.Id, null, 10, 2000);
@@ -541,7 +567,7 @@ namespace Bees.Tempus.Tests
                     "[tempus audit] bridge_score peer=" + A8 + " lowered to 0 a5",
                     "[tempus audit] bridge_table_full peer=" + A8 + " dropped: its token expires first a6",
                     "[tempus audit] bridge_admitted peer=" + B8 + " call demo:relay/1 a6",
-                    "[tempus audit] bridge_score peer=" + B8 + " raised to 1 by pop_failed a8",
+                    "[tempus audit] bridge_score peer=" + B8 + " raised to 1 by protocol_error a8",
                     "[tempus audit] bridge_table_full peer=" + B8 + " dropped: its token expires first a9",
                     "[tempus audit] bridge_score peer=" + A8 + " raised to 1 by admission_refused a9",
                     "[tempus audit] bridge_done peer=" + B8 + " answered a6",
@@ -569,11 +595,11 @@ namespace Bees.Tempus.Tests
                 var store = new StoreConfig(4, 3, 1000);
                 var small = new StoreConfig(4, 2, 1000);
                 var one = new[] { new SentinelAddress("127.0.0.1", 24301, "s1") };
-                var wl = new[] { new KeyValuePair<string, Certificate>("s1", certs.Cert("sentinel")) };
-                var me = certs.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
-                var edge = new TempusConfig("edge", "127.0.0.1", 24300, one, store, small, small, T.B("k1"), new byte[32], wl, 2000, 2, 10000, "follow", null, "pause", 1000, 200, 800,
+                var wl = new[] { new KeyValuePair<string, byte[]>("s1", Named.Pub("sentinel")) };
+                var me = Named.Identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300");
+                var edge = new TempusConfig("edge", "127.0.0.1", 24300, one, store, small, small, T.B("k1"), new byte[2592], wl, 2000, 2, 10000, "follow", null, "pause", 1000, 200, 800,
                     edgeSpec: PermissionSpec.Any, termDepthMax: 12);
-                var sentinel = new TempusConfig("sentinel", "127.0.0.1", 24300, new SentinelAddress[0], store, small, small, T.B("k1"), new byte[32], wl, 2000, 2, 10000, "follow", null, "pause",
+                var sentinel = new TempusConfig("sentinel", "127.0.0.1", 24300, new SentinelAddress[0], store, small, small, T.B("k1"), new byte[2592], wl, 2000, 2, 10000, "follow", null, "pause",
                     1000, 200, 800);
                 var good = new ServeLimits(3, 16, 10, 1000, 2, 8, 2000);
                 string Refused(TempusConfig c, ServeLimits l)
@@ -599,17 +625,16 @@ namespace Bees.Tempus.Tests
 
         static void WhoCalled(string root)
         {
-            var certs = new Certs(root);
             T.Check("who called: each CallRequest carries the admitted caller's peer id (SHA-512 of its key, 64 bytes) and its token's type; a peer whose advert claims another's id is refused at admission and never reaches the application", () =>
             {
                 // B a tempus node that serves demo:add/2 and keeps every request it is handed; A and C call it with the client
                 int port = FreePort();
-                var b = certs.Identity("node", "tempus_edge", 1000, 3000, "127.0.0.1:" + port);
-                var a = certs.Identity("x1", "tempus_edge", 1000, 3000, "127.0.0.1:1");
-                var c = certs.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:2");
+                var b = Named.Identity("node", "tempus_edge", 1000, 3000, "127.0.0.1:" + port);
+                var a = Named.Identity("x1", "tempus_edge", 1000, 3000, "127.0.0.1:1");
+                var c = Named.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:2");
                 var producerPub = Fixtures.Key(0).Pub;
                 var one = new[] { new SentinelAddress("127.0.0.1", FreePort(), "s1") };
-                var wl = new[] { new KeyValuePair<string, Certificate>("s1", certs.Cert("sentinel")) };
+                var wl = new[] { new KeyValuePair<string, byte[]>("s1", Named.Pub("sentinel")) };
                 var store = new StoreConfig(4, 3, 1000);
                 var small = new StoreConfig(4, 2, 1000);
                 var config = new TempusConfig("edge", "127.0.0.1", port, one, store, small, small, T.B("k1"), producerPub, wl, 3000, 4, 10000, "follow", null, "pause",
@@ -623,10 +648,10 @@ namespace Bees.Tempus.Tests
                     if (e is NodeEvent.CallRequest rq) { lock (handed) handed.Add(rq); rq.Run(); }
                 }, TestEnvironment.Of(new TestClock(1500), new ManualTimers(), new long[] { 0, 1, 2, 3 }, lines));
                 T.Eq(lines.Await("listening on") != null, true);
-                var verifier = new Verifier(producerPub, T.B("k1"), () => 1500, 10, null);
+                var verifier = new Verifier(producerPub, T.B("k1"), () => 1500, 10, new byte[0][]);
                 var settings = new Settings(5000, 3);
                 var args = new Term[] { new TInt(1), new TInt(2) };
-                Outcome Send(Identity who, Request rq) => Client.Dial("127.0.0.1:" + port, who, verifier, rq, settings);
+                Outcome Send(Identity who, Request rq) => Client.Dial("127.0.0.1:" + port, b.Pub, who, verifier, rq, settings);
                 T.Eq(Send(a, new Request.Call(T.B("r1"), "demo", "add", args, EtfProfile.Trust)).What, "reply");
                 T.Eq(Send(a, new Request.Call(T.B("r2"), "demo", "add", args, EtfProfile.Trust)).What, "reply");
                 T.Eq(Send(c, new Request.Call(T.B("r3"), "demo", "add", args, EtfProfile.Trust)).What, "reply");
@@ -644,30 +669,39 @@ namespace Bees.Tempus.Tests
                 T.Eq(h[3].Kind + " " + Hex.Of(h[3].PeerId) + " " + h[3].PeerType, "cast " + Hex.Of(a.PeerId) + " tempus_edge");   // a cast carries them too
                 // C claims A's id in its advert: refused at admission, never handed to the application
                 var d = c.Descriptor();
-                var forged = Client.DialWithAdvert("127.0.0.1:" + port, c, new Descriptor(a.PeerId, d.Pub, d.Addr, d.Token), verifier,
+                var forged = Client.DialWithAdvert("127.0.0.1:" + port, b.Pub, c, new Descriptor(a.PeerId, d.Pub, d.Addr, d.Token), verifier,
                     new Request.Call(T.B("r5"), "demo", "add", args, EtfProfile.Trust), settings);
                 T.Eq(forged.What == "reply", false);
-                T.Eq(lines.Await("admission_refused .*id is not the SHA-512 of pub") != null, true);
+                // the audit line names the PROVEN caller (the SHA-512 of the key of its handshake), never the id it claimed
+                string a16 = Hex.Of(a.PeerId, 8), c16 = Hex.Of(c.PeerId, 8);
+                T.Eq(lines.Await("^\\[tempus audit\\] admission_refused peer=" + c16 + " id is not the SHA-512 of pub a5$") != null, true);
+                // a forger whose advert carries another peer's key as well: the binding refuses it, and names the forger
+                var ad = a.Descriptor();
+                var bound = Client.DialWithAdvert("127.0.0.1:" + port, b.Pub, c, new Descriptor(a.PeerId, ad.Pub, ad.Addr, ad.Token), verifier,
+                    new Request.Call(T.B("r6"), "demo", "add", args, EtfProfile.Trust), settings);
+                T.Eq(bound.What == "reply", false);
+                T.Eq(lines.Await("^\\[tempus audit\\] binding_refused peer=" + c16 + " the advert's pub is not the key of the handshake a6$") != null, true);
+                T.Eq(lines.Snapshot().Any(l => l.Contains("_refused peer=" + a16)), false, string.Join("\n", lines.Snapshot()));
+                T.Eq(lines.Snapshot().Count(l => l.Contains("pq_established peer=- ")), 6);   // the session's own line names nobody
                 System.Threading.Thread.Sleep(200);
                 lock (handed) T.Eq(handed.Count, 4);
             });
         }
 
-        // ---------------------------------------------------------------- the callee is checked before the request is sent
+        // ---------------------------------------------------------------- a call is dialed to the callee's key
         static void ExpectedPeer(string root)
         {
-            var certs = new Certs(root);
-            T.Check("expected peer: a call answered at the callee's address by another node is closed before the request, the callee removed, the other node handed nothing; a call to the node at its own address is answered", () =>
+            T.Check("a call is dialed to the callee's key: at the callee's address another node answers the connection and completes no handshake, the callee is removed, the other node learns nothing; a call to the node at its own address is answered", () =>
             {
                 // S a sentinel; D a tempus node that serves demo:add/2; B a tempus node that advertises D's address; A the caller
                 int ps = FreePort(), pd = FreePort(), pb = FreePort(), pa = FreePort();
-                var s = certs.Identity("sentinel", "tempus_sentinel", 1000, 3000, "127.0.0.1:" + ps);
-                var d = certs.Identity("node", "tempus_edge", 1000, 3000, "127.0.0.1:" + pd);
-                var b = certs.Identity("x1", "tempus_edge", 1000, 3000, "127.0.0.1:" + pd);
-                var a = certs.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:" + pa);
+                var s = Named.Identity("sentinel", "tempus_sentinel", 1000, 3000, "127.0.0.1:" + ps);
+                var d = Named.Identity("node", "tempus_edge", 1000, 3000, "127.0.0.1:" + pd);
+                var b = Named.Identity("x1", "tempus_edge", 1000, 3000, "127.0.0.1:" + pd);
+                var a = Named.Identity("other", "tempus_edge", 1000, 3000, "127.0.0.1:" + pa);
                 var producerPub = Fixtures.Key(0).Pub;
                 var one = new[] { new SentinelAddress("127.0.0.1", ps, "s1") };
-                var wl = new[] { new KeyValuePair<string, Certificate>("s1", certs.Cert("sentinel")) };
+                var wl = new[] { new KeyValuePair<string, byte[]>("s1", Named.Pub("sentinel")) };
                 var store = new StoreConfig(4, 3, 1000);
                 var small = new StoreConfig(4, 2, 1000);
                 TempusConfig Config(string role, int port, bool serves) => new TempusConfig(role, "127.0.0.1", port, role == "sentinel" ? new SentinelAddress[0] : one,
@@ -694,14 +728,17 @@ namespace Bees.Tempus.Tests
                 T.Eq(held.AddrText(), "127.0.0.1:" + pd);                            // at D's address
                 var args = new Term[] { new TInt(1), new TInt(2) };
                 var o = an.Call("tempus_edge", held, Frames.TermRequestFrame("call", T.B("x1"), "demo", "add", args)).Result;
-                T.Eq(o.Answered + " " + o.Why + " " + o.Removed, "False not the expected peer True");
-                string b8 = Hex.Of(b.PeerId).Substring(0, 8), d8 = Hex.Of(d.PeerId).Substring(0, 8);
-                T.Eq(la.Await("^call: to " + b8 + " at 127\\.0\\.0\\.1:" + pd + " d\\d+: not the expected peer \\(answered by " + d8 + "\\)$") != null, true);
+                // D answers the TCP connection but does not hold B's key, so the handshake fails: no session, no advert, no request
+                T.Eq(o.Answered + " " + o.Why + " " + o.Removed, "False connect_failed True");
+                string b8 = Hex.Of(b.PeerId).Substring(0, 8), a8 = Hex.Of(a.PeerId).Substring(0, 8);
+                T.Eq(la.Await("^call: " + b8 + " closed, connect_failed d\\d+$") != null, true);
                 T.Eq(la.Await("^call: " + b8 + " is removed from the tempus_edge store$") != null, true);
                 T.Eq(an.ViewOf("tempus_edge").Result.Any(e => Hex.Of(e.D.Id) == Hex.Of(b.PeerId)), false);   // gone from A's store
                 System.Threading.Thread.Sleep(200);
                 lock (handed) T.Eq(handed.Count, 0);                                 // D's application was handed nothing
                 T.Eq(ld.Snapshot().Any(l => l.Contains("bridge_")), false);          // D's table saw nothing: no score
+                T.Eq(ld.Snapshot().Any(l => l.Contains("admitted peer=" + a8)), false);  // and A was never admitted there
+                T.Eq(ld.Await("^\\[tempus audit\\] pq_refused peer=- ") != null, true);
                 var right = an.Call("tempus_edge", d.Descriptor(), Frames.TermRequestFrame("call", T.B("x2"), "demo", "add", args)).Result;
                 T.Eq(right.Answered, true);
                 lock (handed) T.Eq(handed.Count, 1);

@@ -1,13 +1,13 @@
-// BEES TRUST mode over PQNoise: the session link (development-plan/semp-pqnoise.md, section 14.5). It takes the place of the
-// TLS link (dangerous_bees_tls@ttls): upward it speaks the carrier contract of transport design 6.2, so TRUST's connection
+// BEES TRUST mode over PQNoise: the session link (development-plan/semp-pqnoise.md, section 14.5). It is the only
+// link of TRUST and of TEMPUS (roadmap D60; the TLS link is gone): upward it speaks the carrier contract of transport design 6.2, so TRUST's connection
 // actors talk to it as they talk to a carrier; downward it owns one carrier and moves only handshake messages and sealed
 // transport messages through it. It calls no C. Its engine is PQC_encrypt's :pqc_session (ext/PQC_encrypt, listed in
 // silica.bom), reached by message: Noise_pqKK_MLKEM1024_AESGCM_SHA512 with the prologue "trust/2".
 //
-// STATE OF THE WORK (2026-12-11): steps 1 to 3 of 14.5. trials/p1_pq_link runs both ends in one program, joined by relays
+// WHERE IT RUNS. trials/p1_pq_link runs both ends in one program, joined by relays
 // in place of carriers; trials/p2_pq_tcp runs two programs over the (:tcp) carrier, with the listener and the dialer of
-// dangerous_bees_pq_net; trials/n6_trust_pq runs TRUST nodes over it (src/shim/bees_trust_link_pq.part), beside the TLS
-// link, which every other TRUST node still uses.
+// dangerous_bees_pq_net; every TRUST node runs over it (src/shim/bees_trust_link_pq.part), and every TEMPUS node
+// (src/tempus/bees_tempus_link.part; see TEMPUS below).
 //
 // THREE ACTORS.
 //   plink    the LINK, one for each connection: the reference TRUST's actors hold, and the owner of the carrier.
@@ -29,7 +29,7 @@
 // message 1 that is accepted under another node's fingerprint, and only the holder of that node's key can seal a
 // transport message. So a responder tells its owner NOTHING before that: after message 2 it reads one sealed message
 // without being asked (TRUST's initiator always speaks first), and when it has opened, the owner is told (:link_up, _),
-// its first bytes upward are the initiator's fingerprint, where the TLS link gives the certificate's, and the plaintext
+// its first bytes upward are the initiator's fingerprint, and the plaintext
 // follows (st.held) when the owner asks. The handshake's time bound runs until then. An owner is therefore never told
 // of a peer that is not authenticated, and nothing it does (a timeout, a suspicion count) can be charged to a
 // fingerprint someone merely presented.
@@ -49,8 +49,9 @@
 //
 // THE CONTRACT UPWARD is the same one. The owner is granted 8 send credits when the link is up, and gets one back for each
 // frame it handed down once that frame's last sealed message has gone to the carrier and the carrier has written all the
-// link gave it. The owner asks for plaintext with (:credit, n): each delivery upward uses one, and a sealed message is
-// opened only when a credit is there for its plaintext.
+// link gave it (a long frame goes to the engine one piece at a time: see tx_next). The owner asks for plaintext with
+// (:credit, n): each delivery upward uses one, and a sealed message is opened only when a credit is there for its
+// plaintext.
 //
 // THE HANDSHAKE IS BOUNDED. A timer of st.hs_ms milliseconds starts when the carrier is opened (the responder) or is up
 // (the initiator). A link whose owner has not been told it is up when the timer fires is closed, with one audit line
@@ -62,6 +63,20 @@
 // and answers when it has that message (after which it passes nothing more to the link); the carrier is closed. The link
 // then waits for what it is still owed, because each of these would otherwise be cast to an actor that has ended: the
 // keeper's answer if it had asked for a helper, the helper's answer, and the carrier's :link_down. Then it ends.
+//
+// TEMPUS: pqIK (st.ik; development-plan/semp-pqnoise.md 3.3, 12.5 and 14.12). A link started with st.ik speaks
+// Noise_pqIK_MLKEM1024_AESGCM_SHA512 with the prologue "tempus/2". What differs from the above, and nothing else:
+//   - Frame 1 is message 1 alone. pqIK carries the initiator's long-term key inside message 1, encrypted to the
+//     responder's key, so no fingerprint goes in the clear and there is no whitelist lookup before the KEM work: a
+//     responder cannot know a caller in advance. Bounding that work is the listener's (its count of links) and the
+//     handshake's time bound.
+//   - Message 1 carries a payload: st.tok, the initiator's producer token (public and short-lived; 12.5).
+//   - What a link gives its owner first is THE PEER'S KEY (1568 bytes), in both roles: a responder the key message 1
+//     carried, once the initiator's first sealed message has opened (until then the key is only a claim, and the owner
+//     is told nothing, as above), where a pqKK responder gives the fingerprint of frame 1; an initiator the key it
+//     dialed, when the handshake has finished. The payload of message 1 is not passed on: no early filter is built
+//     yet (12.5), and admission never rested on it.
+//   - Without st.aud its audit lines begin "[tempus audit]".
 //
 // GENERATED from bees_pq_link.silica.in by tools/bees_pq_gen.py (Silica has no type aliases, so the generator writes out the
 // message and state types); `make kit` checks that the two are in step. Edit the .in file. The generator writes this
@@ -120,6 +135,13 @@ fn first_frame(pend: string) -> string { slice(pend, 2, 2 + rd16(pend, 0)) }
 fn after_frame(pend: string) -> string { slice(pend, 2 + rd16(pend, 0), length_bytes(pend)) }
 
 fn digit(d: int64) -> string { substring("0123456789", d, d + 1) }
+// a duration in milliseconds (uint64) as decimal text
+fn udigit(d: uint64) -> string {
+    case d of { 0 -> "0"; 1 -> "1"; 2 -> "2"; 3 -> "3"; 4 -> "4"; 5 -> "5"; 6 -> "6"; 7 -> "7"; 8 -> "8"; _: uint64 -> "9" }
+}
+fn udec(n: uint64) -> string {
+    case n < 10 of { true -> udigit(n); false -> concat(udec(n / 10), udigit(n % 10)) }
+}
 fn dec(n: int64) -> string {
     case n < 10 of {
         true -> digit(n);
@@ -167,7 +189,7 @@ fn h_kind(msg: §R, st: §HS) -> int64 {
             false -> 0;
             true -> case msg.op == :pqc_forget_key of {
                 true -> 2;
-                false -> case good(msg.answer) and (msg.op == :pqc_handshake_start_kk or msg.op == :pqc_handshake_accept_kk) of {
+                false -> case good(msg.answer) and (msg.op == :pqc_handshake_start_kk or msg.op == :pqc_handshake_accept_kk or msg.op == :pqc_handshake_start_ik or msg.op == :pqc_handshake_accept_ik) of {
                     true -> 3;
                     false -> 4
                 }
@@ -186,7 +208,9 @@ fn helper(msg: §R, st: §HS) -> (:no_reply, §HS) {
         me: actor_ref <- self();
         k: int64 <- h_kind(msg, st);
         _: boolean <- case k of {
-            0 -> cast(st.lk, (:pq, msg.op, msg.answer, msg.data, msg.key_id, msg.id) impl ActorMessage {});
+            // the answer to a pqIK accept carries the key message 1 held beside its payload: the link is passed both, the
+            // key first (1568 bytes)
+            0 -> cast(st.lk, (:pq, msg.op, msg.answer, case msg.op == :pqc_handshake_accept_ik of { true -> cat2(msg.key, msg.data); false -> msg.data }, msg.key_id, msg.id) impl ActorMessage {});
             1 -> cast(st.lk, (:pq, msg.op, msg.answer, "", msg.key_id, 0) impl ActorMessage {});
             _: int64 -> true
         };
@@ -212,9 +236,22 @@ fn ask(st: §S, op: atom, id: int64, key_id: int64, data: string, key: string, i
         ok: boolean <- cast_registered(:pqc_session, { op: op, id: id, reply_to: :none, reply: st.hp, answer: :pqc_request, data: data, key: key, info: info, nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
     produces pure ok end
 }
-fn prologue() -> string { "trust/2" }
-// An audit line. In a TRUST node the link's owner prints it, under its connection's number, as it prints the TLS
-// link's: (:bees, 11, event, what, 0), a word of TRUST's connection actors (st.aud). Elsewhere the link prints it
+fn prologue(st: §S) -> string { case st.ik of { true -> "tempus/2"; false -> "trust/2" } }
+// the two handshake requests, by the link's pattern
+fn ask_start(st: §S) -> boolean {
+    case st.ik of {
+        true -> ask(st, :pqc_handshake_start_ik, 0, st.id, st.tok, st.peer, prologue(st));
+        false -> ask(st, :pqc_handshake_start_kk, 0, st.id, "", st.peer, prologue(st))
+    }
+}
+fn ask_accept(st: §S) -> boolean {
+    case st.ik of {
+        true -> ask(st, :pqc_handshake_accept_ik, 0, st.id, st.m1, "", prologue(st));
+        false -> ask(st, :pqc_handshake_accept_kk, 0, st.id, st.m1, st.peer, prologue(st))
+    }
+}
+// An audit line. In a TRUST or TEMPUS node (st.aud) the link's owner prints it, under its connection's number:
+// (:bees, 11, event, what, 0), a word of TRUST's and TEMPUS's connection actors. Elsewhere the link prints it
 // itself: one line, printed in one call, because two links may write at the same moment.
 fn audit(st: §S, event: string, what: string) -> atom {
     case st.aud of {
@@ -225,16 +262,16 @@ fn audit(st: §S, event: string, what: string) -> atom {
         };
         false -> {
             sequence proc[device_io]
-                o: atom <- println(concat(concat(concat("[trust audit] ", event), " "), what))
+                o: atom <- println(concat(concat(concat(case st.ik of { true -> "[tempus audit] "; false -> "[trust audit] " }, event), " "), what))
             produces pure o end
         }
     }
 }
-// The line of a link whose peer is now known (see WHEN THE PEER IS KNOWN), in a TRUST node only: where the TLS link
-// writes tls_established.
+// The line of a link whose peer is now known (see WHEN THE PEER IS KNOWN), pq_established, written only with st.aud
+// (a TRUST or TEMPUS node).
 fn established(st: §S, how: string) -> atom {
     case st.aud of {
-        true -> audit(st, "pq_established", concat("Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, ", how));
+        true -> audit(st, "pq_established", concat(case st.ik of { true -> "Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, "; false -> "Noise_pqKK_MLKEM1024_AESGCM_SHA512, prologue trust/2, mutual, " }, how));
         false -> :ok
     }
 }
@@ -261,7 +298,7 @@ fn ended(st: §S, why: atom) -> §S {
                     false -> true
                 };
                 _: boolean <- cast(st.owner, (:link_down, why) impl ActorMessage {})
-            produces pure §ST(phase: 10, hs: 0 - 1, whelp: st.slot >= 0, cs: case st.cs == 1 of { true -> 1; false -> 2 }, pend: "", outq: "") end
+            produces pure §ST(phase: 10, hs: 0 - 1, whelp: st.slot >= 0, cs: case st.cs == 1 of { true -> 1; false -> 2 }, pend: "", outq: "", txq: "", txl: "", txh: 0 - 1) end
         }
     }
 }
@@ -299,7 +336,7 @@ fn on_slot(st: §S, me: actor_ref, n: int64, hp: actor_ref) -> §S {
             true -> refused(§ST(wslot: false), "pq_slots_full", "this node holds as many PQNoise connections as it may; the connection is closed before any KEM work", :pq_slots_full);
             false -> {
                 sequence proc[concurrency]
-                    a: string <- case st.role == 0 and st.ct > 0 of { true -> concat(concat(st.addr, ":"), dec(st.ct)); false -> st.addr };
+                    a: string <- case st.role == 0 and st.ct > 0 of { true -> concat(concat(st.addr, ":"), udec(st.ct)); false -> st.addr };
                     _: boolean <- cast(st.car, (:open, me, a) impl ActorMessage {});
                     _: boolean <- case st.role == 2 of { true -> timer(st, me); false -> true }
                 produces pure §ST(wslot: false, slot: n, hp: hp, cs: 1, phase: case st.role == 0 of { true -> 2; false -> 6 }) end
@@ -314,7 +351,7 @@ fn on_car_up(st: §S, me: actor_ref) -> §S {
             false -> {
                 sequence
                     _: boolean <- timer(st, me);
-                    _: boolean <- ask(st, :pqc_handshake_start_kk, 0, st.id, "", st.peer, prologue())
+                    _: boolean <- ask_start(st)
                 produces pure §ST(phase: 3) end
             }
         };
@@ -362,6 +399,13 @@ fn listed(st: §S, fp: string) -> string {
 // frame 1: the initiator's fingerprint in the clear (64 bytes), then message 1. A fingerprint that is not listed is closed
 // before any KEM work. Message 1 is kept (st.m1) until the engine has taken it.
 fn frame1(st: §S, f: string) -> §S {
+    case st.ik of {
+        // pqIK: frame 1 is message 1; who sent it is read out of it by the engine
+        true -> accept1(§ST(m1: f, phase: 7));
+        false -> frame1_kk(st, f)
+    }
+}
+fn frame1_kk(st: §S, f: string) -> §S {
     sequence
         fp: string <- case length_bytes(f) > 64 of { true -> slice(f, 0, 64); false -> "" };
         pub: string <- case length_bytes(fp) == 64 of { true -> listed(st, fp); false -> "" };
@@ -373,7 +417,7 @@ fn frame1(st: §S, f: string) -> §S {
 }
 fn accept1(st: §S) -> §S {
     sequence
-        _: boolean <- ask(st, :pqc_handshake_accept_kk, 0, st.id, st.m1, st.peer, prologue())
+        _: boolean <- ask_accept(st)
     produces pure st end
 }
 // The next sealed message of st.pend goes to the engine.
@@ -492,29 +536,37 @@ fn on_pq(st: §S, me: actor_ref, op: atom, answer: atom, data: string, h: int64,
               true -> {
                 sequence
                     _: boolean <- case st.phase == 3 of {
-                        true -> ask(st, :pqc_handshake_start_kk, 0, st.id, "", st.peer, prologue());
-                        false -> ask(st, :pqc_handshake_accept_kk, 0, st.id, st.m1, st.peer, prologue())
+                        true -> ask_start(st);
+                        false -> ask_accept(st)
                     }
                 produces pure st end
               };
               false -> case good(answer) of {
                 false -> refused(st, "pq_refused", "the session engine refused a handshake message or a transport message; the connection is closed", :pq_refused);
                 true -> case st.phase of {
-                    3 -> put_out(§ST(phase: 4, hs: h), me, framed(cat2(st.fp, data)), 0);
+                    3 -> put_out(§ST(phase: 4, hs: h), me, framed(case st.ik of { true -> data; false -> cat2(st.fp, data) }), 0);
                     5 -> {
                         sequence
                             _: atom <- established(st, "as initiator");
                             _: boolean <- tell_up(st, "pq:initiator")
-                        produces pure pump(§ST(phase: 9, au: true)) end
+                        // a pqIK initiator's owner is given the key it dialed first, as a responder's is given the key of
+                        // message 1: the two ends of a TEMPUS connection then read the same thing first
+                        produces pure pump(case st.ik of { true -> §ST(phase: 9, au: true, fpdue: true, fp: st.peer); false -> §ST(phase: 9, au: true) }) end
                     };
                     7 -> {
                         sequence
                             _: boolean <- ask(st, :pqc_handshake_answer, 0, h, "", "", "")
-                        produces pure §ST(phase: 8, hs: h, m1: "") end
+                        // pqIK: `data` is the key message 1 carried and its payload (the helper joins them). Both go
+                        // upward first, where a pqKK responder gives the fingerprint (st.fp), once the initiator is
+                        // authenticated
+                        produces pure case st.ik of {
+                            true -> §ST(phase: 8, hs: h, m1: "", fp: case length_bytes(data) >= 1568 of { true -> slice(data, 0, 1568); false -> "" }, peer: case length_bytes(data) >= 1568 of { true -> slice(data, 0, 1568); false -> "" });
+                            false -> §ST(phase: 8, hs: h, m1: "")
+                        } end
                     };
                     8 -> pump(put_out(§ST(phase: 9), me, framed(data), 0));
                     9 -> case op == :pqc_session_seal of {
-                        true -> put_out(§ST(sp: st.sp - 1), me, framed(data), id);
+                        true -> tx_next(put_out(§ST(sp: st.sp - 1), me, framed(data), id));
                         false -> case answer == :pqc_done of {
                             false -> refused(st, "pq_refused", "a transport message opened before the initiator was authenticated", :pq_refused);
                             true -> case st.au of {
@@ -541,27 +593,45 @@ fn on_pq(st: §S, me: actor_ref, op: atom, answer: atom, data: string, h: int64,
     }
 }
 // A frame from the owner is cut into plaintexts of at most 65519 bytes (a Noise message is at most 65535, and the tag is
-// 16), each sealed on its own, in order. The last one's request carries id 1, which comes back with its answer.
+// 16), each sealed on its own, in order. The request of a frame's last piece carries id 1, which comes back with its
+// answer.
+// ONE PIECE IS WITH THE ENGINE AT A TIME (st.sp is 0 or 1). What the owner handed down and is not yet with the engine
+// waits here: st.txq its bytes, st.txh how many of them belong to the frame at the head (0 - 1: none waits), st.txl the
+// lengths of the frames behind it, 4 bytes each. The next piece is asked when the answer to the one before has come.
+// Two things follow. A link that ends (the peer closed, a refusal, a timeout) asks for nothing more, so at most one
+// piece is sealed for nobody; were every piece asked at once, a frame of 1 MiB whose peer closed after the first
+// bytes would still be sealed whole. And the node's one engine takes the requests of its other connections between
+// two pieces of a long frame: the engine seals a few hundred KiB in a second, so a long frame asked at once would hold
+// every other connection's handshake back for seconds (seen in trials/c2_tempus_clients: the dial after a frame of
+// 1 MiB ran into its peer's handshake bound).
 fn piece_max() -> int64 { 65519 }
-fn seal_from(st: §S, s: string, pos: int64) -> boolean {
-    case length_bytes(s) - pos <= piece_max() of {
-        true -> ask(st, :pqc_session_seal, 1, st.hs, slice(s, pos, length_bytes(s)), "", "");
-        false -> {
+fn be32(n: int64) -> string { cat2(be16(n / 65536), be16(n % 65536)) }
+fn rd32(s: string, at: int64) -> int64 { rd16(s, at) * 65536 + rd16(s, at + 2) }
+fn tx_next(st: §S) -> §S {
+    case st.phase == 9 and st.sp == 0 and st.txh >= 0 of {
+        false -> st;
+        true -> {
+            n: int64 <- case st.txh > piece_max() of { true -> piece_max(); false -> st.txh };
+            last: boolean <- n == st.txh;
+            rest: string <- slice(st.txq, n, length_bytes(st.txq));
+            more: boolean <- length_bytes(st.txl) >= 4;
             sequence
-                _: boolean <- ask(st, :pqc_session_seal, 0, st.hs, slice(s, pos, pos + piece_max()), "", "")
-            produces pure seal_from(st, s, pos + piece_max()) end
+                _: boolean <- ask(st, :pqc_session_seal, case last of { true -> 1; false -> 0 }, st.hs, slice(st.txq, 0, n), "", "")
+            produces pure case last of {
+                false -> §ST(sp: 1, txq: rest, txh: st.txh - n);
+                true -> case more of {
+                    true -> §ST(sp: 1, txq: rest, txh: rd32(st.txl, 0), txl: slice(st.txl, 4, length_bytes(st.txl)));
+                    false -> §ST(sp: 1, txq: rest, txh: 0 - 1)
+                }
+            } end
         }
     }
 }
-fn pieces(n: int64) -> int64 {
-    case n <= piece_max() of { true -> 1; false -> (n + piece_max() - 1) / piece_max() }
-}
 fn on_tx(st: §S, s: string) -> §S {
     case st.phase == 9 and st.au and st.closing == false of {
-        true -> {
-            sequence
-                _: boolean <- seal_from(st, s, 0)
-            produces pure §ST(sp: st.sp + pieces(length_bytes(s))) end
+        true -> case st.txh < 0 of {
+            true -> tx_next(§ST(txq: s, txh: length_bytes(s)));
+            false -> tx_next(§ST(txq: cat2(st.txq, s), txl: cat2(st.txl, be32(length_bytes(s)))))
         };
         false -> st
     }
@@ -569,7 +639,7 @@ fn on_tx(st: §S, s: string) -> §S {
 // The owner's :close. What the owner handed down before it still goes out: a link that is up and has sealed messages on
 // their way, or bytes the carrier has not yet written, only notes the close (st.closing) and ends when they have gone
 // (closed_now, asked after every message). TRUST's server sends its result and closes at once.
-fn busy(st: §S) -> boolean { st.sp > 0 or length_bytes(st.outq) > 0 or st.wu > 0 }
+fn busy(st: §S) -> boolean { st.sp > 0 or st.txh >= 0 or length_bytes(st.outq) > 0 or st.wu > 0 }
 fn on_close(st: §S) -> §S {
     case st.phase == 9 and busy(st) of {
         true -> §ST(closing: true);

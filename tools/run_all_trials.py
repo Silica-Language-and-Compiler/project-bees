@@ -42,7 +42,7 @@ SYNC_EXCLUDES = [
     "*.o", "*.a", "*.so", "*.dylib", "*.sams", "*.iface", "*.sout", "*.cur_fail", "*.checked", ".integrate*", ".integrate_counts",
     "__pycache__", "silica.config", "silica.link", "silica.atoms", "silica.shapes", "silica.needs_runtime", "silica.compile.*",
     "__silica_runtime.*", ".fail/", "*.tmp", "*.silica.derived", ".DS_Store", "*.raw", "*.rusage",
-    "/native/build/", "/native/dangerous_exposure_source/lib/", "/native/dangerous_exposure_source/sockets",
+    "/native/build/", "/native/dangerous_exposure_source/lib/", "/build/",
     "/trial_runs/", "/.git/", "/.claude/", "/.bees_build_hosts", "/erl_crash.dump",
     # written mode 000 by trials/n3_trust on each machine (a whitelist that cannot be read): rsync cannot open it and would end with 23
     "unreadable_whitelist.config",

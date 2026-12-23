@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Tests of TEMPUS admission (T4, development-plan/tempus-design.md section 4).
+"""Tests of TEMPUS admission (T4, development-plan/tempus-design.md section 4; tempus/2: semp-pqnoise.md 14.12).
 
-trials/t4_tempus_admission runs the Silica admission rules and the native edge (Ed25519, SHA-512) over fixtures made by
-tools/bees_tempus_fixtures.py, and prints one line per case. This test:
-  - checks that the fixtures unit in the tree is what the tool writes now (keys and tokens are deterministic);
-  - requires, for every case, the verdict the Python client's own checks give for the same bytes
-    (bees_tempus_fixtures.cases(), computed with example_tempus_clients/python/bees_tempus_client.py and the `cryptography` package);
-  - checks the fixtures themselves (each refusal case differs from the good one in the one thing its name says).
+trials/t4_tempus_admission runs the Silica admission rules and PQC_encrypt's hasher and signer (SHA-512, ML-DSA-87) over
+cases made by tools/bees_tempus_fixtures.py, and prints one line per case. This test:
+  - requires, for every case, the verdict the Python client's own checks give for the same kind of bytes
+    (bees_tempus_fixtures.cases(), computed with example_tempus_clients/python/bees_tempus_client.py and the
+    `cryptography` package, which uses OpenSSL: another implementation than the node's);
+  - checks the cases themselves (each refusal case differs from the good one in the one thing its name says).
+A token is new bytes in every run (ML-DSA signs with fresh randomness), so what is compared is the verdicts.
 It reads every recorded golden (dangerous_admit.<platform>.scout) and the last run's output when there is one.
 
     python3 tools/test_bees_tempus_admission.py
@@ -29,11 +30,7 @@ LEAF = os.path.join(ROOT, "trials", "t4_tempus_admission")
 def expected_lines():
     out = []
     for case in fx.cases():
-        if case["kind"] == 3:
-            text = "the same 64 bytes as the fixture's signature"
-        else:
-            text = "admitted" if case["expect"] == "" else "refused: " + case["expect"]
-        out.append("%s: %s" % (case["name"], text))
+        out.append("%s: %s" % (case["name"], "admitted" if case["expect"] == "" else "refused: " + case["expect"]))
     return out + ["done", "exit=0"]
 
 
@@ -43,9 +40,17 @@ def read_lines(path):
 
 
 class Admission(unittest.TestCase):
-    def test_fixtures_unit_is_current(self):
-        with open(fx.OUT) as f:
-            self.assertEqual(f.read(), fx.silica(), "run tools/bees_tempus_fixtures.py write")
+    def test_the_program_is_told_every_case(self):
+        cs = fx.cases()
+        args = fx.arguments(cs)
+        self.assertEqual(len(args), 2 + 5 * len(cs))
+        self.assertEqual(bytes.fromhex(args[0]), fx.PRODUCER_PUB)
+        self.assertEqual(len(fx.PRODUCER_PUB), 2592)
+        for k, case in enumerate(cs):
+            self.assertEqual(args[2 + 5 * k], case["name"])
+            self.assertEqual(bytes.fromhex(args[2 + 5 * k + 4]), case["token"])
+        # no argument is longer than Linux allows one argument to be (131072 bytes)
+        self.assertLess(max(len(a) for a in args), 131072)
 
     def test_goldens_match_the_python_verdicts(self):
         goldens = sorted(glob.glob(os.path.join(LEAF, "dangerous_admit.*.scout")))
@@ -76,14 +81,14 @@ class Admission(unittest.TestCase):
         with self.assertRaisesRegex(c.Refused, "key_rotated"):
             c.verify_token(both["token"], fx.PRODUCER.public_key(), fx.KID, fx.NOW, fx.SKEW)
 
-    def test_proofs(self):
+    def test_the_context_cases_differ_only_in_the_context(self):
         by = {x["name"]: x for x in fx.cases()}
-        p = by["proof of possession"]
-        fx.NODE.public_key().verify(p["sig"], p["nonce"] + p["token"])
-        for name in ("proof for another nonce", "proof by another key", "proof over another token"):
-            q = by[name]
-            with self.assertRaises(Exception):
-                fx.NODE.public_key().verify(q["sig"], q["nonce"] + q["token"])
+        for name, context in (("signed by the producer without the context", None),
+                              ("signed by the producer with another context", b"tempus/1 token")):
+            token = by[name]["token"]
+            sig, payload = token[:4627], token[4627:]
+            fx.PRODUCER.public_key().verify(sig, payload, context)       # the producer's own signature, and good
+            self.assertEqual(by[name]["expect"], "the signature does not verify")
 
 
 if __name__ == "__main__":

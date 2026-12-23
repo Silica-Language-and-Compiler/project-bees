@@ -4,8 +4,8 @@
 It imports the extension's two modules an application needs, bees_tempus_config and bees_tempus_node, and nothing of
 the test support. It gives the node no clock, no timers and no random source: the node reads the machine's clock,
 runs its own timers and takes its random bytes from the operating system. Its values are its own configuration file,
-r_app.json beside it, which the trial tool writes (the TEST-ONLY key, certificate and token are files the trial tool
-names there; this program makes no key and no token).
+r_app.json beside it, which the trial tool writes (the TEST-ONLY identity key, the producer's public key and the
+token are files the trial tool names there; this program makes no key and no token).
 
 The node's lines go to standard output, as the Silica node's do. What the node tells its application is printed as
 one line each. A line `exit` on standard input stops the node; the last line says whether any test support was loaded.

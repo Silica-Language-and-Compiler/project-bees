@@ -51,7 +51,7 @@ file is allowed only when the manifest declares no `remote`, `local` or `peer` l
 (mode `trust`, standalone, section 3.1); otherwise the node refuses to start and says which line needs a file.
 
 **Where a compiler author puts what.** Names, types and atoms: manifest. Anything an operator would change between a test
-rig and a deployment (mode, addresses, ports, cookie file, certificates, whitelist, limits, timeouts): `bees.config`. The
+rig and a deployment (mode, addresses, ports, cookie file, BEAM mode's certificates, a SEMP node's identity and key files, whitelist, limits, timeouts): `bees.config`. The
 compiler never needs to edit `bees.config`; it only has to ship it, or embed it where there is no file system.
 
 ## 3. Structure
@@ -84,10 +84,9 @@ way (a `trust` section under `{mode, beam}`, a `beam` section under `{mode, trus
   then a TRUST **standalone** node (no whitelist, so it accepts no inbound connection, and it can still act as a client), which exposes nothing. A
   program that needs BEAM mode (every M3 to M5 demo does) needs a file that says `{mode, beam}`.
 - BEAM mode prints a downgrade banner at boot and periodically, and tags log lines `mode=beam` (inter-nodal-modes section 2).
-- **Since N4.1 (2026-11-12)** a `trust` node without `{plaintext_test_only, true}` speaks TRUST over mutual TLS 1.3 (the engine over
-  the programmer-installed OpenSSL, D40) and needs `tls_opts` with `certfile` and `keyfile` (**`cacertfile` is optional since D43**: see section 5.3 `tls_opts`); every pinned server's
-  certificate must be readable (it is the pin). With `{plaintext_test_only, true}` it binds loopback only and prints the test-only
-  banner, as before. (Until 2026-11-12 a `trust` node without it failed at boot with "TRUST's TLS is not built".)
+- **Since 2026-12-21 (roadmap D60)** a `trust` node's only link is PQNoise through PQC_encrypt. It needs `identity_handle`
+  and `identity_fingerprint`, and every pinned server's public key file must be readable (it is the pin). There is no
+  `tls_opts`, no certificate and no `plaintext_test_only`. (From N4.1, 2026-11-12, to that day TRUST ran over mutual TLS 1.3.)
 
 ## 4. The reader and the validation rules
 
@@ -116,15 +115,15 @@ repaired, rounded or defaulted around a bad value. The rules:
    reader have **no built-in default** for it; a missing one is a validation error, in `beam` and in `trust` alike; in the section
    of the mode that is not selected it is validated if present and not required, since nothing will listen on it; a node with
    **no file at all** is the client-only TRUST standalone node of section 2, which listens on nothing); `beam`: `cookie_file`
-   when `auth` is `cookie`; `trust`: `tls_opts` with all three keys unless
-   `plaintext_test_only`; `server_pins_file` is never required (without it a client dials nobody, section 5.3).
-8. **Files** named by the file exist and are readable at boot (certificate, key, CA, whitelist, pins, cookie). **Whitelist, ruled 2026-11-06 (R2: "SEMP is not to run silently if there is not a whitelist file"): in `trust` mode a
+   when `auth` is `cookie`; `trust`: `identity_handle` and `identity_fingerprint`;
+   `server_pins_file` is never required (without it a client dials nobody, section 5.3).
+8. **Files** named by the file exist and are readable at boot (BEAM mode's certificate, key and CA; a `trust` node's whitelist, pins and public key files; the cookie). **Whitelist, ruled 2026-11-06 (R2: "SEMP is not to run silently if there is not a whitelist file"): in `trust` mode a
    `whitelist_file` that is configured and missing, unreadable (permissions) or unparseable is always a loud failure: a boot
    error with a one-line message that names the file and the cause, never a silent standalone run.** (SEMP's reference
    silently continues as standalone; BEES does not; section 8.) An **unset** `whitelist_file` is the explicit standalone node:
    no inbound connection, client only, and it is **not silent either**: boot prints a banner "TRUST standalone: no whitelist
-   file configured, no inbound connections accepted". The same rule covers `whitelist_cert_dir`, `server_pins_file` and every
-   other configured file (rule 8 applies to all of them). A certificate that a *whitelist entry* names and that is missing is logged and skipped, as SEMP does. Key
+   file configured, no inbound connections accepted". The same rule covers `whitelist_key_dir`, `server_pins_file` and every
+   other configured file (rule 8 applies to all of them). A public key file that a *whitelist entry* names and that is missing is logged and skipped, as SEMP does with a missing certificate (a `trust` node has no certificate since D60). Key
    and cookie files that are readable by group or others are an error on hosted targets (OTP refuses a loose
    `.erlang.cookie` for the same reason).
 9. **Not built yet** is an error, not a downgrade: `transport tls` before the TLS engine exists; a `plaintext_test_only`
@@ -200,12 +199,11 @@ and comes from inter-nodal-modes 3.8 where that table already has one.
 | --- | --- | --- | --- | --- |
 | `port` | integer | 6469 | 1 to 65535 (B) | R example `6464`; H `DEFAULT_PORT 6469`; `trust_listener.erl:96` reads it and **errors if unset**. Sources disagree (section 8). |
 | `listen_address` | string | **none: required** (R6) | literal or name (IPv4 only: an IPv6 literal is refused, SR-2; D42; stated goal: resolution moves to Silica) | BEES. **No built-in default** (ruled 2026-11-06). SEMP's `ssl:listen` binds every interface and needs no address; BEES requires an explicit one. The trial configs write `"127.0.0.1"`. |
-| `tls_opts` | list of `{certfile, S}`, `{keyfile, S}` and optionally `{cacertfile, S}` | none | those three keys only; `certfile` and `keyfile` required unless `plaintext_test_only`, `cacertfile` **optional (D43)** | R example; `trust_listener.erl:148`. SEMP passes **any** `ssl` option through; BEES accepts only these three (the profile fixes everything else). **D43 (2026-11-16): peer trust is the SHA-512 pin of the peer certificate's DER (D11) plus the whitelist.** With **no `cacertfile`** (the default) no chain is verified against any CA: a self-signed or any-issuer certificate (and one outside its dates) is accepted by the handshake and the pin or the whitelist decides; it must still be presented and be Ed25519 or ECDSA P-256. **With a `cacertfile`** the chain is also verified against it, and the pin or whitelist still applies (the CA path of N4.1, kept). The boot summary says which. |
-| `client_tls_opts` | same | the value of `tls_opts` | same keys | `trpc.erl:480` (SEMP default `[]`; BEES defaults to the node's own pair so one node can be both). |
+| `identity_handle` | integer | **none: required** in mode `trust` | 1 to 9223372036854775807 (B) | BEES (roadmap D60). The handle of the node's identity in PQC_encrypt's key store, as the node's provisioning run (`trust_new_identity`) printed it. The identity's secret never leaves PQC_encrypt; no file holds it. |
+| `identity_fingerprint` | string | **none: required** in mode `trust` | 128 lowercase hex digits | BEES (roadmap D60). The node's fingerprint: the SHA-512 of its ML-KEM-1024 public key, as the provisioning run printed it. |
 | `whitelist_file` | string (path) | unset (explicit, bannered standalone) | readable, parseable file; **configured and missing or unreadable is a boot error** (R2) | R; `semp_whitelist.erl:275`. SEMP resolves it inside the host app's `priv/` and **silently** runs standalone when it is missing; BEES resolves it relative to the directory of `bees.config` and never runs silently without it (validation rule 8). |
-| `whitelist_cert_dir` | string (path) | `"certs"` | existing directory | BEES. SEMP reads certificates from `priv/certs/` of the host app (`semp_whitelist.erl:425`). |
+| `whitelist_key_dir` | string (path) | `"keys"` | existing directory | BEES (roadmap D60). Where the whitelist's and the pin file's public key files are. A public key file is text: an ML-KEM-1024 public key (1568 bytes) as 3136 hex digits, the form a node's provisioning run prints. SEMP read certificates from `priv/certs/` of the host app (`semp_whitelist.erl:425`). |
 | `whitelist_default_spec` | `none`, `any`, or a list `[{Module, any}` or `{Module, [{Fun, Arity}]}]` | `none` | closed forms | R example `none`; `semp_whitelist.erl:193` default `[]` (which normalizes to "nothing permitted", the same effect); `beam_semp.app.src` `[]`. |
-| `classical_allowed_certs` | list of strings (certificate names) | `[]` | each names a whitelist entry whose certificate is readable; needs `whitelist_file` and TLS (a boot error otherwise) | BEES, **D44 (2026-11-16)**. SEMP's whitelist file is unchanged; the marker is here. Only a peer whose certificate is one of these entries may negotiate classical X25519 (as a NUCLEO-L476RG or ESP32-S3 peer must, D41); every other peer must negotiate X25519MLKEM768. When the list is empty the engine offers X25519MLKEM768 only and a classical-only peer is refused inside the handshake; when it is not, the engine also offers X25519 and the TLS link refuses, right after the handshake and before any TRUST byte is read, a classical connection whose peer is not marked (audit `tls_group_refused`). The check applies in both roles: a node dialing a server must have that server's certificate in its whitelist, marked, to accept a classical server. |
 | `whitelist_autoload` | boolean | `false` | closed set | `semp_whitelist.erl:190` reads it from the `semp` environment with default `false`; `beam_semp.app.src` sets `true`. Sources disagree (section 8). BEES takes the safe value. |
 | `server_pins_file` | string (path) | unset | readable file | BEES (inter-nodal-modes 3.3; new relative to SEMP). Unset = no server is pinned = every `trpc` call returns `server_not_pinned`; a node that only serves needs none. |
 | `call_timeout_ms` | integer | 5000 | 1 to 600000 (B, inter-nodal-modes 3.8) | R; `trust_conn.erl:244`. |
@@ -229,12 +227,10 @@ and comes from inter-nodal-modes 3.8 where that table already has one.
 | `session.drain_ms` | integer | 1000 | 0 to 60000 (S: M); effective drain is `min(drain_ms, idle_ms)` | M names it `drain_ms` (renamed from `drain_ms_default`, decision-log item 9). **The "drain" option the user's ruling mentions means `session.drain_ms`** (confirmed by the parent, 2026-11-06); no other drain key exists in SEMP. |
 | `acceptors` | integer | `2 * carrier threads` of the program | 1 to 1024 (B) | M "Optional Listener/Global Controls" (`2 * schedulers_online()`). The reference listener has one accept loop; the pool exists only in the design doc. |
 | `session_slots_max` | integer | unset | 1 to 1000000 (B) | M; "if set, a global admission gate". |
-| `plaintext_test_only` | boolean | `false` | `true` only with a loopback `listen_address` | BEES, for N3 (TRUST logic before the TLS engine). It also enables the **test-only stand-in for the peer's certificate fingerprint**: a 64-byte value the test supplies when it connects, accepted by the user on 2026-11-06 (R5) **until TLS exists**. It is marked test-only in code comments, in these documents and in a boot banner (`TEST ONLY: plaintext transport, peer identity is a test-supplied stand-in for the certificate fingerprint`). After N4 the option stays, for tests only. |
 
 **SEMP options BEES does not carry, and why:** `rpc_api` (`trpc_loader.erl:27`: modules to load at boot; nothing loads at run
 time, the module table is built at build time); `host_app` (`semp_whitelist.erl:574`: where `priv/` is; paths are relative to
-`bees.config`); `unsafe`, `unsafe_cookie`, `alpn` (fields of the `cfg` record in `semp.hrl`, read by no code; the ALPN is
-fixed at `trust/1`); `token_ttl_ms` (renamed); `kernel` entries `dist_auto_connect` and `logger_level` (BEES has no `kernel`
+`bees.config`); `unsafe`, `unsafe_cookie`, `alpn` (fields of the `cfg` record in `semp.hrl`, read by no code; there is no ALPN since D60: the session's prologue is fixed at `trust/2`); `token_ttl_ms` (renamed); `kernel` entries `dist_auto_connect` and `logger_level` (BEES has no `kernel`
 application; logging options are not designed yet, open).
 
 ### 5.4 BEAM's limits, and where BEES stands (ruling R1, 2026-11-06)
@@ -294,11 +290,10 @@ multiplexing design's 1 MiB and 64 KiB, are **not** BEES's defaults or bounds; a
   {trust, [
     {port, 6464},                             %% default 6469
     {listen_address, "10.0.0.7"},             %% required, no default (a trial config writes "127.0.0.1")
-    {tls_opts, [{certfile,   "certs/node.pem"},
-                {keyfile,    "certs/node-key.pem"},
-                {cacertfile, "certs/ca.pem"}]},        %% optional (D43): omit it and peers are trusted by pin and whitelist only
+    {identity_handle, 1},                     %% required: as the node's provisioning run printed it
+    {identity_fingerprint, "3c9909afec25354d551dae21590bb26e38d53f2173b8d3dc3eee4c047e7ab1c1eb8b85103e3be7ba613b31bb5c9c36214dc9f14a42fd7a2fdb84856bca5c44c2"},
     {whitelist_file, "trust_whitelist.config"},
-    {whitelist_cert_dir, "certs"},
+    {whitelist_key_dir, "keys"},
     {whitelist_default_spec, none},
     {whitelist_autoload, false},
     {server_pins_file, "trust_servers.config"},
@@ -339,7 +334,7 @@ The same for a BEAM-mode node, in a file of its own (a file with both a `beam` a
   ]},
 
   {beam, [
-    {transport, tcp},                         %% tls does not exist yet
+    {transport, tcp},                         %% or tls, with tls_opts and tls_verify (built, N2T)
     {auth, cookie},
     {cookie_file, "secrets/erlang.cookie"},
     {listen_address, "10.0.0.7"},
@@ -375,10 +370,11 @@ A BEAM-mode node to test against a stock `erl -sname` node (N2) needs only:
    number of seconds is an error); the multiplexing doc's `session` map is kept as written.
 3. **Dropped:** `kernel` (`dist_auto_connect`, `logger_level`), `rpc_api`, `host_app`, `unsafe`, `unsafe_cookie`, `alpn`.
 4. **Paths** lose their `priv/` prefix and are relative to the directory of `bees.config`.
-5. **`tls_opts` and `client_tls_opts`** keep only `certfile`, `keyfile` and the optional `cacertfile` (D43); any other `ssl` option is an error
-   (the profile fixes version, ALPN, verification and key exchange).
-6. **The whitelist file** keeps SEMP's form (`#{"client-cert.pem" => Spec}`); certificate names resolve against
-   `whitelist_cert_dir`. Specs are accepted as the list form the code reads or the map form the README writes (section 8).
+5. **`tls_opts` and `client_tls_opts`** are dropped and refused by name since D60 (2026-12-21): TRUST has no TLS. The node names its
+   identity with `identity_handle` and `identity_fingerprint` instead. (From D43 until D60 they kept `certfile`, `keyfile` and the
+   optional `cacertfile`.)
+6. **The whitelist file** keeps SEMP's form (a map from a name to a spec, `#{"client.key" => Spec}`); since D60 each name is a
+   public key file, not a certificate, and resolves against `whitelist_key_dir`. Specs are accepted as the list form the code reads or the map form the README writes (section 8).
 7. **The earlier BEES text** (`{trust, [...]}` and `{bees_dist, [...]}` in two application entries of a `sys.config`): the
    `trust` entry moves as above; the `bees_dist` entry becomes the `beam` section (section 5.2: `enabled` becomes `mode`,
    `sname` becomes `node.name`).
@@ -452,7 +448,7 @@ regenerating code):
 | `beam.peers` | peer names are atoms of the manifest (D16); their host, port and role are boot values |
 | `beam.frame_size_max` | the language's decode takes its limits as a record literal of literals, baked into the derived decoder (transport design 4.1, E2402); wireframe@unframe's cap is a run-time argument |
 | `trust.whitelist_file` | the stand-in compiles the whitelist into the permission gate and one registered name per entry (atoms, D16); a boot reader needs a data-driven gate and a name pool |
-| `trust.whitelist_cert_dir` | read with the whitelist |
+| `trust.whitelist_key_dir` | read with the whitelist |
 | `trust.server_pins_file` | one registered client cache per pinned server (atoms) |
 | `trust.frame_size_max` | the language's decode takes its limits as a record literal of literals, baked into the derived decoder (transport design 4.1, E2402); wireframe@unframe's cap is a run-time argument |
 | `trust.args_len_max` | the language's decode takes its limits as a record literal of literals, baked into the derived decoder (transport design 4.1, E2402); wireframe@unframe's cap is a run-time argument |

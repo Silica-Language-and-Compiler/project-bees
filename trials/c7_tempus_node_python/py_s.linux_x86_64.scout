@@ -1,0 +1,147 @@
+clock: the system clock is read
+tempus_sentinel node 82e6b096 listening on 127.0.0.1:26103
+store tempus_edge: capacity 4, shuffle length 3
+store tempus_bridge: capacity 4, shuffle length 2
+store tempus_sentinel: capacity 4, shuffle length 2
+join: asking the sentinel at 127.0.0.1:26100 for tempus_edge d1
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d1
+[tempus audit] admitted peer=<q> tempus_sentinel, tempus whitelist entry 0 d1
+join: the sentinel answered for tempus_edge d1
+view tempus_sentinel: <q>@0
+join: asking the sentinel at 127.0.0.1:26100 for tempus_bridge d2
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d2
+[tempus audit] admitted peer=<q> tempus_sentinel, tempus whitelist entry 0 d2
+join: the sentinel answered for tempus_bridge d2
+join: asking the sentinel at 127.0.0.1:26100 for tempus_sentinel d3
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d3
+[tempus audit] admitted peer=<q> tempus_sentinel, tempus whitelist entry 0 d3
+join: the sentinel answered for tempus_sentinel d3
+join: done
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a1
+[tempus audit] admitted peer=<a> tempus_edge, token and handshake a1
+view tempus_edge: <a>@0
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a2
+[tempus audit] admitted peer=<a> tempus_edge, token and handshake a2
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a3
+[tempus audit] admitted peer=<a> tempus_edge, token and handshake a3
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a4
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a4
+view tempus_edge: 61b82713@0 <a>@0
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a5
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a5
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a6
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a6
+view tempus_sentinel: (empty)
+tick tempus_sentinel: shuffle with <q> at 127.0.0.1:26100 d4
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d4
+[tempus audit] admitted peer=<q> tempus_sentinel, tempus whitelist entry 0 d4
+tick tempus_sentinel: shuffle merged
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a7
+[tempus audit] admitted peer=<q> tempus_sentinel, tempus whitelist entry 0 a7
+view tempus_sentinel: <q>@0
+view tempus_edge: (empty)
+tick tempus_edge: shuffle with 61b82713 at 127.0.0.1:26102 d5
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d5
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake d5
+view tempus_edge: 61b82713@0 <a>@0
+tick tempus_edge: shuffle merged
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a8
+[tempus audit] admission_refused peer=70615c9d878ee429 the token has expired a8
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a9
+[tempus audit] admission_refused peer=70615c9d878ee429 the token is not valid yet a9
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a10
+[tempus audit] key_rotated peer=70615c9d878ee429 the peer's token is under another kid; it was told the current one a10
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a11
+[tempus audit] key_rotated peer=70615c9d878ee429 the peer's token is under another kid; it was told the current one a11
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a12
+[tempus audit] admission_refused peer=70615c9d878ee429 the signature does not verify a12
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a13
+[tempus audit] admission_refused peer=70615c9d878ee429 sub is not the peer's key a13
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a14
+[tempus audit] admission_refused peer=70615c9d878ee429 truncated a14
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a15
+[tempus audit] binding_refused peer=70615c9d878ee429 the advert's pub is not the key of the handshake a15
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a16
+[tempus audit] admission_refused peer=70615c9d878ee429 id is not the SHA-512 of pub a16
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a17
+[tempus audit] protocol_error peer=70615c9d878ee429 id is not 64 bytes a17
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a18
+[tempus audit] protocol_error peer=70615c9d878ee429 ver is not 2 a18
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a19
+[tempus audit] protocol_error peer=70615c9d878ee429 the first frame is not an advert a19
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a20
+[tempus audit] protocol_error peer=70615c9d878ee429 frame refused before decoding: too_large a20
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a21
+[tempus audit] whitelist_reject peer=70615c9d878ee429 a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist a21
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a22
+[tempus audit] whitelist_reject peer=70615c9d878ee429 a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist a22
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a23
+[tempus audit] whitelist_reject peer=1cfe6db4b59a1d3b a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel a23
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a24
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a25
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a26
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a27
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a28
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a29
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a29
+[tempus audit] protocol_error peer=70615c9d878ee429 n is not 1 to the shuffle length a29
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a30
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a30
+[tempus audit] protocol_error peer=70615c9d878ee429 n is not 1 to the shuffle length a30
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a31
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a31
+[tempus audit] protocol_error peer=70615c9d878ee429 n is not 1 to the shuffle length a31
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a32
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a32
+[tempus audit] protocol_error peer=70615c9d878ee429 more entries than the shuffle length a32
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a33
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a33
+[tempus audit] shuffle_refused peer=70615c9d878ee429 the store refused the frame a33
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a34
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a34
+[tempus audit] entry_refused peer=70615c9d878ee429 entry 1: the signature does not verify a34
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a35
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a35
+[tempus audit] entry_refused peer=70615c9d878ee429 entry 0: the token has expired a35
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a36
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a36
+[tempus audit] entry_refused peer=70615c9d878ee429 entry 0: typ is not the store's type a36
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a37
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a37
+[tempus audit] protocol_error peer=70615c9d878ee429 age is not 0 to 65535 a37
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a38
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a38
+[tempus audit] permission_denied peer=70615c9d878ee429 erlang:ok/1 a38
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a39
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a39
+[tempus audit] permission_denied peer=70615c9d878ee429 erlang:ok/1 a39
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a40
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a40
+[tempus audit] protocol_error peer=70615c9d878ee429 not a request: unknown kind a40
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a41
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a41
+[tempus audit] protocol_error peer=70615c9d878ee429 not a request: unknown kind a41
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a42
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a42
+[tempus audit] protocol_error peer=70615c9d878ee429 not a request: trailing_bytes a42
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a43
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a43
+[tempus audit] protocol_error peer=70615c9d878ee429 not a request: bad_tag a43
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a44
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a44
+[tempus audit] protocol_error peer=70615c9d878ee429 frame refused before decoding: too_large a44
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a45
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a45
+[tempus audit] closed_by_peer peer=70615c9d878ee429 stage request a45
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a46
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a46
+[tempus audit] timeout peer=70615c9d878ee429 stage request a46
+[tempus audit] pq_handshake_timeout peer=- the handshake was not finished in time; the connection is closed a47
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a48
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a48
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a49
+[tempus audit] admitted peer=70615c9d878ee429 tempus_edge, token and handshake a49
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a50
+[tempus audit] inflight_refused peer=- more accepted connections than inflight_max: closed at once a50
+[tempus audit] closed_by_peer peer=70615c9d878ee429 stage request a48
+[tempus audit] closed_by_peer peer=70615c9d878ee429 stage request a49

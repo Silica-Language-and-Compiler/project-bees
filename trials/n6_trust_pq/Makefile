@@ -16,13 +16,12 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 LEAF_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ROLES := $(LEAF_DIR)/roles
-N4_ROLES := $(BEES_ROOT)/trials/n4_trust_tls/roles
 GEN := $(BEES_ROOT)/tools/bees_trust_gen.py
-EDGE := python3 "$(GEN)" edge --link pq
+EDGE := python3 "$(GEN)" edge
 GENERATED := dangerous_s_main dangerous_s_negative dangerous_c_scenario dangerous_c_negative
 TRIAL_GENERATED_UNITS := $(GENERATED:=.silica)
 _ := $(shell cd "$(LEAF_DIR)" && python3 "$(GEN)" mfa -o lib demo.trust && \
-	$(EDGE) dangerous_s_main dangerous_s_main.silica $(ROLES)/keys.role $(ROLES)/server.role $(N4_ROLES)/operator_none.role && \
+	$(EDGE) dangerous_s_main dangerous_s_main.silica $(ROLES)/keys.role $(ROLES)/server.role $(ROLES)/operator_none.role && \
 	$(EDGE) dangerous_s_negative dangerous_s_negative.silica $(ROLES)/keys.role $(ROLES)/server.role $(ROLES)/operator_reset.role && \
 	$(EDGE) dangerous_c_scenario dangerous_c_scenario.silica $(ROLES)/keys.role $(ROLES)/client_common.role $(ROLES)/client_scenario.role && \
 	$(EDGE) dangerous_c_negative dangerous_c_negative.silica $(ROLES)/keys.role $(ROLES)/client_common.role $(ROLES)/client_negative.role)
@@ -36,7 +35,7 @@ PORT_S := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port n6_trust_pq 0
 # the runner makes nodes/ afresh at its start and takes the key stores away at its end
 TRIAL_RUN = $(PQC_TPM_RUN) python3 "$(BEES_ROOT)/tools/run_trust_pq.py" $(PORT_S)
 GOLDEN_NAMES := identity scenario.a scenario.b negative.a negative.b unlisted.a unlisted.b wrongkey.a wrongkey.b \
-	nospec.a nospec.b wrongpin.a wrongpin.b silent.a
+	badkey.a nospec.a nospec.b wrongpin.a wrongpin.b silent.a
 include $(BEES_ROOT)/tools/trial.mk
 include $(BEES_ROOT)/tools/pqc_trial.mk
 

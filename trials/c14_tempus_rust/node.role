@@ -1,16 +1,15 @@
-// C14 Rust client trial, the application of both nodes: a thin program that passes the TEST-ONLY values of
-// lib/tempus_ids.silica to tempus_node_start (src/tempus/bees_tempus_node.part) and prints what the node tells its
-// application. The text below the comment is that of trials/t6_tempus_clock/roles/node.role.
-// The entry's own role file gives port(), sents(), tok() (the variant of the node's own token), the clock's choices back(),
-// blim() and fail(), and what makes the program a test program or not: driven() and ext_start(app).
-// Both nodes are an edge with identity 0 (they never meet). Stores: capacity 4, shuffle length 3 (edge) and 2 (bridge,
-// sentinel). inflight_max 2. shuffle_timeout_ms 2000. The join's retry waits 3000 ms, always (initial and maximum).
-fn say(s: string) -> atom {
-    sequence proc[device_io]
-        _: atom <- println(s)
-    produces pure :ok end
-}
-fn hx(s: string) -> string { tempus_ids@unhex(s) }
+// C14 Rust client trial, the application of both nodes: a thin program that passes the values it is told when it
+// starts (src/tempus_test/tempus_args.role) to tempus_node_start (src/tempus/bees_tempus_node.part) and prints what
+// the node tells its application: 80 (its own token is not valid any more), 81 (a peer answered key_rotated), 86 (the
+// clock could not be read) and 87 (the node stopped after a step back above its limit). The text below this comment
+// is that of trials/c7_tempus_node_python/roles/node.role.
+//   arguments: HANDLE PUB ID TOKEN PRODUCER_PUB WHITELIST SENTINELS SENTINEL_KEYS NOW   (as trials/t3_tempus_nodes)
+// The entry's own role file gives typ() (1 edge), port(), tick_ms(), and what makes the program a test program or not:
+// driven() and ext_start(app, now).
+// Both nodes are edges (they never meet). The tempus whitelist of each holds one peer id: that of the Rust client's
+// sentinel identity, through which the node joins (client_walk.py passes it).
+// Stores: capacity 4, shuffle length 3 (edge) and 2 (bridge, sentinel). inflight_max 2. shuffle_timeout_ms 2000.
+// clock_back follow, clock_fail pause. The join's retry waits 200 ms, then up to 800 ms.
 fn app_line(op: int64, s1: string) -> atom {
     case op of {
         80 -> say(concat("application: told that the node's own token is not valid any more: ", s1));
@@ -23,7 +22,7 @@ fn app_line(op: int64, s1: string) -> atom {
 fn app(msg: $NM$, st: int64) -> (:no_reply, int64) {
     sequence
         _: atom <- case msg of {
-            (:accepted, _l: dangerous_actor_ref, _i: string) -> :ok;
+            (:accepted, _l: actor_ref, _i: string) -> :ok;
             (:link_up, _info: string) -> :ok;
             (:rx, _s: string) -> :ok;
             (:tx_credit, _n: int64) -> :ok;
@@ -33,16 +32,22 @@ fn app(msg: $NM$, st: int64) -> (:no_reply, int64) {
         }
     produces pure (:no_reply, st + 1) end
 }
+fn node_main(args: List[string, mem(normal)]) -> atom {
+    sequence proc[concurrency]
+        a: actor_ref <- spawn(0, app, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        idn: $NI$ <- { id: hx(arg(args, 2)), pub: hx(arg(args, 1)), hid: arg_num(arg(args, 0), 0, 0), addr: concat("127.0.0.1:", port()), token: hx(arg(args, 3)), typ: typ() };
+        net: $NN$ <- { listen: concat("listen:", port()), skeys: hx(opt(arg(args, 7))), sents: opt(arg(args, 6)), wl: opt(arg(args, 5)), kid: "k1", ppub: hx(arg(args, 4)), ms: 2000, mst: "2000", max: 2, skew: 10, j0: 200, j1: 800, back: 1, blim: 0, fail: 2, every: 1000, depth: 6 };
+        sz: $NZ$ <- { k1: 4, c1: 3, t1: tick_ms(), k2: 4, c2: 2, t2: tick_ms(), k3: 4, c3: 2, t3: tick_ms() };
+        x: actor_ref <- ext_start(a, arg_num(arg(args, 8), 0, 0));
+        drv: $NT$ <- { driven: driven(), ext: x, draws: case driven() of { true -> "0,1,2,3"; false -> "" } };
+        n: actor_ref <- tempus_node_start(a, idn, net, sz, drv)
+    produces pure :ok end
+}
 fn main() -> int64 {
     sequence proc[concurrency, device_io]
+        args: List[string, mem(normal)] <- program_args();
         _: atom <- bees_reporter@start();
-        a: actor_ref <- spawn(0, app, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        idn: $NI$ <- { id: hx(tempus_ids@id_hex(0)), pub: hx(tempus_ids@pub_hex(0)), seed: hx(tempus_ids@seed_hex(0)), addr: concat("127.0.0.1:", port()), token: hx(tempus_ids@tok_hex(0, tok())), typ: 1 };
-        net: $NN$ <- { listen: concat("listen:", port()), spec: tempus_spec(tempus_ids@certfile(0), tempus_ids@keyfile(0)), sents: sents(), wl: tempus_ids@fp_hex(2), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 2000, mst: "2000", max: 2, skew: tempus_ids@skew(), j0: 3000, j1: 3000, back: back(), blim: blim(), fail: fail(), every: 1000, depth: 6 };
-        sz: $NZ$ <- { k1: 4, c1: 3, t1: 3600000, k2: 4, c2: 2, t2: 3600000, k3: 4, c3: 2, t3: 3600000 };
-        x: actor_ref <- ext_start(a);
-        drv: $NT$ <- { driven: driven(), ext: x, draws: case driven() of { true -> "0,1,2,3"; false -> "" } };
-        n: actor_ref <- tempus_node_start(a, idn, net, sz, drv);
+        _: atom <- case is_new(args) of { true -> tempus_new_identity(); false -> node_main(args) };
         _: int64 <- wait_for_exit()
     produces pure 0 end
 }

@@ -5,8 +5,16 @@ BEES does not pin PQC_encrypt: it floats to the latest release (the owner's deci
 silica command line for the latest release, which downloads the zip, checks it against the release's published SHA-256,
 refuses a package that has no cryptographic bill of materials, unpacks it into ext/PQC_encrypt and writes the release
 it installed into silica.bom. So the line in silica.bom is a record of the release BEES was last built and run with,
-written by the command line and committed; it is not a choice of version. BEES compiles the package of that release
-for the platform: ext/PQC_encrypt/dist/hosted on macOS, dist/linux on Linux. ext/ is not in git.
+written by the command line and committed; it is not a choice of version. ext/ is not in git.
+
+ONLY WHAT BEES USES. BEES does not compile the release's ready-made package (dist/), which has every actor. It has the
+release's own tools/package.py make one with the actors a program names and nothing else (PQC_encrypt's
+docs/minimal-core.md, "Take only what you need"), into build/pqc_encrypt/package/<platform>/<actors>, which is not in
+git. A TRUST node uses two: session (PQNoise pqKK, the identities and the key store behind them) and hasher (SHA-512,
+for fingerprints). TEMPUS will add signer (ML-DSA-87, for the producer's tokens) and nothing else. BEES asks for no
+other actor, and `prepare` refuses one: kem, key_deriver and cipher are for a protocol a program builds itself, which
+BEES does not do, and partner and controller are PQC_encrypt's own trust model and frames, where BEES has its own
+(development-plan/semp-pqnoise.md, section 14.10). BEAM mode uses none of it: it keeps OpenSSL TLS.
 
 A CHECKOUT IN PLACE OF THE RELEASE. When ext/PQC_encrypt is a symbolic link to a PQC_encrypt checkout, BEES uses the
 checkout as it stands (`ln -s ../../PQC_encrypt ext/PQC_encrypt`): `check` passes with a note, `install` installs
@@ -19,10 +27,14 @@ owner, 2026-12-12: temporary); take the link away and run `make ext` to return t
   bees_pqc.py install            move to the latest release with `silica install` (make ext): ext/PQC_encrypt and the
                                  line in silica.bom, and the release's version in BEES's CBOM. Needs the network and
                                  the silica command line: on PATH, or in ~/.silica/bin (SILICA_HOME)
-  bees_pqc.py prepare LEAF       make a trial leaf ready to compile and link the hosted package (see prepare below):
-                                 links in LEAF/lib to the package's modules and to the modules of Silica's standard
-                                 library it needs, and LEAF/dangerous_exposure_source with the sidecars and archives of
-                                 the foreign functions behind the key store and the (:tcp) carrier
+  bees_pqc.py prepare LEAF       make a trial leaf ready to compile and link a package (see prepare below): the
+                                 package is made with the actors of --actors (default: session,hasher); LEAF/lib gets
+                                 links to its modules and to the modules of Silica's standard library it needs, and
+                                 LEAF/dangerous_exposure_source the sidecars and archives of the foreign functions
+                                 behind the key store and the (:tcp) carrier. --tpm-from-env (Linux): the key store's
+                                 foreign functions are built to take their TPM from PQC_TPM_TCTI, as a test needs for
+                                 a software TPM; a program for use is built without it and uses the machine's TPM
+  bees_pqc.py package            make the package alone and print its folder (--actors as above)
   bees_pqc.py forget STORE...    remove key stores a trial run left: each file, and on macOS its keys in the Keychain
                                  (the release's own tools/forget_test_store.py)
   bees_pqc.py selftest [TEST...] build and run PQC_encrypt's own actor tests of the installed release with the compiler
@@ -41,6 +53,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -48,11 +61,15 @@ BOM = "silica.bom"
 CBOM = "contract/cbom.cdx.json"
 NAME = "PQC_encrypt"
 EXT = "ext/" + NAME
-# the package a program on this platform compiles: dist/hosted on macOS, dist/linux on Linux (AArch64 and x86-64); both
-# have the root dangerous_PqcEncrypt
-PACKAGE = EXT + ("/dist/linux" if sys.platform.startswith("linux") else "/dist/hosted")
-# what every hosted package has; the rest is in the package's own silica.config.lines, which differs by platform
-PACKAGE_FILES = ("pqc_encrypt_actors.silica", "PqcDigests.silica", "silica.config.lines")
+# the release's tool that makes a package with the actors a program names (PQC_encrypt's docs/packaging.md)
+PACKAGER = EXT + "/tools/package.py"
+# where BEES's packages are made: PACKAGES/<platform>/<actors joined by +>; every one has the root dangerous_PqcEncrypt
+PACKAGES = "build/pqc_encrypt/package"
+# the actors BEES may ask for, and the ones it asks for when a leaf names none (see ONLY WHAT BEES USES above)
+ACTORS_ALLOWED = ("session", "hasher", "signer")
+ACTORS = ("session", "hasher")
+# what every hosted package has; the rest is in the package's own silica.config.lines
+PACKAGE_FILES = ("pqc_encrypt_actors.silica", "silica.config.lines")
 # the platform's pack in the release (platforms/<name>), by sys.platform
 PLATFORM_PACKS = {"darwin": "macos-applesilicon", "linux": "linux"}
 LINKS_LIST = ".pqc_links"
@@ -121,10 +138,8 @@ def check(root=ROOT):
         if have != source:
             return ["%s holds %s, %s lists %s (make ext)" % (EXT, have, BOM, source)], []
     problems = []
-    listed = lines_of(os.path.join(root, PACKAGE, "silica.config.lines"))
-    for f in list(PACKAGE_FILES) + [m for m in listed if m not in PACKAGE_FILES]:
-        if not os.path.isfile(os.path.join(root, PACKAGE, f)):
-            problems.append("%s/%s is missing (make ext)" % (PACKAGE, f))
+    if not os.path.isfile(os.path.join(root, PACKAGER)):
+        problems.append("%s is missing (make ext)" % PACKAGER)
     if not os.path.isfile(os.path.join(root, EXT, "contract", "cbom.cdx.json")):
         problems.append("%s has no contract/cbom.cdx.json" % EXT)
     return problems, notes
@@ -138,6 +153,61 @@ def lines_of(path):
         return []
 
 
+def platform_name():
+    """The platform, as the release's tools/package.py names it (--platform)."""
+    if sys.platform == "darwin":
+        return "macos-applesilicon"
+    return "linux-aarch64" if os.uname().machine in ("aarch64", "arm64") else "linux-x86_64"
+
+
+def package(root=ROOT, actors=ACTORS):
+    """Make the package with these actors and nothing else, with the release's own tool. Returns (folder, problems).
+
+    The folder is PACKAGES/<platform>/<actors>. The tool writes into a folder beside it, and a file is replaced only
+    when what was made differs, so a package that has not changed keeps its files' times and nothing is compiled again
+    for it. The tool is run without leaving anything in ext/ (python3 -B), which may be a link to a checkout.
+    """
+    actors = [a for a in ACTORS_ALLOWED if a in actors] + sorted(a for a in actors if a not in ACTORS_ALLOWED)
+    extra = [a for a in actors if a not in ACTORS_ALLOWED]
+    if extra or not actors:
+        return None, ["BEES uses only these actors of PQC_encrypt: %s; asked for: %s (tools/bees_pqc.py, ONLY WHAT BEES USES)"
+                      % (", ".join(ACTORS_ALLOWED), ", ".join(extra) or "none")]
+    tool = os.path.join(root, PACKAGER)
+    if not os.path.isfile(tool):
+        return None, ["%s is missing (make ext)" % PACKAGER]
+    out = os.path.join(root, PACKAGES, platform_name(), "+".join(actors))
+    # a folder of this call's own: two trials are made ready at one time (tools/run_all_trials.py)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    hold = tempfile.mkdtemp(prefix=os.path.basename(out) + ".new.", dir=os.path.dirname(out))
+    new = os.path.join(hold, "package")
+    r = subprocess.run([sys.executable, "-B", tool, "--target", "hosted", "--platform", platform_name(),
+                        "--actors", ",".join(actors), "--out", new], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    made = sorted(os.listdir(new)) if os.path.isdir(new) else []
+    missing = [f for f in PACKAGE_FILES if f not in made]
+    if r.returncode != 0 or missing:
+        shutil.rmtree(hold, ignore_errors=True)
+        return None, ["%s did not make a package with %s: %s" % (PACKAGER, ", ".join(actors),
+                      r.stdout.decode("utf-8", "replace").strip()[-300:] or "missing " + ", ".join(missing))]
+    os.makedirs(out, exist_ok=True)
+    for f in sorted(os.listdir(out)):
+        if f not in made:
+            try:
+                os.unlink(os.path.join(out, f))
+            except FileNotFoundError:
+                pass
+    for f in made:
+        with open(os.path.join(new, f), "rb") as g:
+            data = g.read()
+        old = os.path.join(out, f)
+        if os.path.isfile(old):
+            with open(old, "rb") as g:
+                if g.read() == data:
+                    continue
+        os.replace(os.path.join(new, f), old)   # whole or not at all: another call may be reading it
+    shutil.rmtree(hold, ignore_errors=True)
+    return out, []
+
+
 def find_stdlib(root):
     """SILICA_STDLIB, else the silica command line's standard library sources, else the sibling checkout's; or None."""
     home = os.environ.get("SILICA_HOME") or os.path.join(os.path.expanduser("~"), ".silica")
@@ -148,15 +218,17 @@ def find_stdlib(root):
     return None
 
 
-def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=()):
-    """Make the trial leaf ready to compile and link the hosted package. Returns (problems, notes).
+def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=(), actors=ACTORS, tpm_from_env=False):
+    """Make the trial leaf ready to compile and link a package with these actors. Returns (problems, notes).
 
-    LEAF/lib gets a link to every module of the package (its silica.config.lines), to Supervisor.silica and to the
+    The package is made first (package above). LEAF/lib gets a link to every module of it (its silica.config.lines), to Supervisor.silica and to the
     modules of Silica's standard library the package needs (its stdlib.lines) and the leaf asks for (extra, e.g.
     dangerous_tcp_carrier.silica). LEAF/dangerous_exposure_source gets the sidecars of the foreign functions (Silica's
     own under sockets/, the platform pack's under their own folder) and, under lib/, their archives, built here from
     the C sources beside the sidecars. Links an earlier call made and this one does not are removed (LEAF/lib/.pqc_links
-    lists them), so a leaf follows the package when the release changes.
+    lists them), so a leaf follows the package when the release or its actors change. With tpm_from_env the C sources
+    are compiled with -DPQC_TPM_TCTI_FROM_ENV: on Linux the key store then takes its TPM from the environment variable
+    PQC_TPM_TCTI (a software TPM, for a test). Without it a program uses the machine's TPM whatever its environment says.
     """
     problems, notes = check(root)
     if problems:
@@ -164,7 +236,9 @@ def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=()):
     stdlib = stdlib or find_stdlib(root)
     if not stdlib:
         return ["no Silica standard library sources found: install the silica command line, or set SILICA_STDLIB"], notes
-    pkg = os.path.join(root, PACKAGE)
+    pkg, problems = package(root, actors)
+    if problems:
+        return problems, notes
     want = {}  # link name in lib/ -> target
     for f in lines_of(os.path.join(pkg, "silica.config.lines")):
         want[f] = os.path.join(pkg, f)
@@ -195,6 +269,13 @@ def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=()):
         for d in sorted(os.listdir(pack)):
             folders[d] = os.path.join(pack, d)
     cc = cc or os.environ.get("CC") or "cc"
+    # Nothing is written through a symbolic link: a leaf whose dangerous_exposure_source (or a folder of it) is a link
+    # to a shared directory would have its sidecars and archives written there, over that directory's own files (a
+    # leaf of the TLS form links native/dangerous_exposure_source, whose `sockets` is the language's stdlib folder).
+    for d in [des, os.path.join(des, "lib")] + [os.path.join(des, f) for f in sorted(folders)]:
+        if os.path.islink(d):
+            return ["%s is a symbolic link: a leaf that uses PQC_encrypt has a dangerous_exposure_source directory of "
+                    "its own (remove the link; the directory is made here)" % d], notes
     os.makedirs(os.path.join(des, "lib"), exist_ok=True)
     for folder, src in sorted(folders.items()):
         os.makedirs(os.path.join(des, folder), exist_ok=True)
@@ -212,6 +293,8 @@ def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=()):
                 obj = os.path.join(des, "lib", name + ".o")
                 archive = os.path.join(des, "lib", "lib%s.a" % name)
                 cflags = os.environ.get("CFLAGS", "").split()  # the platform's, e.g. the macOS version to build for
+                if tpm_from_env:
+                    cflags.append("-DPQC_TPM_TCTI_FROM_ENV")
                 for cmd in ([cc, "-O2"] + cflags + ["-c", c, "-o", obj], ["ar", "rcs", archive, obj]):
                     if os.path.exists(archive) and cmd[0] == "ar":
                         os.unlink(archive)
@@ -219,7 +302,8 @@ def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=()):
                     if r.returncode != 0:
                         return ["%s failed: %s" % (" ".join(cmd[:3]), r.stdout.decode("utf-8", "replace").strip()[-300:])], notes
                 os.unlink(obj)
-    notes.append("%s: %d modules linked, standard library %s" % (os.path.relpath(leaf, root), len(want), stdlib))
+    notes.append("%s: %d modules linked, package %s, standard library %s"
+                 % (os.path.relpath(leaf, root), len(want), os.path.relpath(pkg, root), stdlib))
     return problems, notes
 
 
@@ -364,6 +448,10 @@ def main():
     p = sub.add_parser("prepare")
     p.add_argument("leaf")
     p.add_argument("--stdlib-module", action="append", default=[], help="one more module of Silica's standard library")
+    p.add_argument("--actors", default=",".join(ACTORS), help="the actors of the package, by short name (default: %(default)s)")
+    p.add_argument("--tpm-from-env", action="store_true", help="Linux, tests: the key store takes its TPM from PQC_TPM_TCTI")
+    p = sub.add_parser("package")
+    p.add_argument("--actors", default=",".join(ACTORS), help="the actors of the package, by short name (default: %(default)s)")
     p = sub.add_parser("forget")
     p.add_argument("stores", nargs="+")
     args = ap.parse_args()
@@ -372,7 +460,11 @@ def main():
     elif args.cmd == "install":
         problems, notes = install()
     elif args.cmd == "prepare":
-        problems, notes = prepare(os.path.abspath(args.leaf), extra=args.stdlib_module)
+        problems, notes = prepare(os.path.abspath(args.leaf), extra=args.stdlib_module,
+                                  actors=args.actors.replace(",", " ").split(), tpm_from_env=args.tpm_from_env)
+    elif args.cmd == "package":
+        folder, problems = package(actors=args.actors.replace(",", " ").split())
+        notes = [folder] if folder else []
     elif args.cmd == "forget":
         problems, notes = forget(args.stores)
     else:

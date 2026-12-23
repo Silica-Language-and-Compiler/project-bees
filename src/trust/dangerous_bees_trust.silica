@@ -1,9 +1,10 @@
-// BEES TRUST mode (N3, and over mutual TLS 1.3 since N4.1): TRUST logic, one request per connection (B1). TRUST is its own
+// BEES TRUST mode (N3; over PQNoise alone since roadmap D60): TRUST logic, one request per connection (B1). TRUST is its own
 // implementation (D36): nothing here uses BEAM mode's distribution layer (dangerous_bees_net, bees_dist, bees_peers).
 //
-// The transport is mutual TLS 1.3, always (the user, 2026-12-02; the plaintext link of N3 is gone): a connection's link is
-// dangerous_bees_tls@ttls, which speaks the carrier contract upward and hands up, as the first 64 bytes, the SHA-512 of the peer
-// certificate's DER (D11). "Carrier" below means the link.
+// The transport is a PQNoise pqKK session, always (prologue trust/2, through PQC_encrypt; development-plan/semp-pqnoise.md
+// 14.12; no TLS, no certificate, and the plaintext link of N3 is gone): a connection's link is the session link
+// (bees_pq_link@plink), which speaks the carrier contract upward and hands a server's connection, as the first 64 bytes, the
+// peer's fingerprint: the SHA-512 of the ML-KEM-1024 public key the handshake proved the peer holds. "Carrier" below means the link.
 //
 // THE CONFIGURATION IS PASSED IN AT RUN TIME (development-plan/config-passed-in.md, step 3b). Nothing here reads a generated
 // configuration unit. The node's values (bees_trust_values, T) are kept by a holder actor (bees_trust_values@hold). An actor's
@@ -58,7 +59,7 @@ use bees_trust_guard;
 use bees_trust_mfa;
 use bees_trust_work;
 use wireframe;
-use carrier;
+use Carrier;
 
 export tlsn/2;
 export tconn/2;
@@ -71,7 +72,7 @@ export tcli/2;
 // ======================================================================== shared helpers
 fn b2i(b: boolean) -> int64 { case b of { true -> 1; false -> 0 } }
 fn err_atom() -> atom { bees_atoms@a_error() }
-fn credit(c: dangerous_actor_ref, n: int64) -> boolean {
+fn credit(c: actor_ref, n: int64) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(c, (:credit, n) impl ActorMessage {})
     produces pure ok end
@@ -113,33 +114,33 @@ fn asm_stop(a: actor_ref, live: boolean) -> boolean {
     }
 }
 // the node's values, from their holder: asked only at the moments that need a text, a name or a table lookup (SD-35)
-fn vals(h: actor_ref) -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } {
+fn vals(h: actor_ref) -> { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 } {
     sequence proc[concurrency]
-        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- call(h, 0 impl ActorMessage {})
+        t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 } <- call(h, 0 impl ActorMessage {})
     produces pure t end
 }
 fn peer_hex_of(h: actor_ref, idx: int64) -> string {
     case idx < 0 of {
         true -> "-";
         false -> {
-            t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
-            p: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, idx);
+            t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+            p: { fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, idx);
             p.fp
         }
     }
 }
 fn peer_name_of(h: actor_ref, idx: int64) -> atom {
-    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
-    p: { classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, idx);
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    p: { fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } <- bees_trust_values@peer_of(t, idx);
     p.name
 }
 fn peer_index_of(h: actor_ref, hex: string) -> int64 {
-    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
     bees_trust_values@peer_index(t, hex)
 }
 // the permission gate (inter-nodal-modes 3.3): the whitelist spec of the peer's entry; the forbidden guard runs first
 fn permitted_of(h: actor_ref, idx: int64, m: atom, f: atom, a: int64) -> boolean {
-    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
     bees_trust_values@permitted(t, idx, bees_atoms@spelling(m), bees_atoms@spelling(f), a)
 }
 // the limit of a request's args value: the program's .trust manifest's args_len_max (bees_trust_mfa; -1 when it gives none:
@@ -148,7 +149,7 @@ fn args_max(ka: int64) -> int64 {
     case bees_trust_mfa@args_len_max() < 0 of { true -> bees_trust_values@a_frame_max(ka); false -> bees_trust_mfa@args_len_max() }
 }
 fn listens_any(h: actor_ref) -> boolean {
-    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ classical: boolean, fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain: int64, drain_ms: uint64, idle_ns: int64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, tls_client_spec: string, tls_server_spec: string, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
+    t: { call_timeout_ms: uint64, connect_timeout_ms: uint64, dial_text: string, first_frame_timeout_ms: uint64, frame_size_max: int64, handshake_timeout_ms: uint64, listen_spec: string, listens: boolean, mux: boolean, peers: List[{ fp: string, name: atom, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], servers: List[{ addr: string, fp: string, mgr: atom, name: atom }, mem(normal)], session: { drain_ms: uint64, idle_ns: uint64, idle_tick_ms: uint64, max_age_ms: uint64, max_calls: int64, max_inflight: int64, single: boolean, slots_max: int64 }, summary: string, summary_end: string, suspicion_limit: int64, token_bytes: int64, token_ttl_ns: int64 } <- vals(h);
     starts_with(t.listen_spec, "listen:any:")
 }
 fn peer_tell(h: actor_ref, idx: int64, op: int64, tok: string, me: actor_ref, n: int64) -> boolean {
@@ -236,7 +237,7 @@ fn tx_body(kind: int64, s1: string, s2: string, m: atom, f: atom, n: int64) -> s
         _: int64 -> ""
     }
 }
-fn ttx(msg: (:bees, int64, string, string, atom, atom, int64), st: { c: dangerous_actor_ref, n: int64 }) -> (:no_reply, { c: dangerous_actor_ref, n: int64 }) {
+fn ttx(msg: (:bees, int64, string, string, atom, atom, int64), st: { c: actor_ref, n: int64 }) -> (:no_reply, { c: actor_ref, n: int64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         k: int64 <- tm_k(msg);
@@ -364,7 +365,7 @@ fn tcache(msg: (:bees, int64, string, actor_ref, int64), st: { srv: int64, has: 
 }
 
 // ======================================================================== tlsn
-fn accept_one(car: dangerous_actor_ref, st: { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: int64 }) -> boolean {
+fn accept_one(car: actor_ref, st: { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: uint64 }) -> boolean {
     sequence proc[concurrency]
         t: actor_ref <- spawn({ c: car, n: 0 }, ttx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         k: actor_ref <- spawn({ asm: t, c: car, tx: t, edge: st.edge, phase: 0, peer: 0 - 1, kind: 0, down: false, live: false, cid: st.n, h: st.h, ka: st.ka, kt: st.kt }, tconn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
@@ -376,9 +377,9 @@ fn say(s: string) -> atom {
         _: atom <- println(s)
     produces pure :ok end
 }
-fn on_listen(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: int64 }) -> boolean {
+fn on_listen(msg: (:link_up, string) | (:accepted, actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: uint64 }) -> boolean {
     case msg of {
-        (:accepted, car: dangerous_actor_ref, _i: string) -> accept_one(car, st);
+        (:accepted, car: actor_ref, _i: string) -> accept_one(car, st);
         (:link_up, info: string) -> case starts_with(info, "port:") of {
             true -> { sequence _: atom <- say(concat(case listens_any(st.h) of { true -> "[trust] listening on 0.0.0.0:"; false -> "[trust] listening on 127.0.0.1:" }, substring(info, 5, length_bytes(info)))) produces pure false end };
             false -> false
@@ -389,7 +390,7 @@ fn on_listen(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) 
         (:link_down, _w2: atom) -> false
     }
 }
-fn tlsn(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: int64 }) -> (:no_reply, { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: int64 }) {
+fn tlsn(msg: (:link_up, string) | (:accepted, actor_ref, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom), st: { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: uint64 }) -> (:no_reply, { edge: dangerous_actor_ref, n: int64, h: actor_ref, ka: int64, kt: uint64 }) {
     sequence
         got: boolean <- on_listen(msg, st)
     produces pure (:no_reply, { edge: st.edge, n: st.n + b2i(got), h: st.h, ka: st.ka, kt: st.kt }) end
@@ -399,15 +400,15 @@ fn tlsn(msg: (:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:r
 fn mk(a: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     { asm: a, phase: phase, peer: peer, kind: kind, down: down, live: live }
 }
-fn keep(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } { mk(st.asm, st.phase, st.peer, st.kind, st.down, st.live) }
-fn to_phase(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, p: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } { mk(st.asm, p, st.peer, st.kind, st.down, st.live) }
-fn fp_of(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }) -> string { peer_hex_of(st.h, st.peer) }
+fn keep(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } { mk(st.asm, st.phase, st.peer, st.kind, st.down, st.live) }
+fn to_phase(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, p: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } { mk(st.asm, p, st.peer, st.kind, st.down, st.live) }
+fn fp_of(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }) -> string { peer_hex_of(st.h, st.peer) }
 // with a new (held) assembler for the next frame
-fn re(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, a: actor_ref) -> { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 } {
+fn re(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, a: actor_ref) -> { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 } {
     { asm: a, c: st.c, tx: st.tx, edge: st.edge, phase: st.phase, peer: st.peer, kind: st.kind, down: st.down, live: true, cid: st.cid, h: st.h, ka: st.ka, kt: st.kt }
 }
 // close: the send actor closes the carrier after what it already holds, the assembler ends, the actor is reaped in 500 ms
-fn shut(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn shut(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence
         _: boolean <- tx_end(st.tx, st.down);
         _: boolean <- asm_stop(st.asm, st.live);
@@ -415,7 +416,7 @@ fn shut(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dange
     produces pure mk(st.asm, 9, st.peer, st.kind, st.down, false) end
 }
 // every audit line of a connection ends with its connection id (n is not printed; kept for the callers' shape)
-fn violation(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, event: string, what: string, n: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn violation(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, event: string, what: string, n: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence
         _: atom <- audit(event, fp_of(st), what, st.cid);
         _: boolean <- peer_tell(st.h, st.peer, 2, event, me, 1);
@@ -423,7 +424,7 @@ fn violation(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: 
     produces pure s end
 }
 
-fn c_up(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_up(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase == 0 of {
         false -> keep(st);
         true -> {
@@ -434,7 +435,7 @@ fn c_up(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dange
         }
     }
 }
-fn c_rx(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, seg: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_rx(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, seg: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.live and st.phase < 9 of {
         false -> keep(st);
         true -> {
@@ -444,7 +445,7 @@ fn c_rx(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dange
         }
     }
 }
-fn c_more(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_more(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.live and st.phase < 9 of {
         false -> keep(st);
         true -> { sequence _: boolean <- credit(st.c, 1) produces pure keep(st) end }
@@ -453,9 +454,9 @@ fn c_more(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dan
 fn stage(phase: int64) -> string {
     case phase of { 1 -> "stage fingerprint"; 3 -> "stage first_frame"; 6 -> "stage request"; 7 -> "stage call"; _: int64 -> "stage other" }
 }
-fn c_down(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_down(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase of {
-        // the link went down before it came up (over TLS: a refused handshake, audited by the TLS worker): the unused send
+        // the link went down before it came up (a handshake that was refused or timed out; the session link audits it): the unused send
         // actor ends too, without touching the link
         0 -> { sequence _: boolean <- tx_end(st.tx, true) produces pure to_phase(st, 10) end };
         1 -> { sequence _: atom <- audit("closed_by_peer", "-", stage(1), st.cid) produces pure shut(gone(st), me) end };
@@ -465,17 +466,17 @@ fn c_down(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dan
     }
 }
 // the carrier said :link_down and has ended with it: nothing casts to it again
-fn gone(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }) -> { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 } {
+fn gone(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }) -> { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 } {
     { asm: st.asm, c: st.c, tx: st.tx, edge: st.edge, phase: st.phase, peer: st.peer, kind: st.kind, down: true, live: st.live, cid: st.cid, h: st.h, ka: st.ka, kt: st.kt }
 }
 // a framing refusal (an oversize length, a bad prefix): no frame was stored or decoded
-fn c_reject(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, code: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_reject(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, code: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence
-        d: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 } <- mk_c_dead(st);
+        d: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 } <- mk_c_dead(st);
         s: { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } <- violation(d, me, "protocol_error", concat("frame refused before decoding: ", concat(bees_atoms@spelling(bees_trust_frame@reason(code)), concat(" ", bees_trust_frame@int_text(code)))), st.cid)
     produces pure s end
 }
-fn c_timer(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, tag: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_timer(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, tag: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case tag != st.phase of {
         true -> keep(st);
         false -> case tag of {
@@ -490,7 +491,7 @@ fn c_timer(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: da
 }
 // the call took longer than call_timeout_ms: audit, suspicion, close; the actor stays (phase 8) until the abandoned worker
 // answers, so the worker never casts to an ended actor, and its late answer is dropped
-fn c_call_timeout(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_call_timeout(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence
         _: atom <- audit("timeout", fp_of(st), stage(7), st.cid);
         _: boolean <- peer_tell(st.h, st.peer, 2, "timeout", me, 1);
@@ -498,8 +499,8 @@ fn c_call_timeout(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, e
         _: boolean <- asm_stop(st.asm, st.live)
     produces pure mk(st.asm, 8, st.peer, 1, st.down, false) end
 }
-// phase 1: the 64 bytes that name the peer (the SHA-512 of its certificate, handed up by the TLS link)
-fn c_fp(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+// phase 1: the 64 bytes that name the peer (its fingerprint, the SHA-512 of its public key, handed up by the session link)
+fn c_fp(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence
         h: string <- bees_trust_frame@hex(body);
         idx: int64 <- peer_index_of(st.h, h);
@@ -509,7 +510,7 @@ fn c_fp(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dange
         }
     produces pure s end
 }
-fn c_gate(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, quarantined: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_gate(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, quarantined: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase != 2 of {
         true -> keep(st);
         false -> case st.down of {
@@ -526,7 +527,7 @@ fn c_gate(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dan
         }
     }
 }
-fn c_first(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, p: { code: int64, what: string, kind: int64, token: string }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_first(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, p: { code: int64, what: string, kind: int64, token: string }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case p.code != 0 of {
         true -> violation(st, me, "protocol_error", p.what, p.code);
         false -> case p.kind of {
@@ -541,7 +542,7 @@ fn c_first(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: da
         }
     }
 }
-fn ready_for_request(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn ready_for_request(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence
         _: boolean <- asm_go(st.asm);
         _: boolean <- arm(me, bees_trust_values@t_first_ms(st.kt), 6)
@@ -549,7 +550,7 @@ fn ready_for_request(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref
 }
 fn tok_ok(r: (:ok, string) | (:rejected, atom)) -> string { case r of { (:ok, t: string) -> t; (:rejected, _w: atom) -> "" } }
 // phase 4: the edge's random bytes, one ETF binary, decoded here with the language's decode (they are FFI-derived)
-fn c_random(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_random(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, etf: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase != 4 of {
         true -> keep(st);
         false -> case st.down of {
@@ -558,7 +559,7 @@ fn c_random(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: d
         }
     }
 }
-fn c_issue(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, tok: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_issue(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, tok: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case length_bytes(tok) == bees_trust_values@a_token_bytes(st.ka) of {
         false -> { sequence _: atom <- audit("internal_error", fp_of(st), "random bytes refused", 0) produces pure shut(st, me) end };
         true -> {
@@ -571,7 +572,7 @@ fn c_issue(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: da
         }
     }
 }
-fn c_tokchk(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, eq: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_tokchk(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, eq: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase != 5 of {
         true -> keep(st);
         false -> case st.down of {
@@ -589,7 +590,7 @@ fn c_tokchk(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: d
     }
 }
 fn kind_text(k: int64) -> string { case k == 1 of { true -> "call "; false -> "cast " } }
-fn c_request(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_request(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case r.code != 0 of {
         true -> violation(st, me, "protocol_error", r.what, r.code);
         false -> case bees_trust_guard@forbidden(r.m, r.f) of {
@@ -601,20 +602,20 @@ fn c_request(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: 
         }
     }
 }
-fn c_slot(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, slot: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_slot(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, slot: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case slot < 0 of {
         true -> violation(st, me, "permission_denied", concat(mfa_text(r.m, r.f, r.a), " is not in the program"), 0);
         false -> c_typed(st, me, r, slot, bees_trust_mfa@check_args(slot, r.args))
     }
 }
-fn c_typed(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, slot: int64, why: atom) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_typed(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, slot: int64, why: atom) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case why == :ok of {
         false -> violation(st, me, "protocol_error", concat(concat(mfa_text(r.m, r.f, r.a), ": args refused "), bees_atoms@spelling(why)), 0);
         true -> c_admit(st, me, r, slot)
     }
 }
 // the request is admitted: a per-request worker runs it; a call waits for it (call_timeout_ms), a cast closes at once
-fn c_admit(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, slot: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_admit(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, req_id: string, m: atom, f: atom, a: int64, args: string }, slot: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence proc[concurrency]
         _: atom <- audit("admitted", fp_of(st), concat(kind_text(r.kind), mfa_text(r.m, r.f, r.a)), st.cid);
         w: actor_ref <- spawn(0, bees_trust_work@twork, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
@@ -631,7 +632,7 @@ fn c_admit(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: da
     produces pure s end
 }
 // the worker's answer: code 0 the value span (s1) for req_id (s2); 1 the user code failed (s1 the reason); 2 args refused
-fn c_done(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, s1: string, rid: string, code: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_done(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, s1: string, rid: string, code: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase of {
         7 -> case code == 0 of {
             true -> {
@@ -655,7 +656,7 @@ fn c_done(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dan
         _: int64 -> keep(st)
     }
 }
-fn c_cast_done(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, s1: string, code: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_cast_done(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, s1: string, code: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     sequence
         _: boolean <- case code == 0 of { true -> peer_tell(st.h, st.peer, 3, "", me, 0); false -> peer_tell(st.h, st.peer, 2, "user_code_error", me, 1) };
         _: atom <- case code == 0 of { true -> :ok; false -> audit("user_code_error", fp_of(st), s1, st.cid) };
@@ -664,19 +665,19 @@ fn c_cast_done(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge
 }
 // every record-returning call is bound before it is used (SD-31: such a call written inline as an argument has delivered
 // corrupted values; it faulted here inside the derived atom decoder, 2026-11-10)
-fn c_frame(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, body: string, rest: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_frame(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, body: string, rest: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase == 1 or st.phase == 3 or st.phase == 6 of {
         false -> mk(st.asm, st.phase, st.peer, st.kind, st.down, false);
         true -> {
             sequence
                 a: actor_ref <- asm_new(me, 0, rest, false, bees_trust_values@a_frame_max(st.ka));
-                st2: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 } <- re(st, a);
+                st2: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 } <- re(st, a);
                 s: { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } <- c_frame_in(st2, me, body)
             produces pure s end
         }
     }
 }
-fn c_frame_in(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_frame_in(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, body: string) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case st.phase of {
         1 -> c_fp(st, me, body);
         3 -> {
@@ -693,7 +694,7 @@ fn c_frame_in(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge:
         }
     }
 }
-fn c_bees(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn c_bees(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case k of {
         1 -> c_frame(st, me, s1, s2);
         2 -> case st.phase < 9 of { true -> c_reject(st, me, n); false -> keep(st) };
@@ -703,16 +704,16 @@ fn c_bees(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dan
         7 -> c_random(st, me, s1);
         8 -> c_tokchk(st, me, n);
         9 -> c_done(st, me, s1, s2, n);
-        // an audit line of the TLS worker under this connection (it may not print itself, E2103): event, what
+        // an audit line of the session link under this connection (it may not print itself, E2103): event, what
         11 -> { sequence _: atom <- audit(s1, "-", s2, st.cid) produces pure keep(st) end };
         _: int64 -> keep(st)
     }
 }
 // after a framing refusal the assembler has ended
-fn mk_c_dead(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }) -> { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 } {
+fn mk_c_dead(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }) -> { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 } {
     { asm: st.asm, c: st.c, tx: st.tx, edge: st.edge, phase: st.phase, peer: st.peer, kind: st.kind, down: st.down, live: false, cid: st.cid, h: st.h, ka: st.ka, kt: st.kt }
 }
-fn conn_handle(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }, me: actor_ref, msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64)) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
+fn conn_handle(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }, me: actor_ref, msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64)) -> { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } {
     case msg of {
         (:link_up, _info: string) -> c_up(st, me);
         (:rx, seg: string) -> c_rx(st, seg);
@@ -722,7 +723,7 @@ fn conn_handle(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge
         (:bees, k: int64, s1: string, s2: string, n: int64) -> c_bees(st, me, k, s1, s2, n)
     }
 }
-fn tconn(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }) -> (:no_reply, { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: int64 }) {
+fn tconn(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }) -> (:no_reply, { asm: actor_ref, c: actor_ref, tx: actor_ref, edge: dangerous_actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean, cid: int64, h: actor_ref, ka: int64, kt: uint64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         s: { asm: actor_ref, phase: int64, peer: int64, kind: int64, down: boolean, live: boolean } <- conn_handle(st, me, msg);
@@ -737,8 +738,8 @@ fn tconn(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_fa
 //   3 waiting for the result   4 a cast was sent: waiting for the server to close   6 the carrier went down while the cache's
 //   answer was on its way (the actor waits for it, then closes)   9 closed, reaped after 500 ms   10 ended
 fn ks(a: actor_ref, phase: int64, live: boolean, replied: boolean) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } { { asm: a, phase: phase, live: live, replied: replied } }
-fn kkeep(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } { ks(st.asm, st.phase, st.live, st.replied) }
-fn answer(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, status: atom, value: string) -> boolean {
+fn kkeep(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } { ks(st.asm, st.phase, st.live, st.replied) }
+fn answer(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, status: atom, value: string) -> boolean {
     case st.replied of {
         true -> true;
         false -> {
@@ -749,9 +750,9 @@ fn answer(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: in
         }
     }
 }
-fn kshut(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } { kshut_d(st, me, false) }
+fn kshut(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } { kshut_d(st, me, false) }
 // down: the carrier has said :link_down and ended, so the send actor ends without casting to it (tx_end)
-fn kshut_d(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, down: boolean) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn kshut_d(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, down: boolean) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     sequence
         _: boolean <- tx_end(st.tx, down);
         _: boolean <- asm_stop(st.asm, st.live);
@@ -760,7 +761,7 @@ fn kshut_d(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: i
 }
 // a connection that ended without its answer (closed, timeout, protocol_error) makes the client drop its cached token for that
 // server, so the next call starts with hello: the server may have revoked it (quarantine) or forgotten it (a restart)
-fn forget(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, status: atom) -> boolean {
+fn forget(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, status: atom) -> boolean {
     case status == bees_atoms@a_connect_failed() of {
         true -> true;
         false -> {
@@ -770,8 +771,8 @@ fn forget(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: in
         }
     }
 }
-fn kfail(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, status: atom) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } { kfail_d(st, me, status, false) }
-fn kfail_d(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, status: atom, down: boolean) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn kfail(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, status: atom) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } { kfail_d(st, me, status, false) }
+fn kfail_d(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, status: atom, down: boolean) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     sequence
         _: boolean <- answer(st, status, "");
         _: boolean <- forget(st, me, status);
@@ -779,15 +780,15 @@ fn kfail_d(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: i
     produces pure s end
 }
 // the cache answered (phase 0): send everything now
-fn k_cache(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, tok: string, has: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn k_cache(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, tok: string, has: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case st.phase of {
         0 -> k_send(st, me, tok, has);
         6 -> kshut_d(st, me, true);
         _: int64 -> kkeep(st)
     }
 }
-// everything the client says, pipelined: token_present or hello, the request (the identity is the certificate, TLS)
-fn k_send(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, tok: string, has: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+// everything the client says, pipelined: token_present or hello, the request (the identity is the key of the handshake)
+fn k_send(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, tok: string, has: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     sequence
         _: boolean <- case has == 1 of { true -> tx_simple(st.tx, 6, tok, ""); false -> tx_simple(st.tx, 5, "", "") };
         _: boolean <- to_tx(st.tx, case st.kind == 1 of { true -> 7; false -> 8 }, st.req_id, st.args, st.m, st.f, st.a);
@@ -802,13 +803,13 @@ fn k_send(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: in
         }
     produces pure s end
 }
-fn kre(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, a: actor_ref) -> { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 } {
+fn kre(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, a: actor_ref) -> { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 } {
     { asm: a, c: st.c, tx: st.tx, phase: st.phase, live: true, replied: st.replied, srv: st.srv, kind: st.kind, req: st.req, reply_to: st.reply_to, req_id: st.req_id, m: st.m, f: st.f, a: st.a, args: st.args, cname: st.cname, ka: st.ka, kt: st.kt }
 }
-fn kdead(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }) -> { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 } {
+fn kdead(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }) -> { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 } {
     { asm: st.asm, c: st.c, tx: st.tx, phase: st.phase, live: false, replied: st.replied, srv: st.srv, kind: st.kind, req: st.req, reply_to: st.reply_to, req_id: st.req_id, m: st.m, f: st.f, a: st.a, args: st.args, cname: st.cname, ka: st.ka, kt: st.kt }
 }
-fn k_frame(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, a: string, b: string }) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn k_frame(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, r: { code: int64, what: string, kind: int64, a: string, b: string }) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case r.code != 0 of {
         true -> kfail(st, me, bees_atoms@a_protocol_error());
         false -> case st.phase == 2 and r.kind == 1 of {
@@ -825,7 +826,7 @@ fn k_frame(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: i
         }
     }
 }
-fn k_token(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, tok: string) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn k_token(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, tok: string) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     sequence proc[concurrency]
         _: boolean <- cast_registered(st.cname, (:bees, 2, tok, me, 0) impl ActorMessage {});
         s: { asm: actor_ref, phase: int64, live: boolean, replied: boolean } <- case st.kind == 1 of {
@@ -834,8 +835,8 @@ fn k_token(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: i
         }
     produces pure s end
 }
-// why: the link's reason; over TLS a server whose certificate is not the pinned one ends the link with server_not_pinned
-fn k_down(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, why: atom) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+// why: the link's reason; a dial to an address for which no key is pinned ends the link with server_not_pinned
+fn k_down(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, why: atom) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case st.phase of {
         0 -> ks(st.asm, 6, st.live, st.replied);
         1 -> kfail_d(st, me, case why == bees_atoms@a_server_not_pinned() of { true -> why; false -> bees_atoms@a_connect_failed() }, true);
@@ -845,7 +846,7 @@ fn k_down(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: in
         _: int64 -> kkeep(st)
     }
 }
-fn k_timer(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, tag: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn k_timer(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, tag: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case tag of {
         0 -> case st.phase == 1 of { true -> kfail(st, me, bees_atoms@a_connect_failed()); false -> kkeep(st) };
         100 -> case st.phase >= 2 and st.phase <= 4 of { true -> kfail(st, me, bees_atoms@a_timeout()); false -> kkeep(st) };
@@ -853,7 +854,7 @@ fn k_timer(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: i
         _: int64 -> kkeep(st)
     }
 }
-fn k_up(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn k_up(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case st.phase == 1 of {
         false -> kkeep(st);
         true -> {
@@ -863,7 +864,7 @@ fn k_up(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int6
         }
     }
 }
-fn k_bees(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn k_bees(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, k: int64, s1: string, s2: string, n: int64) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case k of {
         // F1-3 (2026-11-18): the next frame's assembler is created HELD and let go only after this frame was accepted. Let go
         // at once, it could finish or refuse the bytes that followed and end itself before a refusal of THIS frame stopped
@@ -872,7 +873,7 @@ fn k_bees(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: in
             true -> {
                 sequence
                     a: actor_ref <- asm_new(me, 0, s2, false, bees_trust_values@a_frame_max(st.ka));
-                    st2: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 } <- kre(st, a);
+                    st2: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 } <- kre(st, a);
                     r: { code: int64, what: string, kind: int64, a: string, b: string } <- bees_trust_frame@parse_reply(s1, bees_trust_mfa@term_depth_max(), bees_trust_values@a_frame_max(st.ka));
                     out: { asm: actor_ref, phase: int64, live: boolean, replied: boolean } <- k_frame(st2, me, r);
                     _: boolean <- case out.live and out.phase < 9 of { true -> asm_go(a); false -> true }
@@ -885,12 +886,12 @@ fn k_bees(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: in
         4 -> case st.live and st.phase < 9 of { true -> { sequence _: boolean <- credit(st.c, 1) produces pure kkeep(st) end }; false -> kkeep(st) };
         5 -> k_timer(st, me, n);
         20 -> k_cache(st, me, s1, n);
-        // an audit line of the TLS worker under this call (it may not print itself, E2103): event, what
+        // an audit line of the session link under this call (it may not print itself, E2103): event, what
         11 -> { sequence _: atom <- audit(s1, "-", s2, st.req) produces pure kkeep(st) end };
         _: int64 -> kkeep(st)
     }
 }
-fn k_rx(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, seg: string) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn k_rx(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, seg: string) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case st.live and st.phase < 9 of {
         false -> kkeep(st);
         true -> {
@@ -900,7 +901,7 @@ fn k_rx(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int6
         }
     }
 }
-fn cli_handle(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }, me: actor_ref, msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64)) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
+fn cli_handle(st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }, me: actor_ref, msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64)) -> { asm: actor_ref, phase: int64, live: boolean, replied: boolean } {
     case msg of {
         (:link_up, _info: string) -> k_up(st, me);
         (:rx, seg: string) -> k_rx(st, seg);
@@ -910,7 +911,7 @@ fn cli_handle(st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase
         (:bees, k: int64, s1: string, s2: string, n: int64) -> k_bees(st, me, k, s1, s2, n)
     }
 }
-fn tcli(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }) -> (:no_reply, { asm: actor_ref, c: dangerous_actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: int64 }) {
+fn tcli(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }) -> (:no_reply, { asm: actor_ref, c: actor_ref, tx: actor_ref, phase: int64, live: boolean, replied: boolean, srv: int64, kind: int64, req: int64, reply_to: actor_ref, req_id: string, m: atom, f: atom, a: int64, args: string, cname: atom, ka: int64, kt: uint64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         s: { asm: actor_ref, phase: int64, live: boolean, replied: boolean } <- cli_handle(st, me, msg);

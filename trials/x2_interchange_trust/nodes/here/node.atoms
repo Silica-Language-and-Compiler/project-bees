@@ -1,4 +1,5 @@
-# node a's own atoms: the demo service's MFA names and its failure reason
+# trials/x2_interchange_trust/nodes/here (those of trials/n6_trust_pq): the atoms of the demo service and of the clients' requests (as trials/n4_trust_tls's nodes), and the
+# registered names this application gives the per-fingerprint and per-server actors
 demo
 add
 echo
@@ -7,8 +8,10 @@ crash
 note
 secret
 badarith
-# the names of the forbidden MFAs the negative suite sends: held by node a so that the forbidden guard, not the atom
-# policy, is what refuses them (an atom the program does not hold is refused first, as unknown_atom)
 apply
 bees_trust_admin
 reset
+error
+bees_trust_peer_0
+bees_trust_peer_1
+bees_trust_srv_0

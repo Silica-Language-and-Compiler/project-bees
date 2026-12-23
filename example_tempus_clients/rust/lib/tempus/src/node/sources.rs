@@ -38,8 +38,6 @@ pub trait Timers: Send + Sync {
 pub trait RandomSource: Send + Sync {
     /// `count` non-negative integers for the choices of one tick or one answer, or None when none can be had.
     fn draws(&self, count: usize) -> Option<Vec<i64>>;
-    /// 32 bytes for one challenge, or None when none can be had.
-    fn nonce(&self) -> Option<Vec<u8>>;
 }
 
 #[derive(Clone)]
@@ -149,9 +147,5 @@ impl RandomSource for SecureRandom {
     fn draws(&self, count: usize) -> Option<Vec<i64>> {
         let raw = random_bytes(7 * count).ok()?;
         Some(raw.chunks(7).map(|c| c.iter().fold(0i64, |acc, b| (acc << 8) | *b as i64)).collect())
-    }
-
-    fn nonce(&self) -> Option<Vec<u8>> {
-        random_bytes(32).ok()
     }
 }

@@ -225,29 +225,31 @@ class Ports(unittest.TestCase):
             self.assertLessEqual(b1 + T.BLOCK, b2, f"{t1} / {t2}")
 
     def test_port_and_owner(self):
-        self.assertEqual(T.port("n4_trust_tls", 3), 22503)
-        self.assertEqual(T.owner(22503), "n4_trust_tls")
+        self.assertEqual(T.port("n6_trust_pq", 3), 26603)
+        self.assertEqual(T.owner(26603), "n6_trust_pq")
         self.assertIsNone(T.owner(47311))
         with self.assertRaises(ValueError):
-            T.port("n4_trust_tls", 100)
+            T.port("n6_trust_pq", 100)
         with self.assertRaises(KeyError):
             T.port("no_such_trial")
 
     def test_overlap_is_detected(self):
         saved = dict(T.TABLE)
         try:
-            T.TABLE["x"] = (T.base("n4_trust_tls") + 50, "clash")
+            T.TABLE["x"] = (T.base("n6_trust_pq") + 50, "clash")
             self.assertTrue(T.problems_in_table())
         finally:
             T.TABLE.clear()
             T.TABLE.update(saved)
 
     def test_foreign_port_in_a_leaf_is_detected(self):
-        self.assertEqual(T.problems_in_text("n4_trust_tls", "peer a@h 127.0.0.1 22500 dial\nlisten:22501\n{port, 22503}\n"), [])
-        bad = T.problems_in_text("n4_trust_tls", "peer a@h 127.0.0.1 22600 dial\n")
+        self.assertEqual(T.problems_in_text("n6_trust_pq", "peer a@h 127.0.0.1 26600 dial\nlisten:26601\n{port, 26603}\n"), [])
+        bad = T.problems_in_text("n6_trust_pq", "peer a@h 127.0.0.1 22600 dial\n")
         self.assertEqual(len(bad), 1)
         self.assertIn("n2_mesh", bad[0])
-        self.assertTrue(T.problems_in_text("n4_trust_tls", 'x "127.0.0.1:29999"'))
+        self.assertTrue(T.problems_in_text("n6_trust_pq", 'x "127.0.0.1:29999"'))
+        # the start of a peer id written as hex, in a recorded list of entries, is not a port
+        self.assertEqual(T.problems_in_text("n6_trust_pq", "entries=[7:ef01b59cc5be6fbb,8:22695f1fa6a77d88]"), [])
 
     def test_every_leaf_keeps_to_its_block(self):
         self.assertEqual(T.problems_in_leaves(), [])

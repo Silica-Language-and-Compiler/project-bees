@@ -1,5 +1,11 @@
 # Crypto agility: TLS profiles and TEMPUS algorithm identifiers
 
+> **Note, 2026-12-22.** This proposal is kept as written and is superseded for SEMP. D58 (2026-12-10) and D60 (2026-12-20) took
+> TLS out of TRUST and TEMPUS: there is no `tls_profile` for them, no `semp_default`, `cnsa2` or `cnsa2_hybrid` profile, and no
+> algorithm choice in TEMPUS. Their one fixed suite is PQC_encrypt's (ML-KEM-1024, ML-DSA-87, AES-256-GCM, SHA-512), with no
+> negotiation and no fallback. Part A applies to BEAM mode alone (D51 as narrowed). Part B (D52) is superseded. Current source:
+> [contract/bees-specification.md](../contract/bees-specification.md) sections 5.5, 8.3, 8.4 and 10.6, and [semp-pqnoise.md](semp-pqnoise.md) section 14.12.
+
 **Status: proposed 2026-12-07, for the owner's approval.** This is Phase 0 of the PQC remediation plan
 ([PQC-Gap-Analysis `pqc_plan.md`](https://github.com/Silica-Language-and-Compiler/PQC-Gap-Analysis/blob/main/pqc_plan.md)),
 steps P-2 (D51) and P-3 (D52). It changes no code. It fixes the shape of two one-way changes before release 1.0, so that

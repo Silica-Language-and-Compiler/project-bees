@@ -1,4 +1,5 @@
-// C16 bridges trial: bridge B2, TEMPUS identity 4 ("x1"), TRUST certificate w.pem
+// C16 bridges trial: bridge B2 (its TRUST identity and its TEMPUS identity are made by provisioning runs; bridge.role)
 fn port() -> string { "25802" }
-fn me() -> int64 { 4 }
 fn trust_at() -> string { "127.0.0.1:25800" }
+// the TRUST side's port: a value of its record only (a bridge is a TRUST client: it has no whitelist and no TRUST listener)
+fn trust_port() -> int64 { 25807 }

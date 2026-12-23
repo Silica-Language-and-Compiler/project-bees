@@ -51,16 +51,16 @@ impl Timers for ManualTimers {
     }
 }
 
-/// TEST ONLY: draws from a literal list, turned by one place per request, and a fixed nonce per request number, so
-/// that a trial's output is the same on every run. An empty list gives no draws at all.
+/// TEST ONLY: draws from a literal list, turned by one place per request, so that a trial's output is the same on
+/// every run. An empty list gives no draws at all.
 pub struct ListRandom {
     list: Vec<i64>,
-    turns: Mutex<(usize, usize)>,
+    turns: Mutex<usize>,
 }
 
 impl ListRandom {
     pub fn new(list: Vec<i64>) -> ListRandom {
-        ListRandom { list, turns: Mutex::new((0, 0)) }
+        ListRandom { list, turns: Mutex::new(0) }
     }
 }
 
@@ -70,16 +70,10 @@ impl RandomSource for ListRandom {
             return None;
         }
         let mut t = self.turns.lock().unwrap();
-        let k = t.0 % self.list.len();
-        t.0 += 1;
+        let k = *t % self.list.len();
+        *t += 1;
         let mut out = self.list[k..].to_vec();
         out.extend_from_slice(&self.list[..k]);
         Some(out)
-    }
-
-    fn nonce(&self) -> Option<Vec<u8>> {
-        let mut t = self.turns.lock().unwrap();
-        t.1 += 1;
-        Some((0..32usize).map(|i| (t.1 + i) as u8).collect())
     }
 }

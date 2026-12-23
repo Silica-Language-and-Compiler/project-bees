@@ -1,4 +1,7 @@
-// C17 trial (the Rust client against bridges): bridge B2, TEMPUS identity 4 ("x1"), TRUST certificate w.pem
+// C17 trial (the Rust client against bridges): bridge B2. It joins through the Rust client, which listens as its
+// sentinel at 127.0.0.1:25903 (walk.py passes the address and that identity's key), so that its join and its asking
+// again are seen by that client.
 fn port() -> string { "25902" }
-fn me() -> int64 { 4 }
 fn trust_at() -> string { "127.0.0.1:25900" }
+// the TRUST side's port: a value of its record only (a bridge is a TRUST client: it has no whitelist and no TRUST listener)
+fn trust_port() -> int64 { 25907 }

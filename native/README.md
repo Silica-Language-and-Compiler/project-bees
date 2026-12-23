@@ -7,7 +7,7 @@ native/
   bees_platform.h                 the internal platform interface: bees_platform_random, bees_platform_md5
   Makefile                        builds the archives into dangerous_exposure_source/lib/ for BEES_PLATFORM
   src/                            COMMON: clock and poll (silica_bees_native.c), the ONE resolver (silica_bees_resolve.c, with its test stub), BEAM-mode cookie edge (silica_bees_beam.c)
-  tls/                            COMMON: the TLS engine over OpenSSL (silica_bees_tls.c), selftest/
+  tls/                            COMMON: the TLS engine over OpenSSL (silica_bees_tls.c): BEAM mode only, one profile (number 16)
   trust/                          COMMON: TRUST-mode random ETF and constant-time compare (silica_bees_trust.c)
   dangerous_exposure_source/      the wrapper headers and .meta files Silica reads (bees/ beam/ trust/ tls/ resolve/), lib/ (built
                                   archives, ignored by git) and the sockets link into the Silica tree
@@ -19,13 +19,15 @@ native/
 
 ## Rule
 
+TRUST, TEMPUS and the bridges between them take their sessions, key exchange, signatures and hashes from the Silica extension PQC_encrypt, not from this C. The TLS engine serves only BEAM mode with `transport tls`. TRUST keeps `trust/` for the random bytes of its tokens and a constant-time compare, and TEMPUS has no native code of its own.
+
 Common code (`src/`, `tls/`, `trust/`) is C11 and POSIX only. It reaches anything that differs between platforms only through
 `bees_platform.h`:
 
-| function | contract | macOS | Linux | ESP32-S3 / NUCLEO (later) |
+| function | contract | macOS | Linux | ESP32-S3 / NUCLEO (not built; a future enhancement, D59) |
 |---|---|---|---|---|
 | `bees_platform_random(out, n)` | secure random bytes, 0 or an error code | `CCRandomGenerateBytes` | `getrandom(2)`, repeated on `EINTR` | hardware RNG with its physical entropy source |
-| `bees_platform_md5(data, n, out)` | 16-byte MD5 (Erlang cookie scheme) | CommonCrypto `CC_MD5` | OpenSSL EVP (`EVP_Digest`, `EVP_md5()`) | Mbed TLS |
+| `bees_platform_md5(data, n, out)` | 16-byte MD5 (Erlang cookie scheme) | CommonCrypto `CC_MD5` | OpenSSL EVP (`EVP_Digest`, `EVP_md5()`) | not chosen (the Mbed TLS plan of D40 is withdrawn) |
 
 Every Apple-specific header, symbol and flag lives under `native/macos/`: `CommonCrypto/*`, `CCRandomGenerateBytes`, `CC_MD5`,
 `-arch`, `-mmacosx-version-min`, the linker's `-macos_version_min`, Homebrew's OpenSSL and LLVM locations, BSD `sed -i ''`,
