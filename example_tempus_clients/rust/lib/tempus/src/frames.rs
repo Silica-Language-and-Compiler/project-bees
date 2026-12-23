@@ -1,4 +1,4 @@
-//! The tempus/1 frame bodies (design section 5), with every bound of design section 8, and the token (design
+//! The tempus/2 frame bodies (design section 5), with every bound of design section 8, and the token (design
 //! section 4). The test-only tick and clock frames of src/tempus_test are not here: they are no part of an extension,
 //! and this reader refuses both as it refuses any frame of no kind.
 use crate::etf::{be32, etf_decode, etf_decode_as, etf_decode_within, etf_encode, etf_encode_as, Profile, Term, FRAME_MAX};
@@ -6,12 +6,20 @@ use crate::{Fault, Refused};
 use std::collections::BTreeMap;
 
 pub const PEER_TYPES: [&str; 3] = ["tempus_edge", "tempus_bridge", "tempus_sentinel"];
-/// The kinds this extension reads as tempus/1 frames.
-pub const KINDS: [&str; 9] = ["advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample",
-                              "sample_reply", "done"];
+/// The kinds this extension reads as tempus/2 frames.
+pub const KINDS: [&str; 7] = ["advert", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done"];
 pub const AGE_MAX: i64 = 65535;
 /// The literal ceiling of entries in one frame.
 pub const ENTRIES_MAX: usize = 64;
+/// A peer's identity key: an ML-KEM-1024 encapsulation key.
+pub const PUB_BYTES: usize = 1568;
+/// The producer's ML-DSA-87 signature: the first bytes of a token.
+pub const SIG_BYTES: usize = 4627;
+/// A token is the signature and a payload of 1 to 2048 bytes.
+pub const TOKEN_MIN: usize = SIG_BYTES + 1;
+pub const TOKEN_MAX: usize = SIG_BYTES + 2048;
+/// The `ver` of an advert.
+pub const VER: i64 = 2;
 
 /// The record that describes one peer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,15 +54,13 @@ impl Entry {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
     Advert(Descriptor),
-    PopChallenge { nonce: Vec<u8> },
-    PopResponse { sig: Vec<u8> },
     KeyRotated { kid: Vec<u8> },
     Shuffle { store: String, entries: Vec<Entry> },
     ShuffleReply { store: String, entries: Vec<Entry> },
     Sample { store: String, n: i64 },
     SampleReply { store: String, entries: Vec<Entry> },
     Done,
-    /// A map whose `t` is no tempus/1 kind (TRUST's call, cast and result), with its other fields as decoded, unchecked.
+    /// A map whose `t` is no tempus/2 kind (TRUST's call, cast and result), with its other fields as decoded, unchecked.
     Other { kind: String, fields: BTreeMap<String, Term> },
 }
 
@@ -62,8 +68,6 @@ impl Frame {
     pub fn kind(&self) -> &str {
         match self {
             Frame::Advert(_) => "advert",
-            Frame::PopChallenge { .. } => "pop_challenge",
-            Frame::PopResponse { .. } => "pop_response",
             Frame::KeyRotated { .. } => "key_rotated",
             Frame::Shuffle { .. } => "shuffle",
             Frame::ShuffleReply { .. } => "shuffle_reply",
@@ -116,9 +120,9 @@ fn read_descriptor(t: &Term) -> Result<Descriptor, Refused> {
     let m = check_keys(t, &["id", "pub", "addr", "token"], "descriptor")?;
     Ok(Descriptor {
         id: bin(m, "id", 64, 64, "id is not 64 bytes")?,
-        public_key: bin(m, "pub", 32, 32, "pub is not 32 bytes")?,
+        public_key: bin(m, "pub", PUB_BYTES, PUB_BYTES, "pub is not 1568 bytes")?,
         addr: bin(m, "addr", 3, 261, "addr is not 3 to 261 bytes")?,
-        token: bin(m, "token", 65, 1024, "token is not 65 to 1024 bytes")?,
+        token: bin(m, "token", TOKEN_MIN, TOKEN_MAX, "token is not 4628 to 6675 bytes")?,
     })
 }
 
@@ -145,8 +149,9 @@ pub struct Token {
     pub sig: Vec<u8>,
 }
 
-/// The bytes a producer signs: the ETF map of the five fields, times in whole seconds. An extension never signs a
-/// token; this is here because a verifier and a test both need the one byte form.
+/// The bytes a producer signs (with ML-DSA-87 and the context string "tempus/2 token"): the ETF map of the five
+/// fields, times in whole seconds. An extension never signs a token; this is here because a verifier and a test both
+/// need the one byte form.
 pub fn token_payload(kid: &[u8], sub: &[u8], typ: &str, nbf: i64, exp: i64) -> Result<Vec<u8>, Fault> {
     etf_encode(&Term::map(vec![("kid", Term::binary(kid)), ("sub", Term::binary(sub)), ("typ", Term::atom(typ)),
                                ("nbf", Term::Int(nbf)), ("exp", Term::Int(exp))]))
@@ -154,10 +159,10 @@ pub fn token_payload(kid: &[u8], sub: &[u8], typ: &str, nbf: i64, exp: i64) -> R
 
 /// The structure and bounds of a token. The signature is NOT verified here.
 pub fn read_token(token: &[u8]) -> Result<Token, Refused> {
-    if token.len() < 65 || token.len() > 1024 {
-        return Err(Refused::new("token is not 65 to 1024 bytes"));
+    if token.len() < TOKEN_MIN || token.len() > TOKEN_MAX {
+        return Err(Refused::new("token is not 4628 to 6675 bytes"));
     }
-    let (sig, payload) = token.split_at(64);
+    let (sig, payload) = token.split_at(SIG_BYTES);
     let t = etf_decode_within(payload, 2, FRAME_MAX)?;
     match &t {
         Term::Map(five) if five.len() == 5 => {}
@@ -165,7 +170,7 @@ pub fn read_token(token: &[u8]) -> Result<Token, Refused> {
     }
     let m = check_keys(&t, &["kid", "sub", "typ", "nbf", "exp"], "token")?;
     let kid = bin(m, "kid", 1, 64, "kid is not 1 to 64 bytes")?;
-    let sub = bin(m, "sub", 32, 32, "sub is not 32 bytes")?;
+    let sub = bin(m, "sub", PUB_BYTES, PUB_BYTES, "sub is not 1568 bytes")?;
     let typ = match m.get("typ") {
         Some(Term::Atom(typ)) if PEER_TYPES.contains(&typ.as_str()) => typ.clone(),
         _ => return Err(Refused::new("typ is not a peer type")),
@@ -189,15 +194,7 @@ fn typ(store: &str) -> Result<Term, Fault> {
 }
 
 pub fn advert(d: &Descriptor) -> Result<Vec<u8>, Fault> {
-    etf_encode(&Term::map(vec![("t", Term::atom("advert")), ("ver", Term::Int(1)), ("d", d.term())]))
-}
-
-pub fn challenge(nonce: &[u8]) -> Result<Vec<u8>, Fault> {
-    etf_encode(&Term::map(vec![("t", Term::atom("pop_challenge")), ("nonce", Term::binary(nonce))]))
-}
-
-pub fn response(sig: &[u8]) -> Result<Vec<u8>, Fault> {
-    etf_encode(&Term::map(vec![("t", Term::atom("pop_response")), ("sig", Term::binary(sig))]))
+    etf_encode(&Term::map(vec![("t", Term::atom("advert")), ("ver", Term::Int(VER)), ("d", d.term())]))
 }
 
 pub fn key_rotated(kid: &[u8]) -> Result<Vec<u8>, Fault> {
@@ -303,18 +300,10 @@ pub fn read_body(body: &[u8], shuffle_length: usize) -> Result<Frame, Refused> {
     match kind {
         "advert" => {
             let m = check_keys(&t, &["t", "ver", "d"], kind)?;
-            if m.get("ver") != Some(&Term::Int(1)) {
-                return Err(Refused::new("ver is not 1"));
+            if m.get("ver") != Some(&Term::Int(VER)) {
+                return Err(Refused::new("ver is not 2"));
             }
             Ok(Frame::Advert(read_descriptor(&m["d"])?))
-        }
-        "pop_challenge" => {
-            let m = check_keys(&t, &["t", "nonce"], kind)?;
-            Ok(Frame::PopChallenge { nonce: bin(m, "nonce", 32, 32, "nonce is not 32 bytes")? })
-        }
-        "pop_response" => {
-            let m = check_keys(&t, &["t", "sig"], kind)?;
-            Ok(Frame::PopResponse { sig: bin(m, "sig", 64, 64, "sig is not 64 bytes")? })
         }
         "key_rotated" => {
             let m = check_keys(&t, &["t", "kid"], kind)?;
@@ -360,11 +349,11 @@ pub fn read_body(body: &[u8], shuffle_length: usize) -> Result<Frame, Refused> {
     }
 }
 
-/// Any body: a tempus/1 frame by read_body; a map whose `t` is an atom that is no tempus/1 kind (TRUST's result, call,
+/// Any body: a tempus/2 frame by read_body; a map whose `t` is an atom that is no tempus/2 kind (TRUST's result, call,
 /// cast) with its fields as decoded, unchecked; otherwise Refused with read_body's reason. A TRUST frame is read in the
 /// Trust profile, so its args or value may be any term of TRUST's subset (tuples, floats, and so on), and a frame with
 /// a term outside it (an integer of more than 255 bytes, a bit string, an improper list, a pid, reference, port or
-/// fun) is Refused with read_body's reason, as a bridge refuses it; a tempus/1 frame is still read only in tempus/1's
+/// fun) is Refused with read_body's reason, as a bridge refuses it; a tempus/2 frame is still read only in tempus/2's
 /// subset.
 pub fn read_any(body: &[u8], shuffle_length: usize) -> Result<Frame, Refused> {
     match read_body(body, shuffle_length) {

@@ -1,5 +1,23 @@
 # TEMPUS in BEES: design
 
+> **TEMPUS runs over PQNoise now: `tempus/2` (roadmap D60, 2026-12-22).** What changed against the text below, which
+> was written for `tempus/1` over TLS 1.3 and is not yet rewritten throughout
+> ([development-plan/semp-pqnoise.md](semp-pqnoise.md), section 14.12, is the record; [contract/cryptography.md](../contract/cryptography.md) the facts):
+>
+> | | `tempus/1` (the text below) | `tempus/2` (what the code does) |
+> |---|---|---|
+> | Connection | mutual TLS 1.3, ALPN `tempus/1`, X25519MLKEM768 | a PQNoise session: `Noise_pqIK_MLKEM1024_AESGCM_SHA512`, prologue `tempus/2`; link frames of a 2-byte length; no TLS, no certificate |
+> | A peer's identity key | Ed25519, 32 bytes | ML-KEM-1024, `pub` is 1568 bytes; the peer id is still the SHA-512 of `pub` |
+> | Who must know what before a dial | an address | the address **and the public key** of the peer dialed (a sentinel's is configured; every other peer's is in its descriptor) |
+> | Producer token | 64-byte Ed25519 signature, then the payload | 4627-byte ML-DSA-87 signature (context string `tempus/2 token`), then the same five-field payload; a token is 4628 to 6675 bytes; the producer's key is 2592 bytes |
+> | Proof of possession | `pop_challenge` and `pop_response` in both directions | none: the session is the proof. Those two frames do not exist |
+> | Channel binding | the advert's `pub` is the key of the peer's TLS certificate | the advert's `pub` is the key of the handshake |
+> | `tempus` whitelist | SHA-512 of a certificate's DER | peer ids |
+> | Advert | `ver` 1 | `ver` 2 |
+> | Frame ceiling | 131072 bytes | 1048576 bytes |
+> | `key_rotated` | answers the advert, read where the challenge was due | read where the peer's next frame is due: the reply (a dialer), the request (a listener) |
+> | A dial that names its peer (`expect`, `dial_to`) | closes after admission when another peer answered | gone: only the holder of the key dialed completes the handshake, so a request reaches that peer or nobody |
+
 Status: design, first written 2026-11-18; redrafted the same day after the owner ruled on all 25 open questions (section 14
 keeps the questions and the rulings as the record). Built: T0 (the pure view logic), T1 (the store logic and actor), T2 and
 C1 (the frames, in Silica and in Python). Progress and what is verified: [tempus-progress.md](tempus-progress.md).

@@ -1,5 +1,7 @@
 # F1: the wire fuzzer
 
+> **Note, 2026-12-22.** A dated record, kept as written. The TRUST surfaces (`trust_plain`, `trust_tls`, `trust_client`) are retired and refused by name: TRUST has no plaintext or TLS link (roadmap D60) and the driver has no PQNoise client. The surfaces now are `beam_accept`, `beam_dial`, `epmd_register` and `resolve` (`trials/f1_fuzz_wire/README.md`).
+
 Status 2026-11-18: built and run on this Mac (macOS, Apple Silicon) with the pinned compiler
 `silica-999909-macos-applesilicon`; every node program and every result below is from that compiler. The harness, a smoke case in
 `make integrate` (golden recorded for macOS) and a smoke run of 30 minutes are done. **The 24-hour runs are not started**: the

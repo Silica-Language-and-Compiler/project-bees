@@ -16,36 +16,37 @@
 14 another edge is served meanwhile: result 5
 == C. the bridge's bounds (rows 20, 35)
 15 two calls of this edge are held open by the bridge's application; a third request of the same edge: closed, no reply
-16 two calls of a second edge are held open too: four connections, and a fifth, beyond inflight_max 4: closed at once, before any frame
+16 two calls of a second edge are held open too: four connections, and a fifth, beyond inflight_max 4: closed at once, before any frame of the bridge
 17 the four held calls end at the bridge's call timeout: each closed, no reply
 18 demo:release/0 afterwards, called by the second edge: result 2
 19 twenty calls of one edge, R, within the hour: each answered
 20 the twenty-first: the rate bound: closed, no reply
 21 another edge is served: result 5
-== D. the whitelist rule for a bridge's certificate (rows 11, 12)
-22 a client whose whitelist does not hold B1's certificate refuses B1: refused at=advert reason="a tempus_bridge whose certificate is not in the tempus whitelist"
-23 the same when it lists only B2's certificate: refused at=advert reason="a tempus_bridge whose certificate is not in the tempus whitelist"
-24 this client with a bridge token, under a certificate B1 does not list: closed, no reply
-25 with a bridge token under a certificate B1 lists (x4): a sample of B1's bridge store: (empty)
+== D. the whitelist rule for a bridge's peer id, and a connection dialed to a key (rows 11, 12, 26)
+22 a client whose whitelist does not hold B1's peer id refuses B1: refused at=advert reason="a tempus_bridge whose peer id is not in the tempus whitelist"
+23 the same when it lists only B2's peer id: refused at=advert reason="a tempus_bridge whose peer id is not in the tempus whitelist"
+24 this client with a bridge token, its peer id not in B1's whitelist: closed, no reply
+25 with a bridge token and a peer id B1 lists (x4): a sample of B1's bridge store: (empty)
+26 B1's address dialed with B2's key: no session, and nothing of the peer is known: handshake_failed at=handshake reason="closed during the handshake"
 == E. the node's steps a client reaches with the test frames, and finding a bridge (rows 4, 5, 7, 10, 16, 18, 21, 29, 30)
-26 this client shuffles two entries into B2's edge store: its own at age 5 and one for x2 at age 2; the store: 1fae2ad7@5 12eb7f44@2
-27 a tick: B2 dials its oldest entry, this client, with the other entry one tick older, and none of its own (the store is not of its type): 12eb7f44@3
-28 this client answered with x2 at age 1: the younger entry is kept, and the partner that answered is back at age 0; the store: 12eb7f44@1 1fae2ad7@0
-29 a tick: the oldest entry is x2, where nobody listens: it is forgotten; the store: 1fae2ad7@1
-30 a tick while this client holds the tick's shuffle open: a second tick only ages: B2 dialed once; its line `aged only` is in its output
-31 x2 (token valid to 1600) is shuffled in again; the store: 1fae2ad7@0 12eb7f44@2
-32 B2's clock is set to 1700 and its store ticks: the entry whose token expired has left; the store: 1fae2ad7@0
-33 a bridge peer shuffles B1's entry into B2's bridge store; an edge samples that store (every entry of the reply verified): e4188f0a@5
-34 the edge dials the address of the entry it was given and calls demo:add/2 there: result 42
+27 this client shuffles two entries into B2's edge store: its own at age 5 and one for x2 at age 2; the store: 61b82713@5 e22f35bb@2
+28 a tick: B2 dials its oldest entry, this client, with the other entry one tick older, and none of its own (the store is not of its type): e22f35bb@3
+29 this client answered with x2 at age 1: the younger entry is kept, and the partner that answered is back at age 0; the store: e22f35bb@1 61b82713@0
+30 a tick: the oldest entry is x2, where nobody listens: it is forgotten; the store: 61b82713@1
+31 a tick while this client holds the tick's shuffle open: a second tick only ages: B2 dialed once; its line `aged only` is in its output
+32 x2 (token valid to 1600) is shuffled in again; the store: 61b82713@0 e22f35bb@2
+33 B2's clock is set to 1700 and its store ticks: the entry whose token expired has left; the store: 61b82713@0
+34 a bridge peer shuffles B1's entry into B2's bridge store; an edge samples that store (every entry of the reply verified): <b1>@5
+35 the edge dials the address and the key of the entry it was given and calls demo:add/2 there: result 42
 == F. what a client sees when the TRUST side refuses or cannot be reached, and a bridge that is lost (design 17.7, rows 3, 33)
-35 three calls of demo:bad/0 on B1, which sends on a call T does not permit: T quarantines B1: each closed, no reply
-36 then demo:onward/2 on B1: T refuses the quarantined bridge: closed, no reply
-37 B1 itself still answers what needs no TRUST node: result 5
-38 and B2 still reaches T: result 42
-39 T is stopped: demo:onward/2 on B2: closed, no reply
-40 B2 itself still answers: result 5
-41 B1 is stopped: a call to it: unreachable at=tls
-42 a tick of B2's bridge store, whose only entry is B1: the shuffle fails and B1 is forgotten; the store: (empty)
-43 a call through the other bridge, B2: result 5
-[c11_tempus_bridge_kotlin] every step passed (43 steps)
+36 three calls of demo:bad/0 on B1, which sends on a call T does not permit: T quarantines B1: each closed, no reply
+37 then demo:onward/2 on B1: T refuses the quarantined bridge: closed, no reply
+38 B1 itself still answers what needs no TRUST node: result 5
+39 and B2 still reaches T: result 42
+40 T is stopped: demo:onward/2 on B2: closed, no reply
+41 B2 itself still answers: result 5
+42 B1 is stopped: a call to it: unreachable at=handshake
+43 a tick of B2's bridge store, whose only entry is B1: the shuffle fails and B1 is forgotten; the store: (empty)
+44 a call through the other bridge, B2: result 5
+[c11_tempus_bridge_kotlin] every step passed (44 steps)
 exit=0

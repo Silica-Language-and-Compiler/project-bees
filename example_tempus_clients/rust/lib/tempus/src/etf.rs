@@ -1,7 +1,7 @@
 //! The Erlang external term format, in three profiles.
 //!
-//!   Tempus  the subset tempus/1 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
-//!           Every tempus/1 frame and the token are read and written in this profile. Its bytes and its refusals are
+//!   Tempus  the subset tempus/2 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
+//!           Every tempus/2 frame and the token are read and written in this profile. Its bytes and its refusals are
 //!           those of the other example clients (the Python example is the reference on the wire).
 //!   Term    every term BEES's Silica codec carries (src/inter_nodal/bees_term_wire.silica, the dynamic term codec,
 //!           and the typed codec of tools/bees_wire_gen.py, which writes a subset of the same forms): integers of any
@@ -38,7 +38,7 @@ use crate::{Fault, Refused};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The greatest body of a frame, in bytes.
-pub const FRAME_MAX: usize = 131072;
+pub const FRAME_MAX: usize = 1048576;
 /// The Term profile's limits, those of bees_term_wire: nesting, elements of one term, pairs of one map, atom length.
 pub const TERM_NESTING_MAX: usize = 64;
 /// The Trust profile's nesting limit, for reading and writing: 128, the ceiling of a call, cast or result frame
@@ -53,7 +53,7 @@ pub const ATOM_CHARS_MAX: usize = 255;
 /// Which part of the term format a reader accepts and a writer may write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
-    /// tempus/1's subset.
+    /// tempus/2's subset.
     Tempus,
     /// Every term the Silica codec carries.
     Term,
@@ -168,7 +168,7 @@ impl Writer {
 
     fn need_term(&self, what: &str) -> Result<(), Fault> {
         if self.profile == Profile::Tempus {
-            return Err(Fault(format!("{} has no tempus/1 form", what)));
+            return Err(Fault(format!("{} has no tempus/2 form", what)));
         }
         Ok(())
     }
@@ -178,7 +178,7 @@ impl Writer {
         match self.profile {
             Profile::Tempus => {
                 if raw.len() > 255 {
-                    return Err(Fault::new("atom too long for tempus/1"));
+                    return Err(Fault::new("atom too long for tempus/2"));
                 }
             }
             Profile::Term | Profile::Trust => {
@@ -436,13 +436,13 @@ fn canonical(t: &Term) -> Result<Vec<u8>, Fault> {
     }
 }
 
-/// The bytes of a term in tempus/1's subset, beginning with the version byte 131. Anything outside the subset is a
+/// The bytes of a term in tempus/2's subset, beginning with the version byte 131. Anything outside the subset is a
 /// Fault. The same as `etf_encode_as(term, Profile::Tempus)`.
 pub fn etf_encode(term: &Term) -> Result<Vec<u8>, Fault> {
     etf_encode_as(term, Profile::Tempus)
 }
 
-/// The bytes of a term in the profile given, beginning with the version byte 131. `Profile::Tempus` writes tempus/1's
+/// The bytes of a term in the profile given, beginning with the version byte 131. `Profile::Tempus` writes tempus/2's
 /// subset and refuses anything else; `Profile::Term` writes every term the Silica codec carries; `Profile::Trust`
 /// writes TRUST's subset and refuses an integer of more than 255 bytes, a bit string, an improper list and a pid,
 /// reference, port or fun.
@@ -607,7 +607,7 @@ impl<'a> Reader<'a> {
                 for (i, b) in self.take(n)?.iter().enumerate() {
                     mag |= (*b as u64) << (8 * i);
                 }
-                // tempus/1 keeps integers in 64 signed bits; every number of it is far inside them
+                // tempus/2 keeps integers in 64 signed bits; every number of it is far inside them
                 if sign != 0 {
                     if mag > (i64::MAX as u64) + 1 {
                         return refused("unsupported");
@@ -686,7 +686,7 @@ impl<'a> Reader<'a> {
                 for _ in 0..n {
                     items.push(self.term(depth + 1)?);
                 }
-                // tempus/1 and TRUST take a proper list only: its tail is nil
+                // tempus/2 and TRUST take a proper list only: its tail is nil
                 if tempus || trust {
                     if self.byte()? != 0x6a {
                         return refused("bad_tag");
@@ -859,12 +859,12 @@ pub fn etf_decode_within_as(data: &[u8], depth_max: usize, size_max: usize, prof
     Ok(term)
 }
 
-/// One term in tempus/1's subset. `depth_max` is the deepest nesting accepted, and `size_max` the most bytes.
+/// One term in tempus/2's subset. `depth_max` is the deepest nesting accepted, and `size_max` the most bytes.
 pub fn etf_decode_within(data: &[u8], depth_max: usize, size_max: usize) -> Result<Term, Refused> {
     etf_decode_within_as(data, depth_max, size_max, Profile::Tempus)
 }
 
-/// One term of a frame body in tempus/1's subset: nested at most 6 deep (the node's structure check), at most the
+/// One term of a frame body in tempus/2's subset: nested at most 6 deep (the node's structure check), at most the
 /// frame ceiling long.
 pub fn etf_decode(data: &[u8]) -> Result<Term, Refused> {
     etf_decode_within(data, 6, FRAME_MAX)

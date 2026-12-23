@@ -1,41 +1,24 @@
 // A usable example, to be used carefully. See README.md beside the lib directory.
 //
-// The active part: an ordinary TEMPUS peer over TCP and mutual TLS 1.3, in both positions. dial() connects, is
+// The active part: an ordinary TEMPUS peer over TCP and a PQNoise session (PqNoise.kt: Noise_pqIK_MLKEM1024_AESGCM_SHA512
+// with the prologue "tempus/2"), in both positions. dial() connects to a peer whose public key the caller knows, is
 // admitted, sends ONE request and reads its reply. Listener accepts, is admitted, reads one request and answers it.
 // What happened on a connection is an Outcome, a plain value; nothing a peer does throws.
 //
-// TLS is the JDK's own (JSSE). Each connection offers and accepts exactly: TLS 1.3; the key exchange group
-// X25519MLKEM768; the cipher suites TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256; the signature scheme
-// ed25519; the application protocol tempus/1; a certificate from both sides. No authority is consulted: the trust
-// manager below requires an Ed25519 certificate that is self-signed, and admission then binds the certificate's key to
-// the peer's advert, token and proof of possession.
+// WHAT A DIALER MUST KNOW. pqIK is dialed to a KEY: the handshake cannot begin without the 1568-byte public key of the
+// peer, and it succeeds only with the holder of that key. So an address alone reaches nobody. A sentinel's key comes
+// from the application's configuration; every other peer's from its descriptor (`pub`).
+//
+// WHAT A LISTENER LEARNS. The dialer's key, inside the handshake's first message. It is a claim until the dialer's
+// first sealed message opens: this file reads that message before it treats the key as the peer's, and before it sends
+// anything. There is no TLS, no certificate and no proof-of-possession frame: the session is the proof.
 package bees.tempus
 
 import java.io.IOException
-import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.security.Principal
-import java.security.PrivateKey
-import java.security.SecureRandom
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
-import javax.net.ssl.KeyManager
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLEngine
-import javax.net.ssl.SSLException
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509ExtendedKeyManager
-import javax.net.ssl.X509ExtendedTrustManager
-
-const val ALPN = "tempus/1"
-const val TLS_VERSION = "TLSv1.3"
-const val TLS_GROUP = "X25519MLKEM768"
-val TLS_SUITES = arrayOf("TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256")
-const val TLS_SIGNATURE = "ed25519"
 
 // How long a closing side keeps reading after it has ended its own sending, so that its last frame is not destroyed by
 // a connection reset. The value is the Python example's.
@@ -47,15 +30,17 @@ const val LINGER_MS = 500L
  * what    "reply"        dialing: the reply arrived and passed every check (body, bytes)
  *         "served"       listening: the peer was admitted and its request read; `sent` says what went back: "reply" or
  *                        "close"
- *         "key_rotated"  the peer answered this side's advert with key_rotated; `kid` is the kid it named
+ *         "key_rotated"  the peer answered this side's advert with key_rotated, where its reply (dialing) or its request
+ *                        (listening) was due; `kid` is the kid it named
  *         "refused"      THIS side refused the peer or a frame of it; `reason` says why ("key_rotated": this side sent
  *                        that frame)
  *         "closed"       the connection closed before the exchange was complete. This is all a refusal by the peer
  *                        shows. It is also the ordinary end of a cast, which has no reply.
  *         "timeout"      nothing came within the time allowed for the whole connection
- *         "tls_failed"   no tempus/1 TLS connection: the handshake failed, or a TLS alert came before any frame
- *         "unreachable"  dialing: no TCP connection
- * stage   where it ended: "tls", "advert", "challenge", "response", "request", "reply", "done"
+ *         "handshake_failed"  no tempus/2 session: the PQNoise handshake failed (dialing: the peer is not the holder
+ *                        of the key dialed), or the first sealed message did not open
+ *         "unreachable"  dialing: no TCP connection, or a key to dial that is not 1568 bytes
+ * stage   where it ended: "handshake", "advert", "request", "reply", "done"
  * advert  the peer's descriptor, once its advert was read (also when the peer was then refused)
  * typ     the type in the peer's token, once the advert verified
  */
@@ -107,7 +92,7 @@ sealed class Request {
     class Shuffle(val store: String, val entries: List<Entry>) : Request()
     /**
      * asks a bridge, or a tempus node that serves calls, to run a function and return its value. profile TEMPUS (the
-     * default) writes the arguments in tempus/1's subset (requestFrame); TRUST writes any term of TRUST's subset, as
+     * default) writes the arguments in TEMPUS's subset (requestFrame); TRUST writes any term of TRUST's subset, as
      * term_to_binary writes it (termRequestFrame): tuples, floats, maps with any keys, nesting to the callee's
      * term_depth_max (at most 128, the ceiling, which this extension's TRUST writer allows)
      */
@@ -123,91 +108,85 @@ sealed class Request {
     }
 }
 
-// ---------------------------------------------------------------- TLS
-private class OwnKey(val identity: Identity) : X509ExtendedKeyManager() {
-    override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf("tempus")
-    override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?) = "tempus"
-    override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?) = "tempus"
-    override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf("tempus")
-    override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?) = "tempus"
-    override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out Principal>?, engine: SSLEngine?) = "tempus"
-    override fun getCertificateChain(alias: String?): Array<X509Certificate> = arrayOf(identity.certificate)
-    override fun getPrivateKey(alias: String?): PrivateKey = identity.key
+// ---------------------------------------------------------------- the session of one connection
+/** No tempus/2 session. event and what are the node's audit event and text for it. */
+internal class LinkRefused(val event: String, val what: String) : Exception(what)
+
+internal const val PQ_REFUSED = "the session engine refused a handshake message or a transport message; the connection is closed"
+internal const val PQ_TIMEOUT = "the handshake was not finished in time; the connection is closed"
+
+/** The text of a node's pq_established audit line. */
+internal fun pqEstablished(server: Boolean): String =
+    "$PQ_PROTOCOL, prologue $PQ_PROLOGUE, mutual, as " + if (server) "responder: the initiator's first message opened" else "initiator"
+
+/**
+ * The PQNoise handshake of a tempus/2 connection on a connected TCP socket, with one deadline (System.nanoTime) for
+ * all of it. Dialing (peerKey given): to the holder of peerKey, with this peer's token as the payload of message 1.
+ * Listening (peerKey null): the handshake, and then the dialer's first sealed message is read (it stays in the session
+ * for the first frame read), so that the key of message 1 is the peer's. Returns the session, whose `peer` is the key
+ * the peer has proved it holds; throws LinkRefused (the socket is then closed). why: the session's own word for a
+ * refusal, for an Outcome.
+ */
+internal fun pqOpen(socket: Socket, me: Identity, deadline: Long, peerKey: ByteArray?, prologue: ByteArray = PQ_PROLOGUE.toByteArray(Charsets.US_ASCII),
+                    why: (String) -> Unit = {}): PqSession {
+    val arm = {
+        val left = (deadline - System.nanoTime()) / 1_000_000
+        if (left <= 0) throw SocketTimeoutException()
+        socket.soTimeout = left.toInt().coerceAtLeast(1)
+    }
+    fun refused(event: String, text: String): LinkRefused {
+        try { socket.close() } catch (e: IOException) { }
+        return LinkRefused(event, text)
+    }
+    try {
+        arm()
+        if (peerKey == null) {
+            val session = PqSession.respond(socket, me.key, me.pub, arm, prologue = prologue)
+            session.confirm()
+            return session
+        }
+        return PqSession.initiate(socket, me.key, me.pub, peerKey, me.token, arm, prologue)
+    } catch (e: SocketTimeoutException) {
+        throw refused("pq_handshake_timeout", PQ_TIMEOUT)
+    } catch (e: PqClosed) {
+        throw refused("closed_by_peer", "stage handshake")
+    } catch (e: PqFailed) {
+        why(e.why)
+        throw refused("pq_refused", PQ_REFUSED)
+    } catch (e: IOException) {
+        throw refused("closed_by_peer", "stage handshake")
+    }
 }
 
 /**
- * Accepts no authority. A peer's certificate must have an Ed25519 key and be self-signed (certificateKey); the JDK
- * itself has by then verified, in the handshake, that the peer holds that certificate's private key. `refused` keeps
- * the reason of a refusal for the Outcome.
+ * The Outcome of a connection that got no session: "timeout" when the connection's bound passed, else
+ * "handshake_failed" with the session's own word for what was not accepted (why), or "closed during the handshake".
  */
-internal class SelfSignedEd25519 : X509ExtendedTrustManager() {
-    @Volatile var refused: String? = null
-
-    private fun check(chain: Array<out X509Certificate>?) {
-        try {
-            if (chain == null || chain.isEmpty()) throw Refused("the peer presented no certificate")
-            certificateKey(chain[0])
-        } catch (e: Refused) {
-            refused = e.why
-            throw CertificateException(e.why)
-        }
-    }
-
-    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = check(chain)
-    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = check(chain)
-    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = check(chain)
-    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = check(chain)
-    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = check(chain)
-    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = check(chain)
-    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+private fun noSession(e: LinkRefused, why: String): Outcome = when (e.event) {
+    "pq_handshake_timeout" -> Outcome("timeout", "handshake")
+    "pq_refused" -> Outcome("handshake_failed", "handshake", why)
+    else -> Outcome("handshake_failed", "handshake", "closed during the handshake")
 }
-
-internal fun context(identity: Identity, trust: SelfSignedEd25519): SSLContext {
-    val ctx = SSLContext.getInstance(TLS_VERSION)
-    ctx.init(arrayOf<KeyManager>(OwnKey(identity)), arrayOf<TrustManager>(trust), SecureRandom())
-    return ctx
-}
-
-internal fun restrict(socket: SSLSocket) {
-    val p = socket.sslParameters
-    p.protocols = arrayOf(TLS_VERSION)
-    p.cipherSuites = TLS_SUITES
-    p.namedGroups = arrayOf(TLS_GROUP)
-    p.signatureSchemes = arrayOf(TLS_SIGNATURE)
-    p.applicationProtocols = arrayOf(ALPN)
-    p.needClientAuth = true
-    socket.sslParameters = p
-}
-
-/** After the handshake: what was negotiated, and the peer's certificate. Refused(reason) otherwise. */
-internal fun tlsChecks(socket: SSLSocket): X509Certificate {
-    val session = socket.session
-    if (session.protocol != TLS_VERSION) throw Refused("the TLS version is not 1.3")
-    if (session.cipherSuite !in TLS_SUITES) throw Refused("the cipher suite is not one of tempus/1")
-    if (socket.applicationProtocol != ALPN) throw Refused("the ALPN protocol is not tempus/1")
-    val chain = try { session.peerCertificates } catch (e: SSLException) { throw Refused("the peer presented no certificate") }
-    val cert = chain.firstOrNull() as? X509Certificate ?: throw Refused("the peer presented no certificate")
-    certificateKey(cert)
-    return cert
-}
-
-internal fun sslReason(e: Exception): String = (e.message ?: e.javaClass.simpleName).lineSequence().first()
 
 // ---------------------------------------------------------------- one connection
 internal sealed class Read {
     class Frame(val body: ByteArray) : Read()
     object Oversize : Read()
-    class Ended(val what: String, val why: String) : Read()        // closed, timeout, tls_failed
+    class Ended(val what: String, val why: String) : Read()        // closed, timeout, handshake_failed
 }
 
-/** A TLS connection with ONE deadline for all of it. */
-internal class Conn(val socket: SSLSocket, var deadline: Long) {
+/** A session with ONE deadline for all of it. */
+internal class Conn(val session: PqSession, var deadline: Long) {
+    private val socket: Socket = session.socket
     var framesRead = 0
     var open = true
     var advert: Descriptor? = null
     var typ = ""
+    private var until = Long.MAX_VALUE
 
-    private fun arm(until: Long = deadline) {
+    init { session.before = { arm() } }
+
+    private fun arm() {
         val left = (minOf(until, deadline) - System.nanoTime()) / 1_000_000
         if (left <= 0) throw SocketTimeoutException()
         socket.soTimeout = left.toInt().coerceAtLeast(1)
@@ -223,59 +202,60 @@ internal class Conn(val socket: SSLSocket, var deadline: Long) {
     fun send(data: ByteArray) {
         try {
             arm()
-            val out = socket.outputStream
-            out.write(data)
-            out.flush()
+            session.write(data)
         } catch (e: IOException) {
             // not reported here: the next read says what happened
+        } catch (e: PqFailed) {
         }
-    }
-
-    private fun exact(input: InputStream, n: Int): ByteArray {
-        val data = ByteArray(n)
-        var have = 0
-        while (have < n) {
-            arm()
-            val got = input.read(data, have, n - have)
-            if (got < 0) throw java.io.EOFException()
-            have += got
-        }
-        return data
     }
 
     fun read(): Read {
         try {
-            val input = socket.inputStream
-            val h = exact(input, 4)
+            val h = session.read(4)
             val size = ((h[0].toLong() and 0xff) shl 24) or ((h[1].toLong() and 0xff) shl 16) or ((h[2].toLong() and 0xff) shl 8) or (h[3].toLong() and 0xff)
             if (size > FRAME_MAX) return Read.Oversize      // refused from the length alone, before any of the body is read
-            val body = exact(input, size.toInt())
+            val body = session.read(size.toInt())
             framesRead += 1
             return Read.Frame(body)
         } catch (e: SocketTimeoutException) {
             return Read.Ended("timeout", "")
-        } catch (e: SSLException) {
-            return if (framesRead == 0) Read.Ended("tls_failed", sslReason(e)) else Read.Ended("closed", "")
+        } catch (e: PqClosed) {
+            return Read.Ended("closed", "")
+        } catch (e: PqFailed) {
+            return if (framesRead == 0) Read.Ended("handshake_failed", e.why) else Read.Ended("closed", e.why)
         } catch (e: IOException) {
             return Read.Ended("closed", "")
         }
     }
 
     /**
-     * Close so that what was last written arrives: end this side's sending (TLS close_notify and the TCP end of
-     * writing), read to the peer's end for at most LINGER_MS, then close. Closing with unread bytes can reset the
-     * connection, and a reset can destroy a frame the peer has not read yet.
+     * Read and drop what the peer still sends, until it closes or the connection's bound passes (after a key_rotated
+     * frame: closing with the peer's bytes unread could reset the connection and destroy the frame).
+     */
+    fun drain() {
+        try {
+            while (true) session.readSome()
+        } catch (e: IOException) {
+        } catch (e: PqFailed) {
+        }
+    }
+
+    /**
+     * Close so that what was last written arrives: end this side's sending (the TCP end of writing), read to the
+     * peer's end for at most LINGER_MS, then close. Closing with unread bytes can reset the connection, and a reset
+     * can destroy a frame the peer has not read yet. A tempus/2 frame carries its length, so a stream cut short is
+     * seen as one: the session has no closing message of its own.
      */
     fun close() {
         if (!open) return
         open = false
         try {
             socket.shutdownOutput()
-            val until = System.nanoTime() + LINGER_MS * 1_000_000
-            val input = socket.inputStream
+            until = System.nanoTime() + LINGER_MS * 1_000_000
+            val input = socket.getInputStream()
             val sink = ByteArray(4096)
             while (true) {
-                arm(until)
+                arm()
                 if (input.read(sink) < 0) break
             }
         } catch (e: IOException) {
@@ -311,36 +291,30 @@ private fun next(conn: Conn, stage: String, shuffleLength: Int, vararg want: Str
 }
 
 /**
- * Admission, the same at both ends (design sections 4 and 5): this side's advert at once; the peer's advert, checked;
- * this side's challenge; the peer's challenge, answered; the peer's response, verified. null when both directions
- * passed, else the Outcome.
+ * Admission, the same at both ends (semp-pqnoise.md 14.12; design sections 4 and 5): this side's advert at once (a
+ * dialer's is the first sealed message of the session; a listener has read that message by now, see pqOpen); the
+ * peer's advert, checked against the key of the handshake. There is no challenge and no response: the session is the
+ * proof of possession. null when the peer is admitted, else the Outcome.
+ *
+ * A peer that refuses THIS side's token under another kid says so with a key_rotated frame where its next frame is
+ * read: a dialer reads it in place of the reply, a listener in place of the request.
  */
-private fun admit(conn: Conn, me: Identity, verifier: Verifier, certificate: X509Certificate, shuffleLength: Int, random: SecureRandom): Outcome? {
-    val nonce = ByteArray(32)
-    random.nextBytes(nonce)
+private fun admit(conn: Conn, me: Identity, verifier: Verifier, shuffleLength: Int): Outcome? {
     conn.send(frame(advert(me.descriptor())))
     val (first, out1) = next(conn, "advert", shuffleLength, "advert")
     if (out1 != null) return out1
     val theirs = (first as Body.Advert).d
     conn.advert = theirs
     try {
-        conn.typ = verifier.checkPeer(theirs, certificate).typ
+        conn.typ = verifier.checkPeer(theirs, conn.session.peer).typ
     } catch (e: Refused) {
-        // the one exception to silence: a token under another kid is answered with one key_rotated frame, then the close
-        if (e.why == "key_rotated") conn.send(frame(keyRotated(verifier.kid)))
+        // the one exception to silence: a token under another kid is answered with one key_rotated frame; what the
+        // peer still sends is then read and dropped until it closes or the connection's bound passes
+        if (e.why == "key_rotated") {
+            conn.send(frame(keyRotated(verifier.kid)))
+            conn.drain()
+        }
         return conn.end("refused", "advert", e.why)
-    }
-    conn.send(frame(challenge(nonce)))
-    val (second, out2) = next(conn, "challenge", shuffleLength, "pop_challenge", "key_rotated")
-    if (out2 != null) return out2
-    if (second is Body.KeyRotated) return conn.end("key_rotated", "challenge", kid = second.kid)
-    conn.send(frame(response(me.prove((second as Body.Challenge).nonce))))
-    val (third, out3) = next(conn, "response", shuffleLength, "pop_response")
-    if (out3 != null) return out3
-    try {
-        verifier.checkProof(theirs.pub, nonce, theirs.token, (third as Body.Response).sig)
-    } catch (e: Refused) {
-        return conn.end("refused", "response", e.why)
     }
     return null
 }
@@ -363,59 +337,42 @@ class Settings(val timeoutMs: Long, val shuffleLength: Int) {
 }
 
 /**
- * Connect to the TEMPUS peer at "host:port", be admitted, send ONE request and read its reply. The reply must be the
- * one the request calls for: a sample_reply or shuffle_reply for the same store, whose every entry verifies for that
- * store, or a result with the request's req_id. A cast has no reply: its ordinary end is "closed" at stage "reply".
+ * Connect to the TEMPUS peer at "host:port" whose public key is `key` (1568 bytes: a sentinel's from the application's
+ * configuration, any other peer's from its descriptor), be admitted, send ONE request and read its reply. The reply
+ * must be the one the request calls for: a sample_reply or shuffle_reply for the same store, whose every entry verifies
+ * for that store, or a result with the request's req_id. A cast has no reply: its ordinary end is "closed" at stage
+ * "reply".
  *
- * [expect] is the peer id (64 bytes) the caller means to reach. When the admitted peer's id differs, the connection
- * closes after admission and before the request is sent: "refused" at "advert", "not the expected peer" (the outcome's
- * advert still says who answered). An id that is not 64 bytes is refused before anything is dialed: "unreachable" at
- * "tls". null checks nothing.
+ * Only the holder of `key` can complete the handshake, so the peer reached is the peer meant: its id is the SHA-512 of
+ * `key`. When another program listens at the address the outcome is "handshake_failed" at "handshake". A key that is
+ * not 1568 bytes is refused before anything is dialed: "unreachable" at "handshake", "the peer's key is not 1568 bytes".
  */
-fun dial(addr: String, me: Identity, verifier: Verifier, request: Request, settings: Settings, random: SecureRandom = SecureRandom(),
-         expect: ByteArray? = null): Outcome {
-    if (expect != null && expect.size != 64) return Outcome("unreachable", "tls", "the expected peer id is not 64 bytes")
+fun dial(addr: String, key: ByteArray, me: Identity, verifier: Verifier, request: Request, settings: Settings): Outcome {
+    if (key.size != PUB_BYTES) return Outcome("unreachable", "handshake", "the peer's key is not 1568 bytes")
     val requestBody = when (request) {       // built before anything is sent: a request this client cannot make is the caller's fault
         is Request.Sample -> { require(request.n in 1..settings.shuffleLength) { "n is 1 to the shuffle length" }; request.body() }
         is Request.Shuffle -> { require(request.entries.size <= settings.shuffleLength) { "more entries than the shuffle length" }; request.body() }
         else -> request.body()
     }
     val deadline = System.nanoTime() + settings.timeoutMs * 1_000_000
-    val trust = SelfSignedEd25519()
-    val socket = context(me, trust).socketFactory.createSocket() as SSLSocket
+    val socket = Socket()
     try {
         socket.connect(hostPort(addr), settings.timeoutMs.toInt())
     } catch (e: SocketTimeoutException) {
         socket.close()
-        return Outcome("timeout", "tls")
+        return Outcome("timeout", "handshake")
     } catch (e: IOException) {
         socket.close()
-        return Outcome("unreachable", "tls")
+        return Outcome("unreachable", "handshake")
     }
-    val certificate: X509Certificate
-    try {
-        socket.useClientMode = true
-        restrict(socket)
-        socket.soTimeout = ((deadline - System.nanoTime()) / 1_000_000).toInt().coerceAtLeast(1)
-        socket.startHandshake()
-    } catch (e: SocketTimeoutException) {
-        socket.close()
-        return Outcome("timeout", "tls")
-    } catch (e: IOException) {
-        socket.close()
-        val why = trust.refused
-        return if (why != null) Outcome("refused", "tls", why) else Outcome("tls_failed", "tls", if (e is SSLException) sslReason(e) else "closed during the handshake")
+    var why = ""
+    val session = try {
+        pqOpen(socket, me, deadline, key) { why = it }
+    } catch (e: LinkRefused) {
+        return noSession(e, why)
     }
-    val conn = Conn(socket, deadline)
-    try {
-        certificate = tlsChecks(socket)
-    } catch (e: Refused) {
-        return conn.end("refused", "tls", e.why)
-    }
-    // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's TLS
-    // refusal shows as an alert on the first read, reported as tls_failed at "advert".
-    admit(conn, me, verifier, certificate, settings.shuffleLength, random)?.let { return it }
-    if (expect != null && !(conn.advert?.id?.contentEquals(expect) ?: false)) return conn.end("refused", "advert", "not the expected peer")
+    val conn = Conn(session, deadline)
+    admit(conn, me, verifier, settings.shuffleLength)?.let { return it }
     // a call or a cast goes to a bridge or a tempus node, never to a sentinel (design sections 7 and 17.8, NQ-27): a
     // sentinel serves no call. A tempus node that serves no call closes (permission_denied, NQ-25).
     if ((request is Request.Call || request is Request.Cast) && conn.typ == "tempus_sentinel") return conn.end("refused", "request", "a sentinel serves no call")
@@ -426,6 +383,8 @@ fun dial(addr: String, me: Identity, verifier: Verifier, request: Request, setti
     val bytes = (read as Read.Frame).body
     val body = try {
         val b = readBody(bytes, settings.shuffleLength)
+        // where the reply was due the peer may say that this side's token is under another kid than its current one
+        if (b is Body.KeyRotated) return conn.end("key_rotated", "reply", kid = b.kid)
         checkReply(request, b, verifier)
         b
     } catch (e: Refused) {
@@ -470,13 +429,11 @@ class Incoming(val body: Body, val peer: Descriptor, val typ: String, val index:
  */
 class Listener(val identity: Identity, val verifier: Verifier, val settings: Settings, host: String, port: Int,
                val handler: (Incoming) -> List<Entry>?) : AutoCloseable {
-    // A plain java.net.ServerSocket; TLS is layered on each accepted connection, with a trust manager of its own.
     private val server: ServerSocket = ServerSocket()
     private val done = HashMap<Int, Outcome>()
     private val lock = Object()
     private val threads = ArrayList<Thread>()
     @Volatile private var stopping = false
-    private val random = SecureRandom()
     val address: String
     private val acceptor: Thread
 
@@ -506,7 +463,7 @@ class Listener(val identity: Identity, val verifier: Verifier, val settings: Set
                     serve(raw, i)
                 } catch (e: Exception) {        // a fault of this program or of the handler, never the peer's doing: say so
                     try { raw.close() } catch (x: IOException) {}
-                    Outcome("closed", "tls", "internal error: ${e.javaClass.simpleName}: ${e.message}")
+                    Outcome("closed", "handshake", "internal error: ${e.javaClass.simpleName}: ${e.message}")
                 }
                 synchronized(lock) { done[i] = out; lock.notifyAll() }
             }
@@ -518,28 +475,14 @@ class Listener(val identity: Identity, val verifier: Verifier, val settings: Set
 
     private fun serve(raw: Socket, index: Int): Outcome {
         val deadline = System.nanoTime() + settings.timeoutMs * 1_000_000
-        val trust = SelfSignedEd25519()
-        val socket = context(identity, trust).socketFactory.createSocket(raw, null, true) as SSLSocket
-        try {
-            socket.useClientMode = false
-            restrict(socket)
-            socket.soTimeout = settings.timeoutMs.toInt()
-            socket.startHandshake()
-        } catch (e: SocketTimeoutException) {
-            socket.close()
-            return Outcome("timeout", "tls")
-        } catch (e: IOException) {
-            socket.close()
-            val why = trust.refused
-            return if (why != null) Outcome("refused", "tls", why) else Outcome("tls_failed", "tls", if (e is SSLException) sslReason(e) else "closed during the handshake")
+        var why = ""
+        val session = try {
+            pqOpen(raw, identity, deadline, null) { why = it }
+        } catch (e: LinkRefused) {
+            return noSession(e, why)
         }
-        val conn = Conn(socket, deadline)
-        val certificate = try {
-            tlsChecks(socket)
-        } catch (e: Refused) {
-            return conn.end("refused", "tls", e.why)
-        }
-        admit(conn, identity, verifier, certificate, settings.shuffleLength, random)?.let { return it }
+        val conn = Conn(session, deadline)
+        admit(conn, identity, verifier, settings.shuffleLength)?.let { return it }
         val read = conn.read()
         if (read is Read.Oversize) return conn.end("refused", "request", "a frame above the ceiling")
         if (read is Read.Ended) return conn.end(read.what, "request", read.why)
@@ -547,6 +490,8 @@ class Listener(val identity: Identity, val verifier: Verifier, val settings: Set
         val body = try {
             val b = readBody(bytes, settings.shuffleLength)
             when (b) {
+                // where the request was due the peer may say that this side's token is under another kid than its current one
+                is Body.KeyRotated -> return conn.end("key_rotated", "request", kid = b.kid)
                 is Body.Sample -> {}
                 is Body.Entries -> {
                     if (b.kind != "shuffle") throw Refused("${b.kind} where a request was due")

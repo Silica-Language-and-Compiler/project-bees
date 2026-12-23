@@ -1,0 +1,21 @@
+listening on 127.0.0.1:23700
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a1
+[tempus audit] admitted peer=<id of e> tempus_edge, token and handshake a1
+request: frame kind 7 from an admitted tempus_edge, whitelist entry -1 a1
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a2
+[tempus audit] binding_refused peer=<id of e> the advert's pub is not the key of the handshake a2
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a3
+[tempus audit] whitelist_reject peer=<id of e> a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist a3
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a4
+[tempus audit] key_rotated peer=<id of e> the peer's token is under another kid; it was told the current one a4
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a5
+[tempus audit] admission_refused peer=<id of e> the token has expired a5
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a6
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a7
+[tempus audit] admitted peer=<id of e> tempus_edge, token and handshake a7
+[tempus audit] closed_by_peer peer=<id of e> stage request a7
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a8
+[tempus audit] admitted peer=<id of e> tempus_edge, token and handshake a8
+[tempus audit] key_rotated peer=<id of e> the peer says this node's token is under another kid than its current one a8
+done
+exit=0

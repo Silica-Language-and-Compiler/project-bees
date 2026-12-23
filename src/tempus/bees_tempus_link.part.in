@@ -1,0 +1,229 @@
+// ---- BEES TEMPUS link edge (T5; tempus/2, roadmap D60): pasted by tools/bees_tempus_gen.py into the dangerous_ root unit of
+// a program that speaks TEMPUS, after the carrier edge (src/shim/bees_tcp_edge.part, carrier_new). The spawns of the
+// session link, the send actor and the connection actor are here, and every first message to them is cast from here,
+// because a call to a dangerous_ unit's function is allowed only inside an FFI worker (E4042) and the carrier's spawn
+// site stays in the root unit (SD-17). Nothing here reads a file or holds a default: every value is an argument (the
+// application passes values).
+//
+// A TEMPUS connection is a PQNoise session: Noise_pqIK_MLKEM1024_AESGCM_SHA512 with the prologue "tempus/2", made by
+// PQC_encrypt's :pqc_session through the session link (src/trust/bees_pq_link.silica with st.ik). A node's identity is
+// an identity in PQC_encrypt's key store, named by its handle (hid); its secret never leaves PQC_encrypt. A dial names
+// the address AND THE PUBLIC KEY of the node it calls: the handshake completes only with the holder of that key.
+//
+// tempus_engine()                       starts PQC_encrypt's actors unless the program has (:pqc_session is registered)
+// tempus_keeper_size()                  the PQNoise connections a node may hold at one time, accepted and dialed
+// tempus_listen(owner, listen, keeper, hid, hs_ms)
+//                                       a listening link on `listen` ("listen:PORT", 127.0.0.1, or "listen:any:PORT");
+//                                       owner gets (:link_up, "port:N") and, per connection, (:accepted, link, _), which it
+//                                       hands to tempus_accept; hs_ms is shuffle_timeout_ms, the bound of each accepted
+//                                       connection's handshake (to the caller's first sealed message)
+// tempus_accept(cfg, link, cid)         the connection actor of an accepted link (dangerous_bees_tempus_conn@tcon, role 2);
+//                                       cfg.ms is the bound from the accept to the close
+// tempus_dial(cfg, addr, pub, req, cid, me, hs_ms)   me: { keeper, hid }, this node's keeper and identity (a function
+//                                       takes at most 8 parameters)
+//                                       one connection to "a.b.c.d:port", whose node holds the key pub (1568 bytes; role
+//                                       0); req is the one request's frame body, or "" to close after admission; hs_ms is
+//                                       shuffle_timeout_ms, the ONE bound from this dial to the close (ruling NQ-14): the
+//                                       carrier's connect budget and the handshake's bound are the same number
+// tempus_dial_to(cfg, addr, pub, req, cid, me, hs_ms, want)
+//                                       tempus_dial for a caller that names the peer it means: want is that peer's id
+//                                       (64 bytes). When the peer admitted at addr has another id the connection
+//                                       closes after admission with the request not sent, and cfg.node is told
+//                                       (:bees, 61, "unexpected_peer", the admitted peer's descriptor, cid, 0, conn).
+//                                       want "" names nobody: that is tempus_dial, which gossip's own dials use
+// tempus_identity_why(hid, pub, id)     "" when the identity under the handle hid has the public key pub and id is that
+//                                       key's SHA-512, else the reason; a node's start asks it (bees_tempus_node.part)
+// tempus_new_identity()                 a provisioning run: one new identity; see the end of this part
+// cfg is the record dangerous_bees_tempus_conn's head describes; cfg.node is told the outcome; cfg.mtok, this node's
+// token, is the payload of the handshake's first message.
+//
+// GENERATED from bees_tempus_link.part.in by tools/bees_pq_gen.py (the link's state is written out). Edit the .in file.
+fn tempus_keeper_size() -> int64 { 80 }
+fn tempus_found(r: (atom, actor_ref)) -> boolean {
+    case r of {
+        (a: atom, _p: actor_ref) -> a == :found
+    }
+}
+fn tempus_engine_up() -> boolean {
+    sequence proc[concurrency]
+        reg: actor_ref <- get_pid_registry();
+        r: (atom, actor_ref) <- call(reg, { op: :lookup, name: :pqc_session, pid: reg } impl ActorMessage {})
+    produces pure tempus_found(r) end
+}
+fn tempus_engine() -> atom {
+    case tempus_engine_up() of {
+        true -> :ok;
+        false -> {
+            sequence proc[concurrency]
+                root: supervisor_ref <- spawn_registered_supervisor(dangerous_PqcEncrypt, 0, :pqc_encrypt, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                ok: atom <- PqcReady@root_ready(root)
+            produces pure ok end
+        }
+    }
+}
+fn tempus_listen(owner: actor_ref, listen: string, keeper: actor_ref, hid: int64, hs_ms: uint64) -> boolean {
+    sequence proc[concurrency]
+        c: dangerous_actor_ref <- carrier_new();
+        ll: actor_ref <- spawn({ owner: actor_ref_of_word(0), car: c, keeper: keeper, id: hid, wl: actor_ref_of_word(0), hs_ms: hs_ms, ik: true }, dangerous_bees_pq_net@pqn, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: boolean <- cast(ll, (:open, owner, listen) impl ActorMessage {})
+    produces pure ok end
+}
+// Ruling NQ-14: shuffle_timeout_ms is ONE bound from the dial (or the accept) to the close. It is turned into a deadline
+// here, once per connection: the value of the monotonic clock, in ms, at which the bound has passed. The link's
+// handshake timer and the connection actor's timer are each armed with what is left of it (the carrier's connect budget
+// is the same number of ms from the same moment), so no stage gets a bound of its own.
+fn tempus_deadline(ms: uint64) -> uint64 {
+    sequence proc[concurrency]
+        m: uint64 <- monotonic_time_uint64()
+    produces pure m / 1000000 + ms end
+}
+// want: the id of the peer a dial means to reach, "" for none and for every accepted connection (the connection actor's
+// head says what it does with it). It is given to the connection actor and kept nowhere else.
+fn tempus_conn_at(cfg: $CFG$, l: actor_ref, role: int64, cid: int64, req: string, addr: string, dl: uint64, want: string) -> boolean {
+    c2: $CFG$ <- { node: cfg.node, mine: cfg.mine, mtok: cfg.mtok, kid: cfg.kid, ppub: cfg.ppub, wl: cfg.wl, now: cfg.now, skew: cfg.skew, count: cfg.count, ms: dl, ext: cfg.ext };
+    sequence proc[concurrency]
+        t: actor_ref <- spawn({ c: l, n: 0 }, dangerous_bees_tempus_conn@ttx, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        k: actor_ref <- spawn({ c: l, tx: t, role: role, cid: cid, req: req, want: want, cfg: c2, v: { asm: t, phase: 0, live: false, down: false, pend: 0, ckey: "", cfp: "", pd: "", nonce: "", k: 0, body: "" } }, dangerous_bees_tempus_conn@tcon, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: boolean <- cast(l, (:open, k, addr) impl ActorMessage {})
+    produces pure ok end
+}
+// an accepted link's connection actor: its bound is cfg.ms from now (the link's own bound began at the accept, an instant
+// earlier, from the same number)
+fn tempus_conn(cfg: $CFG$, l: actor_ref, role: int64, cid: int64, req: string, addr: string) -> boolean {
+    tempus_conn_at(cfg, l, role, cid, req, addr, tempus_deadline(cfg.ms), "")
+}
+fn tempus_accept(cfg: $CFG$, l: actor_ref, cid: int64) -> boolean { tempus_conn(cfg, l, 2, cid, "", "") }
+fn tempus_dial(cfg: $CFG$, addr: string, pub: string, req: string, cid: int64, me: { keeper: actor_ref, hid: int64 }, hs_ms: uint64) -> boolean {
+    tempus_dial_to(cfg, addr, pub, req, cid, me, hs_ms, "")
+}
+fn tempus_dial_to(cfg: $CFG$, addr: string, pub: string, req: string, cid: int64, me: { keeper: actor_ref, hid: int64 }, hs_ms: uint64, want: string) -> boolean {
+    sequence proc[concurrency]
+        dl: uint64 <- tempus_deadline(hs_ms);
+        c: dangerous_actor_ref <- carrier_new();
+        l: actor_ref <- spawn(§NEW(owner: me.keeper, car: c, keeper: me.keeper, role: 0, id: me.hid, peer: pub, fp: "", hs_ms: hs_ms, ct: hs_ms, aud: true, ik: true, tok: cfg.mtok), bees_pq_link@plink, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ok: boolean <- tempus_conn_at(cfg, l, 0, cid, req, addr, dl, want)
+    produces pure ok end
+}
+// ---- the check of a node's identity against PQC_encrypt's key store, before the node starts (as TRUST's check of its
+// keys, trust_link_start). A node is given the handle of its identity, that identity's public key and its peer id as
+// three values; nothing else holds them together. tempus_identity_why(hid, pub, id) asks PQC_encrypt for the public key
+// of the identity under the handle (:pqc_session_identity, asked again while the key store is still reading its file)
+// and for the SHA-512 of the key given, and answers "" when the key under the handle is the key given and the peer id
+// is its SHA-512, else the reason. A wrong value is not a way in (the handshake proves the key, and peers refuse an id
+// that is not the key's): the check says so at the start, in words, and not as peers' refusals later. Two actors, as
+// in TRUST: one asks PQC_encrypt and takes its answers, one holds the outcome for the caller, which asks until it is
+// there. Neither has a registered name, so the check may be made more than once in a program.
+//§ TKS = { ck: int64, why: string }
+//§ TCS = { id: int64, pub: string, pid: string, hold: actor_ref, live: boolean }
+fn tempus_ck_hold(msg: (:ck, int64, string), st: §TKS) -> (:reply, §TKS, §TKS) {
+    nu: §TKS <- case msg of {
+        (:ck, n: int64, w: string) -> case n > 0 of { true -> { ck: n, why: w }; false -> st }
+    };
+    (:reply, nu, nu)
+}
+fn tempus_ck_ask(me: actor_ref, to: atom, op: atom, data: string, key_id: int64) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(to, { op: op, id: 0, reply_to: :none, reply: me, answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: key_id } impl ActorMessage {})
+    produces pure ok end
+}
+fn tempus_ck_tell(st: §TCS, n: int64, why: string) -> §TCS {
+    sequence proc[concurrency]
+        _: §TKS <- call(st.hold, (:ck, n, why) impl ActorMessage {})
+    produces pure { id: st.id, pub: st.pub, pid: st.pid, hold: st.hold, live: false } end
+}
+fn tempus_ck_step(me: actor_ref, msg: §R, st: §TCS) -> §TCS {
+    case msg.op == :pqc_session_identity of {
+        true -> case msg.answer == :pqc_key_store_not_ready of {
+            true -> { sequence _: boolean <- tempus_ck_ask(me, :pqc_session, :pqc_session_identity, "", st.id) produces pure st end };
+            false -> case msg.answer == :pqc_done of {
+                true -> case msg.data == st.pub of {
+                    true -> { sequence _: boolean <- tempus_ck_ask(me, :pqc_hasher, :pqc_sha512, st.pub, 0) produces pure st end };
+                    false -> tempus_ck_tell(st, 2, "the public key given is not the key of the identity that PQC_encrypt's key store holds under the handle given")
+                };
+                false -> case msg.answer == :pqc_key_store_unavailable of {
+                    true -> tempus_ck_tell(st, 2, "PQC_encrypt's key store could not give its records back, so the identity cannot be had in this run; no new identity is to be made in its place");
+                    false -> tempus_ck_tell(st, 2, "PQC_encrypt's key store holds no identity under the handle given")
+                }
+            }
+        };
+        false -> case msg.answer == :pqc_done and msg.data == st.pid of {
+            true -> tempus_ck_tell(st, 1, "");
+            false -> tempus_ck_tell(st, 2, "the peer id given is not the SHA-512 of the public key given")
+        }
+    }
+}
+fn tempus_ck(msg: §R, st: §TCS) -> (:no_reply, §TCS) {
+    sequence proc[concurrency]
+        me: actor_ref <- self();
+        out: §TCS <- tempus_ck_step(me, msg, st);
+        _: atom <- case out.live of { true -> :ok; false -> stop_self(:normal) }
+    produces pure (:no_reply, out) end
+}
+fn tempus_ck_wait(h: actor_ref) -> string {
+    sequence proc[concurrency]
+        a: §TKS <- call(h, (:ck, 0, "") impl ActorMessage {})
+    produces pure case a.ck of {
+        0 -> tempus_ck_wait(h);
+        1 -> "";
+        _: int64 -> a.why
+    } end
+}
+fn tempus_identity_why(hid: int64, pub: string, id: string) -> string {
+    sequence proc[concurrency]
+        _: atom <- tempus_engine();
+        h: actor_ref <- spawn({ ck: 0, why: "" }, tempus_ck_hold, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ck: actor_ref <- spawn({ id: hid, pub: pub, pid: id, hold: h, live: true }, tempus_ck, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- tempus_ck_ask(ck, :pqc_session, :pqc_session_identity, "", hid)
+    produces pure tempus_ck_wait(h) end
+}
+// ---- a provisioning run: one new identity (as TRUST's trust_new_identity). PQC_encrypt makes it and keeps it; the run
+// prints its handle, its public key and its peer id (the SHA-512 of the key, asked of PQC_encrypt's hasher), and ends
+// the program (status 0; 3 when none could be made). main waits with wait_for_exit(). The answers come to the actor
+// registered as bees_tempus_pq_new: id 1 the identity (asked again while the key store is still reading its file),
+// id 2 the SHA-512 of its public key.
+fn tempus_pq_to(to: atom, op: atom, id: int64, data: string) -> boolean {
+    sequence proc[concurrency]
+        ok: boolean <- cast_registered(to, { op: op, id: id, reply_to: :bees_tempus_pq_new, reply: actor_ref_of_word(0), answer: :pqc_request, data: data, key: "", info: "", nonce: "", length: 0, key_id: 0 } impl ActorMessage {})
+    produces pure ok end
+}
+fn tempus_pq_none_made(answer: atom) -> boolean {
+    sequence proc[concurrency, device_io]
+        _: atom <- print("[tempus] no identity could be made: ");
+        _: atom <- print_atom(answer);
+        _: atom <- println("");
+        ok: boolean <- cast_exit(3)
+    produces pure ok end
+}
+fn tempus_pq_was_made(pub: string, handle: int64) -> boolean {
+    sequence proc[device_io]
+        _: atom <- println(concat("[tempus] an identity was made and is kept in PQC_encrypt's key store; handle: ", bees_trust_frame@int_text(handle)));
+        _: atom <- println(concat("[tempus] public key: ", bees_trust_frame@hex(pub)))
+    produces pure tempus_pq_to(:pqc_hasher, :pqc_sha512, 2, pub) end
+}
+fn tempus_pq_id_said(id: string) -> boolean {
+    sequence proc[concurrency, device_io]
+        _: atom <- println(concat("[tempus] peer id: ", bees_trust_frame@hex(id)));
+        ok: boolean <- cast_exit(0)
+    produces pure ok end
+}
+fn tempus_pq_made(msg: §R, st: int64) -> (:no_reply, int64) {
+    sequence
+        _: boolean <- case msg.id == 1 of {
+            true -> case msg.answer == :pqc_key_store_not_ready of {
+                true -> tempus_pq_to(:pqc_session, :pqc_session_new_identity, 1, "");
+                false -> case msg.answer == :pqc_done of {
+                    true -> tempus_pq_was_made(msg.data, msg.key_id);
+                    false -> tempus_pq_none_made(msg.answer)
+                }
+            };
+            false -> tempus_pq_id_said(msg.data)
+        }
+    produces pure (:no_reply, st) end
+}
+fn tempus_new_identity() -> atom {
+    sequence proc[concurrency]
+        _: atom <- tempus_engine();
+        _: actor_ref <- spawn_registered(0, tempus_pq_made, :bees_tempus_pq_new, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- tempus_pq_to(:pqc_session, :pqc_session_new_identity, 1, "")
+    produces pure :ok end
+}

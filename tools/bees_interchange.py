@@ -32,6 +32,14 @@ that machine; (6) each scenario: forwards, the listening side, the dialing side,
 NAME.here.<platform id of this machine>.scout and NAME.there.<platform id of the remote>.scout; (7) the cookie removed on both
 machines, the forwards cancelled, the session closed, a check that no process of the trials is left on the remote.
 
+TRUST (x2) runs over PQNoise session links through PQC_encrypt, as every TRUST node does (roadmap D60). A node's identity is
+made by PQC_encrypt on the machine that holds it, in a provisioning run (`new`) of the program that will use it, and is kept in
+that machine's key store (macOS: the login Keychain; Linux: a software TPM that this driver starts for the run and takes away
+after it). Between (5) and (6) the driver makes four identities on each machine (a: the server; b: the client the whitelist
+lists first; n: listed second, never run; u: not listed), checks each fingerprint against the SHA-512 of its key, and carries
+the PUBLIC keys to the other machine as program arguments. No secret leaves the machine it was made on. At the end the key
+stores are taken away on both machines.
+
 Network paths (the remote machine has a public address; this machine is behind address translation, so the remote cannot dial it):
     direct    a node here dials the remote machine's public address; the listener there binds every IPv4 interface (the language's
               carrier binds 127.0.0.1 or every interface, nothing between) for the seconds the scenario runs
@@ -60,6 +68,7 @@ import n2_live as LIVE  # noqa: E402  (norm_bees, norm_stock: the normalisation 
 import platform_id as P  # noqa: E402
 import run_all_trials as R  # noqa: E402
 import trial_ports as T  # noqa: E402
+import run_trust_pq as PQ  # noqa: E402  (HANDLE, KEY, FP and cleaned: what trials/n6_trust_pq's runner reads and cleans)
 
 X1 = "x1_interchange_beam"
 X2 = "x2_interchange_trust"
@@ -72,9 +81,13 @@ SAFE_PATH = re.compile(r"^[A-Za-z0-9._/~-]+$")
 NODES = {
     X1: {"here": {"hd": ["dangerous_hd"], "hl": ["dangerous_hl"], "el": ["dangerous_el"], "ed": ["dangerous_ed"]},
          "there": {"tl": ["dangerous_tl"], "td": ["dangerous_td"], "el": ["dangerous_el"], "ed": ["dangerous_ed"]}},
-    X2: {"here": {"here": ["dangerous_here_serve", "dangerous_here_call"], "p": ["dangerous_p_pin"], "u": ["dangerous_u_unlisted"]},
-         "there": {"there": ["dangerous_there_serve", "dangerous_there_call"], "p": ["dangerous_p_pin"], "u": ["dangerous_u_unlisted"]}},
+    X2: {"here": {"here": ["dangerous_here_serve", "dangerous_here_call"]},
+         "there": {"there": ["dangerous_there_serve", "dangerous_there_call"]}},
 }
+# x2's identities, made on each machine: name -> the program that makes it and later runs with it (on macOS a key store can
+# be opened only by the program that wrote it). n is listed by the server and never run.
+X2_IDS = (("a", "serve"), ("b", "call"), ("n", "call"), ("u", "call"))
+STORE = "pqc_keys.sildat"
 
 
 def port(trial, offset):
@@ -123,14 +136,16 @@ def scenarios(here_addr=None):
     direct_t = f"direct: the client (here) dials THERE_IPV4:{t0}; node there listens on 0.0.0.0:{t0}"
     fwd_t = (f"direct: the client (there) dials HERE_IPV4:{t1}; node here listens on 0.0.0.0:{t1}" if back else
              f"ssh -R forward: the client (there) dials 127.0.0.1:{t1} on its machine, carried to node here, which listens on 127.0.0.1:{t1}")
-    for name, node, exe, done in (("calls", None, None, "scenario done"), ("wrong_pin", "p", "dangerous_p_pin", "pin done"),
-                                  ("unlisted", "u", "dangerous_u_unlisted", "unlisted done")):
-        # ---- TRUST over mutual TLS 1.3: a call set each way, a wrong pin each way, a certificate no whitelist lists each way
+    for name, presents, pinned in (("calls", "b", "a"), ("wrong_pin", "b", "n"), ("unlisted", "u", "a")):
+        # ---- TRUST over PQNoise pqKK (trials/n6_trust_pq's programs and scenario set): a call set each way; a client that
+        # pins the server's address to another node's key each way; a client no whitelist lists each way. `presents` is the
+        # client's identity; `pinned` is whose key it pins to the server's address (a: the server's own; n: node n's)
         out.append(dict(trial=X2, name=f"here_{name}", kind="trust_pair", server=("there", "there", "dangerous_there_serve"),
-                        client=("here", node or "here", exe or "dangerous_here_call"), done=done, direct=t0, forwards=[], path=direct_t))
+                        client=("here", "here", "dangerous_here_call"), presents=presents, pinned=pinned, done="scenario done",
+                        direct=t0, forwards=[], path=direct_t))
         out.append(dict(trial=X2, name=f"there_{name}{sfx}", kind="trust_pair", server=("here", "here", "dangerous_here_serve"),
-                        client=("there", node or "there", exe or "dangerous_there_call"), done=done, direct=None,
-                        direct_back=t1 if back else None, forwards=[] if back else [("R", t1)], path=fwd_t))
+                        client=("there", "there", "dangerous_there_call"), presents=presents, pinned=pinned, done="scenario done",
+                        direct=None, direct_back=t1 if back else None, forwards=[] if back else [("R", t1)], path=fwd_t))
     if back:
         # the other scenarios are the ordinary run's (and node here's client entry would print another listen address in this mode)
         out = [s for s in out if s.get("direct_back")]
@@ -174,7 +189,11 @@ def norm_beam_pair(lines, rc, marker, there_host="", there_ip="", here_ip=""):
     return out + [f"exit={rc}"]
 
 
-def norm_trust(lines, rc, there_host="", there_ip="", here_ip=""):
+def norm_trust(lines, rc, there_host="", there_ip="", here_ip="", ids=None):
+    """A TRUST program's output: what trials/n6_trust_pq's runner cleans (wall-clock values; each fingerprint, which is new in
+    every run, written as `<fp of NAME>`), then the machines' names and addresses."""
+    if ids:
+        lines = PQ.cleaned("\n".join(lines) + "\n", ids).split("\n")
     out = norm_text(lines, there_host, there_ip, here_ip)
     while out and out[-1] == "":
         out.pop()
@@ -367,18 +386,21 @@ def tree_hash(paths):
     return h.hexdigest()
 
 
-NODE_INPUTS = re.compile(r"^(Makefile|.*\.in|node\..*|.*\.trust|trust_whitelist\.config)$")
+NODE_INPUTS = re.compile(r"^(Makefile|.*\.in|node\..*|.*\.trust)$")
 
 
 def node_stamp(trial, node, machine, compiler_id):
-    """What a node's build depends on: BEES's sources and generators, the roles, the node's own tracked files, the certificates,
-    the make variables and the compiler of the machine that builds it."""
+    """What a node's build depends on: BEES's sources and generators, the roles, the node's own tracked files, the make
+    variables and the compiler of the machine that builds it; for x2 also the PQC_encrypt release that is installed."""
     common = ["src/inter_nodal", "src/shim", "src/trust", "native/src", "native/tls", "native/trust", "native/macos", "native/linux", "native/Makefile", "native/bees_platform.h",
               "tools/silica.mk", "tools/trial.mk", "tools/platform.mk", "tools/topo_silica_config.sh", "tools/bees_conf.py", "tools/bees_config.py",
               "tools/bees_config_beam.py", "tools/bees_config_trust.py", "tools/bees_edge_gen.py", "tools/bees_trust_gen.py", "tools/bees_dist_gen.py",
-              "trials/n2_dist/roles", "trials/n2_live/roles", "trials/n4_trust_tls/roles", f"trials/{trial}/roles"]
+              "trials/n2_dist/roles", "trials/n2_live/roles"]
     if trial == X2:
-        common.append(f"trials/{trial}/certs")
+        common += ["src/config", "trials/n6_trust_pq/roles", "trials/n6_trust_pq/lib/n3_demo.silica", f"trials/{trial}/x2_roles.py",
+                   "tools/bees_pqc.py", "tools/pqc_trial.mk", "tools/bees_pq_gen.py", "silica.bom"]
+    else:
+        common.append(f"trials/{trial}/roles")
     h = hashlib.sha256(tree_hash(common).encode())
     nd = os.path.join(ROOT, "trials", trial, "nodes", node)
     for f in sorted(os.listdir(nd)):
@@ -391,8 +413,6 @@ def node_stamp(trial, node, machine, compiler_id):
 def build_machine(machine, trials, compiler_id, rebuild, log, problems):
     vars_ = " ".join(shlex.quote(v) for v in machine.make_vars)
     steps = [f"make -C native {vars_}"]
-    if X2 in trials:
-        steps.append(f"make -C native tls {vars_} && grep -q '^ok ' native/build/tls.status")
     for s in steps:
         rc, _ = machine.run(s, log)
         if rc != 0:
@@ -431,6 +451,9 @@ class Run:
         self.results = []      # (trial, scenario, side, platform, status, note)
         self.nodes = []        # every Node started, for cleanup
         self.cookie = None
+        self.m = {}
+        self.ids = {"here": {}, "there": {}}     # x2: side -> identity name -> {handle, key, fp}
+        self.tcti = {}                           # x2: side -> the PQC_TPM_TCTI of the software TPM started there (Linux)
         self.log_dir = os.path.join(ROOT, "trial_runs", "interchange-" + time.strftime("%Y%m%d-%H%M%S"))
 
     # ---- machines
@@ -521,12 +544,69 @@ class Run:
                 f.write(text)
 
     def sync(self, log):
-        mine = ["--include", "/trials/x[0-9]*_interchange_*/nodes/*/dangerous_exposure_source",
+        # x1's nodes keep a tracked link to native/dangerous_exposure_source; x2's is made on each machine (tools/bees_pqc.py
+        # prepare), and so are its roles and its identities' directories
+        mine = ["--include", f"/trials/{X1}/nodes/*/dangerous_exposure_source",
                 "--exclude", "/trials/x[0-9]*_interchange_*/nodes/*/dangerous_*", "--exclude", "/trials/x[0-9]*_interchange_*/build/",
-                "--exclude", STAMP]
+                "--exclude", f"/trials/{X2}/nodes/*/ids/", "--exclude", f"/trials/{X2}/nodes/*/roles/", "--exclude", STAMP]
         excl = [x for e in R.SYNC_EXCLUDES for x in ("--exclude", e)] + [x for e in R.exe_excludes() for x in ("--exclude", e)]
         cmd = ["rsync", "-a", "--delete", "-e", f"ssh -S {self.session.ctl} -o BatchMode=yes"] + mine + excl + [ROOT + "/", f"{self.host.conn}:{self.host.path}/"]
         return R.run_step(cmd, log)
+
+    # ---- x2's identities
+    def ids_dir(self, side, name=""):
+        return f"trials/{X2}/nodes/{side}/ids" + (f"/{name}" if name else "")
+
+    def tpm_env(self, side):
+        return {"PQC_TPM_TCTI": self.tcti[side]} if side in self.tcti else {}
+
+    def make_identities(self, log):
+        """Each machine makes its four identities (X2_IDS) with the programs that will use them. Returns the problems."""
+        problems = []
+        for side in ("here", "there"):
+            m = self.m[side]
+            m.run(f"rm -rf {self.ids_dir(side)} && mkdir -p " + " ".join(self.ids_dir(side, n) for n, _ in X2_IDS), log)
+            if "linux" in m.pid:
+                rc, out = m.run(f"bash ext/PQC_encrypt/tools/swtpm.sh start {self.ids_dir(side)}/.swtpm", log)
+                tcti = out.strip().split("\n")[-1] if out.strip() else ""
+                if rc != 0 or not tcti.startswith("swtpm:"):
+                    problems.append(f"[{side}] no software TPM could be started for the key stores (swtpm and swtpm-tools are needed); see {log}")
+                    continue
+                self.tcti[side] = tcti
+            env = " ".join(f"{k}={shlex.quote(v)}" for k, v in self.tpm_env(side).items())
+            for name, prog in X2_IDS:
+                rc, out = m.run(f"cd {self.ids_dir(side, name)} && {env} ../../dangerous_{side}_{prog} new < /dev/null", log, timeout=180)
+                out = out.replace("\r\n", "\n")
+                h, k, f = PQ.HANDLE.search(out), PQ.KEY.search(out), PQ.FP.search(out)
+                if not (h and k and f):
+                    problems.append(f"[{side}] node {name} made no identity (exit {rc}); see {log}")
+                    continue
+                if hashlib.sha512(bytes.fromhex(k.group(1))).hexdigest() != f.group(1):
+                    problems.append(f"[{side}] node {name}: the fingerprint printed is not the SHA-512 of the public key printed")
+                    continue
+                self.ids[side][name] = {"handle": h.group(1), "key": k.group(1), "fp": f.group(1)}
+            print(f"[{side}] {X2}: {len(self.ids[side])} of {len(X2_IDS)} identities made" + (" (software TPM)" if side in self.tcti else ""), flush=True)
+        return problems
+
+    def forget_identities(self):
+        """The key stores taken away on both machines (macOS: their keys in the Keychain too), and the software TPM stopped."""
+        for side, m in self.m.items():
+            try:
+                stores = " ".join(f"{self.ids_dir(side, n)}/{STORE}" for n, _ in X2_IDS)
+                env = " ".join(f"{k}={shlex.quote(v)}" for k, v in self.tpm_env(side).items())
+                rc, out = m.run(f"s=''; for f in {stores}; do [ -f $f ] && s=\"$s $f\"; done; [ -z \"$s\" ] || {env} python3 tools/bees_pqc.py forget $s", timeout=120)
+                if rc != 0:
+                    print(f"[{side}] {X2}: the key stores were NOT all taken away:\n{out}", flush=True)
+                if side in self.tcti:
+                    m.run(f"bash ext/PQC_encrypt/tools/swtpm.sh stop {self.ids_dir(side)}/.swtpm", timeout=30)
+                m.run(f"rm -rf {self.ids_dir(side)}", timeout=30)
+            except (subprocess.SubprocessError, OSError):
+                print(f"[{side}] {X2}: the key stores could not be taken away (the machine did not answer)", flush=True)
+
+    def scenario_ids(self, sc):
+        """the identities of a trust_pair, by the names the outputs use: a is the server's; b, n and u are the client machine's"""
+        ss, cs = sc["server"][0], sc["client"][0]
+        return {"a": self.ids[ss]["a"], "b": self.ids[cs]["b"], "n": self.ids[cs]["n"], "u": self.ids[cs]["u"]}
 
     # ---- one scenario
     def exe(self, trial, node, exe):
@@ -592,14 +672,18 @@ class Run:
     def trust_pair(self, sc):
         ss, sn, se = sc["server"]
         cs, cn, ce = sc["client"]
-        cwd, cmd = self.exe(sc["trial"], sn, se)
-        srv = self.start(ss, cwd, cmd, cap=120)
-        if not srv.wait_for("[trust] listening on ", 20):
+        ids = self.scenario_ids(sc)
+        # trials/n6_trust_pq/roles/keys.role: HANDLE FP, then for each peer its fingerprint and public key. The server lists b
+        # and n; the client pins one key to the server's address
+        sargs = [ids["a"]["handle"], ids["a"]["fp"], ids["b"]["fp"], ids["b"]["key"], ids["n"]["fp"], ids["n"]["key"]]
+        me, pin = ids[sc["presents"]], ids[sc["pinned"]]
+        cargs = [me["handle"], me["fp"], pin["fp"], pin["key"]]
+        srv = self.start(ss, self.ids_dir(ss, "a"), [f"../../{se}"] + sargs, env=self.tpm_env(ss), cap=120)
+        if not srv.wait_for("[trust] listening on ", 30):
             rc = srv.quit() if srv.p.poll() is None else srv.wait(5)
             return {ss: (srv.text(), rc), cs: ([], "not started")}
         time.sleep(0.5)
-        cwd, cmd = self.exe(sc["trial"], cn, ce)
-        cli = self.start(cs, cwd, cmd, cap=120)
+        cli = self.start(cs, self.ids_dir(cs, sc["presents"]), [f"../../{ce}"] + cargs, env=self.tpm_env(cs), cap=120)
         cli.wait_for(sc["done"], 60)
         cli.wait_quiet(1.0)
         crc = cli.quit()
@@ -647,7 +731,7 @@ class Run:
             elif sc["kind"] == "erl":
                 normed = norm_erl_bees(lines, rc, self.there_host, self.there_ip) if side == sc["bees"][0] else LIVE.norm_stock(lines, rc)
             else:
-                normed = norm_trust(lines, rc, self.there_host, self.there_ip, self.here_addr)
+                normed = norm_trust(lines, rc, self.there_host, self.there_ip, self.here_addr, self.scenario_ids(sc))
             base = os.path.join(tdir, f"{name}.{side}")
             with open(base + ".raw", "w") as f:
                 f.write("\n".join(lines) + f"\n@exit={rc}\n")
@@ -677,8 +761,15 @@ class Run:
         try:
             self.there_ip = socket.gethostbyname(self.there_host)
         except OSError as e:
-            print(f"interchange: FAIL: {self.there_host} does not resolve here ({e})")
-            return 1
+            # the hosts file may name an alias of the user's ssh configuration: ssh says which host that is
+            named = ssh_hostname(self.host.conn)
+            try:
+                self.there_ip = socket.gethostbyname(named) if named else ""
+            except OSError:
+                self.there_ip = ""
+            if not self.there_ip:
+                print(f"interchange: FAIL: {self.there_host} does not resolve here ({e}), and ssh's configuration names no host for it that does")
+                return 1
         ok, why = self.session.open()
         if not ok:
             print(f"interchange: FAIL: no ssh session to {self.host.conn} (key-based, batch mode): {why}")
@@ -715,6 +806,8 @@ class Run:
                 t.start()
             for t in ths:
                 t.join()
+            if not problems and X2 in trials:
+                problems = self.make_identities(os.path.join(self.log_dir, "identities.log"))
             if problems:
                 for pr in problems:
                     print("interchange: FAIL:", pr)
@@ -725,6 +818,8 @@ class Run:
             for n in self.nodes:
                 n.stop()
             self.session.cancel_all()
+            if X2 in trials:
+                self.forget_identities()
             for name in ("cookie", "cookie_args"):
                 try:
                     os.remove(os.path.join(ROOT, "trials", X1, name))
@@ -750,6 +845,18 @@ class Run:
         bad = len(self.results) - good
         print(f"\ninterchange: {good} passed, {bad} failed" if not self.args.record else f"\ninterchange: {good} goldens recorded, {bad} failed")
         return 0 if bad == 0 and self.results else 1
+
+
+def ssh_hostname(conn):
+    """the host name ssh would connect to for CONN (`ssh -G`: the configuration as ssh reads it; nothing is connected), or """""
+    try:
+        r = subprocess.run(["ssh", "-G", conn], capture_output=True, text=True, timeout=20)
+    except (subprocess.SubprocessError, OSError):
+        return ""
+    for line in r.stdout.split("\n"):
+        if line.startswith("hostname "):
+            return line.split(" ", 1)[1].strip()
+    return ""
 
 
 def pick_host(hosts, here):

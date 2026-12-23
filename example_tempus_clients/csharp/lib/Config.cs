@@ -20,13 +20,16 @@ namespace Bees.Tempus
         public StoreConfig(int capacity, int shuffleLength, long tickMs) { Capacity = capacity; ShuffleLength = shuffleLength; TickMs = tickMs; }
     }
 
-    /// <summary>One sentinel a node joins through. CertName names an entry of the node's tempus whitelist.</summary>
+    /// <summary>
+    /// One sentinel a node joins through: an address AND a key, because a tempus/2 connection is dialed to a key.
+    /// KeyName names an entry of the node's tempus whitelist, which holds the sentinel's public key.
+    /// </summary>
     public sealed class SentinelAddress
     {
         public string Host { get; }
         public int Port { get; }
-        public string CertName { get; }
-        public SentinelAddress(string host, int port, string certName) { Host = host; Port = port; CertName = certName; }
+        public string KeyName { get; }
+        public SentinelAddress(string host, int port, string keyName) { Host = host; Port = port; KeyName = keyName; }
         public string Address => Host + ":" + Port;
     }
 
@@ -45,9 +48,11 @@ namespace Bees.Tempus
     /// listenAddress     the address the node listens on, an IPv4 literal or a host name; port its port
     /// sentinels         the sentinels the node joins through, 1 to 16; empty only for a first sentinel
     /// edge, bridge, sentinel   the three stores
-    /// producerKid, producerKey   the one current producer key: its kid (1 to 64 bytes) and the 32 raw bytes of the key
-    /// whitelist         the tempus whitelist: by name, the certificate of each bridge and sentinel this node accepts,
-    ///                   in the order that the audit lines count entries in
+    /// producerKid, producerKey   the one current producer key: its kid (1 to 64 bytes) and the 2592 raw bytes of the
+    ///                   key (ML-DSA-87)
+    /// whitelist         the tempus whitelist: by name, the public key (ML-KEM-1024, 1568 bytes) of each bridge and
+    ///                   sentinel this node accepts, in the order that the audit lines count entries in. An entry's
+    ///                   peer id is the SHA-512 of its key
     /// shuffleTimeoutMs  ONE bound for a whole connection, from the dial or the accept to the close
     /// inflightMax       accepted connections at once
     /// clockSkewMs       the clock difference allowed when a token's time is judged
@@ -60,7 +65,7 @@ namespace Bees.Tempus
     ///                   (TempusNode.Serve); null is none, the default of design 11. On a tempus node only edgeSpec may
     ///                   be other than none (ruling NQ-26); on a sentinel all three are none (ruling NQ-27)
     /// termDepthMax      the nesting limit of a whole call, cast or result frame, 1 to 128 (ruling NQ-28); required when
-    ///                   a spec is not none; null otherwise means 6, the literal of tempus/1, which is no default of the
+    ///                   a spec is not none; null otherwise means 6, the literal of tempus/2, which is no default of the
     ///                   key: such a node takes a call frame exactly as it takes every other frame
     /// </summary>
     public sealed class TempusConfig
@@ -74,7 +79,7 @@ namespace Bees.Tempus
         public StoreConfig Sentinel { get; }
         public byte[] ProducerKid { get; }
         public byte[] ProducerKey { get; }
-        public IReadOnlyList<KeyValuePair<string, Certificate>> Whitelist { get; }
+        public IReadOnlyList<KeyValuePair<string, byte[]>> Whitelist { get; }
         public long ShuffleTimeoutMs { get; }
         public int InflightMax { get; }
         public long ClockSkewMs { get; }
@@ -90,7 +95,7 @@ namespace Bees.Tempus
         public int? TermDepthMax { get; }
 
         public TempusConfig(string role, string listenAddress, int port, IReadOnlyList<SentinelAddress> sentinels, StoreConfig edge, StoreConfig bridge,
-                            StoreConfig sentinel, byte[] producerKid, byte[] producerKey, IReadOnlyList<KeyValuePair<string, Certificate>> whitelist,
+                            StoreConfig sentinel, byte[] producerKid, byte[] producerKey, IReadOnlyList<KeyValuePair<string, byte[]>> whitelist,
                             long shuffleTimeoutMs, int inflightMax, long clockSkewMs, string clockBack, long? clockBackLimitS, string clockFail,
                             long clockReadMs, long joinRetryInitialMs, long joinRetryMaxMs,
                             PermissionSpec edgeSpec = null, PermissionSpec bridgeSpec = null, PermissionSpec sentinelSpec = null, int? termDepthMax = null)
@@ -166,25 +171,26 @@ namespace Bees.Tempus
             why = StoreWhy("edge", Edge) ?? StoreWhy("bridge", Bridge) ?? StoreWhy("sentinel", Sentinel);
             if (why != null) return why;
             if (ProducerKid == null || ProducerKid.Length < 1 || ProducerKid.Length > 64) return "tempus.producer_key: the kid is not 1 to 64 bytes";
-            if (ProducerKey == null || ProducerKey.Length != 32) return "tempus.producer_key: the public key is not 32 bytes as 64 hex digits";
+            if (ProducerKey == null || ProducerKey.Length != Crypto.ProducerPubBytes) return "tempus.producer_key: the public key is not 2592 bytes";
             var sentinels = Sentinels ?? Array.Empty<SentinelAddress>();
-            var whitelist = Whitelist ?? Array.Empty<KeyValuePair<string, Certificate>>();
+            var whitelist = Whitelist ?? Array.Empty<KeyValuePair<string, byte[]>>();
+            foreach (var w in whitelist)
+                if (w.Value == null || w.Value.Length != Crypto.PubBytes) return "tempus.whitelist_key_dir: \"" + w.Key + "\": a public key is an ML-KEM-1024 public key (1568 bytes)";
             if (sentinels.Count == 0)
             {
                 if (Role != "sentinel") return "tempus.sentinels: required unless the node is the first sentinel (role sentinel)";
             }
             else
             {
-                if (sentinels.Count > 16) return "tempus.sentinels: expected a list of 1 to 16 {Host, Port, CertName}";
+                if (sentinels.Count > 16) return "tempus.sentinels: expected a list of 1 to 16 {Host, Port, KeyName}";
                 foreach (var s in sentinels)
                 {
                     string k = Addresses.Kind(s.Host ?? "");
                     if (k != "ipv4" && k != "name") return "tempus.sentinels: \"" + s.Host + "\" is not an IPv4 literal or a host name";
                     why = Int("sentinels", s.Port, 1, 65535);
                     if (why != null) return why;
-                    // not a refusal of tools/bees_tempus_conf.py, which does not read the whitelist: section 11 says CertName
-                    // names an entry of the tempus whitelist, and a sentinel that is not in it could never be admitted
-                    if (!whitelist.Any(w => w.Key == s.CertName)) return "tempus.sentinels: \"" + s.CertName + "\" names no entry of the tempus whitelist";
+                    // a sentinel is dialed to the key its KeyName names, and is admitted because that key's peer id is in the whitelist
+                    if (!whitelist.Any(w => w.Key == s.KeyName)) return "tempus.sentinels: \"" + s.KeyName + "\" names no public key of the tempus whitelist";
                 }
             }
             // rulings NQ-26 and NQ-27 of 2026-11-30: who may be given a spec other than none
@@ -205,7 +211,7 @@ namespace Bees.Tempus
         {
             string why = Refusal();
             if (why != null) return why;
-            return Boot.Why(Array.IndexOf(new[] { "edge", "bridge", "sentinel" }, Role) + 1, identity.PeerId.Length, identity.Pub, 32, identity.Token,
+            return Boot.Why(Array.IndexOf(new[] { "edge", "bridge", "sentinel" }, Role) + 1, identity.PeerId.Length, identity.Pub, identity.Token,
                 ProducerKid.Length, ProducerKey.Length, InflightMax, ShuffleTimeoutMs, JoinRetryInitialMs, JoinRetryMaxMs, SkewSeconds,
                 (Whitelist?.Count ?? 0) * 128, new[] { Edge, Bridge, Sentinel }, Array.IndexOf(new[] { "follow", "hold", "stop" }, ClockBack) + 1,
                 ClockBackLimitS ?? 0, Array.IndexOf(new[] { "continue", "pause" }, ClockFail) + 1, ClockReadMs, DepthMax);
@@ -244,29 +250,31 @@ namespace Bees.Tempus
     {
         /// <summary>
         /// Why the Silica node refuses to start from its arguments alone (bees_tempus_node@boot_why), the same checks
-        /// in the same order with the same texts; null when it may start. The numbers are the Silica node's: typ 1
+        /// in the same order with the same texts (but for the identity's: see below); null when it may start. The numbers are the Silica node's: typ 1
         /// edge, 2 bridge, 3 sentinel; back 1 follow, 2 hold, 3 stop; fail 1 continue, 2 pause. stores holds the edge,
         /// bridge and sentinel store. The node's token is judged as far as its structure, its type and its key. (The
+        /// Silica node's identity is a handle in PQC_encrypt's key store; this extension's is a key object, so the
+        /// handle is not among the arguments. The
         /// Silica node's refusal of an externally driven node on an address that is not loopback has no place here:
         /// this extension has no externally driven node.) depth is term_depth_max as the node is passed it (6 without
         /// the key).
         /// </summary>
-        public static string Why(int typ, int idBytes, byte[] pub, int seedBytes, byte[] token, int kidBytes, int producerKeyBytes, long inflightMax,
+        public static string Why(int typ, int idBytes, byte[] pub, byte[] token, int kidBytes, int producerKeyBytes, long inflightMax,
                                  long shuffleTimeoutMs, long joinInitialMs, long joinMaxMs, long skew, int whitelistHexChars, IReadOnlyList<StoreConfig> stores,
                                  int back, long backLimit, int fail, long clockReadMs, long depth = 6)
         {
             if (typ < 1 || typ > 3) return "the node's type is not edge, bridge or sentinel";
-            if (idBytes != 64 || pub.Length != 32 || seedBytes != 32) return "the identity is not a 64-byte peer id, a 32-byte key and a 32-byte seed";
+            if (idBytes != 64 || pub.Length != Crypto.PubBytes) return "the identity is not a 64-byte peer id and a 1568-byte public key";
             Token t;
             try { t = Frames.ReadToken(token); } catch (Refused e) { return "the node's token does not read: " + e.Why; }
             if (Frames.PeerTypes.ToList().IndexOf(t.Typ) + 1 != typ) return "the node's token is for another peer type than the node's";
             if (!t.Sub.AsSpan().SequenceEqual(pub)) return "the node's token names another key";
-            if (kidBytes < 1 || kidBytes > 64 || producerKeyBytes != 32) return "the producer key is not a kid of 1 to 64 bytes and a 32-byte key";
+            if (kidBytes < 1 || kidBytes > 64 || producerKeyBytes != Crypto.ProducerPubBytes) return "the producer key is not a kid of 1 to 64 bytes and a 2592-byte key";
             if (inflightMax < 1 || inflightMax > 64) return "inflight_max is not 1 to 64";
             if (shuffleTimeoutMs < 1) return "shuffle_timeout_ms is below 1";
             if (joinInitialMs < 1 || joinMaxMs < joinInitialMs) return "the join's initial delay is below 1 or above its maximum";
             if (skew < 0) return "clock_skew is below 0";
-            if (whitelistHexChars % 128 != 0) return "the tempus whitelist is not 128 hex characters per certificate";
+            if (whitelistHexChars % 128 != 0) return "the tempus whitelist is not 128 hex characters per peer id";
             for (int i = 0; i < stores.Count; i++)
             {
                 var s = stores[i];

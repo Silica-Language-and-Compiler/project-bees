@@ -16,13 +16,12 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 LEAF_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ROLES := $(LEAF_DIR)/roles
-N4_ROLES := $(BEES_ROOT)/trials/n4_trust_tls/roles
 GEN := $(BEES_ROOT)/tools/bees_trust_gen.py
-EDGE := python3 "$(GEN)" edge --link pq
+EDGE := python3 "$(GEN)" edge
 GENERATED := dangerous_s_main dangerous_s_negative dangerous_c_scenario dangerous_c_negative
 TRIAL_GENERATED_UNITS := $(GENERATED:=.silica)
 _ := $(shell cd "$(LEAF_DIR)" && python3 "$(GEN)" mfa -o lib demo.trust && \
-	$(EDGE) dangerous_s_main dangerous_s_main.silica $(ROLES)/keys.role $(ROLES)/server.role $(N4_ROLES)/operator_none.role && \
+	$(EDGE) dangerous_s_main dangerous_s_main.silica $(ROLES)/keys.role $(ROLES)/server.role $(ROLES)/operator_none.role && \
 	$(EDGE) dangerous_s_negative dangerous_s_negative.silica $(ROLES)/keys.role $(ROLES)/server.role $(ROLES)/operator_reset.role && \
 	$(EDGE) dangerous_c_scenario dangerous_c_scenario.silica $(ROLES)/keys.role $(ROLES)/client_common.role $(ROLES)/client_scenario.role && \
 	$(EDGE) dangerous_c_negative dangerous_c_negative.silica $(ROLES)/keys.role $(ROLES)/client_common.role $(ROLES)/client_negative.role)

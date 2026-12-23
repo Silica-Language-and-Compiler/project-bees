@@ -4,8 +4,11 @@
 // that takes its sources, and is refused on an address that is not loopback.
 //
 //   tempus-node-trial KEY=VALUE ...
-//     role=edge|sentinel  port=N  seed=FIRST_BYTE  token=TYP:NBF:EXP  cert=PEM_FILE (optional: else one is made)
-//     sentinels=127.0.0.1:PORT,...  whitelist=PEM_FILE,...  stores=CAP/LEN,CAP/LEN,CAP/LEN (edge, bridge, sentinel)
+//     role=edge|sentinel  port=N  seed=FIRST_BYTE  token=TYP:NBF:EXP
+//     sentinels=127.0.0.1:PORT/KEYFILE,...  whitelist=KEYFILE,...  (KEYFILE: an ML-KEM-1024 public key, 1568 bytes, as
+//       3136 hex digits: a sentinel is an address and its key, and the whitelist is the keys of the bridges and
+//       sentinels this node accepts, numbered in the order given)
+//     stores=CAP/LEN,CAP/LEN,CAP/LEN (edge, bridge, sentinel)
 //     inflight_max=N  shuffle_timeout_ms=N  clock_back=...  clock_back_limit_s=N  clock_fail=...  draws=3,0,7
 //     join_retry=INITIAL/MAX  now=SECONDS (optional: the first reading; without it the clock cannot be read at start)
 //     term_depth_max=N (optional: the nesting limit of a call or cast frame; 6 without it)
@@ -20,13 +23,13 @@
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
-use tempus::crypto::{certificate_der, hex};
+use tempus::crypto::{hex, unhex};
 use tempus::node::clock::{ClockBack, ClockFail};
 use tempus::node::config::{NodeIdentity, PeerType, Sentinel, Spec, StoreConfig, TempusConfig};
 use tempus::node::sources::{Sources, TimerPurpose};
 use tempus::node::{NodeEvent, TempusNode};
 use tempus_testing::sources::{ListRandom, ManualClock, ManualTimers};
-use tempus_testing::{fixture_key, fixture_seed, make_test_token, test_certificate};
+use tempus_testing::{fixture_kem, fixture_key, make_test_token};
 
 fn fail(text: &str) -> ! {
     eprintln!("tempus-node-trial: {}", text);
@@ -40,8 +43,12 @@ fn say(line: &str) {
     let _ = out.flush();
 }
 
-fn certificate(path: &str) -> Vec<u8> {
-    std::fs::read_to_string(path).ok().and_then(|t| certificate_der(&t)).unwrap_or_else(|| fail(&format!("no certificate in {}", path)))
+fn public_key(path: &str) -> Vec<u8> {
+    let text: String = std::fs::read_to_string(path).unwrap_or_else(|_| fail(&format!("cannot read {}", path))).split_whitespace().collect();
+    match unhex(&text) {
+        Some(b) if b.len() == 1568 => b,
+        _ => fail(&format!("{} does not hold an ML-KEM-1024 public key (1568 bytes as 3136 hex digits)", path)),
+    }
 }
 
 fn test_token(text: &str, sub: &[u8]) -> Vec<u8> {
@@ -67,7 +74,7 @@ fn main() {
     let number = |key: &str| -> i64 { need(key).parse().unwrap_or_else(|_| fail(&format!("{} is not a number", key))) };
     let role = PeerType::from_name(&format!("tempus_{}", need("role"))).unwrap_or_else(|| fail("role"));
     let first: u8 = need("seed").parse().unwrap_or_else(|_| fail("seed"));
-    let key = fixture_key(first);
+    let key = Arc::new(fixture_kem(first));
     let back = ClockBack::from_name(&need("clock_back")).unwrap_or_else(|| fail("the clock's choices"));
     let clock_fail = ClockFail::from_name(&need("clock_fail")).unwrap_or_else(|| fail("the clock's choices"));
     let sizes: Vec<Vec<i64>> = need("stores").split(',').map(|s| s.split('/').filter_map(|n| n.parse().ok()).collect()).collect();
@@ -81,15 +88,16 @@ fn main() {
     let port = number("port");
     let list = |key: &str| -> Vec<String> { given.get(key).map(|v| v.split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect()).unwrap_or_default() };
     let sentinels = list("sentinels").iter().map(|text| {
-        let (host, p) = text.split_once(':').unwrap_or_else(|| fail("sentinels"));
-        Sentinel { host: host.to_string(), port: p.parse().unwrap_or(0) }
+        let (at, keyfile) = text.split_once('/').unwrap_or_else(|| fail("sentinels"));
+        let (host, p) = at.split_once(':').unwrap_or_else(|| fail("sentinels"));
+        Sentinel { host: host.to_string(), port: p.parse().unwrap_or(0), key: public_key(keyfile) }
     }).collect();
     // the timers never run by themselves, so the tick and clock periods are only values that pass the bounds
     let store = |k: usize| StoreConfig { capacity: sizes[k][0], shuffle_length: sizes[k][1], tick_ms: 1000 };
     let config = TempusConfig {
         role, listen_address: "127.0.0.1".into(), port, sentinels, edge: store(0), bridge: store(1), sentinel: store(2),
         producer_kid: b"k1".to_vec(), producer_key: fixture_key(0).public().to_vec(),
-        whitelist: list("whitelist").iter().map(|p| certificate(p)).collect(),
+        whitelist: list("whitelist").iter().map(|p| public_key(p)).collect(),
         shuffle_timeout_ms: number("shuffle_timeout_ms"), inflight_max: number("inflight_max"), clock_skew_ms: 10000,
         clock_back: back, clock_back_limit_s: given.get("clock_back_limit_s").map(|_| number("clock_back_limit_s")),
         clock_fail, clock_read_ms: 1000, join_retry_initial_ms: retry[0], join_retry_max_ms: retry[1],
@@ -97,12 +105,7 @@ fn main() {
         edge_spec: Spec::None, bridge_spec: Spec::None, sentinel_spec: Spec::None,
         term_depth_max: given.get("term_depth_max").map(|_| number("term_depth_max")),
     };
-    let cert = match given.get("cert") {
-        Some(path) => certificate(path),
-        None => test_certificate(&key, "bees tempus trial node", 1).unwrap_or_else(|_| fail("the certificate")),
-    };
-    let identity = NodeIdentity { seed: fixture_seed(first), certificate_der: cert, token: test_token(&need("token"), key.public()),
-                                  address: format!("127.0.0.1:{}", port) };
+    let identity = NodeIdentity { key: key.clone(), token: test_token(&need("token"), key.public()), address: format!("127.0.0.1:{}", port) };
     let clock = Arc::new(ManualClock::new(given.get("now").and_then(|n| n.parse().ok())));
     let timers = Arc::new(ManualTimers::new());
     let draws = need("draws").split(',').filter_map(|n| n.parse().ok()).collect();

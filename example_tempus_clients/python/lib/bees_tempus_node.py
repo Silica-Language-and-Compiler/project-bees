@@ -22,7 +22,8 @@ file is written after it, decision for decision: it reads its clock, listens whe
 through its sentinels with one sample request per store, ticks each store on its own timer and shuffles with the
 oldest entry, answers the shuffles and samples of admitted peers from its stores, and tells its application what the
 Silica node tells its application. Its lines (the node's own and the audit lines) have the Silica node's wording, so
-that an operator can compare the two.
+that an operator can compare the two. An audit line about a connection names the PROVEN peer (proven16, below): the
+SHA-512 of the key the pqIK handshake proved, never the id an advert or a frame states.
 
 Threads. One thread, the node's, owns all of the node's state and runs every decision; nothing else touches the
 stores. Each connection has a thread of its own for its blocking reads and writes, and tells the node thread what
@@ -47,7 +48,8 @@ from bees_tempus_admission import Verifier, token_rules
 from bees_tempus_codec import (ATOM_CHARS_MAX, DEPTH_CEILING, Atom, ENTRIES_MAX, NODE_ATOMS, Refused, TYPES,
                                check_descriptor, frame, kind_at, kind_of, parse_request, peer_id, read_body, read_token, request_args,
                                result_frame, sample, sample_reply, shuffle, shuffle_reply, why_refused, why_refused_at)
-from bees_tempus_peer import ROTATED_TEXT, Ended, Identity, TlsRefused, Wire, admit, read_frame, tls_available, tls_open
+from bees_tempus_peer import (ROTATED_TEXT, Ended, Identity, LinkRefused, Wire, admit, pq_available, pq_open, read_frame,
+                              rotated_or)
 from bees_tempus_store import Store
 
 # the node's clock states (bees_tempus_node@clock_turn)
@@ -194,8 +196,16 @@ def peer8(pid):
 
 
 def peer16(d):
-    """the first 16 hex digits of a descriptor's id, as the audit lines show a peer; "-" when there is none"""
+    """the first 16 hex digits of a descriptor's id; "-" when there is none"""
     return "-" if d is None else d[Atom("id")][:8].hex()
+
+
+def proven16(pid):
+    """a peer as an audit line names it: the first 16 hex digits of its PROVEN id, the SHA-512 of the ML-KEM-1024 key
+    the pqIK handshake proved it holds (peer_id(link.peer_key)); "-" while no handshake has completed. Never the id of
+    an advert, a descriptor or a frame: a caller could otherwise write another peer's id into this node's log (the
+    owner's decision of 2026-12-22; the rule is the Silica node's, src/tempus/dangerous_bees_tempus_conn.silica)"""
+    return "-" if pid is None else bytes(pid)[:8].hex()
 
 
 def view_line(store, entries):
@@ -335,7 +345,7 @@ class ServedCall:
       run()          the node runs the exported function in a thread of its own
     There is no fourth answer: a tempus node has no TRUST side. kind is "call" or "cast"; export, args and mfa say what
     was called. peer_id and peer_type say who called: peer_id is the admitted caller's peer id, the SHA-512 of the
-    Ed25519 key it proved in the TLS handshake (64 bytes), the id admission established and never one a frame or an
+    ML-KEM-1024 key it proved in the handshake (64 bytes), the id admission established and never one a frame or an
     advert claims; peer_type is the caller's type as its token states it ("tempus_edge", "tempus_bridge" or
     "tempus_sentinel")."""
 
@@ -553,7 +563,7 @@ class Node:
       log        a function of one line of text, for the node's own lines and its audit lines; when it is not given
                  the lines go to standard output, as the Silica node's do
       clock, timers, random    for tests only: see the module's text. An application passes none of them.
-      atoms      the atoms the application's program holds beyond the 68 of a production node (NODE_ATOMS), as a
+      atoms      the atoms the application's program holds beyond the 66 of a production node (NODE_ATOMS), as a
                  Silica program lists them in its atoms file: the names of the functions it calls and the atoms their
                  arguments and results carry. A frame naming an atom the node does not hold is refused as unknown_atom
                  before its kind is looked at. The names of `serving`'s exports, and their atoms, are held anyway.
@@ -589,13 +599,13 @@ class Node:
         self.clock = clock if clock is not None else SystemClock()
         self.timers = timers if timers is not None else ThreadTimers()
         self.random = random if random is not None else SecureRandom()
-        why = tls_available()
+        why = pq_available()
         if why:
             raise self._boot_refused(why)
         try:
-            self.identity = Identity(config.identity_certfile, config.identity_keyfile, token, address)
+            self.identity = Identity(config.identity_keyfile, token, address)
         except (OSError, ValueError) as exc:
-            raise self._boot_refused("this node's TEMPUS certificate or key could not be loaded: %s" % exc)
+            raise self._boot_refused("this node's TEMPUS identity key could not be loaded: %s" % exc)
         why = _own_token_why(token, config.typ, self.identity.pub)
         if not why and not (isinstance(address, str) and 3 <= len(address.encode()) <= 261):
             why = "the node's address is not 3 to 261 bytes"
@@ -635,8 +645,9 @@ class Node:
         self._say("tempus: boot refused: " + why)
         return BootRefused(why)
 
-    def _audit(self, event, peer, what, cid):
-        self._say("[tempus audit] %s peer=%s %s %s" % (event, peer16(peer), what, cid))
+    def _audit(self, event, pid, what, cid):
+        """one audit line about a connection. pid is the peer's PROVEN id (proven16), None before the handshake"""
+        self._say("[tempus audit] %s peer=%s %s %s" % (event, proven16(pid), what, cid))
 
     def _tell(self, name, **values):
         try:
@@ -693,10 +704,10 @@ class Node:
         self._post(lambda: self._token(token))
 
     def set_producer_key(self, kid, public_key):
-        """The producer's new current key (ruling NQ-5): kid 1 to 64 bytes, key 32 bytes."""
+        """The producer's new current key (ruling NQ-5): kid 1 to 64 bytes, key 2592 bytes (ML-DSA-87)."""
         kid = kid.encode() if isinstance(kid, str) else bytes(kid)
-        if not 1 <= len(kid) <= 64 or len(public_key) != 32:
-            raise ValueError("the producer key is not a kid of 1 to 64 bytes and a 32-byte key")
+        if not 1 <= len(kid) <= 64 or len(public_key) != 2592:
+            raise ValueError("the producer key is not a kid of 1 to 64 bytes and a 2592-byte key")
         self._post(lambda: self._key(kid, bytes(public_key)))
 
     def peers(self, store):
@@ -729,9 +740,9 @@ class Node:
                     raise RuntimeError("the node is not running")
 
     def sample(self, store, n):
-        """Up to n descriptors of one store (at most its shuffle length), drawn as the node draws a tempus/1 sample it
+        """Up to n descriptors of one store (at most its shuffle length), drawn as the node draws a tempus/2 sample it
         is asked for: how an application finds a callee, with pick_peer (ruling NQ-24; the Silica application asks its
-        own node over tempus/1). Empty when the store is empty or no draws can be had. It waits for the node's thread:
+        own node over tempus/2). Empty when the store is empty or no draws can be had. It waits for the node's thread:
         do not call it from the on_event function."""
         if store not in TYPES:
             raise ValueError("store is a peer type")
@@ -902,14 +913,17 @@ class Node:
         t.start()
 
     # ---- an accepted connection (its own thread)
-    def _open(self, sock, snap, cid, server):
-        """the TLS handshake with its audit line; None when it failed"""
+    def _open(self, sock, snap, cid, server, key=None):
+        """the PQNoise handshake with its audit line; None when it failed"""
         try:
-            link = tls_open(sock, snap.identity, server, snap.deadline)
-        except TlsRefused as why:
-            self._audit(why.event, None, why.what, cid)
+            link = pq_open(sock, snap.identity, server, snap.deadline, key)
+        except LinkRefused as why:
+            # a connection that ends before its first sealed message leaves no line, as on the Silica node: until then
+            # nothing says who the peer is, and anyone can open and close a connection
+            if why.event != "closed_by_peer":
+                self._audit(why.event, None, why.what, cid)
             return None
-        self._audit("tls_established", None, link.established(), cid)
+        self._audit("pq_established", None, link.established(), cid)
         return link
 
     def _serve(self, sock, snap, cid, role):
@@ -928,8 +942,11 @@ class Node:
         link = self._open(sock, snap, cid, True)
         if link is None:
             return
-        wire = Wire(link.tls, snap.deadline)
+        wire = Wire(link.session, snap.deadline)
+        # the proven peer: every audit line of this connection names it from here on, whatever its advert claims
+        pid = peer_id(link.peer_key)
         if role:
+            # peer=-, as on the Silica node, which closes such a connection before it has the key of the handshake
             self._audit(role, None, {
                 "inflight_refused": "more accepted connections than inflight_max: closed at once",
                 "clock_refused": "the system clock cannot be read: closed at once",
@@ -937,15 +954,10 @@ class Node:
             wire.close()
             return
         try:
-            nonce = self.random.bytes(32)
-            if nonce is None or len(nonce) != 32:
-                self._audit("internal_error", None, "random bytes refused", cid)
-                wire.close()
-                return
-            peer = admit(wire, link, snap.identity, snap.verifier, nonce,
-                         lambda d: self._audit("key_rotated", d, ROTATED_TEXT, cid), snap.atoms)
-            self._audit("admitted", peer.d, self._how(peer), cid)
-            body = read_frame(wire, "request", peer.d, True)
+            peer = admit(wire, link, snap.identity, snap.verifier,
+                         lambda d: self._audit("key_rotated", pid, ROTATED_TEXT, cid), snap.atoms)
+            self._audit("admitted", pid, self._how(peer), cid)
+            body = rotated_or(read_frame(wire, "request", peer.d, True), "request", peer.d, snap.atoms)
             kind = kind_of(body, snap.atoms)
             fields = None
             if kind == "shuffle":
@@ -964,15 +976,15 @@ class Node:
             if why.event == "key_rotated":
                 pass                             # its line was written when the frame went out
             elif why.event != "key_rotated_received":
-                self._audit(why.event, why.peer, why.what, cid)
+                self._audit(why.event, pid, why.what, cid)
             else:
-                self._audit("key_rotated", why.peer, why.what, cid)
+                self._audit("key_rotated", pid, why.what, cid)
                 self._post(lambda: self._tell("key_rotated", kid=why.kid, dialed=False))
-            if self._table is not None and why.event not in _NOT_SCORED and len(getattr(link, "cert_pub", b"") or b"") == 32:
+            if self._table is not None and why.event not in _NOT_SCORED and len(link.peer_key) == 1568:
                 # ruling NQ-19: a node that serves calls raises the score of a peer its connection refused. The id is
-                # the SHA-512 of the key of the peer's TLS certificate, never the advert's word; the descriptor goes
+                # the SHA-512 of the key of the handshake, never the advert's word; the descriptor goes
                 # with it only once the peer's token verified
-                event, pid, d = why.event, peer_id(link.cert_pub), (why.peer if why.proved else None)
+                event, d = why.event, (why.peer if why.proved else None)
                 self._post(lambda: self._peer_refused(event, pid, d, cid))   # bound here: `why` ends with this block
             wire.close()
             return
@@ -994,7 +1006,7 @@ class Node:
     @staticmethod
     def _how(peer):
         return "%s, %s" % (peer.typ, "tempus whitelist entry %d" % peer.index if peer.index >= 0
-                           else "token and proof of possession")
+                           else "token and handshake")
 
     def _closed(self):
         self.live -= 1
@@ -1024,7 +1036,7 @@ class Node:
         well-formed request; nothing is scored and no forbidden guard is applied."""
         depth = self.c.depth
         if not kind_at(body, depth, self.atoms):
-            self._audit("protocol_error", peer.d, "not a request: " + why_refused_at(body, depth, self.atoms), cid)
+            self._audit("protocol_error", peer.d[Atom("id")], "not a request: " + why_refused_at(body, depth, self.atoms), cid)
             reply(None)
             if self._table is not None:
                 self._table.conn_refused("protocol_error", peer.d[Atom("id")], _token_exp(peer.d), self.now, self._ms(), cid)
@@ -1033,9 +1045,9 @@ class Node:
             try:
                 r = parse_request(body, depth, self.atoms)
             except Refused as why:
-                self._audit("protocol_error", peer.d, str(why), cid)
+                self._audit("protocol_error", peer.d[Atom("id")], str(why), cid)
             else:
-                self._audit("permission_denied", peer.d, r.mfa, cid)
+                self._audit("permission_denied", peer.d[Atom("id")], r.mfa, cid)
             reply(None)
             return
         self._rq_served(body, peer, cid, reply)
@@ -1126,9 +1138,9 @@ class Node:
             return
         self.dialed += 1
         cid = "d%d" % self.dialed
-        addr, pid = callee[Atom("addr")].decode("ascii"), callee[Atom("id")]
+        addr, pid, key = callee[Atom("addr")].decode("ascii"), callee[Atom("id")], callee[Atom("pub")]
         self._say("call: to %s at %s %s" % (peer8(pid), addr, cid))
-        self._dial(addr, request, cid, self.c.stores[store]["shuffle_length"],
+        self._dial(addr, key, request, cid, self.c.stores[store]["shuffle_length"],
                    lambda what, value, peer, sent: self._called(store, tag, pid, addr, cid, what, value, peer, sent), expect=pid)
 
     def _called(self, store, tag, pid, addr, cid, what, value, peer, sent):
@@ -1177,7 +1189,7 @@ class Node:
         out = s.request(peer.d[Atom("id")], received) if len(received) <= s.count else None
         self._refill(typ, "reply")
         if out is None:
-            self._audit("shuffle_refused", None, "the store refused the frame", cid)
+            self._audit("shuffle_refused", peer.d[Atom("id")], "the store refused the frame", cid)
             return None
         self._changed(typ, before)
         return shuffle_reply(typ, [(age, d) for (_i, d, age) in out])
@@ -1187,7 +1199,7 @@ class Node:
             _k, fields = read_body(body, ENTRIES_MAX)
             _k, fields = read_body(body, self.c.stores[fields["store"]]["shuffle_length"])
         except Refused as why:
-            self._audit("protocol_error", peer.d, str(why), cid)
+            self._audit("protocol_error", peer.d[Atom("id")], str(why), cid)
             return None
         typ = fields["store"]
         out = self.stores[typ].sample(fields["n"])
@@ -1263,7 +1275,8 @@ class Node:
         addr = addr.decode("ascii")
         self._say("%s at %s %s" % (head, addr, cid))
         body = shuffle(typ, [(age, dd) for (_i, dd, age) in buffer])
-        self._dial(addr, body, cid, self.stores[typ].count, lambda what, value, peer, sent: self._shuffle_done(typ, cid, what, value))
+        self._dial(addr, d[Atom("pub")], body, cid, self.stores[typ].count,
+                   lambda what, value, peer, sent: self._shuffle_done(typ, cid, what, value))
 
     def _shuffle_failed(self, typ):
         s = self.stores[typ]
@@ -1306,11 +1319,11 @@ class Node:
             return
         self.dialed += 1
         cid = "d%d" % self.dialed
-        addr = self.c.sentinels[x // 2][0]
+        addr, key = self.c.sentinels[x // 2][0], self.c.sentinels[x // 2][2]
         count = self.stores[typ].count
         self._say("join: asking the sentinel at %s for %s %s" % (addr, typ, cid))
         self.join_pending.add(typ)
-        self._dial(addr, sample(typ, count), cid, count,
+        self._dial(addr, key, sample(typ, count), cid, count,
                    lambda what, value, peer, sent: self._join_done(store, x, cid, what, value, peer))
 
     def _join_done(self, store, x, cid, what, value, peer):
@@ -1369,48 +1382,45 @@ class Node:
     # ---- a dialed connection: `done(what, value, peer, sent)` runs on the node's thread with ("reply", body, Admitted)
     # or ("failed", the event, None); sent says whether the request had been sent (a callee that fails after it is not
     # lost: ruling NQ-24)
-    def _dial(self, addr, request, cid, count, done, expect=None):
-        """expect: the callee's id for a call (the request goes to that peer or to no one); None for gossip's own
+    def _dial(self, addr, key, request, cid, count, done, expect=None):
+        """key: the public key of the peer dialed (a tempus/2 connection is dialed to a key: a sentinel's is in the
+        configuration, any other peer's in its descriptor). expect: the callee's id for a call (the request goes to that peer or to no one); None for gossip's own
         dials (a shuffle or a join takes any admitted peer)"""
         snap = self._snapshot(count, time.monotonic() + self.c.shuffle_timeout_ms / 1000.0)
-        self._spawn(lambda: self._dialing(addr, request, cid, snap, done, expect))
+        self._spawn(lambda: self._dialing(addr, key, request, cid, snap, done, expect))
 
-    def _dialing(self, addr, request, cid, snap, done, expect):
+    def _dialing(self, addr, key, request, cid, snap, done, expect):
         state = {"sent": False}
         try:
-            what, value, peer = self._dialing_in(addr, request, cid, snap, state, expect)
+            what, value, peer = self._dialing_in(addr, key, request, cid, snap, state, expect)
         except Exception as exc:                 # a fault of this module, never the peer's doing
             self._say("tempus: internal error on %s: %s: %s" % (cid, type(exc).__name__, exc))
             what, value, peer = "failed", "internal_error", None
         sent = state["sent"]
         self._post(lambda: done(what, value, peer, sent))
 
-    def _dialing_in(self, addr, request, cid, snap, state, expect):
+    def _dialing_in(self, addr, key, request, cid, snap, state, expect):
         host, _, port = addr.rpartition(":")
         try:
             sock = socket.create_connection((host, int(port)), timeout=max(0.001, snap.deadline - time.monotonic()))
         except OSError:
             return "failed", "connect_failed", None
-        link = self._open(sock, snap, cid, False)
+        link = self._open(sock, snap, cid, False, key)
         if link is None:
             return "failed", "connect_failed", None
-        wire = Wire(link.tls, snap.deadline)
+        wire = Wire(link.session, snap.deadline)
+        pid = peer_id(link.peer_key)             # the proven peer: the SHA-512 of the key that was dialed
         try:
-            nonce = self.random.bytes(32)
-            if nonce is None or len(nonce) != 32:
-                self._audit("internal_error", None, "random bytes refused", cid)
-                wire.close()
-                return "failed", "internal_error", None
-            peer = admit(wire, link, snap.identity, snap.verifier, nonce,
-                         lambda d: self._audit("key_rotated", d, ROTATED_TEXT, cid), snap.atoms)
-            self._audit("admitted", peer.d, self._how(peer), cid)
-            # the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+            peer = admit(wire, link, snap.identity, snap.verifier,
+                         lambda d: self._audit("key_rotated", pid, ROTATED_TEXT, cid), snap.atoms)
+            self._audit("admitted", pid, self._how(peer), cid)
+            # the id admission established (SHA-512 of the handshake's key, checked against the advert), never one a frame claims
             if expect is not None and peer.d[Atom("id")] != bytes(expect):
                 wire.close()
                 return "failed", "unexpected_peer", peer
             wire.send(frame(request))
             state["sent"] = True
-            body = read_frame(wire, "reply", peer.d, True)
+            body = rotated_or(read_frame(wire, "reply", peer.d, True), "reply", peer.d, snap.atoms)
             kind = kind_of(body, snap.atoms)
             if kind in ("shuffle_reply", "sample_reply"):
                 try:
@@ -1426,12 +1436,12 @@ class Node:
         except Ended as why:
             wire.close()
             if why.event == "key_rotated_received":
-                self._audit("key_rotated", why.peer, why.what, cid)
+                self._audit("key_rotated", pid, why.what, cid)
                 self._post(lambda: self._tell("key_rotated", kid=why.kid, dialed=True))
                 return "failed", "key_rotated", None
             if why.event == "key_rotated":
                 return "failed", "key_rotated_sent", None
-            self._audit(why.event, why.peer, why.what, cid)
+            self._audit(why.event, pid, why.what, cid)
             return "failed", why.event, None
         wire.close()
         return "reply", body, peer

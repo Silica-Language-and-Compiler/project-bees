@@ -12,7 +12,7 @@ use tempus::node::config::*;
 use tempus::node::sources::{Sources, TimerPurpose};
 use tempus::node::{NodeEvent, TempusNode};
 use tempus_testing::sources::{ListRandom, ManualClock, ManualTimers};
-use tempus_testing::{fixture_identity, fixture_key, fixture_seed, make_test_token, test_certificate};
+use tempus_testing::{fixture_identity, fixture_kem, fixture_key, make_test_token};
 use tempus_tests::goldens;
 
 // ---------------------------------------------------------------- the clock, against trials/t0_tempus_clock
@@ -103,11 +103,16 @@ fn the_system_clock_is_whole_seconds_and_present() {
 }
 
 // ---------------------------------------------------------------- configuration
+/// A sentinel at this address with the TEST ONLY key of seed 128...
+fn sentinel_at(host: &str, port: i64) -> Sentinel {
+    Sentinel { host: host.into(), port, key: fixture_kem(128).public().to_vec() }
+}
+
 fn good_config() -> TempusConfig {
     let s = StoreConfig { capacity: 4, shuffle_length: 2, tick_ms: 1000 };
-    TempusConfig { role: PeerType::Edge, listen_address: "127.0.0.1".into(), port: 25790, sentinels: vec![Sentinel { host: "127.0.0.1".into(), port: 25791 }],
+    TempusConfig { role: PeerType::Edge, listen_address: "127.0.0.1".into(), port: 25790, sentinels: vec![sentinel_at("127.0.0.1", 25791)],
                    edge: StoreConfig { capacity: 4, shuffle_length: 3, tick_ms: 1000 }, bridge: s, sentinel: s, producer_kid: b"k1".to_vec(),
-                   producer_key: fixture_key(0).public().to_vec(), whitelist: vec![], shuffle_timeout_ms: 2000, inflight_max: 4, clock_skew_ms: 10000,
+                   producer_key: fixture_key(0).public().to_vec(), whitelist: vec![fixture_kem(128).public().to_vec()], shuffle_timeout_ms: 2000, inflight_max: 4, clock_skew_ms: 10000,
                    clock_back: ClockBack::Follow, clock_back_limit_s: None, clock_fail: ClockFail::Pause, clock_read_ms: 1000,
                    join_retry_initial_ms: 200, join_retry_max_ms: 800, edge_spec: Spec::None, bridge_spec: Spec::None, sentinel_spec: Spec::None,
                    term_depth_max: None }
@@ -127,7 +132,10 @@ fn the_refusals_of_the_silica_configuration_in_the_same_words() {
     refused("role bridge", "bridge needs mode tempus-trust", |c| c.role = PeerType::Bridge);
     refused("capacity 257", "tempus.edge.capacity: 257 is above 256 (bounds 1 to 256; never clamped)", |c| c.edge.capacity = 257);
     refused("shuffle length 5 of capacity 4", "tempus.edge.shuffle_length: 5 is above the capacity 4", |c| c.edge.shuffle_length = 5);
-    refused("a key of 31 bytes", "32 bytes", |c| c.producer_key = vec![0; 31]);
+    refused("a producer key of 2591 bytes", "tempus.producer_key: the public key is not 2592 bytes", |c| c.producer_key = vec![0; 2591]);
+    refused("an Ed25519 producer key", "tempus.producer_key: the public key is not 2592 bytes", |c| c.producer_key = vec![0; 32]);
+    refused("a whitelist entry that is no key", "tempus.whitelist: an entry is not an ML-KEM-1024 public key (1568 bytes)", |c| c.whitelist.push(vec![0; 64]));
+    refused("a sentinel with no key", "tempus.sentinels: the key of \"127.0.0.1:25791\" is not an ML-KEM-1024 public key (1568 bytes)", |c| c.sentinels[0].key.clear());
     refused("join maximum below the initial", "tempus.join_retry_max_ms: below join_retry_initial_ms", |c| c.join_retry_max_ms = 150);
     refused("no sentinels, an edge", "tempus.sentinels: required unless the node is the first sentinel", |c| c.sentinels.clear());
     let mut first = good_config();
@@ -190,9 +198,9 @@ fn every_bound_of_the_design_on_both_sides() {
     refused("capacity 0", "tempus.sentinel.capacity: 0 is below 1", |c| c.sentinel.capacity = 0);
     refused("an empty kid", "tempus.producer_key: the kid is not 1 to 64 bytes", |c| c.producer_kid.clear());
     refused("a kid of 65 bytes", "tempus.producer_key: the kid is not 1 to 64 bytes", |c| c.producer_kid = vec![b'k'; 65]);
-    refused("17 sentinels", "1 to 16", |c| c.sentinels = vec![Sentinel { host: "127.0.0.1".into(), port: 1 }; 17]);
-    refused("a sentinel by name", "is not an IPv4 literal", |c| c.sentinels = vec![Sentinel { host: "s.example".into(), port: 1 }]);
-    refused("a sentinel's port 0", "tempus.sentinels: 0 is below 1", |c| c.sentinels = vec![Sentinel { host: "127.0.0.1".into(), port: 0 }]);
+    refused("17 sentinels", "1 to 16", |c| c.sentinels = vec![sentinel_at("127.0.0.1", 1); 17]);
+    refused("a sentinel by name", "is not an IPv4 literal", |c| c.sentinels = vec![sentinel_at("s.example", 1)]);
+    refused("a sentinel's port 0", "tempus.sentinels: 0 is below 1", |c| c.sentinels = vec![sentinel_at("127.0.0.1", 0)]);
     refused("an IPv6 listen address", "tempus.listen_address", |c| c.listen_address = "::1".into());
 }
 
@@ -215,9 +223,7 @@ struct Made {
 fn make(token: Vec<u8>, manual: bool, draws: Vec<i64>, change: impl Fn(&mut TempusConfig)) -> Made {
     let mut c = good_config();
     change(&mut c);
-    let key = fixture_key(32);
-    let identity = NodeIdentity { seed: fixture_seed(32), certificate_der: test_certificate(&key, "bees tempus test node", 2).unwrap(), token,
-                                  address: format!("127.0.0.1:{}", c.port) };
+    let identity = NodeIdentity { key: Arc::new(fixture_kem(32)), token, address: format!("127.0.0.1:{}", c.port) };
     let lines = Arc::new(Mutex::new(Vec::new()));
     let sink = lines.clone();
     let say: tempus::node::Lines = Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string()));
@@ -235,7 +241,7 @@ fn make(token: Vec<u8>, manual: bool, draws: Vec<i64>, change: impl Fn(&mut Temp
 }
 
 fn token_of(first: u8, typ: &str, nbf: i64, exp: i64) -> Vec<u8> {
-    make_test_token(&fixture_key(0), "k1", fixture_key(first).public(), typ, nbf, exp).unwrap()
+    make_test_token(&fixture_key(0), "k1", fixture_kem(first).public(), typ, nbf, exp).unwrap()
 }
 
 fn boot(what: &str, want: &str, token: Vec<u8>, manual: bool, change: impl Fn(&mut TempusConfig)) {
@@ -254,18 +260,18 @@ fn the_boot_refusals() {
     let good = || token_of(32, "tempus_edge", 1000, 2000);
     boot("a good start", "", good(), false, |_| {});
     boot("capacity", "tempus.edge.capacity: 0 is below 1 (bounds 1 to 256; never clamped)", good(), false, |c| c.edge.capacity = 0);
-    boot("producer", "tempus.producer_key: the public key is not 32 bytes", good(), false, |c| c.producer_key = vec![1, 2, 3]);
+    boot("producer", "tempus.producer_key: the public key is not 2592 bytes", good(), false, |c| c.producer_key = vec![1, 2, 3]);
     boot("token of another type", "the node's token is for another peer type than the node's", token_of(32, "tempus_sentinel", 1000, 2000), false, |_| {});
     boot("token of another key", "the node's token names another key", token_of(64, "tempus_edge", 1000, 2000), false, |_| {});
     let mut cut = good();
-    cut.truncate(100);
+    cut.truncate(cut.len() - 3);
     boot("a token that does not read", "the node's token does not read: truncated", cut, false, |_| {});
     boot("a test node on loopback", "", good(), true, |_| {});
     boot("a test node off loopback", "an externally driven node on a listen address that is not loopback", good(), true, |c| c.listen_address = "0.0.0.0".into());
     boot("a bridge", "tempus.role: bridge needs mode tempus-trust (a bridge runs TRUST and TEMPUS); this extension has no TRUST side and cannot be a bridge",
          token_of(32, "tempus_bridge", 1000, 2000), false, |c| c.role = PeerType::Bridge);
     // the texts that are the Silica node's own are those trials/c4_tempus_boot recorded
-    let recorded: Vec<String> = goldens("c4_tempus_boot", "dangerous_token").into_iter().chain(goldens("c4_tempus_boot", "dangerous_any"))
+    let recorded: Vec<String> = goldens("c4_tempus_boot", "boot.token").into_iter().chain(goldens("c4_tempus_boot", "boot.any"))
         .flat_map(|(_, t)| t.lines().map(|l| l.to_string()).collect::<Vec<_>>()).collect();
     for text in ["the node's token is for another peer type than the node's", "an externally driven node on a listen address that is not loopback"] {
         assert!(recorded.contains(&format!("tempus: boot refused: {}", text)), "trials/c4_tempus_boot recorded: {}", text);
@@ -283,13 +289,12 @@ fn wait_for(m: &Made, what: &str) {
 }
 
 fn client_options() -> DialOptions {
-    DialOptions { timeout: Duration::from_secs(5), nonce: None, shuffle_length: 3, verify_entries: true, expect: None }
+    DialOptions { timeout: Duration::from_secs(5), shuffle_length: 3, verify_entries: true }
 }
 
 #[test]
 fn a_node_in_this_process_served_by_hand() {
     // a first sentinel on 127.0.0.1, its clock 1500, its timers and draws the test's
-    let cert = test_certificate(&fixture_key(32), "bees tempus test node", 2).unwrap();
     let (port, other_port) = (free_port(), free_port());
     let at = format!("127.0.0.1:{}", port);
     let m = make(token_of(32, "tempus_sentinel", 1000, 2000), true, vec![0, 1, 2, 3], |c| {
@@ -302,12 +307,14 @@ fn a_node_in_this_process_served_by_hand() {
     node.start();
     wait_for(&m, "join: no sentinel is configured");
     assert!(matches!(m.events.recv_timeout(Duration::from_secs(2)), Ok(NodeEvent::Listening { .. })));
-    let verifier = Verifier::new(fixture_key(0).public().to_vec(), b"k1".to_vec(), Arc::new(|| 1500), 10, Some(vec![tempus::crypto::sha512(&cert)]));
-    let edge = |first: u8| fixture_identity(first, "tempus_edge", 1000, 2000, Some("127.0.0.1:25799"), "k1", None, None).unwrap();
+    let verifier = Verifier::new(fixture_key(0).public().to_vec(), b"k1".to_vec(), Arc::new(|| 1500), 10, Some(vec![node.peer_id().to_vec()]));
+    let key = node.public_key().to_vec();
+    let edge = |first: u8| fixture_identity(first, "tempus_edge", 1000, 2000, Some("127.0.0.1:25799"), "k1", None).unwrap();
+    let e8 = tempus::crypto::hex(&edge(64).peer_id()[..8]);
     // a sample: the sentinel answers with nothing and then holds the asker
-    let out = dial(&at, &edge(64), &verifier, &frames::sample("tempus_edge", 3).unwrap(), client_options());
+    let out = dial(&at, &key, &edge(64), &verifier, &frames::sample("tempus_edge", 3).unwrap(), client_options());
     assert_eq!(out.line(), format!("reply sample_reply entries=[] store=tempus_edge peer={} typ=tempus_sentinel", tempus::crypto::hex(&node.peer_id()[..8])));
-    let out = dial(&at, &edge(96), &verifier, &frames::sample("tempus_edge", 3).unwrap(), client_options());
+    let out = dial(&at, &key, &edge(96), &verifier, &frames::sample("tempus_edge", 3).unwrap(), client_options());
     match out.frame {
         Some(Frame::SampleReply { entries, .. }) => assert_eq!(entries.iter().map(|e| e.d.id.clone()).collect::<Vec<_>>(), vec![edge(64).peer_id()]),
         other => panic!("a sample reply was due: {:?}", other),
@@ -315,20 +322,20 @@ fn a_node_in_this_process_served_by_hand() {
     assert_eq!(node.peers(PeerType::Edge, 2).len(), 2, "the application gets peers of a store");
     assert_eq!(node.peers(PeerType::Bridge, 2).len(), 0);
     // a call: a node that serves no call refuses it as an unpermitted function (ruling NQ-25), and keeps no score
-    let out = dial(&at, &edge(64), &verifier, &frames::call_frame("call", b"1", "m", "f", &[1]).unwrap(), client_options());
+    let out = dial(&at, &key, &edge(64), &verifier, &frames::call_frame("call", b"1", "m", "f", &[1]).unwrap(), client_options());
     assert_eq!((out.what.as_str(), out.stage.as_str()), ("closed", "reply"));
-    wait_for(&m, "[tempus audit] permission_denied peer=1fae2ad7f75a0ded m:f/1 a");
+    wait_for(&m, &format!("[tempus audit] permission_denied peer={} m:f/1 a", e8));
     assert!(!m.lines.lock().unwrap().iter().any(|l| l.contains("bridge_score") || l.contains("request_refused")));
     // a raw tick frame: a frame of no kind to a node that holds no test atom
     let tick = tempus::etf::etf_encode(&tempus::etf::Term::map(vec![("t", tempus::etf::Term::atom("tick")), ("store", tempus::etf::Term::atom("tempus_edge"))])).unwrap();
-    let out = dial(&at, &edge(64), &verifier, &tick, client_options());
+    let out = dial(&at, &key, &edge(64), &verifier, &tick, client_options());
     assert_eq!((out.what.as_str(), out.stage.as_str()), ("closed", "reply"));
-    wait_for(&m, "protocol_error peer=1fae2ad7f75a0ded not a request: unknown_atom");
+    wait_for(&m, &format!("protocol_error peer={} not a request: unknown_atom", e8));
     // the clock cannot be read: under pause every accepted connection is closed at once
     m.clock.set(None);
     assert!(m.timers.fire(TimerPurpose::ClockRead));
     wait_for(&m, "clock: the system clock could not be read: the node admits no connection and does not tick until it is read again");
-    let out = dial(&at, &edge(64), &verifier, &frames::sample("tempus_edge", 3).unwrap(), client_options());
+    let out = dial(&at, &key, &edge(64), &verifier, &frames::sample("tempus_edge", 3).unwrap(), client_options());
     assert_eq!((out.what.as_str(), out.stage.as_str()), ("closed", "advert"));
     wait_for(&m, "clock_refused peer=- the system clock cannot be read: closed at once");
     m.clock.set(Some(1501));
@@ -361,7 +368,7 @@ fn a_node_in_this_process_served_by_hand() {
 fn a_reply_must_be_the_reply_of_its_request() {
     use tempus::client::check_reply;
     let smp = frames::sample("tempus_edge", 2).unwrap();
-    let me = fixture_identity(64, "tempus_edge", 1000, 2000, Some("127.0.0.1:1"), "k1", None, None).unwrap();
+    let me = fixture_identity(64, "tempus_edge", 1000, 2000, Some("127.0.0.1:1"), "k1", None).unwrap();
     let e = me.entry(1).unwrap();
     let reply = |f: Frame| check_reply(&smp, &f).err().map(|e| e.0);
     assert_eq!(reply(Frame::SampleReply { store: "tempus_edge".into(), entries: vec![e.clone(), e.clone()] }), None);

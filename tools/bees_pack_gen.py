@@ -456,7 +456,7 @@ class Unit:
         w(f"//   a record that fails its check, (:read_failed, :corrupt)                               (:error, ...)")
         w(f"//   a log that does not start at record 0 (a damaged first block: the carrier drops the block without a report)  (:error, ...)")
         w(f"// After its one message the actor holds the empty collection again: no configuration value, and so no secret, stays in it.")
-        w("use carrier;")
+        w("use Carrier;")
         w("use wireframe;")
         w(f"use bees_cfg_{mode};")
         w(f"module dangerous_bees_cfg_{mode}_store;")

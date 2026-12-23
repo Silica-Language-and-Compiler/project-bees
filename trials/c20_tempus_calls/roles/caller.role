@@ -12,19 +12,13 @@
 //   demo:pass/1    the same with a cast of demo:note/1. A cast has no reply: the node reports `closed`, the callee
 //                  not removed, and the application counts that as the cast's end
 // One request at a time: a second one while the first is on its way is failed at once.
-// A test program: externally driven, with the test unit; its clock starts at tempus_ids@now() (1500). Role edge, stores
+// A test program: externally driven, with the test unit; its clock starts at the NOW it is told (1500). Role edge, stores
 // of capacity 4 (shuffle length 3, 2, 2), inflight_max 4, shuffle_timeout_ms 6000 (the bound of a whole call on the
 // caller's side, above node B's call timeout of 2000 ms). term_depth_max 12. Bounds (ruling NQ-29): score limit 20,
 // table of 8, 100 requests per peer per hour, 2 in flight per peer, 4 in total, call timeout 5000 ms.
 // The client part's connection to the node's own address has the number 900: its lines end in d900 and are taken out
 // of the golden by the trial's Makefile, because that connection's two ends are in one process and their lines race.
 //$ KA = { node: actor_ref, cl: actor_ref, rq: actor_ref, args: string, kind: int64, busy: boolean }
-fn say(s: string) -> atom {
-    sequence proc[device_io]
-        _: atom <- println(s)
-    produces pure :ok end
-}
-fn hx(s: string) -> string { tempus_ids@unhex(s) }
 fn none_ref() -> actor_ref { actor_ref_of_word(0) }
 fn own_addr() -> string { concat("127.0.0.1:", port()) }
 fn idle(a: $KA$) -> $KA$ { { node: a.node, cl: a.cl, rq: none_ref(), args: "", kind: 0, busy: false } }
@@ -35,7 +29,7 @@ fn begin(a: $KA$, mt: string, args: string, kind: int64, rq: actor_ref) -> $KA$ 
         false -> {
             sequence
                 _: atom <- say(concat(concat("application: ", mt), ": the node's tempus store is asked for a sample"));
-                _: boolean <- tempus_client_dial(a.cl, own_addr(), bees_tempus_client@sample(1, 2), 900, 0)
+                _: boolean <- tempus_client_dial(a.cl, own_addr(), vhx("own.pub"), bees_tempus_client@sample(1, 2), 900)
             produces pure { node: a.node, cl: a.cl, rq: rq, args: args, kind: kind, busy: true } end
         }
     }
@@ -128,7 +122,7 @@ fn app(msg: $NM$, a: $KA$) -> (:no_reply, $KA$) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         a2: $KA$ <- case msg of {
-            (:accepted, _l: dangerous_actor_ref, _i: string) -> a;
+            (:accepted, _l: actor_ref, _i: string) -> a;
             (:link_up, _info: string) -> a;
             (:rx, _s: string) -> a;
             (:tx_credit, _n: int64) -> a;
@@ -138,21 +132,28 @@ fn app(msg: $NM$, a: $KA$) -> (:no_reply, $KA$) {
         }
     produces pure (:no_reply, a2) end
 }
-fn main() -> int64 {
-    sequence proc[concurrency, device_io]
-        _: atom <- bees_reporter@start();
+fn node_main(args: List[string, mem(normal)]) -> atom {
+    sequence proc[concurrency]
+        _: atom <- vals_start(args);
         a: actor_ref <- spawn({ node: none_ref(), cl: none_ref(), rq: none_ref(), args: "", kind: 0, busy: false }, app, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        idn: $NI$ <- { id: hx(tempus_ids@id_hex(me())), pub: hx(tempus_ids@pub_hex(me())), seed: hx(tempus_ids@seed_hex(me())), addr: own_addr(), token: hx(tempus_ids@tok_hex(me(), 6)), typ: 1 };
-        net: $NN$ <- { listen: concat("listen:", port()), spec: tempus_spec(tempus_ids@certfile(me()), tempus_ids@keyfile(me())), sents: "", wl: tempus_ids@fp_hex(2), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 6000, mst: "6000", max: 4, skew: tempus_ids@skew(), j0: 200, j1: 800, back: 1, blim: 0, fail: 2, every: 1000, depth: 12 };
+        idn: $NI$ <- { id: hx(arg(args, 2)), pub: hx(arg(args, 1)), hid: arg_num(arg(args, 0), 0, 0), addr: own_addr(), token: hx(arg(args, 3)), typ: 1 };
+        net: $NN$ <- { listen: concat("listen:", port()), skeys: hx(opt(arg(args, 7))), sents: opt(arg(args, 6)), wl: opt(arg(args, 5)), kid: "k1", ppub: hx(arg(args, 4)), ms: 6000, mst: "6000", max: 4, skew: 10, j0: 200, j1: 800, back: 1, blim: 0, fail: 2, every: 1000, depth: 12 };
         sz: $NZ$ <- { k1: 4, c1: 3, t1: 1000, k2: 4, c2: 2, t2: 1000, k3: 4, c3: 2, t3: 1000 };
-        x: actor_ref <- bees_tempus_test@start(tempus_ids@now());
+        x: actor_ref <- bees_tempus_test@start(arg_num(arg(args, 8), 0, 0));
         drv: $NT$ <- { driven: true, ext: x, draws: "0,1,2,3" };
         lim: $BL$ <- { slim: 20, size: 8, rate: 100, ivl: 3600000, pin: 2, tin: 4, cms: 5000 };
         n: actor_ref <- tempus_node_serve(a, idn, net, sz, drv, lim);
         _: boolean <- cast(a, (:bees, 100, "", "", 0, 0, n) impl ActorMessage {});
-        ci: $CI$ <- { id: idn.id, pub: idn.pub, seed: idn.seed, seed2: "", addr: idn.addr, token: idn.token, listen: "", spec: net.spec, wl: net.wl, kid: net.kid, ppub: net.ppub, now: tempus_ids@now(), skew: net.skew, count: 8, ms: 6000, mst: "6000" };
+        ci: $CI$ <- { id: idn.id, pub: idn.pub, hid: idn.hid, addr: idn.addr, token: idn.token, listen: "", wl: net.wl, kid: net.kid, ppub: net.ppub, now: arg_num(arg(args, 8), 0, 0), skew: net.skew, count: 8, ms: 6000, mst: "6000" };
         cl: actor_ref <- tempus_client_start(a, ci);
-        _: boolean <- cast(a, (:bees, 101, "", "", 0, 0, cl) impl ActorMessage {});
+        _: boolean <- cast(a, (:bees, 101, "", "", 0, 0, cl) impl ActorMessage {})
+    produces pure :ok end
+}
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        args: List[string, mem(normal)] <- program_args();
+        _: atom <- bees_reporter@start();
+        _: atom <- case is_new(args) of { true -> tempus_new_identity(); false -> node_main(args) };
         _: int64 <- wait_for_exit()
     produces pure 0 end
 }

@@ -17,7 +17,7 @@
 //   a record that fails its check, (:read_failed, :corrupt)                               (:error, ...)
 //   a log that does not start at record 0 (a damaged first block: the carrier drops the block without a report)  (:error, ...)
 // After its one message the actor holds the empty collection again: no configuration value, and so no secret, stays in it.
-use carrier;
+use Carrier;
 use wireframe;
 use bees_cfg_beam;
 module dangerous_bees_cfg_beam_store;

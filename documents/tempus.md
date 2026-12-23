@@ -1,6 +1,6 @@
 # TEMPUS
 
-TEMPUS stands for Transient Entities Managed by a Peer-overlay for Unified Security. It is the part of SEMP for nodes that come and go: phones, laptops, browsers and other short-lived members of a system. In BEES, most of TEMPUS is built: networked nodes, the TLS link, a bridge node, start-up checks, gossip discovery and admission. Example clients exist in Python, Kotlin, Swift and Silica, for illustration only. What is left is listed in development-plan/tempus-progress.md.
+TEMPUS stands for Transient Entities Managed by a Peer-overlay for Unified Security. It is the part of SEMP for nodes that come and go: phones, laptops, browsers and other short-lived members of a system. In BEES, most of TEMPUS is built, as wire version `tempus/2`: networked nodes, the PQNoise session link, a bridge node, start-up checks, gossip discovery, admission and calls between tempus nodes. Example clients exist in Silica, Python, Swift, Kotlin, C# and Rust, for testing and illustration only. What is left is listed in development-plan/tempus-progress.md.
 
 ## What it is
 
@@ -16,13 +16,29 @@ TEMPUS keeps three groups of peers apart, and the groups never mix:
 
 Joining and sampling are separate. Sampling only ever sees nodes that have already been admitted. To be admitted a node needs all of the following:
 
-1. Its own key pair, made when it first runs. Its identity is derived from the public key. No secret is shared between peers.
-2. A token from the producer, the service that owns the product. The token is short-lived, normally a few minutes, and it names the node's public key and its kind of peer. The producer signs it.
-3. Proof that the node holds the matching private key. A verifier sends a fresh challenge and the node signs it, so a copied token is useless to anyone who lacks the key.
+1. Its own ML-KEM-1024 key pair, made by a provisioning run and kept in the key store of the Silica extension PQC_encrypt. Its identity, the peer id, is the SHA-512 of the public key. No secret is shared between peers.
+2. A token from the producer, the service that owns the product. The token is short-lived, normally a few minutes, and it names the node's public key and its kind of peer. The producer signs it with ML-DSA-87.
+3. Proof that the node holds the matching private key. The connection's handshake (PQNoise pqIK) gives that proof: only the holder of the private key can complete a session under the public key, so a copied token is useless to anyone who lacks the key. There is no separate challenge.
 4. A current signing key on the token. When the producer rotates its key, tokens made with the old key are refused and honest nodes simply fetch a new token.
 5. For apps on phones, an attestation from the platform, so the producer only signs tokens for genuine, unmodified builds on real devices.
 
 A node without a valid, current token and the matching proof is not admitted and never appears in anyone's view.
+
+## One connection, step by step
+
+Every TEMPUS connection carries one request. Both sides check each other.
+
+1. The dialer needs the listener's address and public key. A sentinel's key is in the dialer's configuration. Every other peer's key comes from gossip.
+2. The dialer sends the first pqIK message. Its own public key travels inside it, encrypted, and its token is the message's payload.
+3. The listener answers with the second pqIK message. Both sides now hold the keys of the session.
+4. The dialer sends its advert as its first encrypted frame: its address, peer id, public key and token. The listener's node is told of the connection only when that frame has opened, because only then is the dialer proven.
+5. The listener sends its advert.
+6. Each side checks the other's advert: the public key in it is the key the handshake proved, the token is in its time window, names that key and carries the current signing key, the whitelist rule for bridges and sentinels holds, the peer id is the SHA-512 of the public key, and the producer's ML-DSA-87 signature verifies.
+7. The dialer sends its one request and reads the one reply. The connection closes.
+
+A peer that fails any check is closed on with no reply. The one exception is a token under an old signing key, which is answered with the current key's id before the close. Every line a node writes to its log about a connection names the peer the handshake proved, never an id that an advert only claims.
+
+At start-up a node also checks its own identity: the public key in its configuration must be the key that PQC_encrypt's key store holds under the configured handle. A node whose configuration and key store disagree does not start.
 
 ## Why it exists
 
@@ -32,7 +48,7 @@ TEMPUS answers a different question: how does a node that nobody listed prove th
 
 ## How it relates to TRUST
 
-TEMPUS is built on top of TRUST. It reuses TRUST's transport, framing, encoding and request handling, and adds membership and admission for peers that come and go. Where an ephemeral node reaches a stable service, it does so through a bridge peer into a TRUST network, and TRUST's own rules apply there.
+TEMPUS is built on top of TRUST. It reuses TRUST's session link (in its pqIK form), framing, encoding and request handling, and adds membership and admission for peers that come and go. Where an ephemeral node reaches a stable service, it does so through a bridge peer into a TRUST network, and TRUST's own rules apply there.
 
 ## Calls between short-lived nodes
 
@@ -42,8 +58,8 @@ A tempus node that serves calls runs the same code a bridge runs for this, so th
 
 How deeply the arguments of a call may be nested is set by the option `term_depth_max` in the `tempus` section of the configuration, from 1 to 128. A node that serves calls must state it. The messages of the membership protocol itself are not affected by it.
 
-This part is written and has not yet been run (development-plan/tempus-progress.md).
+This part is built and trialled (`trials/c20_tempus_calls`).
 
-Planned (D58): TEMPUS will replace TLS with a post-quantum PQNoise handshake (pqIK), with producer tokens signed by ML-DSA-87. See pqnoise.md.
+TEMPUS uses no TLS, no certificates and no Ed25519. All of its cryptography is PQC_encrypt's. It runs on macOS on Apple Silicon, Linux x86-64 and Linux AArch64. A board too small for PQC_encrypt runs no TEMPUS node, and uses a bridge node on a larger board or a host. See pqnoise.md.
 
-See also: trust.md (the part for stable nodes), semp.md (how both fit together) and pqnoise.md (the planned post-quantum handshakes).
+See also: trust.md (the part for stable nodes), semp.md (how both fit together) and pqnoise.md (the post-quantum handshakes).

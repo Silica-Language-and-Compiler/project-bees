@@ -1,5 +1,7 @@
 # N3: TRUST logic over plaintext loopback
 
+> **Note, 2026-12-22.** A dated record, kept as written. The plaintext link and the TLS link named here are gone (roadmap D60): TRUST's only link is a PQNoise pqKK session through PQC_encrypt, and the trials `n3_trust` and `n4_trust_tls` are removed. The logic described here (frames, whitelist, guard, tokens, suspicion) is unchanged. Current source: [contract/bees-specification.md](../../contract/bees-specification.md) section 5.
+
 **Status: built and run 2026-11-10 on `silica-999926-macos-applesilicon` (macOS, Apple Silicon only). Re-run 2026-11-12 on
 `silica-999925` with the carrier fixes of Silica 71009f96f8 and without the `remove_actor` workaround (section 3, item 5); the same
 logic now also runs over mutual TLS 1.3 (N4.1, [N4-silica-mtls-example.md](N4-silica-mtls-example.md), `trials/n4_trust_tls`).** TRUST mode is its own

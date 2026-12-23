@@ -2,8 +2,8 @@
 //
 // The Erlang external term format (ETF), in three profiles.
 //
-//   TEMPUS  the subset tempus/1 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
-//           Every tempus/1 frame and the token are read and written in this profile. Its bytes and its refusals are
+//   TEMPUS  the subset tempus/2 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
+//           Every tempus/2 frame and the token are read and written in this profile. Its bytes and its refusals are
 //           those of the other example clients (the Python example is the reference on the wire).
 //   TERM    every term BEES's Silica codec carries (src/inter_nodal/bees_term_wire.silica, the dynamic term codec,
 //           and the typed codec of tools/bees_wire_gen.py, which writes a subset of the same forms): integers of any
@@ -47,7 +47,7 @@ class Refused(val why: String) : Exception(why)
 
 /** Which part of the term format a reader accepts and a writer may write. */
 enum class EtfProfile {
-    /** tempus/1's subset */
+    /** tempus/2's subset */
     TEMPUS,
     /** every term the Silica codec carries */
     TERM,
@@ -135,7 +135,7 @@ class TOpaque(val bytes: ByteArray) : Term() {
     override fun toString() = "TOpaque(${hex(bytes)})"
 }
 
-const val FRAME_MAX = 131072
+const val FRAME_MAX = 1048576        // tempus/2: an entry carries an ML-KEM-1024 key and an ML-DSA-87 signature
 /** The TERM profile's limits, those of bees_term_wire: nesting, elements of one term, pairs of one map, atom length. */
 const val TERM_NESTING_MAX = 64
 /**
@@ -201,14 +201,14 @@ private fun masked(b: ByteArray, bits: Int): ByteArray {
 }
 
 // ---------------------------------------------------------------- writing
-private fun noTempus(what: String): Nothing = throw IllegalArgumentException("$what has no tempus/1 form")
+private fun noTempus(what: String): Nothing = throw IllegalArgumentException("$what has no tempus/2 form")
 
 /** The TEMPUS profile's writer. */
 private fun enc(term: Term, out: ByteArrayOutputStream) {
     when (term) {
         is TAtom -> {
             val name = term.name.toByteArray(Charsets.UTF_8)
-            require(name.size <= 255) { "atom too long for tempus/1" }
+            require(name.size <= 255) { "atom too long for tempus/2" }
             out.write(0x77); out.write(name.size); out.write(name)
         }
         is TInt -> {
@@ -379,7 +379,7 @@ internal fun canonical(t: Term): ByteArray {
 }
 
 /**
- * The bytes of a term, beginning with the version byte 131. TEMPUS (the default) writes tempus/1's subset and refuses
+ * The bytes of a term, beginning with the version byte 131. TEMPUS (the default) writes tempus/2's subset and refuses
  * anything else; TERM writes every term the Silica codec carries; TRUST writes TRUST's subset of it. A term with no
  * form in the profile is the caller's fault: IllegalArgumentException.
  */
@@ -656,7 +656,7 @@ private class TermReader(val data: ByteArray, var pos: Int, val depthMax: Int, v
 
 /**
  * The one term of `data`, which must begin with 131 and hold nothing after the term. TEMPUS (the default) reads
- * tempus/1's subset; TERM reads every term the Silica codec carries; TRUST reads TRUST's subset of it. `depthMax`
+ * tempus/2's subset; TERM reads every term the Silica codec carries; TRUST reads TRUST's subset of it. `depthMax`
  * defaults to 6 for TEMPUS, 64 for TERM and, for TRUST, the level of a frame nested 128 deep (TRUST_NESTING_MAX + 1).
  */
 fun etfDecode(data: ByteArray, depthMax: Int? = null, sizeMax: Int = FRAME_MAX, profile: EtfProfile = EtfProfile.TEMPUS): Term {

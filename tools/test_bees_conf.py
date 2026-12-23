@@ -38,7 +38,9 @@ local  inbox cast { op: atom, n: int64 }
 BEAM = """[ {mode, beam},
   {node, [{name, "bees@localhost"}]},
   {beam, [{transport, tcp}, {auth, none}, {listen_address, "127.0.0.1"}, {redial, false}%s]} ]."""
-TRUST = """[{mode, trust}, {trust, [{port, 47501}, {listen_address, "127.0.0.1"}, {plaintext_test_only, true}%s]}]."""
+FP = "3c9909afec25354d551dae21590bb26e38d53f2173b8d3dc3eee4c047e7ab1c1eb8b85103e3be7ba613b31bb5c9c36214dc9f14a42fd7a2fdb84856bca5c44c2"
+TRUST = ('[{mode, trust}, {trust, [{port, 47501}, {listen_address, "127.0.0.1"}, {identity_handle, 1}, '
+         '{identity_fingerprint, "' + FP + '"}%s]}].')
 
 
 class Base(unittest.TestCase):
@@ -171,7 +173,8 @@ class Document(Base):
         written = {"port": 6464, "listen_address": "10.0.0.7", "call_timeout_ms": 5000, "suspicion_limit": 3, "token_bytes": 48,
                    "token_ttl_sec": 300, "frame_size_max": 4294967295, "args_len_max": 4294967295, "term_depth_max": 32,
                    "acceptors": 8, "session_slots_max": 1000, "whitelist_file": "trust_whitelist.config",
-                   "server_pins_file": "trust_servers.config", "whitelist_cert_dir": "certs"}
+                   "server_pins_file": "trust_servers.config", "whitelist_key_dir": "keys", "identity_handle": 1,
+                   "identity_fingerprint": FP}
         for k, want in written.items():
             o = C.TRUST_OPTS[k]
             got = C.want_int(tr[k][0], k, o.lo, o.hi) if o.kind == "int" else C.want_str(tr[k][0], k)
@@ -183,8 +186,7 @@ class Document(Base):
         self.assertEqual(C.want_int(bm["frame_size_max"][0], "x", 512, C.BEAM_FRAME_MAX), 4294967295)
         self.assertEqual(C.want_atom(bm["epmd"][0], "x", ("external", "none")), "external")
         self.assertEqual(C.want_str(bm["cookie_file"][0], "x"), "secrets/erlang.cookie")
-        # and the whole file: TRUST over TLS (N4.1) is built, so the verdict is no longer "TLS is not built" but the carrier's
-        # address limit on the example's listen address 10.0.0.7 (SR-1; rule 9)
+        # and the whole file: the verdict is the carrier's address limit on the example's listen address 10.0.0.7 (SR-1; rule 9)
         with self.assertRaises(C.ConfError) as cm:
             C.validate(p, None)
         self.assertIn("trust.listen_address: 10.0.0.7 is not built yet", cm.exception.text)
@@ -201,7 +203,7 @@ class Document(Base):
         conf = self.conf(TRUST % "", manifest=None)
         t = conf["trust"]
         for k, o in C.TRUST_OPTS.items():
-            if k in ("port", "listen_address", "plaintext_test_only", "args_len_max", "session"):
+            if k in ("port", "listen_address", "identity_handle", "identity_fingerprint", "args_len_max", "session"):
                 continue
             self.assertEqual(t[k], o.default, k)
         self.assertEqual(t["args_len_max"], C.BEAM_FRAME_MAX)
@@ -238,19 +240,23 @@ class Rules(Base):
 
     def test_7_required_by_mode(self):
         self.refused(BEAM.replace('{listen_address, "127.0.0.1"}', '{epmd_port, 4369}') % "", "beam.listen_address", "required")
-        self.refused("""[{trust, [{plaintext_test_only, true}]}].""", "trust.listen_address", "no default (R6)", manifest=None)
+        self.refused("""[{trust, [{identity_handle, 1}]}].""", "trust.listen_address", "no default (R6)", manifest=None)
         self.refused(BEAM.replace("{auth, none}", "{auth, cookie}") % "", "beam.cookie_file", "required when auth is cookie")
-        self.refused("""[{trust, [{listen_address, "127.0.0.1"}]}].""", "trust.tls_opts", "required in mode trust unless plaintext_test_only",
-                     manifest=None)
+        self.refused("""[{trust, [{listen_address, "127.0.0.1"}]}].""", "trust.identity_handle", "required in mode trust", manifest=None)
+        self.refused("""[{trust, [{listen_address, "127.0.0.1"}, {identity_handle, 1}]}].""", "trust.identity_fingerprint",
+                     "required in mode trust", manifest=None)
+        self.refused("""[{trust, [{listen_address, "127.0.0.1"}, {identity_handle, 1}, {identity_fingerprint, "abc"}]}].""",
+                     "trust.identity_fingerprint", "128 lowercase hex digits", manifest=None)
+        # TRUST has no TLS (roadmap D60): the old keys are refused, each with what took its place
+        self.refused(TRUST % ', {tls_opts, [{certfile, "a.pem"}]}', "trust.tls_opts", "TRUST has no TLS", manifest=None)
+        self.refused(TRUST % ", {plaintext_test_only, true}", "trust.plaintext_test_only", "PQNoise", manifest=None)
+        self.refused(TRUST % ", {classical_allowed_certs, []}", "trust.classical_allowed_certs", "no classical", manifest=None)
 
     def test_8_files(self):
         cfg = BEAM.replace("{auth, none}", '{auth, cookie}, {cookie_file, "cookie"}') % ""
         self.refused(cfg, "beam.cookie_file", "cookie does not exist")
         self.write("cookie", "secret\n", mode=0o644)
         self.refused(cfg, "beam.cookie_file", "readable or writable by group or others")
-        self.write("key.pem", "k", mode=0o644)
-        self.refused(TRUST % ', {tls_opts, [{keyfile, "key.pem"}]}', "trust.tls_opts.keyfile", "readable or writable by group",
-                     manifest=None)
         self.refused(TRUST % ', {whitelist_file, "wl.config"}', "trust.whitelist_file", 'whitelist file "wl.config" does not exist',
                      manifest=None)
         self.write("wl.config", "#{}.", mode=0o000)
@@ -347,10 +353,6 @@ class N1(Base):
                      "0.0.0.0 is not a loopback address, and auth none is a loopback-only test setting")
         self.refused(BEAM % ', {peers, [{"peer@localhost", [{host, "192.168.1.20"}]}]}', "beam.peers.peer@localhost.host",
                      "auth none is a loopback-only test setting")
-
-    def test_plaintext_test_only_is_loopback_only(self):
-        self.refused(TRUST.replace('"127.0.0.1"', '"0.0.0.0"') % "", "trust.listen_address",
-                     "plaintext_test_only binds a loopback address only", manifest=None)
 
     def test_carrier_address_forms_with_cookie(self):
         self.write("cookie", "secret\n", mode=0o600)

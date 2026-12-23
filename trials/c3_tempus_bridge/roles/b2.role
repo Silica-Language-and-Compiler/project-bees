@@ -1,4 +1,6 @@
-// C3 bridges trial: bridge B2, TEMPUS identity 4 ("x1"), TRUST certificate w.pem
+// C3 bridges trial: bridge B2. Its TEMPUS identity and its TRUST identity (a key and its fingerprint) are made by
+// provisioning runs and kept in its key store; the trial's runner tells the program both when it starts
 fn port() -> string { "24202" }
-fn me() -> int64 { 4 }
 fn trust_at() -> string { "127.0.0.1:24200" }
+// the TRUST side's port: a value of its record only (a bridge is a TRUST client: it has no whitelist and no TRUST listener)
+fn trust_port() -> int64 { 24207 }

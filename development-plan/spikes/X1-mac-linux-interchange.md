@@ -1,5 +1,7 @@
 # X1: Mac and Linux interchange (BEES on one machine talking to BEES, or to a stock erl, on the other)
 
+> **Note, 2026-12-22.** A dated record, kept as written. `trials/x2_interchange_trust` no longer runs over mutual TLS 1.3 and has no certificates: since roadmap D60 it runs over PQNoise pqKK (the programs of `trials/n6_trust_pq`). `tools/README.md` describes the driver as it is now.
+
 Status 2026-11-18: built and run. Until today every trial ran all its nodes on one machine. X1 puts one node on the Mac and
 the other on the Linux box and records that as two repeatable trials, `trials/x1_interchange_beam` (BEAM mode) and
 `trials/x2_interchange_trust` (TRUST over mutual TLS 1.3), run by one command from the Mac. 12 scenarios, 24 goldens, all passing.

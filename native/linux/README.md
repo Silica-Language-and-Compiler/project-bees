@@ -6,6 +6,14 @@ The text below describes the x86-64 box of 2026-11-18. Built and run on Ubuntu 2
 for the C, clang 20.1.8 for the assembly and the link, OpenSSL 4.1.0 at `/opt/openssl`) on 2026-11-18. The goldens
 `NAME.linux_x86_64.scout` sit beside the Mac ones.
 
+**Note, 2026-12-22.** The sections below are dated records and are kept as written. Three things have changed since. (1) TRUST and
+TEMPUS use no TLS (roadmap D60): the trials `n3_trust`, `n4_trust_tls`, `n5_trust_mux` and `n5_trust_mux_tls` named below are gone, and
+their successors over PQNoise (`n6_trust_pq`, `n7_trust_mux_pq`) have recorded results on both Linux platforms. (2) A TRUST or TEMPUS trial
+on Linux needs PQC_encrypt (`make ext`) and tpm2-tss (`libtss2-dev`), and runs under a software TPM (`swtpm`) of its own
+(specification section 1.5). (3) The Python TEMPUS client no longer uses Python's `ssl`: it needs the `cryptography`
+package, 50.0.2 or later, and nothing of X25519MLKEM768. OpenSSL here serves BEAM mode's TLS, MD5 for the cookie, and the trials' test
+producer of tokens.
+
 One file per function of `../bees_platform.h`, plus `platform.mk`:
 
 - `bees_platform_md5.c`: MD5 from OpenSSL's EVP interface (`EVP_Digest` with `EVP_md5()`; the programmer's OpenSSL 4.1.0 or later,

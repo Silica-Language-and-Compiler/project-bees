@@ -24,7 +24,7 @@ make help
 | --- | --- |
 | `make integrate` | Build, run and compare every trial leaf with its recorded results, then run `make kit` |
 | `make integrate-parallel` | The same, in parallel on this machine (`tools/run_all_trials.sh`) |
-| `make interchange` | The two-machine trials: this machine and a remote machine named in `.bees_build_hosts` |
+| `make interchange` | The two-machine trials: this machine and a remote machine named in `.bees_build_hosts`. Both run: BEAM mode, and TRUST over PQNoise pqKK (each machine makes its own identities; on Linux in a software TPM for the run) |
 | `make kit` | Check the conformance kit's recorded results, the lowering-choices checker, the CBOM and the bill of materials. No Silica is compiled |
 | `make compilers` | Move to the latest release of the Silica compiler (`silica update`) and record its generation |
 | `make ext` | Move PQC_encrypt to its latest release, into `ext/` |
@@ -37,7 +37,7 @@ A typical first run:
 
 ```sh
 make compilers     # the latest Silica compiler
-make ext           # PQC_encrypt, for the PQNoise trials
+make ext           # PQC_encrypt, for the TRUST and TEMPUS trials
 make integrate     # every trial, then the kit
 ```
 
@@ -61,7 +61,7 @@ A trial that needs something only some platforms have lists those platforms in a
 
 ## Platforms
 
-The platform is taken from `uname -s` and `uname -m`. The trial tree runs on macOS on Apple Silicon, Linux x86_64 and Linux AArch64, with recorded results for each. The ESP32-S3 and the NUCLEO-L476RG are not built: the parallel runner lists a machine of either kind and reports it as skipped.
+The platform is taken from `uname -s` and `uname -m`. The trial tree runs on macOS on Apple Silicon, Linux x86_64 and Linux AArch64, with recorded results for each. The trials of TRUST and TEMPUS over PQNoise, the post-quantum sessions that replaced TLS in SEMP mode, have the same recorded results on the three. The whole suite has not been run again on all three platforms since that change. The ESP32-S3 and the NUCLEO-L476RG are not built: the parallel runner lists a machine of either kind and reports it as skipped.
 
 ## The parallel runner and remote machines
 
@@ -78,7 +78,7 @@ With a `.bees_build_hosts` file (copy `.bees_build_hosts.example`), the runner a
 `make kit` runs without compiling any Silica. It checks:
 
 - the conformance kit's eight reference programs and the lowering-choices checker;
-- the cryptographic bill of materials against the TLS engine's lists and its source-line references (`tools/check_cbom.py`);
+- the cryptographic bill of materials against the lists of the TLS engine (BEAM mode's), its source-line references, in this repository or in the installed PQC_encrypt release, and `contract/cryptography.md` (`tools/check_cbom.py`);
 - the bill of materials (`tools/bees_bom.py check`);
 - that the generated PQNoise link files are up to date (`tools/bees_pq_gen.py --check`);
 - the unit tests of the tools.

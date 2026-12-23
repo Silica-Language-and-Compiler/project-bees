@@ -1,4 +1,4 @@
-// T2 and C1: the tempus/1 frames (src/tempus/bees_tempus_frame.silica) and the client library's pure part
+// T2 and C1: the tempus/2 frames (src/tempus/bees_tempus_frame.silica) and the client library's pure part
 // (example_tempus_clients/silica/lib/bees_tempus_client.silica), in memory: no carrier, no key, no clock. Part 1: every frame a node or a
 // client writes, as hex, and read back. Part 2: the token's structure. Part 3: frames a node must refuse, each with the
 // reason. Part 4: a view through a shuffle frame and back. Part 5: 20,000 refused frames (memory is measured outside,
@@ -25,21 +25,59 @@ fn digits(n: int64, acc: string) -> string {
     }
 }
 fn num(n: int64) -> string { digits(n, "") }
-fn rep(s: string, n: int64, acc: string) -> string { case n == 0 of { true -> acc; false -> rep(s, n - 1, concat(acc, s)) } }
+// s written n times after acc. Made by doubling: one more copy at each step of a recursion 4627 deep (a signature of
+// that many bytes) kept every step's string and overflowed the main stack on Linux x86-64.
+fn rep_fill(acc: string, want: int64) -> string {
+    case length_bytes(acc) >= want of { true -> bees_trust_frame@cut(acc, 0, want); false -> rep_fill(bees_trust_frame@cat2(acc, acc), want) }
+}
+fn rep(s: string, n: int64, acc: string) -> string {
+    case n == 0 of { true -> acc; false -> bees_trust_frame@cat2(acc, rep_fill(s, n * length_bytes(s))) }
+}
 // the first four bytes of a byte string and its length
 fn brief(s: string) -> string {
     n: int64 <- length_bytes(s);
     head: string <- case n > 4 of { true -> substring(s, 0, 4); false -> s };
     concat(concat(head, "/"), num(n))
 }
-fn hex(s: string) -> string { bees_trust_frame@hex(s) }
+// A frame's bytes as hex. A tempus/2 frame carries a public key of 1568 bytes and a signature of 4627, which in this
+// trial are one byte repeated, so a run of 8 or more equal bytes is written [N*HH] (N times the byte HH): the lines
+// stay short and say the same bytes. Bytes are cut with bees_trust_frame@cut: substring counts characters, and a
+// frame is not text. example_tempus_clients/python/test_bees_tempus_client.py reads the form back.
+// how many bytes from i on are the byte at i: counted 64 at a time, then one at a time
+fn run_bytes(s: string, n: int64, i: int64, j: int64, one: string) -> int64 {
+    case j < n and bees_trust_frame@cut(s, j, j + 1) == one of { true -> run_bytes(s, n, i, j + 1, one); false -> j - i }
+}
+fn run_blocks(s: string, n: int64, i: int64, j: int64, one: string, blk: string) -> int64 {
+    case j + 64 <= n and bees_trust_frame@cut(s, j, j + 64) == blk of {
+        true -> run_blocks(s, n, i, j + 64, one, blk);
+        false -> run_bytes(s, n, i, j, one)
+    }
+}
+fn run_from(s: string, n: int64, i: int64, j: int64) -> int64 {
+    one: string <- bees_trust_frame@cut(s, i, i + 1);
+    run_blocks(s, n, i, j, one, rep_fill(one, 64))
+}
+fn hex_from(s: string, n: int64, i: int64, acc: string) -> string {
+    case i >= n of {
+        true -> acc;
+        false -> {
+            r: int64 <- run_from(s, n, i, i + 1);
+            one: string <- bees_trust_frame@hex(bees_trust_frame@cut(s, i, i + 1));
+            case r >= 8 of {
+                true -> hex_from(s, n, i + r, concat(acc, concat(concat("[", num(r)), concat(concat("*", one), "]"))));
+                false -> hex_from(s, n, i + 1, concat(acc, one))
+            }
+        }
+    }
+}
+fn hex(s: string) -> string { hex_from(s, length_bytes(s), 0, "") }
 
 // ---- the fixed values of this trial ----
 fn id_of(c: string) -> string { rep(c, 64, "") }
-fn pub_of(c: string) -> string { rep(c, 32, "") }
+fn pub_of(c: string) -> string { rep(c, 1568, "") }
 fn addr() -> string { "127.0.0.1:22801" }
 fn payload() -> string { bees_tempus_client@token_payload("k1", pub_of("p"), 1, 1000, 2000) }
-fn tok() -> string { bees_tempus_client@token(rep("S", 64, ""), payload()) }
+fn tok() -> string { bees_tempus_client@token(rep("S", 4627, ""), payload()) }
 fn peer(c: string, age: int64) -> { id: string, d: string, age: int64 } { bees_tempus_client@entry(id_of(c), pub_of("p"), addr(), tok(), age) }
 fn c(e: { id: string, d: string, age: int64 }, v: List[{ id: string, d: string, age: int64 }, mem(normal)]) -> List[{ id: string, d: string, age: int64 }, mem(normal)] {
     sequence proc[mem(normal)]
@@ -99,8 +137,6 @@ fn read(body: string) -> string {
                 false -> concat("refused: ", r.why)
             })
         };
-        2 -> { r: { ok: boolean, why: string, v: string } <- bees_tempus_frame@dec_field(body, 2); concat("pop_challenge ", case r.ok of { true -> concat("accepted nonce ", brief(r.v)); false -> concat("refused: ", r.why) }) };
-        3 -> { r: { ok: boolean, why: string, v: string } <- bees_tempus_frame@dec_field(body, 3); concat("pop_response ", case r.ok of { true -> concat("accepted sig ", brief(r.v)); false -> concat("refused: ", r.why) }) };
         4 -> { r: { ok: boolean, why: string, v: string } <- bees_tempus_frame@dec_field(body, 4); concat("key_rotated ", case r.ok of { true -> concat("accepted kid ", brief(r.v)); false -> concat("refused: ", r.why) }) };
         7 -> {
             r: { ok: boolean, why: string, store: int64, n: int64 } <- bees_tempus_frame@dec_sample(body, 3);
@@ -139,8 +175,6 @@ fn frame(name: string, body: string) -> atom {
 fn written() -> atom {
     sequence
         _: atom <- frame("advert", bees_tempus_client@advert(id_of("A"), pub_of("p"), addr(), tok()));
-        _: atom <- frame("pop_challenge", bees_tempus_client@challenge(rep("N", 32, "")));
-        _: atom <- frame("pop_response", bees_tempus_client@response(rep("G", 64, "")));
         _: atom <- frame("key_rotated", bees_tempus_frame@enc_rotated("k2"));
         _: atom <- frame("shuffle", bees_tempus_client@shuffle(1, three()));
         _: atom <- frame("shuffle_reply", bees_tempus_client@shuffle_answer(2, v0()));
@@ -162,20 +196,20 @@ fn token_line(name: string, t: string) -> atom {
         false -> concat("refused: ", r.why)
     }))
 }
-fn sig() -> string { rep("S", 64, "") }
+fn sig() -> string { rep("S", 4627, "") }
 fn tokens() -> atom {
     sequence
         _: atom <- token_line("token", tok());
         _: atom <- token_line("token of a bridge", bees_tempus_client@token(sig(), bees_tempus_client@token_payload("producer-key-2026", pub_of("q"), 2, 0, 1763424300)));
-        _: atom <- token_line("token of 64 bytes", sig());
+        _: atom <- token_line("token of 4627 bytes", sig());
         _: atom <- token_line("token cut short", bees_trust_frame@cut(tok(), 0, length_bytes(tok()) - 1));
         _: atom <- token_line("token with a byte after it", bees_trust_frame@cat2(tok(), "x"));
         _: atom <- token_line("token whose exp is not after nbf", bees_tempus_client@token(sig(), bees_tempus_client@token_payload("k1", pub_of("p"), 1, 2000, 2000)));
-        _: atom <- token_line("token with a 31-byte sub", bees_tempus_client@token(sig(), bees_tempus_client@token_payload("k1", rep("p", 31, ""), 1, 1000, 2000)));
+        _: atom <- token_line("token with a 1567-byte sub", bees_tempus_client@token(sig(), bees_tempus_client@token_payload("k1", rep("p", 1567, ""), 1, 1000, 2000)));
         _: atom <- token_line("token with an empty kid", bees_tempus_client@token(sig(), bees_tempus_client@token_payload("", pub_of("p"), 1, 1000, 2000)));
         _: atom <- token_line("token with a 65-byte kid", bees_tempus_client@token(sig(), bees_tempus_client@token_payload(rep("k", 65, ""), pub_of("p"), 1, 1000, 2000)));
         _: atom <- token_line("token whose payload is a frame of four keys", bees_tempus_client@token(sig(), bees_tempus_client@sample(1, 1)));
-        _: atom <- token_line("token over 1024 bytes", bees_tempus_client@token(sig(), rep("x", 961, "")))
+        _: atom <- token_line("token over 6675 bytes", bees_tempus_client@token(sig(), rep("x", 2049, "")))
     produces pure :ok end
 }
 
@@ -196,21 +230,22 @@ fn hostile() -> atom {
         _: atom <- refusal("shuffle of four entries, shuffle length three", bees_tempus_client@shuffle(1, four()));
         _: atom <- refusal("entry of age 65536", bees_tempus_client@shuffle(1, one_entry(peer("A", 65536))));
         _: atom <- refusal("entry with a 63-byte id", bees_tempus_client@shuffle(1, one_entry(bees_tempus_client@entry(rep("A", 63, ""), pub_of("p"), addr(), tok(), 0))));
-        _: atom <- refusal("entry with a 31-byte pub", bees_tempus_client@shuffle(1, one_entry(bees_tempus_client@entry(id_of("A"), rep("p", 31, ""), addr(), tok(), 0))));
+        _: atom <- refusal("entry with a 1567-byte pub", bees_tempus_client@shuffle(1, one_entry(bees_tempus_client@entry(id_of("A"), rep("p", 1567, ""), addr(), tok(), 0))));
         _: atom <- refusal("entry with a 2-byte addr", bees_tempus_client@shuffle(1, one_entry(bees_tempus_client@entry(id_of("A"), pub_of("p"), "a:", tok(), 0))));
         _: atom <- refusal("entry with a 262-byte addr", bees_tempus_client@shuffle(1, one_entry(bees_tempus_client@entry(id_of("A"), pub_of("p"), rep("a", 262, ""), tok(), 0))));
-        _: atom <- refusal("entry with a 64-byte token", bees_tempus_client@shuffle(1, one_entry(bees_tempus_client@entry(id_of("A"), pub_of("p"), addr(), sig(), 0))));
+        _: atom <- refusal("entry with a 4627-byte token", bees_tempus_client@shuffle(1, one_entry(bees_tempus_client@entry(id_of("A"), pub_of("p"), addr(), sig(), 0))));
         _: atom <- refusal("advert with a 65-byte id", bees_tempus_client@advert(rep("A", 65, ""), pub_of("p"), addr(), tok()));
         _: atom <- refusal("sample of 0", bees_tempus_client@sample(1, 0));
         _: atom <- refusal("sample of 4, shuffle length three", bees_tempus_client@sample(1, 4));
         _: atom <- refusal("clock before -1", bees_tempus_test@clock(0 - 2));
         _: atom <- refusal("clock whose wait is 0", bees_tempus_test@clock_later(5, 0, 6));
-        _: atom <- refusal("nonce of 31 bytes", bees_tempus_client@challenge(rep("N", 31, "")));
-        _: atom <- refusal("sig of 65 bytes", bees_tempus_client@response(rep("G", 65, "")));
+        // the two frames tempus/1 had for a proof of possession are frames of no kind now
+        _: atom <- refusal("a pop_challenge of tempus/1", bees_tempus_client@bad_old_kind("pop_challenge"));
+        _: atom <- refusal("a pop_response of tempus/1", bees_tempus_client@bad_old_kind("pop_response"));
         _: atom <- refusal("kid of no bytes", bees_tempus_frame@enc_rotated(""));
         // a frame read with another kind's reader
-        r: { ok: boolean, why: string, v: string } <- bees_tempus_frame@dec_field(bees_tempus_client@challenge(rep("N", 32, "")), 3);
-        _: atom <- say(concat("a challenge read as a response: ", verdict(r.ok, r.why)));
+        r: { ok: boolean, why: string, v: string } <- bees_tempus_frame@dec_field(bees_tempus_frame@enc_done(), 4);
+        _: atom <- say(concat("a done read as a key_rotated: ", verdict(r.ok, r.why)));
         r2: { ok: boolean, why: string, store: int64, n: int64 } <- bees_tempus_frame@dec_sample(bees_tempus_test@tick(1), 3);
         _: atom <- say(concat("a tick read as a sample: ", verdict(r2.ok, r2.why)))
     produces pure :ok end

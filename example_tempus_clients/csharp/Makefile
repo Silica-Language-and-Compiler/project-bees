@@ -11,8 +11,12 @@
 #                Python models). make test-build compiles and runs nothing
 #   make clean   removes build/
 #
-# Needs the .NET SDK 11 (dotnet) and OpenSSL 4.1.0 or later (libssl and libcrypto, found at run time: see README.md).
-# The node tests also need python3. DOTNET may be given on the command line.
+# Needs the .NET SDK 11 (dotnet) and OpenSSL 4.1.0 or later (libcrypto, found at run time: see README.md).
+# The node tests also need python3.
+#
+# DOTNET is the dotnet command. When it is not given: the `dotnet` on PATH; when there is none, `dotnet` in the
+# directory the environment variable DOTNET_ROOT names (.NET's own variable for where an SDK is installed). Give it
+# on the command line for an SDK that is in neither place: make DOTNET=/path/to/dotnet test
 #
 # Nothing is fetched. No project references a package; nuget.config beside this file removes every package source, so a
 # restore has nowhere to send a request; the variables below turn off the SDK's telemetry and its checks for updates,
@@ -20,7 +24,7 @@
 # home directory.
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BEES_ROOT := $(abspath $(HERE)/../..)
-DOTNET ?= dotnet
+DOTNET ?= $(or $(shell command -v dotnet 2> /dev/null),$(if $(DOTNET_ROOT),$(DOTNET_ROOT)/dotnet),dotnet)
 export DOTNET_CLI_TELEMETRY_OPTOUT := 1
 export DOTNET_NOLOGO := 1
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE := 1
@@ -45,7 +49,7 @@ BUILD = python3 "$(HERE)/build_lock.py" "$(HERE)/build/.build.lock" "$(DOTNET)" 
 build: layering $(DRIVER_DLL)
 test-build: layering $(TEST_DLL)
 tools:
-	@command -v "$(DOTNET)" > /dev/null && "$(DOTNET)" --version > /dev/null 2>&1 || { echo "FAIL: the .NET SDK (dotnet) is not installed or not on PATH; see example_tempus_clients/csharp/README.md"; exit 1; }
+	@command -v "$(DOTNET)" > /dev/null && "$(DOTNET)" --version > /dev/null 2>&1 || { echo "FAIL: the .NET SDK was not found (looked for: $(DOTNET)); put dotnet on PATH, set DOTNET_ROOT to the SDK's directory, or give DOTNET=/path/to/dotnet; see example_tempus_clients/csharp/README.md"; exit 1; }
 	@v=$$("$(DOTNET)" --version 2> /dev/null | sed 's/\..*//'); case "$$v" in ''|*[!0-9]*) v=0;; esac; \
 	[ "$$v" -ge 11 ] || { echo "FAIL: the .NET SDK ($(DOTNET)) is release $$v; release 11 is what this extension was built with; see example_tempus_clients/csharp/README.md"; exit 1; }
 layering:

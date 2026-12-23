@@ -1,7 +1,14 @@
 // C13: a mixed network of Silica nodes and nodes of the C# extension (example_tempus_clients/csharp) on 127.0.0.1.
 // TEST CODE of this trial; it is not part of the extension. It starts nodes of the extension as an application would
-// (TempusNode.Start), with the TEST ONLY identities of tools/bees_tempus_certs.py, checks every step and prints one
-// line per step. Nothing printed depends on the time of day.
+// (TempusNode.Start), with TEST ONLY identities whose keys come from fixed seeds (the extension's test support:
+// Bees.Tempus.Testing.Named), checks every step and prints one line per step. Nothing printed depends on the time of
+// day.
+//
+//     net.dll BASE_PORT LEAF_DIR S_PUB A_PUB Q_PUB
+//
+// tempus/2: a connection is dialed to a key. The identities of the Silica nodes S, A and Q are made when the trial
+// runs (walk.py provisions them), so their public keys (3136 hex digits each) are arguments of this program; the trial
+// tool writes their peer ids as <s>, <a> and <q> in this program's transcript and in the C# nodes' outputs.
 //
 // The C# nodes CE, CS, CH, CC and CS2 are test nodes: each is given a clock the scenario sets, timers the scenario
 // runs and literal draws, through NodeEnvironment, the extension's ordinary construction interface. No frame reaches
@@ -96,10 +103,10 @@ static class Net
         // the node arms a timer again when it has taken what the timer brought: the scenario waits for that
         void Armed(string timer)
         {
-            long until = Tls.NowMs() + 5000;
+            long until = Wire.NowMs() + 5000;
             while (!Timers.Armed(timer))
             {
-                if (Tls.NowMs() > until) Die("node " + Name + " has no timer `" + timer + "` armed");
+                if (Wire.NowMs() > until) Die("node " + Name + " has no timer `" + timer + "` armed");
                 Thread.Sleep(20);
             }
         }
@@ -117,7 +124,7 @@ static class Net
             var all = Lines.Snapshot().Where(l => l.StartsWith("[tempus audit] ")).ToList();
             var fresh = all.Skip(mark).ToList();
             mark = all.Count;
-            return string.Join(" / ", fresh.Where(l => !l.Contains(" tls_established ")).Select(l => Normal(Regex.Replace(l, @" [ad]\d+$", ""))));
+            return string.Join(" / ", fresh.Where(l => !l.Contains(" pq_established ")).Select(l => Normal(Regex.Replace(l, @" [ad]\d+$", ""))));
         }
 
         public int Count(Func<string, bool> which) => Lines.Snapshot().Count(which);
@@ -136,20 +143,26 @@ static class Net
 
     static void Run(string[] argv)
     {
-        string root = argv[0];
-        int port = int.Parse(argv[1]);
-        string leaf = argv[2];
-        var certs = new Certs(root);
-        var producerPub = Hex.Parse(Fixtures.Constant(File.ReadAllText(Path.Combine(leaf, "lib", "tempus_ids.silica")), "producer_pub_hex"));
+        if (argv.Length != 5) Die("usage: net.dll BASE_PORT LEAF_DIR S_PUB A_PUB Q_PUB");
+        int port = int.Parse(argv[0]);
+        string leaf = argv[1];
+        byte[] sPub = Hex.Parse(argv[2]), aPub = Hex.Parse(argv[3]), qPub = Hex.Parse(argv[4]);
+        Must(sPub.Length == Crypto.PubBytes && aPub.Length == Crypto.PubBytes && qPub.Length == Crypto.PubBytes, "a Silica node's public key is not 1568 bytes");
+        var producerPub = Fixtures.Key(0).Pub;                // the TEST ONLY producer
         string Addr(int k) => "127.0.0.1:" + (port + k);
         string sAddr = Addr(0), aAddr = Addr(1), ceAddr = Addr(2), csAddr = Addr(3), cpAddr = Addr(4), qAddr = Addr(5), pAddr = Addr(6), dead = Addr(7);
         // the tempus whitelist of every node of this trial, in the order the Silica nodes number it (node.role)
         var whitelist = new[]
         {
-            new KeyValuePair<string, Certificate>("s", certs.Cert("sentinel")), new KeyValuePair<string, Certificate>("cs", certs.Cert("bridge")),
-            new KeyValuePair<string, Certificate>("cp", certs.Cert("x1")),
+            new KeyValuePair<string, byte[]>("s", sPub), new KeyValuePair<string, byte[]>("cs", Named.Pub("bridge")),
+            new KeyValuePair<string, byte[]>("cp", Named.Pub("x1")),
         };
-        var prints = whitelist.Select(w => w.Value.Fingerprint).ToArray();
+        var prints = whitelist.Select(w => Crypto.PeerId(w.Value)).ToArray();
+        // a connection is dialed to a key: the key of the node that listens at each address
+        var keys = new Dictionary<string, byte[]>
+        {
+            [sAddr] = sPub, [aAddr] = aPub, [qAddr] = qPub, [ceAddr] = Named.Pub("other"), [csAddr] = Named.Pub("bridge"), [cpAddr] = Named.Pub("x1"),
+        };
         var hosted = new List<Hosted>();
         var none = new SentinelAddress[0];
 
@@ -166,30 +179,30 @@ static class Net
             return h;
         }
 
-        // the trial's own peer: the extension's client half, as an edge whose certificate no node lists
+        // the trial's own peer: the extension's client half, as an edge whose peer id no node lists
         var settings = new Settings(5000, 3);
         var verifier = new Verifier(producerPub, B("k1"), () => 1500, 10, prints);
-        var x3 = certs.Identity("x3", "tempus_edge", 1000, 3000, pAddr);
-        var x2 = certs.Identity("x2", "tempus_edge", 1000, 3000, dead);
+        var x3 = Named.Identity("x3", "tempus_edge", 1000, 3000, pAddr);
+        var x2 = Named.Identity("x2", "tempus_edge", 1000, 3000, dead);
         Outcome Ask(string to, Request request)
         {
-            var o = Client.Dial(to, x3, verifier, request, settings);
+            var o = Client.Dial(to, keys[to], x3, verifier, request, settings);
             Must(o.What == "reply", "a request to " + to + " was not answered: " + o.Line());
             Quiet();
             return o;
         }
         string Sampled(string to, string store) => Shown(Ask(to, new Request.Sample(store, store == "tempus_edge" ? 3 : 2)));
         void Step(string label, string text) => Console.WriteLine(label + ": " + text);
-        string IdOf(string name) => Hex.Of(Crypto.PeerId(certs.Cert(name).TempusKey()), 4);
+        string Id8Of(byte[] pub) => Hex.Of(Crypto.PeerId(pub), 4);
 
-        string sId = IdOf("sentinel"), aId = IdOf("node"), ceId = IdOf("other"), x2Id = IdOf("x2");
+        string sId = Id8Of(sPub), aId = Id8Of(aPub), ceId = Id8Of(Named.Pub("other")), x2Id = Id8Of(Named.Pub("x2"));
         var sentinelS = new[] { new SentinelAddress("127.0.0.1", port, "s") };
         var sentinelCs = new[] { new SentinelAddress("127.0.0.1", port + 3, "cs") };
 
         // ---------------------------------------------------------------- A
         Console.WriteLine("== A. the C# node CE joins through the Silica sentinel S");
         Tool("start s");
-        var ce = TestNode("ce", "edge", port + 2, certs.Identity("other", "tempus_edge", 1000, 3000, ceAddr), sentinelS);
+        var ce = TestNode("ce", "edge", port + 2, Named.Identity("other", "tempus_edge", 1000, 3000, ceAddr), sentinelS);
         ce.Await("^join: done$");
         Tool("wait s ^view tempus_edge: " + ceId + "@0$");
         Quiet();
@@ -199,7 +212,7 @@ static class Net
 
         // ---------------------------------------------------------------- B
         Console.WriteLine("== B. the Silica node A joins through the C# sentinel CS");
-        var cs = TestNode("cs", "sentinel", port + 3, certs.Identity("bridge", "tempus_sentinel", 1000, 3000, csAddr), none);
+        var cs = TestNode("cs", "sentinel", port + 3, Named.Identity("bridge", "tempus_sentinel", 1000, 3000, csAddr), none);
         cs.Await("^join: no sentinel is configured$");
         Tool("start a");
         cs.Await("^view tempus_edge: " + aId + "@0$");
@@ -212,7 +225,7 @@ static class Net
         Console.WriteLine("== C. shuffles started by each side and answered by the other");
         Ask(ceAddr, new Request.Shuffle("tempus_edge", new[] { x2.Entry(3) }));
         Step("C1 a peer shuffles an entry for x2 (age 3) into CE; CE's edge store", Sampled(ceAddr, "tempus_edge"));
-        Ask(aAddr, new Request.Shuffle("tempus_edge", new[] { certs.Identity("other", "tempus_edge", 1000, 3000, ceAddr).Entry(5) }));
+        Ask(aAddr, new Request.Shuffle("tempus_edge", new[] { Named.Identity("other", "tempus_edge", 1000, 3000, ceAddr).Entry(5) }));
         Step("C2 a peer shuffles CE's entry (age 5) into A; A's edge store", Sampled(aAddr, "tempus_edge"));
         Tool("tick a tempus_edge");
         Tool("wait a ^tick tempus_edge: shuffle merged$");
@@ -268,23 +281,25 @@ static class Net
         Both("forged", "a token another key signed");
         Both("other-sub", "a token issued for another key");
         Both("not-a-token", "a token that is not a token");
-        Both("sentinel-token", "a sentinel token under a certificate that is not in the whitelist");
-        Both("bridge-token", "a bridge token under a certificate that is not in the whitelist");
-        Both("listed-edge", "a certificate of the whitelist with an edge token");
-        Both("binding", "an advert for another key than the certificate's");
+        Both("sentinel-token", "a sentinel token with a peer id that is not in the whitelist");
+        Both("bridge-token", "a bridge token with a peer id that is not in the whitelist");
+        Both("listed-edge", "a peer id of the whitelist with an edge token");
+        Both("binding", "an advert whose pub is not the key of the handshake");
         Both("id-not-hash", "an advert whose id is not the hash of its pub");
         Both("short-id", "an advert whose id is 63 bytes");
-        Both("ver2", "an advert of version 2");
+        Both("ver1", "an advert of version 1 (tempus/1's)");
         Both("sample-as-advert", "a sample where the advert is due");
-        Both("proof-other-key", "a proof made with another key");
-        Both("proof-other-nonce", "a proof over another nonce");
-        Both("proof-63", "a proof of 63 bytes");
-        Both("no-proof", "no proof");
-        Both("wrong-frame", "a sample where the challenge is due");
+        // tempus/2 has no proof of possession of its own: the handshake is the proof
+        Both("other-key", "the node's address dialed with another peer's key");
+        Both("tampered", "a first sealed message with one bit changed");
+        Both("prologue", "another prologue (tempus/1)");
+        Both("no-handshake", "bytes that are no handshake message");
+        Both("zeros", "a first message of the right length, all zeros");
         Both("oversize-advert", "an advert above the frame ceiling");
         Both("oversize-request", "a request above the frame ceiling");
         Both("closes", "a peer that closes after its advert");
-        Both("silent-challenge", "a peer that is silent where its challenge is due, past the connection's one bound");
+        Both("silent-request", "a peer that is silent where its request is due, past the connection's one bound");
+        Both("silent-advert", "a peer that finishes the handshake and seals nothing, past the connection's one bound");
         Both("sample-9", "a sample of 9 where the shuffle length is 3");
         Both("sample-3-bridge", "a sample of 3 from the bridge store, whose shuffle length is 2");
         Both("sample-0", "a sample of 0");
@@ -309,10 +324,6 @@ static class Net
         Must(linesA == linesC && heldA == heldC, "D" + k + " inflight_max: the Silica node `" + heldA + "` `" + linesA + "`, the C# node `" + heldC + "` `" + linesC + "`");
         Must(linesC.Contains("inflight_refused peer=- more accepted connections than inflight_max: closed at once"), "D" + k + " no inflight_refused line: " + linesC);
         Step("D" + k + " two connections held open and a third (inflight_max is 2)", heldC + "; both nodes: " + After(linesC, "[tempus audit] "));
-        Both("tls12", "a peer that offers TLS 1.2 only");
-        Both("alpn", "a peer that offers another ALPN protocol");
-        Both("p256", "a peer whose certificate has a P-256 key");
-        Both("no-cert", "a peer that presents no certificate");
         Step("D the stores after all of it; A's edge store", Sampled(aAddr, "tempus_edge"));
         Step("D CE's edge store", Sampled(ceAddr, "tempus_edge"));
         ce.Node.Dispose(); cs.Node.Dispose();
@@ -320,7 +331,7 @@ static class Net
 
         // ---------------------------------------------------------------- E
         Console.WriteLine("== E. the clock's choices, the node's own token and key_rotated, on C# nodes whose clock the trial sets");
-        var ch = TestNode("ch", "edge", port + 2, certs.Identity("other", "tempus_edge", 1000, 2000, ceAddr), sentinelS, back: "hold", fail: "continue");
+        var ch = TestNode("ch", "edge", port + 2, Named.Identity("other", "tempus_edge", 1000, 2000, ceAddr), sentinelS, back: "hold", fail: "continue");
         ch.Await("^join: done$");
         Quiet();
         ch.Reading(1450);
@@ -348,15 +359,15 @@ static class Net
         Step("E6 the clock reads 2600, past the node's own token (valid to 2000); the next tick", After(ch.Await("^own token: "), "own token: "));
         ch.Await("^application: told that the node's own token is not valid any more: the token has expired$");
         ch.Fire("tick tempus_sentinel");
-        ch.Node.SetToken(certs.Identity("other", "tempus_edge", 1000, 4000, ceAddr).Token);
+        ch.Node.SetToken(Named.Identity("other", "tempus_edge", 1000, 4000, ceAddr).Token);
         ch.Await("^own token replaced$");
         ch.Fire("tick tempus_sentinel");
         Step("E7 its application passes a new token and it ticks again", ch.Await("^tick tempus_sentinel: shuffle merged$"));
         Must(ch.Count(l => l.StartsWith("own token: ")) == 1, "E7 the stop for the node's own token was said more than once");
         // key_rotated: CH dials a peer whose verifier names another kid
         var late = new Verifier(producerPub, B("k1"), () => 2600, 10, null);
-        var x3late = certs.Identity("x3", "tempus_edge", 1000, 4000, pAddr);
-        Must(Client.Dial(ceAddr, x3late, late, new Request.Shuffle("tempus_edge", new[] { x3late.Entry(9) }), settings).What == "reply", "E8 the shuffle into CH was not answered");
+        var x3late = Named.Identity("x3", "tempus_edge", 1000, 4000, pAddr);
+        Must(Client.Dial(ceAddr, keys[ceAddr], x3late, late, new Request.Shuffle("tempus_edge", new[] { x3late.Entry(9) }), settings).What == "reply", "E8 the shuffle into CH was not answered");
         Quiet();
         Tool("peer names-k9");
         ch.Fire("tick tempus_edge");
@@ -368,26 +379,26 @@ static class Net
         // line and does not tell its application; this extension tells it, and says that the peer had dialed.
         ch.Audit();
         var k9 = new Verifier(producerPub, B("k9"), () => 2600, 10, null);
-        var o9 = Client.Dial(ceAddr, x3late, k9, new Request.Sample("tempus_edge", 1), settings);
+        var o9 = Client.Dial(ceAddr, keys[ceAddr], x3late, k9, new Request.Sample("tempus_edge", 1), settings);
         Must(o9.What == "refused" && o9.Reason == "key_rotated", "E9 the dialing peer did not answer key_rotated: " + o9.Line());
         ch.Await("^application: told that a peer that dialed this node answered key_rotated, its current kid is k9$");
         Step("E9 a peer that dialed CH answers CH's advert with key_rotated; CH's audit line, and its application is told", After(ch.Audit(), "[tempus audit] "));
         ch.Node.Dispose();
         Quiet(1000);
 
-        var cc = TestNode("cc", "edge", port + 2, certs.Identity("other", "tempus_edge", 1000, 3000, ceAddr), sentinelCs, back: "stop", limit: 60, fail: "pause");
+        var cc = TestNode("cc", "edge", port + 2, Named.Identity("other", "tempus_edge", 1000, 3000, ceAddr), sentinelCs, back: "stop", limit: 60, fail: "pause");
         cc.Await("^join: no sentinel answered for tempus_edge; waiting to try again$");
         cc.Reading(null);
         Step("E10 pause: the clock cannot be read", After(cc.Await("^clock: the system clock could not be read: the node admits no connection"), "clock: "));
         cc.Await(@"^application: told \(86\)");
         cc.Audit();
         string shut = Tool("pydial cc good");
-        Must(shut == "closed" || shut == "tls_failed", "E11 a connection to the waiting node was not closed: " + shut);
+        Must(shut == "closed" || shut == "no session", "E11 a connection to the waiting node was not closed: " + shut);
         Step("E11 an accepted connection is closed at once", After(cc.Audit(), "[tempus audit] "));
         cc.Fire("join tempus_edge");
         Step("E12 the join's retry falls due", After(cc.Await("^join: the request for tempus_edge waits until the system clock is read again$"), "join: "));
         cc.Fire("tick tempus_edge");
-        var cs2 = TestNode("cs2", "sentinel", port + 3, certs.Identity("bridge", "tempus_sentinel", 1000, 3000, csAddr), none);
+        var cs2 = TestNode("cs2", "sentinel", port + 3, Named.Identity("bridge", "tempus_sentinel", 1000, 3000, csAddr), none);
         cs2.Await("^join: no sentinel is configured$");
         cc.Reading(1500);
         cc.Await("^clock: the system clock is read again$");
@@ -403,12 +414,12 @@ static class Net
         cc.Await(@"^application: told \(87\)");
         cc.Audit();
         string shut2 = Tool("pydial cc good");
-        Must(shut2 == "closed" || shut2 == "tls_failed", "E16 a connection to the stopped node was not closed: " + shut2);
+        Must(shut2 == "closed" || shut2 == "no session", "E16 a connection to the stopped node was not closed: " + shut2);
         Step("E16 an accepted connection is closed at once", After(cc.Audit(), "[tempus audit] "));
         cc.Reading(2000);
         cc.Fire("tick tempus_edge");
         string shut3 = Tool("pydial cc good");
-        Must(shut3 == "closed" || shut3 == "tls_failed", "E17 the stopped node served a connection after a later good reading: " + shut3);
+        Must(shut3 == "closed" || shut3 == "no session", "E17 the stopped node served a connection after a later good reading: " + shut3);
         Step("E17 a later good reading changes nothing: no line, no tick, and a connection", After(cc.Audit(), "[tempus audit] "));
         Must(cc.Count(l => l.StartsWith("clock: ")) == 5 && cc.Count(l => l.StartsWith("tick ")) == 0, "E17 the stopped node wrote a clock line or ticked");
         cc.Node.Dispose(); cs2.Node.Dispose();
@@ -419,11 +430,11 @@ static class Net
         var cp = new Hosted("cp", new Lines(), null, null);
         const long far = 4000000000L;
         cp.Node = TempusNode.Start(Config("sentinel", port + 4, none, "follow", null, "pause", edgeTick: 20000),
-            certs.Identity("x1", "tempus_sentinel", 1000, far, cpAddr), cp.Application, NodeEnvironment.System(cp.Lines.Add));
+            Named.Identity("x1", "tempus_sentinel", 1000, far, cpAddr), cp.Application, NodeEnvironment.System(cp.Lines.Add));
         hosted.Add(cp);
         cp.Await("^join: no sentinel is configured$");
         Tool("start q");
-        string qId = IdOf("x2");
+        string qId = Id8Of(qPub);
         cp.Await("^view tempus_edge: " + qId + "@0$");
         Quiet();
         Step("F1 the Silica node Q, not a test node either, joined through CP by the machine's clock on both sides", "yes");
@@ -436,15 +447,15 @@ static class Net
             // whose atom table also serves the two test programs, so Q holds the atoms `tick` and `clock` and says
             // "unknown kind"; a Silica program built without the test unit (node P of trials/t6_tempus_clock) does not
             // hold them and says "unknown_atom", as the C# node does.
-            var head = new Regex(@"^\[tempus audit\] admitted peer=\S+ tempus_edge, token and proof of possession / \[tempus audit\] protocol_error peer=\S+ not a request: ");
+            var head = new Regex(@"^\[tempus audit\] admitted peer=\S+ tempus_edge, token and handshake / \[tempus audit\] protocol_error peer=\S+ not a request: ");
             Must(saw == saw2 && head.IsMatch(silica) && head.IsMatch(mine), "F2 " + what + ": the Silica node wrote `" + silica + "` (" + saw + "), the C# node `" + mine + "` (" + saw2 + ")");
             Step("F2 " + what, "the peer sees: " + saw + "; Q: " + silica.Substring(silica.LastIndexOf("] ") + 2) + "; CP: " + mine.Substring(mine.LastIndexOf("] ") + 2));
         }
         cp.Await("^tick tempus_edge: shuffle merged$", 45000);
         Step("F3 CP's own timer ticked its edge store: it shuffled with Q", "merged");
         var real = new Verifier(producerPub, B("k1"), Verifier.SystemSeconds, 10, prints);
-        var x3far = certs.Identity("x3", "tempus_edge", 1000, far, pAddr);
-        var o = Client.Dial(qAddr, x3far, real, new Request.Sample("tempus_sentinel", 2), settings);
+        var x3far = Named.Identity("x3", "tempus_edge", 1000, far, pAddr);
+        var o = Client.Dial(qAddr, keys[qAddr], x3far, real, new Request.Sample("tempus_sentinel", 2), settings);
         Must(o.What == "reply", "F4 Q did not answer: " + o.Line());
         Step("F4 Q keeps CP in its sentinel store", Shown(o));
         Quiet();

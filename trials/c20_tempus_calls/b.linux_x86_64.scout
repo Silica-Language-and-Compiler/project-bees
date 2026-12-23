@@ -1,0 +1,76 @@
+TEST ONLY: tick and clock frames are accepted
+clock: the system clock is read
+tempus_edge node <b> listening on 127.0.0.1:26301
+store tempus_edge: capacity 4, shuffle length 3
+store tempus_bridge: capacity 4, shuffle length 2
+store tempus_sentinel: capacity 4, shuffle length 2
+join: no sentinel is configured
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a1
+[tempus audit] admitted peer=<a> tempus_edge, token and handshake a1
+[tempus audit] bridge_admitted peer=<a> call demo:scale/1 a1
+application: call from <a> (64 bytes), tempus_edge
+application: demo:scale/1: BEES runs the function in a worker
+[calls] scale got pt, n 3
+[tempus audit] bridge_done peer=<a> answered a1
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a2
+[tempus audit] admitted peer=<a> tempus_edge, token and handshake a2
+[tempus audit] bridge_admitted peer=<a> cast demo:note/1 a2
+application: cast from <a> (64 bytes), tempus_edge
+application: demo:note/1: BEES runs the function in a worker
+[calls] note got 7
+[tempus audit] bridge_done peer=<a> the cast ran a2
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a3
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a3
+[tempus audit] bridge_admitted peer=61b827134497970c call demo:scale/1 a3
+application: call from 61b827134497970c (64 bytes), tempus_edge
+application: demo:scale/1: BEES runs the function in a worker
+[calls] scale got pt, n -4
+[tempus audit] bridge_done peer=61b827134497970c answered a3
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a4
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a4
+[tempus audit] bridge_admitted peer=61b827134497970c cast demo:note/1 a4
+application: cast from 61b827134497970c (64 bytes), tempus_edge
+application: demo:note/1: BEES runs the function in a worker
+[calls] note got 9
+[tempus audit] bridge_done peer=61b827134497970c the cast ran a4
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a5
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a5
+[tempus audit] forbidden_mfa peer=61b827134497970c erlang:apply/0 a5
+[tempus audit] bridge_score peer=61b827134497970c raised to 1 by forbidden_mfa a5
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a6
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a6
+[tempus audit] permission_denied peer=61b827134497970c demo:secret/1 a6
+[tempus audit] bridge_score peer=61b827134497970c raised to 2 by permission_denied a6
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a7
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a7
+[tempus audit] permission_denied peer=61b827134497970c demo:gone/1 is not in the program a7
+[tempus audit] bridge_score peer=61b827134497970c raised to 3 by permission_denied a7
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a8
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a8
+[tempus audit] protocol_error peer=61b827134497970c demo:scale/1: args refused unsupported a8
+[tempus audit] bridge_score peer=61b827134497970c raised to 4 by protocol_error a8
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a9
+[tempus audit] admitted peer=1cfe6db4b59a1d3b tempus_bridge, tempus whitelist entry 1 a9
+[tempus audit] permission_denied peer=1cfe6db4b59a1d3b demo:scale/1 a9
+[tempus audit] bridge_score peer=1cfe6db4b59a1d3b raised to 1 by permission_denied a9
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a10
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_sentinel, tempus whitelist entry 0 a10
+[tempus audit] permission_denied peer=c2ec717f78cf6594 demo:scale/1 a10
+[tempus audit] bridge_score peer=c2ec717f78cf6594 raised to 1 by permission_denied a10
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a11
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a11
+[tempus audit] protocol_error peer=61b827134497970c demo:scale/1: args refused bad_tag a11
+[tempus audit] bridge_score peer=61b827134497970c raised to 5 by protocol_error a11
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a12
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a12
+[tempus audit] protocol_error peer=61b827134497970c demo:scale/1: args refused bad_tag a12
+[tempus audit] bridge_score peer=61b827134497970c raised to 6 by protocol_error a12
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a13
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a13
+[tempus audit] protocol_error peer=61b827134497970c not a request: too_deep a13
+[tempus audit] bridge_score peer=61b827134497970c raised to 7 by protocol_error a13
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a14
+[tempus audit] admitted peer=61b827134497970c tempus_edge, token and handshake a14
+[tempus audit] protocol_error peer=61b827134497970c not a request: too_deep a14
+[tempus audit] bridge_score peer=61b827134497970c raised to 8 by protocol_error a14
+exit=0

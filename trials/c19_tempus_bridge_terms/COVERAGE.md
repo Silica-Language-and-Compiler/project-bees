@@ -24,7 +24,7 @@ whole argument list; all three permitted for `tempus_edge` in `nodes/b/edge.spec
 | `demo:onward/1` | `(atom, float64, int64)` | `(atom, float64)` | The bridge application (`roles/bridge.role`) answers it with one TRUST call of `demo:far/1` on node T, passing the edge's arguments as they came (`tempus_bridge_onward`); T's result is the edge's result |
 
 Node T offers `demo:far/1` (the same unit; manifest `nodes/t/demo.trust`, the same types): `[(Tag, F, N)]` gives
-`(far, F * N)` and prints `[terms] far got Tag, n N`. T's whitelist permits it for the bridge's TRUST certificate.
+`(far, F * N)` and prints `[terms] far got Tag, n N`. T's whitelist permits it for the bridge's TRUST fingerprint (the SHA-512 of the bridge's TRUST public key).
 
 "Edge" means the edge sees the result on the wire: `walk.py` asserts it and writes it to its transcript (golden
 `walk`). "Bridge" and "T" mean the result is read from that node's output (goldens `b`, `t`), because no frame shows

@@ -97,18 +97,18 @@ fn outcome(r: { req: int64, what: atom, value: string }) -> string {
 }
 // a raw peer (N4.1: on a TLS link, whose audit lines it prints): it owns a carrier to node a, sends its script (raw bytes: the stand-in fingerprint and frames) once connected,
 // counts what comes back, and tells the driver when the server closes (loud: also prints when bytes first arrive)
-fn raw_credit(c: BEES_LINK_REF) -> boolean {
+fn raw_credit(c: actor_ref) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(c, (:credit, 1) impl ActorMessage {})
     produces pure ok end
 }
-fn raw_tell(st: { c: BEES_LINK_REF, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) -> boolean {
+fn raw_tell(st: { c: actor_ref, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) -> boolean {
     sequence proc[concurrency]
         m: { req: int64, what: atom, value: string } <- { req: st.step, what: bees_atoms@a_closed(), value: bees_trust_frame@int_text(st.got) };
         ok: boolean <- cast(st.driver, m impl ActorMessage {})
     produces pure ok end
 }
-fn raw_event(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { c: BEES_LINK_REF, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) -> int64 {
+fn raw_event(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { c: actor_ref, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) -> int64 {
     case msg of {
         (:link_up, _i: string) -> {
             sequence
@@ -138,14 +138,14 @@ fn raw_event(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:t
         }
     }
 }
-fn raw(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { c: BEES_LINK_REF, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) -> (:no_reply, { c: BEES_LINK_REF, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) {
+fn raw(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64), st: { c: actor_ref, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) -> (:no_reply, { c: actor_ref, tx: actor_ref, driver: actor_ref, step: int64, got: int64, done: boolean, loud: boolean, out: string }) {
     sequence
         n: int64 <- raw_event(msg, st)
     produces pure (:no_reply, { c: st.c, tx: st.tx, driver: st.driver, step: st.step, got: case n > 0 of { true -> st.got + n; false -> st.got }, done: st.done or n < 0, loud: st.loud, out: st.out }) end
 }
 fn raw_open(step: int64, out: string, driver: actor_ref, loud: boolean) -> atom {
     sequence proc[concurrency]
-        c: BEES_LINK_REF <- trust_link(carrier_new(), server());
+        c: actor_ref <- trust_link(carrier_new(), server());
         t: actor_ref <- trust_raw_writer(c);
         r: actor_ref <- spawn({ c: c, tx: t, driver: driver, step: step, got: 0, done: false, loud: loud, out: out }, raw, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(c, (:open, r, server()) impl ActorMessage {})
@@ -158,15 +158,15 @@ fn wake(me: actor_ref, ms: uint64, step: int64) -> atom {
     produces pure :ok end
 }
 
-// ---- the client's record and keys, from its arguments
-fn n7_no_peers() -> List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+// ---- the client's record, from its arguments
+fn n7_no_peers() -> List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
     sequence proc[mem(normal)]
-        xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- empty[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]()
+        xs: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- empty[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]()
     produces pure xs end
 }
-fn n7_pins(fp_a: string) -> List[{ addr: string, cert: string, fp: string }, mem(normal)] {
+fn n7_pins(fp_a: string, key_a: string) -> List[{ addr: string, fp: string, key: string }, mem(normal)] {
     sequence proc[mem(normal)]
-        xs: List[{ addr: string, cert: string, fp: string }, mem(normal)] <- [{ addr: server(), cert: "a", fp: fp_a }]
+        xs: List[{ addr: string, fp: string, key: string }, mem(normal)] <- [{ addr: server(), fp: fp_a, key: n7_key(key_a) }]
     produces pure xs end
 }
 fn n7_names() -> { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } {
@@ -179,19 +179,16 @@ fn n7_names() -> { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)]
         r: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- { mgrs: ms, peers: ps, servers: ss }
     produces pure r end
 }
-fn n7_cfg_b(args: List[string, mem(normal)]) -> { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
-    np: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- n7_no_peers();
-    pins: List[{ addr: string, cert: string, fp: string }, mem(normal)] <- n7_pins(n7_arg(args, 2));
-    n7_cfg("b@127.0.0.1", 26701, np, pins, 1500, 2000, 4)
-}
-fn n7_keys_b(args: List[string, mem(normal)]) -> { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] } {
-    n7_keys(n7_num(n7_arg(args, 0), 0, 0), n7_arg(args, 1), n7_none(), n7_one(n7_key(n7_arg(args, 3))))
+fn n7_cfg_b(args: List[string, mem(normal)]) -> { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
+    np: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- n7_no_peers();
+    pins: List[{ addr: string, fp: string, key: string }, mem(normal)] <- n7_pins(n7_arg(args, 2), n7_arg(args, 3));
+    n7_cfg(args, "b@127.0.0.1", 26701, np, pins, 1500, 2000, 4)
 }
 // the boot check: 0 to go on, 1 when a value is refused (nothing has been started). The node offers sessions (mux true).
 fn n7_boot(args: List[string, mem(normal)]) -> int64 {
     case n7_new(args) of {
         true -> 0;
-        false -> trust_pq_boot(n7_cfg_b(args), n7_names(), true, n7_keys_b(args))
+        false -> trust_boot(n7_cfg_b(args), n7_names(), true)
     }
 }
 // after the failure reporter: the node, or with `new` the making of its identity
@@ -200,10 +197,9 @@ fn n7_start(args: List[string, mem(normal)]) -> atom {
         true -> trust_new_identity();
         false -> {
             sequence
-                scfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- n7_cfg_b(args);
+                scfg: { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- n7_cfg_b(args);
                 snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- n7_names();
-                skeys: { fp: string, id: int64, peers: List[string, mem(normal)], pins: List[string, mem(normal)] } <- n7_keys_b(args);
-                r: atom <- trust_pq_start(scfg, snames, true, skeys)
+                r: atom <- trust_start(scfg, snames, true)
             produces pure r end
         }
     }

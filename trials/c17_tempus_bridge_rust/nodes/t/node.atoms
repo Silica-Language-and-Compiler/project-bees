@@ -7,3 +7,6 @@ crash
 note
 secret
 badarith
+# the registered names this application gives BEES's actors: one per whitelist entry (roles/t_server.role: t_names)
+bees_trust_peer_0
+bees_trust_peer_1

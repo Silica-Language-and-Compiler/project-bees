@@ -1,10 +1,17 @@
-// One tempus/1 connection of a node (design sections 4, 5, 8 and 10), dialed or accepted: the same until the request.
-// The order, the checks, the audit events and their texts are those of src/tempus/dangerous_bees_tempus_conn.silica and
-// of the TLS link under it (src/tempus/dangerous_bees_tempus_tls.silica). Any violation closes with no reply (the one
-// exception is key_rotated) and writes one audit line. It runs on a thread of its own, with the values of ConnValues,
-// and blocks only on its own connection, which has ONE time bound from the dial or the accept to the close (ruling
-// NQ-14).
-import COpenSSL
+// One tempus/2 connection of a node (design sections 4, 5, 8 and 10; development-plan/semp-pqnoise.md 14.12), dialed or
+// accepted: the same until the request. The order, the checks, the audit events and their texts are those of
+// src/tempus/dangerous_bees_tempus_conn.silica and of the session link under it (src/trust/bees_pq_link.silica), as
+// the Python extension's node writes them (example_tempus_clients/python/lib/bees_tempus_node.py). Any violation
+// closes with no reply (the one exception is key_rotated) and writes one audit line. A connection that ends before
+// its first sealed message has opened leaves no line unless it ends as pq_refused or pq_handshake_timeout: until then
+// nothing says who the peer is. It runs on a thread of its own, with the values of ConnValues, and blocks only on its
+// own connection, which has ONE time bound from the dial or the accept to the close (ruling NQ-14).
+// The peer an audit line names is the PROVEN one: the first 16 hex digits of the SHA-512 of the ML-KEM-1024 key the
+// handshake proved for the other side (accepted: the initiator's static key; dialed: the key that was dialed). It is
+// had before the peer's advert is read, and it is never read from an advert, a descriptor or a frame: a caller cannot
+// put another peer's id into this node's lines. `peer=-` stays where no handshake has completed (pq_refused,
+// pq_handshake_timeout), on pq_established, and on the three lines of a connection closed at once when its session is
+// up (inflight_refused, clock_refused, clock_stopped), as on the Silica node and the Python node.
 import Darwin
 import TempusClient
 
@@ -25,7 +32,7 @@ struct ConnValues: Sendable {
 }
 
 enum DialOutcome: Sendable {
-    /// The reply (nil for a reply frame that is not of tempus/1's own kinds: done, result), its body as received, the
+    /// The reply (nil for a reply frame that is not of tempus/2's own kinds: done, result), its body as received, the
     /// admitted peer and its token's type.
     case reply(Frame?, body: Bytes, peer: Descriptor, typ: String)
     /// The audit event that ended it, or connect_failed. `sent`: the connection had come as far as the request (the
@@ -42,7 +49,11 @@ final class NodeConnection {
     let v: ConnValues
     private var conn: Conn?
     private var peer: Descriptor?
-    private var certKey: Bytes = []
+    /// The key of the handshake: the 1568 bytes the peer proved it holds. Empty until the session is established.
+    private var peerKey: Bytes = []
+    /// The proven peer: the SHA-512 of `peerKey`. nil until the session is established and the connection goes on to
+    /// admission; every audit line from then on names it.
+    private var proven: Bytes?
     private var listed: Int?
     private var tokenVerified = false
     /// Phase 10 or later of the connection actor: the request was sent, or key_rotated was (ruling NQ-24's "before an
@@ -58,10 +69,9 @@ final class NodeConnection {
     private var tag: String { (v.dialed ? "d" : "a") + String(v.cid) }
     /// The kind of a frame as the connection actor reads it, with the atoms this node holds.
     private func kind(_ body: Bytes) -> (kind: String?, why: String) { bodyKind(body, atoms: node.atoms) }
-    private var side: String { v.dialed ? "client" : "server" }
 
     private func audit(_ event: String, _ what: String) {
-        let p = peer.map { hex(Array($0.id.prefix(8))) } ?? "-"
+        let p = proven.map { hex(Array($0.prefix(8))) } ?? "-"
         node.say("[tempus audit] \(event) peer=\(p) \(what) \(tag)")
     }
 
@@ -72,14 +82,14 @@ final class NodeConnection {
         conn = nil
     }
 
-    /// A refusal that is the peer's doing: one audit line, the close, and for an accepted peer whose certificate key
-    /// is known the node is told (ruling NQ-19).
+    /// A refusal that is the peer's doing: one audit line, the close, and for an accepted peer (its key is the
+    /// handshake's) the node is told (ruling NQ-19).
     private func refuse(_ event: String, _ what: String) -> DialOutcome {
         audit(event, what)
         finish()
-        if !v.dialed && certKey.count == 32 {
+        if !v.dialed && peerKey.count == publicKeyBytes {
             let exp = tokenVerified ? peer.flatMap { try? readToken($0.token).fields.exp } : nil
-            node.refusedPeer(event: event, peerId: sha512(certKey), tokenExp: exp, cid: v.cid)
+            node.refusedPeer(event: event, peerId: proven ?? sha512(peerKey), tokenExp: exp, cid: v.cid)
         }
         return .failed(event, sent: late)
     }
@@ -92,7 +102,7 @@ final class NodeConnection {
         case .frame(let body): return .body(body)
         case .oversize: return .ended(refuse("protocol_error", "frame refused before decoding: too_large"))
         case .timeout: return .ended(refuse("timeout", "stage " + stage))
-        case .closed, .tlsFailed:
+        case .closed, .handshakeFailed:
             audit("closed_by_peer", "stage " + stage)
             finish()
             return .ended(.failed("closed_by_peer", sent: late))
@@ -101,54 +111,34 @@ final class NodeConnection {
 
     private func send(_ body: Bytes) { conn?.send(be32(body.count) + body) }
 
-    // ---------------------------------------------------------------- TLS
-    /// The handshake and what tempus/1 requires of it. False when the connection was refused (the line is written).
-    private func handshake(_ ssl: OpaquePointer, _ fd: Int32) -> Bool {
-        let c = Conn(ssl: ssl, fd: fd, deadline: v.deadline)
-        conn = c
-        func failed(_ event: String, _ what: String) -> Bool {
-            audit(event, what + ", as " + side)
-            finish()
+    // ---------------------------------------------------------------- the session
+    /// The PQNoise handshake with its audit line. False when no session came about (the line, if any, is written).
+    /// `key`: the public key of the peer dialed; empty for an accepted connection.
+    private func handshake(_ fd: Int32, key: Bytes) -> Bool {
+        switch pqOpen(fd: fd, key: node.key, token: v.token, server: !v.dialed, deadline: v.deadline, peerKey: key) {
+        case .success(let c):
+            conn = c
+            peerKey = c.peerKey
+            listed = node.whitelist.firstIndex(of: sha512(peerKey))
+            audit("pq_established", establishedText(server: !v.dialed))
+            return true
+        case .failure(let why):
+            // a connection that ends before its first sealed message leaves no line, as on the Silica node
+            if why.event != "closed_by_peer" { audit(why.event, why.what) }
+            onClose?()
+            onClose = nil
             return false
         }
-        if let stop = c.handshake() {
-            switch stop {
-            case .timeout: return failed("timeout", "stage tls_handshake")
-            case .tlsFailed(let why):
-                // the listener's own refusal of the dialer's protocols (TLSContext, strictALPN)
-                if why.contains("no application protocol") || why.contains("callback failed") {
-                    return failed("alpn_mismatch", "the peer did not agree on ALPN tempus/1")
-                }
-                if why.contains("peer did not return a certificate") {
-                    return failed("tls_verify_failed", "the peer presented no certificate")
-                }
-                return failed("tls_handshake_failed", "the TLS 1.3 handshake failed (alert, version, group, suite or signature outside the tempus/1 profile)")
-            default: return failed("closed_by_peer", "stage tls_handshake")
-            }
-        }
-        guard c.selectedALPN == alpn else { return failed("alpn_mismatch", "the peer did not agree on ALPN tempus/1") }
-        guard let x = SSL_get1_peer_certificate(ssl) else { return failed("tls_verify_failed", "the peer presented no certificate") }
-        defer { X509_free(x) }
-        let group = SSL_get0_group_name(ssl).map { String(cString: $0) } ?? ""
-        guard group.uppercased() == "X25519MLKEM768" else {
-            return failed("tls_group_refused", "the connection did not negotiate X25519MLKEM768, the only key exchange of the tempus/1 profile")
-        }
-        var raw = Bytes(repeating: 0, count: 32)
-        var n = 32
-        guard let k = X509_get0_pubkey(x), EVP_PKEY_get_base_id(k) == EVP_PKEY_ED25519,
-              EVP_PKEY_get_raw_public_key(k, &raw, &n) == 1, n == 32, let der = derOf(x) else {
-            return failed("tempus_cert_key", "the peer certificate's key is not Ed25519")
-        }
-        certKey = raw
-        listed = node.whitelist.firstIndex(of: sha512(der))
-        let suite = SSL_get_current_cipher(ssl).flatMap { SSL_CIPHER_get_name($0) }.map { String(cString: $0) } ?? "other-suite"
-        audit("tls_established", "\(c.version) X25519MLKEM768 \(suite) alpn tempus/1, mutual, as \(side)")
-        return true
     }
 
     // ---------------------------------------------------------------- admission, the same at both ends
-    /// nil when the peer is admitted; else how the connection ended.
+    /// nil when the peer is admitted; else how the connection ended. This side's advert goes at once (a dialer's is
+    /// the first sealed message of the session; a listener has read that message by now); then the peer's advert is
+    /// read and checked against the key of the handshake. There is no challenge and no response: the session is the
+    /// proof of possession.
     private func admit() -> DialOutcome? {
+        // the proven peer, before its advert is read: every line from here names it
+        proven = sha512(peerKey)
         send(v.advert)
         let first: Bytes
         switch next("advert") {
@@ -160,8 +150,8 @@ final class NodeConnection {
             return refuse("protocol_error", readFrame(first, count: v.count).why)
         }
         peer = d
-        // the channel binding: without it a node in the middle with its own certificate could relay an advert and its proof
-        guard d.pub == certKey else { return refuse("binding_refused", "the advert's pub is not the key of the peer's TLS certificate") }
+        // the channel binding: without it a peer that holds one key could present the descriptor and the token of another
+        guard d.pub == peerKey else { return refuse("binding_refused", "the advert's pub is not the key of the handshake") }
         let p = Admission.pre(d, kid: v.kid, now: v.now, skew: v.skew, want: nil)
         if p.why == Admission.rotated {
             // the one exception to silence (ruling OQ-10). What the peer still sends is read and dropped until it closes or
@@ -169,7 +159,7 @@ final class NodeConnection {
             if let body = try? keyRotated(kid: v.kid) { send(body) }
             late = true
             audit("key_rotated", "the peer's token is under another kid; it was told the current one")
-            while case .frame = conn!.read() {}
+            conn?.drain()
             finish()
             return .failed("key_rotated_sent", sent: late)
         }
@@ -179,53 +169,22 @@ final class NodeConnection {
         let keys = Admission.keys(d, payload: p.payload, sig: p.sig, producerKey: v.producerKey)
         if !keys.isEmpty { return refuse("admission_refused", keys) }
         tokenVerified = true
-        guard let nonce = node.sources.random.nonce(), nonce.count == 32, let ch = try? challenge(nonce: nonce) else {
-            audit("internal_error", "random bytes refused")
-            finish()
-            return .failed("internal_error", sent: late)
-        }
-        send(ch)
-        let second: Bytes
-        switch next("challenge") {
-        case .body(let b): second = b
-        case .ended(let how): return how
-        }
-        switch kind(second).kind {
-        case "key_rotated":
-            guard case .keyRotated(let named)? = readFrame(second, count: v.count).frame else {
-                return refuse("protocol_error", readFrame(second, count: v.count).why)
-            }
-            audit("key_rotated", "the peer says this node's token is under another kid than its current one")
-            finish()
-            if !v.dialed { node.report(.keyRotated(kid: named, dialed: false)) }
-            return .keyRotated(kid: named)
-        case "pop_challenge":
-            guard case .popChallenge(let theirs)? = readFrame(second, count: v.count).frame else {
-                return refuse("protocol_error", readFrame(second, count: v.count).why)
-            }
-            guard let sig = try? node.key.sign(theirs + v.token), let body = try? response(sig: sig) else {
-                audit("internal_error", "the signature could not be made")
-                finish()
-                return .failed("internal_error", sent: late)
-            }
-            send(body)
-        default:
-            return refuse("protocol_error", "a challenge was expected")
-        }
-        let third: Bytes
-        switch next("response") {
-        case .body(let b): third = b
-        case .ended(let how): return how
-        }
-        guard kind(third).kind == "pop_response" else { return refuse("pop_failed", "a response was expected") }
-        guard case .popResponse(let sig)? = readFrame(third, count: v.count).frame else {
-            return refuse("pop_failed", readFrame(third, count: v.count).why)
-        }
-        guard Admission.proof(pub: d.pub, nonce: nonce, token: d.token, sig: sig) else {
-            return refuse("pop_failed", "the proof of possession does not verify")
-        }
-        audit("admitted", p.fields!.typ + (listed.map { ", tempus whitelist entry \($0)" } ?? ", token and proof of possession"))
+        audit("admitted", p.fields!.typ + (listed.map { ", tempus whitelist entry \($0)" } ?? ", token and handshake"))
         return nil
+    }
+
+    /// The frame read after admission, unless it is the peer's key_rotated frame (it refuses THIS node's token under
+    /// another kid: a dialer reads it in place of the reply, a listener in place of the request): then the audit line,
+    /// the application is told, and the connection has ended.
+    private func rotated(_ body: Bytes) -> DialOutcome? {
+        guard kind(body).kind == "key_rotated" else { return nil }
+        guard case .keyRotated(let named)? = readFrame(body, count: v.count).frame else {
+            return refuse("protocol_error", readFrame(body, count: v.count).why)
+        }
+        audit("key_rotated", "the peer says this node's token is under another kid than its current one")
+        finish()
+        if !v.dialed { node.report(.keyRotated(kid: named, dialed: false)) }
+        return .keyRotated(kid: named)
     }
 
     /// Every entry of a received frame is verified without contact before the node sees the frame (ruling OQ-4): one
@@ -241,19 +200,11 @@ final class NodeConnection {
     }
 
     // ---------------------------------------------------------------- an accepted connection
-    /// `closeWith`: the audit event with which the connection is closed at once after its handshake (the node is at
-    /// inflight_max, waits for its clock, or has stopped).
+    /// `closeWith`: the audit event with which the connection is closed at once after its session is established (the
+    /// node is at inflight_max, waits for its clock, or has stopped).
     func accepted(_ fd: Int32, closeWith: String?, onClose: @escaping () -> Void) {
         self.onClose = onClose
-        setNonBlocking(fd)
-        guard let ssl = SSL_new(node.serverContext.ctx) else {
-            close(fd)
-            onClose()
-            return
-        }
-        SSL_set_fd(ssl, fd)
-        SSL_set_accept_state(ssl)
-        guard handshake(ssl, fd) else { return }
+        guard handshake(fd, key: []) else { return }
         if let closeWith {
             switch closeWith {
             case "inflight_refused": audit(closeWith, "more accepted connections than inflight_max: closed at once")
@@ -265,6 +216,7 @@ final class NodeConnection {
         }
         if admit() != nil { return }
         guard case .body(let body) = next("request"), let d = peer else { return }
+        if rotated(body) != nil { return }
         let typ = (try? readToken(d.token).fields.typ) ?? ""
         let k = kind(body)
         var frame: Frame?
@@ -298,54 +250,23 @@ final class NodeConnection {
     }
 
     // ---------------------------------------------------------------- a dialed connection
-    /// `expect`: the callee's id for a call (the request goes to that peer or to no one), nil for gossip's own dials.
-    func dial(_ addr: String, request: Bytes, expect: Bytes?) -> DialOutcome {
-        switch dialed(addr, request: request, expect: expect) {
+    /// `key`: the public key of the peer dialed (a tempus/2 connection is dialed to a key: a sentinel's is in the
+    /// configuration, any other peer's in its descriptor). `expect`: the callee's id for a call (the request goes to
+    /// that peer or to no one), nil for gossip's own dials.
+    func dial(_ addr: String, key: Bytes, request: Bytes, expect: Bytes?) -> DialOutcome {
+        switch dialed(addr, key: key, request: request, expect: expect) {
         case .failed(let event, _): return .failed(event, sent: late)
         case let out: return out
         }
     }
 
-    private func dialed(_ addr: String, request: Bytes, expect: Bytes?) -> DialOutcome {
-        guard let (host, port) = splitAddress(addr), let p = UInt16(port) else { return .failed("connect_failed", sent: false) }
-        var sa = sockaddr_in()
-        sa.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        sa.sin_family = sa_family_t(AF_INET)
-        sa.sin_port = p.bigEndian
-        guard inet_pton(AF_INET, host, &sa.sin_addr) == 1 else { return .failed("connect_failed", sent: false) }
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return .failed("connect_failed", sent: false) }
-        setNonBlocking(fd)
-        let rc = withUnsafePointer(to: &sa) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        if rc != 0 {
-            var ready: Int32 = 0
-            if errno == EINPROGRESS {
-                var pf = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                repeat {
-                    let left = v.deadline - monotonic()
-                    ready = left <= 0 ? 0 : poll(&pf, 1, Int32(max(1, left * 1000)))
-                } while ready < 0 && errno == EINTR
-            }
-            var err: Int32 = 0
-            var len = socklen_t(MemoryLayout<Int32>.size)
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
-            if ready <= 0 || err != 0 {
-                close(fd)
-                return .failed("connect_failed", sent: false)
-            }
-        }
-        guard let ssl = SSL_new(node.clientContext.ctx) else {
-            close(fd)
-            return .failed("connect_failed", sent: false)
-        }
-        SSL_set_fd(ssl, fd)
-        SSL_set_connect_state(ssl)
-        guard handshake(ssl, fd) else { return .failed("connect_failed", sent: false) }
+    private func dialed(_ addr: String, key: Bytes, request: Bytes, expect: Bytes?) -> DialOutcome {
+        guard let (host, port) = splitAddress(addr), UInt16(port) != nil, key.count == publicKeyBytes,
+              let fd = tcpConnect(host, port, deadline: v.deadline).fd else { return .failed("connect_failed", sent: false) }
+        guard handshake(fd, key: key) else { return .failed("connect_failed", sent: false) }
         if let ended = admit() { return ended }
         guard let d = peer else { return .failed("closed", sent: false) }
-        // the id admission established (SHA-512 of the TLS key, checked against the advert), never one a frame claims
+        // the id admission established (SHA-512 of the handshake's key, checked against the advert), never one a frame claims
         if let want = expect, d.id != want {
             finish()
             return .unexpectedPeer(d)
@@ -358,6 +279,7 @@ final class NodeConnection {
         case .body(let b): body = b
         case .ended(let how): return how
         }
+        if let how = rotated(body) { return how }
         switch kind(body).kind {
         case "shuffle_reply", "sample_reply":
             let e = entries(body)

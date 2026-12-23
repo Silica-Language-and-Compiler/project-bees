@@ -6,7 +6,6 @@ import Foundation
 import TempusClient
 import TempusNode
 import TempusClientTesting
-import COpenSSL
 
 nonisolated(unsafe) var passed = 0
 nonisolated(unsafe) var failed = 0
@@ -168,9 +167,10 @@ func clockTests(_ root: String) {
 // ---------------------------------------------------------------- configuration and boot refusals
 func goodConfig() -> TempusConfig {
     let s = StoreConfig(capacity: 4, shuffleLength: 2, tickMs: 1000)
-    return TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: 24300, sentinels: [Sentinel(host: "127.0.0.1", port: 24310)],
+    let sentinelKey = Bytes(repeating: 7, count: 1568)
+    return TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: 24300, sentinels: [Sentinel(host: "127.0.0.1", port: 24310, key: sentinelKey)],
                         edge: StoreConfig(capacity: 4, shuffleLength: 3, tickMs: 1000), bridge: s, sentinel: s,
-                        producerKid: Array("k1".utf8), producerKey: Bytes(repeating: 0, count: 32), whitelist: [],
+                        producerKid: Array("k1".utf8), producerKey: Bytes(repeating: 0, count: 2592), whitelist: [sentinelKey],
                         shuffleTimeoutMs: 2000, inflightMax: 4, clockSkewMs: 10000, clockBack: .follow, clockBackLimitS: nil,
                         clockFail: .pause, clockReadMs: 1000, joinRetryInitialMs: 200, joinRetryMaxMs: 800)
 }
@@ -188,7 +188,14 @@ func configTests() {
     refused("role bridge", "bridge needs mode tempus-trust") { $0.role = .bridge }
     refused("capacity 257", "tempus.edge.capacity: 257 is above 256 (bounds 1 to 256; never clamped)") { $0.edge.capacity = 257 }
     refused("shuffle length 5 of capacity 4", "tempus.edge.shuffle_length: 5 is above the capacity 4") { $0.edge.shuffleLength = 5 }
-    refused("a key of 31 bytes", "32 bytes") { $0.producerKey = Bytes(repeating: 0, count: 31) }
+    refused("a producer key of 2591 bytes", "tempus.producer_key: the public key is not 2592 bytes") { $0.producerKey = Bytes(repeating: 0, count: 2591) }
+    refused("a producer key of 32 bytes (tempus/1's)", "tempus.producer_key: the public key is not 2592 bytes") { $0.producerKey = Bytes(repeating: 0, count: 32) }
+    refused("a whitelist entry of 1567 bytes", "tempus.whitelist: entry 1 is not an ML-KEM-1024 public key (1568 bytes)") {
+        $0.whitelist.append(Bytes(repeating: 1, count: 1567))
+    }
+    refused("a sentinel with no key", "tempus.sentinels: the public key of \"127.0.0.1:24310\" is not 1568 bytes (a sentinel is an address and a key)") {
+        $0.sentinels = [Sentinel(host: "127.0.0.1", port: 24310, key: [])]
+    }
     refused("join maximum below the initial", "tempus.join_retry_max_ms: below join_retry_initial_ms") { $0.joinRetryMaxMs = 150 }
     refused("no sentinels, an edge", "tempus.sentinels: required unless the node is the first sentinel") { $0.sentinels = [] }
     var first = goodConfig()
@@ -234,8 +241,8 @@ func configTests() {
     refused("shuffle_length 65", "tempus.edge.shuffle_length: 65 is above 64") { $0.edge.capacity = 256; $0.edge.shuffleLength = 65 }
     refused("capacity 0", "tempus.sentinel.capacity: 0 is below 1") { $0.sentinel.capacity = 0 }
     refused("an empty kid", "tempus.producer_key: the kid is not 1 to 64 bytes") { $0.producerKid = [] }
-    refused("17 sentinels", "1 to 16") { $0.sentinels = Array(repeating: Sentinel(host: "127.0.0.1", port: 1), count: 17) }
-    refused("a sentinel by name", "is not an IPv4 literal") { $0.sentinels = [Sentinel(host: "s.example", port: 1)] }
+    refused("17 sentinels", "1 to 16") { $0.sentinels = Array(repeating: Sentinel(host: "127.0.0.1", port: 1, key: Bytes(repeating: 7, count: 1568)), count: 17) }
+    refused("a sentinel by name", "is not an IPv4 literal") { $0.sentinels = [Sentinel(host: "s.example", port: 1, key: Bytes(repeating: 7, count: 1568))] }
     refused("an IPv6 listen address", "tempus.listen_address") { $0.listenAddress = "::1" }
 
     // the boot refusals a node writes (trials/c4_tempus_boot shows the Silica node's): the line and the error
@@ -246,8 +253,7 @@ func configTests() {
         let lines = Lines()
         do {
             let who = try fixtureIdentity(sub, typ: token.typ, nbf: token.nbf, exp: token.exp, addr: "127.0.0.1:24300")
-            let me = try fixtureIdentity(32, typ: "tempus_edge", nbf: 1000, exp: 2000, addr: "127.0.0.1:24300")
-            let idn = NodeIdentity(seed: fixtureSeed(32), certificateDER: me.certDER, token: who.token, address: "127.0.0.1:24300")
+            let idn = NodeIdentity(key: try fixtureIdentityKey(seed: fixtureSeed(32)), token: who.token, address: "127.0.0.1:24300")
             if let sources {
                 _ = try TempusNode(config: c, identity: idn, sources: sources, lines: { lines.add($0) }, events: { _ in })
             } else {
@@ -263,7 +269,7 @@ func configTests() {
     }
     boot("a good start", "")
     boot("capacity", "tempus.edge.capacity: 0 is below 1 (bounds 1 to 256; never clamped)") { $0.edge.capacity = 0 }
-    boot("producer", "tempus.producer_key: the public key is not 32 bytes") { $0.producerKey = [1, 2, 3] }
+    boot("producer", "tempus.producer_key: the public key is not 2592 bytes") { $0.producerKey = [1, 2, 3] }
     boot("token of another type", "the node's token is for another peer type than the node's", token: ("tempus_sentinel", 1000, 2000))
     boot("token of another key", "the node's token names another key", sub: 64)
     let manual = NodeSources(clock: ManualClock(1500), timers: ManualTimers(), random: ListRandom([0]))
@@ -294,16 +300,16 @@ func admissionTests(_ root: String) {
     for line in ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n") {
         if let r = line.range(of: ": ") { want[String(line[..<r.lowerBound])] = String(line[r.upperBound...]) }
     }
-    check(want.count == 20, "the admission trial's recorded output has 20 cases; read \(want.count)")
+    check(want.count == 18, "the admission trial's recorded output has 18 cases; read \(want.count)")
     var seen = 0
     do {
-        let producer = try SigningKey(seed: fixtureSeed(0)), other = try SigningKey(seed: fixtureSeed(96))
-        let node = try SigningKey(seed: fixtureSeed(32))
+        let producer = try fixtureProducer(0), other = try fixtureProducer(96)
+        let node = try fixtureIdentityKey(seed: fixtureSeed(32)), otherKey = try fixtureIdentityKey(seed: fixtureSeed(96))
         let kid = Array("k1".utf8)
         func desc(_ token: Bytes, id: Bytes? = nil) -> Descriptor {
             Descriptor(id: id ?? sha512(node.pub), pub: node.pub, addr: "127.0.0.1:1", token: token)
         }
-        func tok(_ typ: String = "tempus_edge", _ nbf: Int64 = 1000, _ exp: Int64 = 2000, kid k: String = "k1", by: SigningKey? = nil,
+        func tok(_ typ: String = "tempus_edge", _ nbf: Int64 = 1000, _ exp: Int64 = 2000, kid k: String = "k1", by: ProducerKey? = nil,
                  sub: Bytes? = nil) throws -> Bytes {
             try makeTestToken(producer: by ?? producer, kid: k, sub: sub ?? node.pub, typ: typ, nbf: nbf, exp: exp)
         }
@@ -325,31 +331,31 @@ func admissionTests(_ root: String) {
         said("under another kid", verdict(desc(try tok(kid: "k0", by: other))))
         said("under another kid and expired too", verdict(desc(try tok("tempus_edge", 1000, 1400, kid: "k0", by: other))))
         said("signed by a key that is not the producer's", verdict(desc(try tok(by: other))))
-        said("sub is another key", verdict(desc(try tok(sub: other.pub))))
+        said("sub is another key", verdict(desc(try tok(sub: otherKey.pub))))
         said("a bridge token where an edge is wanted", verdict(desc(try tok("tempus_bridge"))))
         said("a bridge token where a bridge is wanted", verdict(desc(try tok("tempus_bridge")), want: .bridge))
-        said("id is not the hash of pub", verdict(desc(try tok(), id: sha512(other.pub))))
+        said("id is not the hash of pub", verdict(desc(try tok(), id: sha512(otherKey.pub))))
         var changed = try tok()
         // nbf 1000 becomes 1001 after the signature was made: the atom nbf, the tag 98 and four bytes
         let nbfAt = (0..<(changed.count - 3)).first { Array(changed[$0..<($0 + 3)]) == Array("nbf".utf8) }!
         changed[nbfAt + 7] ^= 1
         said("payload changed after signing", verdict(desc(changed)))
+        var resigned = try tok()
+        resigned[70] ^= 1                    // a byte of the signature
+        said("signature changed after signing", verdict(desc(resigned)))
+        // the producer's own key, but not the context "tempus/2 token": no context, and another one
+        let payload = try tokenPayload(kid: kid, sub: node.pub, typ: "tempus_edge", nbf: 1000, exp: 2000)
+        said("signed by the producer without the context", verdict(desc(try producer.sign(payload, context: nil) + payload)))
+        said("signed by the producer with another context", verdict(desc(try producer.sign(payload, context: Array("tempus/1 token".utf8)) + payload)))
         said("token cut short", verdict(desc(Array(try tok().dropLast(3)))))
-        let good = try tok(), nonce = Bytes(repeating: 7, count: 32)
-        let proof = try node.sign(nonce + good)
-        func pop(_ ok: Bool) -> String { ok ? "admitted" : "refused: the signature does not verify" }
-        said("proof of possession", pop(Admission.proof(pub: node.pub, nonce: nonce, token: good, sig: proof)))
-        said("proof for another nonce", pop(Admission.proof(pub: node.pub, nonce: Bytes(repeating: 8, count: 32), token: good, sig: proof)))
-        said("proof by another key", pop(Admission.proof(pub: node.pub, nonce: nonce, token: good, sig: try other.sign(nonce + good))))
-        said("proof over another token", pop(Admission.proof(pub: node.pub, nonce: nonce, token: try tok("tempus_edge", 1000, 2500), sig: proof)))
-        check(seen == 19, "19 of the trial's 20 cases are judged here (the 20th compares a signature with a fixture of the trial)")
+        check(seen == 18, "the trial's 18 cases are judged here; judged \(seen)")
         // the whitelist rule, both sides (rulings OQ-3, NQ-4), with the connection actor's texts
         same(Admission.whitelist(typ: "tempus_edge", listed: false), "", "an edge that is not listed")
         same(Admission.whitelist(typ: "tempus_sentinel", listed: true), "", "a listed sentinel")
         same(Admission.whitelist(typ: "tempus_bridge", listed: false),
-             "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist", "a bridge that is not listed")
+             "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist", "a bridge that is not listed")
         same(Admission.whitelist(typ: "tempus_edge", listed: true),
-             "a certificate of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel", "a listed edge")
+             "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel", "a listed edge")
     } catch {
         check(false, "admission tests: \(error)")
     }
@@ -402,7 +408,7 @@ func walkTests() {
     same(kind("8374000000017701746c000000016c000000016c000000016c000000016c000000016c0000000161016a6a6a6a6a6a"), "refused: too_deep", "nesting 7")
     same(kind("837400000001770174770474696d65"), "refused: unknown_atom", "a t that names an atom no node holds")
     same(kind("837400000001770174770a7a7a7a7a7a7a7a7a7a"), "refused: truncated", "an atom that runs past the body")
-    // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/1's
+    // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/2's
     // subset only and refuses the float as bad_tag, the word the node then writes (as the Python node does)
     let sampleFloat = unhex("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000") ?? []
     same(structureReason(sampleFloat), "", "a sample whose n is a float passes the walk")
@@ -440,13 +446,13 @@ final class Seen: @unchecked Sendable {
     }
 }
 
-/// A sentinel and two edges of this library in one process, over mutual TLS 1.3 on 127.0.0.1, with the machine's clock,
-/// real timers and the system's random source: the edges are given the sentinel's address only, and each must come to
+/// A sentinel and two edges of this library in one process, over PQNoise sessions (tempus/2) on 127.0.0.1, with the machine's clock,
+/// real timers and the system's random source: the edges are given the sentinel's address and public key only, and each must come to
 /// hold the other. Tokens are valid from 1000 to 4000000000. The ports are ones the system had free.
 func networkTests() {
     do {
         let far: Int64 = 4_000_000_000
-        let producer = try SigningKey(seed: fixtureSeed(0))
+        let producer = try fixtureProducer(0)
         let probe = try fixtureIdentity(96, typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:1")
         let ports = try (0..<3).map { _ -> Int in
             let l = try Listener(identity: probe, verifier: Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { 1500 }, skew: 10),
@@ -463,12 +469,12 @@ func networkTests() {
         var nodes: [TempusNode] = []
         for k in 0..<3 {
             let config = TempusConfig(role: k == 0 ? .sentinel : .edge, listenAddress: "127.0.0.1", port: ports[k],
-                                      sentinels: k == 0 ? [] : [Sentinel(host: "127.0.0.1", port: ports[0])],
+                                      sentinels: k == 0 ? [] : [Sentinel(host: "127.0.0.1", port: ports[0], key: ids[0].pub)],
                                       edge: store, bridge: store, sentinel: store,
-                                      producerKid: Array("k1".utf8), producerKey: producer.pub, whitelist: [ids[0].certDER],
+                                      producerKid: Array("k1".utf8), producerKey: producer.pub, whitelist: [ids[0].pub],
                                       shuffleTimeoutMs: 3000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow, clockBackLimitS: nil,
                                       clockFail: .continue, clockReadMs: 1000, joinRetryInitialMs: 200, joinRetryMaxMs: 800)
-            let idn = NodeIdentity(seed: fixtureSeed(firsts[k]), certificateDER: ids[k].certDER, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
+            let idn = NodeIdentity(key: ids[k].key, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
             let me = ids[k].peerId
             let node = try TempusNode(config: config, identity: idn, lines: { _ in }, events: { event in
                 if case .view(let st, let entries) = event { seen.view(k, st, entries, me: me, capacity: 4) }
@@ -510,7 +516,7 @@ func depthTests() {
     same(k(nestedCall(4, kind: "cast"), 3), "refused: too_deep", "a cast nested 4 under the limit 3")
     same(k(nestedCall(3, kind: "cast"), 3), "cast", "a cast nested 3 under the limit 3")
     same(k(nestedCall(41), 40), "refused: too_deep", "a call nested 41 under the limit 40")
-    // the connection's reading takes TRUST's frames up to the ceiling, tempus/1's frames at 6
+    // the connection's reading takes TRUST's frames up to the ceiling, tempus/2's frames at 6
     same(bodyKind(nestedCall(40)).kind ?? "refused", "call", "the connection passes a call nested 40")
     let deepSample = (try? etfEncode(.map(["t": .atom("sample"), "store": .atom("tempus_edge"),
                                            "n": .list([.list([.list([.list([.list([.list([.int(1)])])])])])])]))) ?? []
@@ -586,7 +592,7 @@ func callConfigTests() {
         let lines = Lines()
         do {
             let me = try fixtureIdentity(32, typ: role.rawValue, nbf: 1000, exp: 2000, addr: "127.0.0.1:24300")
-            let idn = NodeIdentity(seed: fixtureSeed(32), certificateDER: me.certDER, token: me.token, address: "127.0.0.1:24300")
+            let idn = NodeIdentity(key: me.key, token: me.token, address: "127.0.0.1:24300")
             _ = try TempusNode(config: c, identity: idn, serving: Serving(limits: limits, functions: fns, requests: { _ in }),
                                lines: { lines.add($0) }, events: { _ in })
             check(want.isEmpty, "\(what): the node was made, wanted: \(want)")
@@ -668,8 +674,8 @@ func tableTests() {
     t.outcome(peerId: c, how: 2, answered: false, cid: 10) { lines.append($0) }
     said(["[tempus audit] timeout peer=\(pc) the call took longer than call_timeout_ms a10",
           "[tempus audit] bridge_score peer=\(pc) raised to 1 a10"], "the call timeout")
-    t.connRefused(event: "pop_failed", peerId: c, exp: 3000, now: 1500, ms: 0, cid: 11) { lines.append($0) }
-    said(["[tempus audit] bridge_score peer=\(pc) raised to 2 by pop_failed a11"], "a connection's refusal of a held peer")
+    t.connRefused(event: "entry_refused", peerId: c, exp: 3000, now: 1500, ms: 0, cid: 11) { lines.append($0) }
+    said(["[tempus audit] bridge_score peer=\(pc) raised to 2 by entry_refused a11"], "a connection's refusal of a held peer")
     t.connRefused(event: "admission_refused", peerId: a, exp: nil, now: 1500, ms: 0, cid: 12) { lines.append($0) }
     said([], "an unverified peer the table does not hold gets no entry")
     t.connRefused(event: "admission_refused", peerId: a, exp: nil, now: 2500, ms: 0, cid: 13) { lines.append($0) }
@@ -694,13 +700,13 @@ final class Outcomes: @unchecked Sendable {
     }
 }
 
-/// Three tempus nodes of this library over mutual TLS 1.3 on 127.0.0.1: B serves demo:echo/1 and demo:fail/0, N
+/// Three tempus nodes of this library over PQNoise sessions (tempus/2) on 127.0.0.1: B serves demo:echo/1 and demo:fail/0, N
 /// serves nothing, A calls both (rulings NQ-24 and NQ-25). The sentinel they name does not exist (their joins fail,
 /// which does not touch a call).
 func callNetworkTests() {
     do {
         let far: Int64 = 4_000_000_000
-        let producer = try SigningKey(seed: fixtureSeed(0))
+        let producer = try fixtureProducer(0)
         let probe = try fixtureIdentity(96, typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:1")
         let ports = try (0..<4).map { _ -> Int in
             let l = try Listener(identity: probe, verifier: Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { 1500 }, skew: 10),
@@ -718,13 +724,13 @@ func callNetworkTests() {
         let lim = ServeLimits(scoreLimit: 10, tableSize: 16, rate: 100, rateIntervalMs: 1000, inflightPerPeer: 4, inflightTotal: 8, callTimeoutMs: 2000)
         var nodes: [TempusNode] = []
         for k in 0..<3 {
-            let config = TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: ports[k], sentinels: [Sentinel(host: "127.0.0.1", port: ports[3])],
+            let config = TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: ports[k], sentinels: [Sentinel(host: "127.0.0.1", port: ports[3], key: probe.pub)],
                                       edge: store, bridge: store, sentinel: store, producerKid: Array("k1".utf8), producerKey: producer.pub,
-                                      whitelist: [], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
+                                      whitelist: [probe.pub], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
                                       clockBackLimitS: nil, clockFail: .continue, clockReadMs: 1000, joinRetryInitialMs: 60000,
                                       joinRetryMaxMs: 60000, edgeSpec: k == 1 ? .list([ModulePermission(module: "demo", functions: nil)]) : .nothing,
                                       termDepthMax: k == 1 ? 12 : nil, programAtoms: ["demo", "echo", "fail"])
-            let idn = NodeIdentity(seed: fixtureSeed(firsts[k]), certificateDER: ids[k].certDER, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
+            let idn = NodeIdentity(key: ids[k].key, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
             let log = logs[k]
             let node: TempusNode
             if k == 1 {
@@ -790,51 +796,28 @@ final class Handed: @unchecked Sendable {
     }
 }
 
-/// TEST ONLY: dial 127.0.0.1:port over mutual TLS 1.3 as `who`, and send an advert whose id is `claimed` (with `who`'s
-/// own pub, token and address), then the request frame `request`, as no library would. The words of how it ended:
-/// "closed" when the node closed with nothing more than its own advert, else what was read.
-func forgedAdvert(port: Int, who: Identity, claimed: Bytes, request: Bytes) -> String {
-    guard let ctx = try? TLSContext(server: false, identity: who) else { return "no TLS context" }
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
-    guard fd >= 0 else { return "no socket" }
-    var sa = sockaddr_in()
-    sa.sin_family = sa_family_t(AF_INET)
-    sa.sin_port = in_port_t(UInt16(port).bigEndian)
-    sa.sin_addr.s_addr = inet_addr("127.0.0.1")
-    let rc = withUnsafePointer(to: &sa) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
-    guard rc == 0 else {
-        close(fd)
-        return "unreachable"
-    }
-    setNonBlocking(fd)
-    guard let ssl = SSL_new(ctx.ctx) else {
-        close(fd)
-        return "no TLS object"
-    }
-    SSL_set_fd(ssl, fd)
-    SSL_set_connect_state(ssl)
-    let conn = Conn(ssl: ssl, fd: fd, deadline: monotonic() + 5)
-    defer { conn.close() }
-    if conn.handshake() != nil { return "the handshake failed" }
-    guard let d = try? who.descriptor(), let ad = try? frame(try advert(Descriptor(id: claimed, pub: d.pub, addr: d.addr, token: d.token))),
-          let rq = try? frame(request) else { return "not encoded" }
-    conn.send(ad)
-    guard case .frame(let theirs) = conn.read(), case .advert? = try? readAny(theirs) else { return "no advert from the node" }
-    conn.send(rq)
-    switch conn.read() {
-    case .frame(let b): return "a frame: " + ((try? readAny(b)).map { "\($0.kind)" } ?? "unreadable")
-    default: return "closed"
-    }
+/// TEST ONLY: dial 127.0.0.1:port to the key `key` as `who`, and send an advert whose id is `claimed` (with `who`'s own
+/// pub, token and address), then the request frame `request`, as no library would (the test support's dial). The words
+/// of how it ended: "closed" when the node closed with nothing more than its own advert, else what was read.
+func forgedAdvert(port: Int, key: Bytes, who: Identity, claimed: Bytes, request: Bytes) -> String {
+    guard let d = try? who.descriptor(), let ad = try? advert(Descriptor(id: claimed, pub: d.pub, addr: d.addr, token: d.token)),
+          let producer = try? fixtureProducer(0) else { return "not encoded" }
+    var fault = DialFault()
+    fault.advert = ad
+    let v = Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { Int64(Date().timeIntervalSince1970) }, skew: 10)
+    let out = hostileDial("127.0.0.1:\(port)", key: key, identity: who, verifier: v, request: request, fault: fault)
+    if out.what == "reply" { return "a frame: " + (out.frame?.kind ?? "unreadable") }
+    return out.advert == nil ? "no advert from the node: \(out.line)" : out.what
 }
 
 /// Node B of this library serves demo:echo/1 and hands every admitted request to its application, which keeps it and
 /// answers run(); the tempus nodes A and C call it (the sentinel they name does not exist). Each ServedRequest carries
-/// the admitted caller's peer id (SHA-512 of the key it proved in TLS) and its token's type. A peer whose advert claims
+/// the admitted caller's peer id (SHA-512 of the key it proved in the handshake) and its token's type. A peer whose advert claims
 /// another peer's id is refused at admission and never reaches the application.
 func servedPeerTests() {
     do {
         let far: Int64 = 4_000_000_000
-        let producer = try SigningKey(seed: fixtureSeed(0))
+        let producer = try fixtureProducer(0)
         let probe = try fixtureIdentity(96, typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:1")
         let ports = try (0..<4).map { _ -> Int in
             let l = try Listener(identity: probe, verifier: Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { 1500 }, skew: 10),
@@ -850,13 +833,13 @@ func servedPeerTests() {
         let lim = ServeLimits(scoreLimit: 10, tableSize: 16, rate: 100, rateIntervalMs: 1000, inflightPerPeer: 4, inflightTotal: 8, callTimeoutMs: 2000)
         var nodes: [TempusNode] = []
         for k in 0..<3 {
-            let config = TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: ports[k], sentinels: [Sentinel(host: "127.0.0.1", port: ports[3])],
+            let config = TempusConfig(role: .edge, listenAddress: "127.0.0.1", port: ports[k], sentinels: [Sentinel(host: "127.0.0.1", port: ports[3], key: probe.pub)],
                                       edge: store, bridge: store, sentinel: store, producerKid: Array("k1".utf8), producerKey: producer.pub,
-                                      whitelist: [], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
+                                      whitelist: [probe.pub], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
                                       clockBackLimitS: nil, clockFail: .continue, clockReadMs: 1000, joinRetryInitialMs: 60000,
                                       joinRetryMaxMs: 60000, edgeSpec: k == 1 ? .list([ModulePermission(module: "demo", functions: nil)]) : .nothing,
                                       termDepthMax: k == 1 ? 12 : nil, programAtoms: ["demo", "echo"])
-            let idn = NodeIdentity(seed: fixtureSeed(firsts[k]), certificateDER: ids[k].certDER, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
+            let idn = NodeIdentity(key: ids[k].key, token: ids[k].token, address: "127.0.0.1:\(ports[k])")
             let node: TempusNode
             if k == 1 {
                 node = try TempusNode(config: config, identity: idn,
@@ -882,7 +865,7 @@ func servedPeerTests() {
         let h = handed.all
         check(h.count == 4, "who called: the application was handed the four requests; it was handed \(h.count)")
         if h.count == 4 {
-            let aPub = try SigningKey(seed: fixtureSeed(32)).pub
+            let aPub = try fixtureIdentityKey(seed: fixtureSeed(32)).pub
             check(h[0].peerId == sha512(aPub) && h[0].peerId.count == 64,
                   "who called: peerId is the SHA-512 of the caller's public key, 64 bytes; got \(hex(h[0].peerId))")
             check(h[0].peerId == h[1].peerId, "who called: two calls from the same peer carry the same peerId")
@@ -891,13 +874,20 @@ func servedPeerTests() {
             check(!h[3].isCall && h[3].peerId == ids[0].peerId && h[3].peerType == "tempus_edge", "who called: a cast carries peerId and peerType too")
         }
         // C dials B with an advert that claims A's id: admission refuses it, and the application is handed nothing
-        let ended = forgedAdvert(port: ports[1], who: ids[2], claimed: ids[0].peerId,
+        let ended = forgedAdvert(port: ports[1], key: ids[1].pub, who: ids[2], claimed: ids[0].peerId,
                                  request: try callFrame(reqId: [5], module: "demo", function: "echo", terms: [.int(5)]))
         usleep(200_000)
         same(ended, "closed", "who called: a peer whose advert claims another's id is closed on")
         check(logB.all.contains { $0.contains("admission_refused") && $0.contains("id is not the SHA-512 of pub") },
               "who called: a peer whose advert claims another's id is refused at admission")
         check(handed.all.count == 4, "who called: a peer whose advert claims another's id never reaches the application")
+        // the audit line names the forger's PROVEN id (the SHA-512 of the key of its handshake), never the id it claimed
+        let forger16 = hex(Array(sha512(ids[2].pub).prefix(8))), claimed16 = hex(Array(ids[0].peerId.prefix(8)))
+        let refusal = logB.all.filter { $0.contains("] admission_refused ") }
+        check(refusal.count == 1 && refusal[0].hasPrefix("[tempus audit] admission_refused peer=\(forger16) id is not the SHA-512 of pub a"),
+              "who called: the refusal's line names the forger's proven id \(forger16)\n   lines: \(refusal)")
+        check(forger16 != claimed16 && !refusal.contains { $0.contains("peer=\(claimed16)") },
+              "who called: the refusal's line does not name the id the advert claimed")
         for x in nodes { x.stop() }
     } catch {
         check(false, "who called tests: \(error)")
@@ -916,13 +906,14 @@ func held(_ node: TempusNode, _ store: PeerType) -> [Descriptor] {
 }
 
 /// A sentinel S, and tempus nodes A, B and D. B advertises D's address: B joins through S, A joins through S and holds
-/// B's descriptor, whose address is where D listens. A's call to B is answered by D, an admitted peer that is not B: the
-/// connection closes before the request, the outcome is closed, removed, "not the expected peer", B is gone from A's
-/// store, and D's application is handed nothing. A's call to D itself is answered as before.
+/// B's descriptor, whose address is where D listens. A call is dialed to the callee's KEY: D answers the TCP connection
+/// but does not hold B's key, so the handshake fails. No session, no advert, no request: D learns nothing of the call
+/// (its application is handed nothing, its table scores nothing; it writes pq_refused). The outcome is closed,
+/// connect_failed, and B, which cannot be reached, is removed from A's store. A's call to D itself is answered as before.
 func expectedPeerTests() {
     do {
         let far: Int64 = 4_000_000_000
-        let producer = try SigningKey(seed: fixtureSeed(0))
+        let producer = try fixtureProducer(0)
         let probe = try fixtureIdentity(96, typ: "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:1")
         let ports = try (0..<4).map { _ -> Int in
             let l = try Listener(identity: probe, verifier: Verifier(producerPub: producer.pub, kid: Array("k1".utf8), clock: { 1500 }, skew: 10),
@@ -936,24 +927,23 @@ func expectedPeerTests() {
             try fixtureIdentity(firsts[k], typ: k == 0 ? "tempus_sentinel" : "tempus_edge", nbf: 1000, exp: far, addr: "127.0.0.1:\(advertised[k])")
         }
         let store = StoreConfig(capacity: 4, shuffleLength: 3, tickMs: 3_600_000)
-        let logA = Lines(), handed = Handed()
+        let logA = Lines(), logD = Lines(), handed = Handed()
         let echo = ExportedFunction(module: "demo", function: "echo", arity: 1, check: { _ in nil }, run: { $0[0] })
         let lim = ServeLimits(scoreLimit: 10, tableSize: 16, rate: 100, rateIntervalMs: 1000, inflightPerPeer: 4, inflightTotal: 8, callTimeoutMs: 2000)
         func make(_ k: Int) throws -> TempusNode {
             let config = TempusConfig(role: k == 0 ? .sentinel : .edge, listenAddress: "127.0.0.1", port: ports[k],
-                                      sentinels: k == 0 ? [] : [Sentinel(host: "127.0.0.1", port: ports[0])],
+                                      sentinels: k == 0 ? [] : [Sentinel(host: "127.0.0.1", port: ports[0], key: ids[0].pub)],
                                       edge: store, bridge: store, sentinel: store, producerKid: Array("k1".utf8), producerKey: producer.pub,
-                                      whitelist: [ids[0].certDER], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
+                                      whitelist: [ids[0].pub], shuffleTimeoutMs: 4000, inflightMax: 8, clockSkewMs: 10000, clockBack: .follow,
                                       clockBackLimitS: nil, clockFail: .continue, clockReadMs: 1000, joinRetryInitialMs: 200,
                                       joinRetryMaxMs: 800, edgeSpec: k == 3 ? .list([ModulePermission(module: "demo", functions: nil)]) : .nothing,
                                       termDepthMax: k == 3 ? 12 : nil, programAtoms: ["demo", "echo"])
-            let idn = NodeIdentity(seed: fixtureSeed(firsts[k]), certificateDER: ids[k].certDER, token: ids[k].token,
-                                   address: "127.0.0.1:\(advertised[k])")
+            let idn = NodeIdentity(key: ids[k].key, token: ids[k].token, address: "127.0.0.1:\(advertised[k])")
             let node: TempusNode
             if k == 3 {
                 node = try TempusNode(config: config, identity: idn,
                                       serving: Serving(limits: lim, functions: [echo], requests: { handed.add($0); $0.run() }),
-                                      lines: { _ in }, events: { _ in })
+                                      lines: { logD.add($0) }, events: { _ in })
             } else {
                 node = try TempusNode(config: config, identity: idn, lines: { k == 1 ? logA.add($0) : () }, events: { _ in })
             }
@@ -974,14 +964,18 @@ func expectedPeerTests() {
         if let b = held(a, .edge).first(where: { $0.id == bId }) {
             same(String(decoding: b.addr, as: UTF8.self), "127.0.0.1:\(ports[3])", "expected peer: B's descriptor names D's address")
             a.call(store: .edge, callee: b, request: try callFrame(reqId: [1], module: "demo", function: "echo", terms: [.int(1)])) { got.add($0) }
-            same("\(got.next().map { "\($0)" } ?? "none")", "\(CallOutcome.closed(why: "not the expected peer", removed: true))",
-                 "expected peer: a call answered by another node is closed, and the callee removed")
+            same("\(got.next().map { "\($0)" } ?? "none")", "\(CallOutcome.closed(why: "connect_failed", removed: true))",
+                 "expected peer: a call dialed to another node's address reaches nobody, and the callee is removed")
             check(!held(a, .edge).contains { $0.id == bId }, "expected peer: B is gone from A's store")
             usleep(200_000)
             check(handed.all.isEmpty, "expected peer: the node that answered is handed no request")
-            let line = "call: to \(hex(Array(bId.prefix(4)))) at 127.0.0.1:\(ports[3]) d"
-            check(logA.all.contains { $0.hasPrefix(line) && $0.hasSuffix(": not the expected peer (answered by \(hex(Array(dId.prefix(4)))))") },
-                  "expected peer: the node's line names both ids\n   lines: \(logA.all.filter { $0.hasPrefix("call:") })")
+            let line = "call: \(hex(Array(bId.prefix(4)))) closed, connect_failed d"
+            check(logA.all.filter { $0.hasPrefix(line) }.count == 1,
+                  "expected peer: the caller's line\n   lines: \(logA.all.filter { $0.hasPrefix("call:") })")
+            check(logD.all.contains { $0.contains("[tempus audit] pq_refused peer=- ") }, "expected peer: the node at that address writes pq_refused\n   lines: \(logD.all)")
+            check(!logD.all.contains { $0.contains("admitted peer=\(hex(Array(ids[1].peerId.prefix(8))))") || $0.contains("bridge_") },
+                  "expected peer: the node at that address admitted nobody and scored nothing")
+            _ = dId
         }
         // the call to the node that is there is unchanged
         a.call(store: .edge, callee: try ids[3].descriptor(), request: try callFrame(reqId: [2], module: "demo", function: "echo", terms: [.int(2)])) { got.add($0) }

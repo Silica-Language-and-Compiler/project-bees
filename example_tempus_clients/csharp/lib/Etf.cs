@@ -2,8 +2,8 @@
 //
 // The Erlang external term format (ETF), in three profiles.
 //
-//   Tempus  the subset tempus/1 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
-//           Every tempus/1 frame and the token are read and written in this profile. Its bytes and its refusals are
+//   Tempus  the subset tempus/2 uses: maps with atom keys, atoms, binaries, integers that fit 64 signed bits, lists.
+//           Every tempus/2 frame and the token are read and written in this profile. Its bytes and its refusals are
 //           those of the other example clients (the Python example is the reference on the wire).
 //   Term    every term BEES's Silica codec carries (src/inter_nodal/bees_term_wire.silica, the dynamic term codec,
 //           and the typed codec of tools/bees_wire_gen.py, which writes a subset of the same forms): integers of any
@@ -60,7 +60,7 @@ namespace Bees.Tempus
     /// <summary>Which part of the term format a reader accepts and a writer may write.</summary>
     public enum EtfProfile
     {
-        /// <summary>tempus/1's subset.</summary>
+        /// <summary>tempus/2's subset.</summary>
         Tempus,
         /// <summary>Every term the Silica codec carries.</summary>
         Term,
@@ -270,8 +270,8 @@ namespace Bees.Tempus
 
     public static class Etf
     {
-        /// <summary>The greatest length of a frame's body.</summary>
-        public const int FrameMax = 131072;
+        /// <summary>The greatest length of a frame's body (tempus/2: an entry carries an ML-KEM-1024 key and an ML-DSA-87 signature).</summary>
+        public const int FrameMax = 1048576;
         /// <summary>The Term profile's limits, those of bees_term_wire: nesting, elements of one term, pairs of one map, atom length.</summary>
         public const int TermNestingMax = 64;
         /// <summary>
@@ -310,7 +310,7 @@ namespace Bees.Tempus
                 case TAtom a:
                 {
                     var name = Encoding.UTF8.GetBytes(a.Name);
-                    if (name.Length > 255) throw new ArgumentException("atom too long for tempus/1");
+                    if (name.Length > 255) throw new ArgumentException("atom too long for tempus/2");
                     o.WriteByte(0x77); o.WriteByte((byte)name.Length); o.Write(name, 0, name.Length);
                     break;
                 }
@@ -568,7 +568,7 @@ namespace Bees.Tempus
         }
 
         /// <summary>
-        /// The bytes of a term, beginning with the version byte 131. Tempus (the default) writes tempus/1's subset and
+        /// The bytes of a term, beginning with the version byte 131. Tempus (the default) writes tempus/2's subset and
         /// throws ArgumentException for anything else; Term writes every term the Silica codec carries; Trust writes
         /// TRUST's subset and throws ArgumentException for anything else.
         /// </summary>
@@ -872,7 +872,7 @@ namespace Bees.Tempus
 
         /// <summary>
         /// The one term of data, which must begin with 131 and hold nothing after the term. Tempus (the default) reads
-        /// tempus/1's subset; Term reads every term the Silica codec carries; Trust reads TRUST's subset. depthMax
+        /// tempus/2's subset; Term reads every term the Silica codec carries; Trust reads TRUST's subset. depthMax
         /// defaults to 6 for Tempus, 64 for Term and, for Trust, the level of a frame nested 128 deep (TrustNestingMax + 1).
         /// </summary>
         public static Term Decode(byte[] data, int? depthMax = null, int sizeMax = FrameMax, EtfProfile profile = EtfProfile.Tempus)

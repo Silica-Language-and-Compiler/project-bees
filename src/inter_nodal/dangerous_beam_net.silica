@@ -37,7 +37,7 @@ use beam_dist;
 use bees_beam_conf;
 use beam_peers;
 use wireframe;
-use carrier;
+use Carrier;
 
 export tx/2;
 export conn/2;

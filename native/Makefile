@@ -92,11 +92,11 @@ OPENSSL_VERSION_TEXT := $(if $(OPENSSL_PREFIX),$(shell awk '/define OPENSSL_VERS
 OPENSSL_TOO_OLD := $(if $(OPENSSL_VERSION_TEXT),$(shell echo "$(OPENSSL_VERSION_TEXT)" | awk -F. '{ exit !(($$1 * 10000 + $$2 * 100 + $$3) < 40100) }' && echo 1))
 TLS_REFUSAL := $(if $(wildcard $(OPENSSL_PREFIX)/include/openssl/ssl.h),$(if $(OPENSSL_TOO_OLD),OpenSSL $(OPENSSL_VERSION_TEXT) at $(OPENSSL_PREFIX) is older than 4.1.0$(comma) the minimum (contract/what-is-required-to-use.md); install OpenSSL 4.1.0 or later and point OPENSSL_PREFIX at it),no OpenSSL headers found (OPENSSL_PREFIX: $(or $(OPENSSL_PREFIX),unset; looked at $(PLATFORM_OPENSSL_DIRS))); install OpenSSL 4.1.0 or later and set OPENSSL_PREFIX (contract/what-is-required-to-use.md))
 TLS_FLAGS_FILE := $(BUILD)/tls.flags
-.PHONY: tls tls-report tls-selftest tls-flags
+.PHONY: tls tls-report tls-flags
 all: tls-report
 # all: the refusal is printed and the other archives go on
 tls-report:
-	@$(MAKE) --no-print-directory tls || echo "[native] continuing without the TLS engine: only the TRUST-over-TLS trials need it, and they fail with the message above"
+	@$(MAKE) --no-print-directory tls || echo "[native] continuing without the TLS engine: only the BEAM-mode TLS trials need it, and they fail with the message above"
 # tls: the engine, or a refusal (exit 1) naming the installed version and the minimum; a refused build leaves no archive
 tls: tls-flags
 	@if [ -n "$(TLS_REFUSAL)" ]; then echo "[native] REFUSED to build the TLS engine: $(TLS_REFUSAL)"; \
@@ -111,46 +111,17 @@ $(TLS_OBJ): $(THIS_DIR)tls/silica_bees_tls.c $(wildcard $(THIS_DIR)dangerous_exp
 $(TLS_ARCHIVE): $(TLS_OBJ)
 	@mkdir -p $(LIB)
 	ar rcs $@ $^
-	@echo "[native] $(TLS_ARCHIVE) (TRUST over TLS; OpenSSL $(OPENSSL_VERSION_TEXT) at $(OPENSSL_PREFIX))"
-# spike S12's in-memory checks of the engine against the trial certificates (TEST ONLY; run by trials/n4_trust_tls)
-tls-selftest: tls
-	@$(CC) -std=c11 -Wall -Wextra -O2 $(PLATFORM_CFLAGS) -I$(THIS_DIR) -DBEES_TLS_SELFTEST \
-		-I$(THIS_DIR)dangerous_exposure_source/tls -I$(OPENSSL_PREFIX)/include $(THIS_DIR)tls/silica_bees_tls.c $(THIS_DIR)tls/selftest/bees_tls_selftest.c \
-		-L$(OPENSSL_PREFIX)/lib $(if $(PLATFORM_RPATH_FLAG),$(PLATFORM_RPATH_FLAG)$(OPENSSL_PREFIX)/lib) -lssl -lcrypto -o $(BUILD)/bees_tls_selftest
-	@# a key file group or others may read is refused (bees_tls_open, code 11: config-passed-in.md 1b); git checks keys out 0644
-	@chmod 600 $(THIS_DIR)../trials/n4_trust_tls/certs/*-key.pem
-	@$(BUILD)/bees_tls_selftest $(THIS_DIR)../trials/n4_trust_tls/certs
+	@echo "[native] $(TLS_ARCHIVE) (BEAM-mode TLS; OpenSSL $(OPENSSL_VERSION_TEXT) at $(OPENSSL_PREFIX))"
+# (The engine's in-memory self-test, tls-selftest, checked the TRUST profile against trials/n4_trust_tls's certificates.
+# The engine has the BEAM profile alone now, roadmap D60, and the self-test went with TRUST's: the BEAM-mode trials
+# trials/n2t_pair and trials/n2t_live run the engine.)
 clean: clean-tls
 .PHONY: clean-tls
 clean-tls:
-	rm -f $(TLS_ARCHIVE) $(TLS_OBJ) $(TLS_FLAGS_FILE) $(BUILD)/bees_tls_selftest $(BUILD)/tls.status
+	rm -f $(TLS_ARCHIVE) $(TLS_OBJ) $(TLS_FLAGS_FILE) $(BUILD)/tls.status
 
-# TEMPUS (T4): its own archive, libsilica_bees_tempus.a, from tempus/ (Ed25519 over the programmer-installed OpenSSL, the same
-# installation the TLS engine uses). Built on request (`make -C native tempus`), only when OPENSSL_PREFIX names an accepted
-# installation; never for the boards (Mbed TLS has no Ed25519: development-plan/tempus-design.md NQ-6). Not part of `all`.
-TEMPUS_SRCS := $(wildcard $(THIS_DIR)tempus/*.c)
-TEMPUS_OBJS := $(patsubst $(THIS_DIR)tempus/%.c,$(BUILD)/tempus_%.o,$(TEMPUS_SRCS))
-TEMPUS_ARCHIVE := $(LIB)/libsilica_bees_tempus.a
-.PHONY: tempus tempus-selftest clean-tempus
-tempus:
-	@if [ -n "$(TLS_REFUSAL)" ]; then echo "[native] REFUSED to build the TEMPUS edge: $(TLS_REFUSAL)"; exit 1; \
-	else $(MAKE) --no-print-directory "$(TEMPUS_ARCHIVE)"; fi
-$(BUILD)/tempus_%.o: $(THIS_DIR)tempus/%.c $(wildcard $(THIS_DIR)tempus/*.h) $(wildcard $(THIS_DIR)dangerous_exposure_source/tempus/*.h) $(TLS_FLAGS_FILE)
-	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -I$(THIS_DIR)tempus -I$(THIS_DIR)dangerous_exposure_source/tempus -I$(OPENSSL_PREFIX)/include -c $< -o $@
-$(TEMPUS_ARCHIVE): $(TEMPUS_OBJS)
-	@mkdir -p $(LIB)
-	ar rcs $@ $^
-	@echo "[native] $(TEMPUS_ARCHIVE) (TEMPUS; OpenSSL $(OPENSSL_VERSION_TEXT) at $(OPENSSL_PREFIX))"
-# TEST ONLY: Ed25519 against vectors made by Python
-tempus-selftest: tls-flags
-	@if [ -n "$(TLS_REFUSAL)" ]; then echo "[native] REFUSED: $(TLS_REFUSAL)"; exit 1; fi
-	$(CC) $(CFLAGS) -I$(THIS_DIR)tempus -I$(OPENSSL_PREFIX)/include $(TEMPUS_SRCS) $(THIS_DIR)tempus/selftest/bees_tempus_selftest.c \
-		-L$(OPENSSL_PREFIX)/lib $(if $(PLATFORM_RPATH_FLAG),$(PLATFORM_RPATH_FLAG)$(OPENSSL_PREFIX)/lib) -lcrypto -o $(BUILD)/bees_tempus_selftest
-	@$(BUILD)/bees_tempus_selftest
-clean: clean-tempus
-clean-tempus:
-	rm -f $(TEMPUS_ARCHIVE) $(TEMPUS_OBJS) $(BUILD)/bees_tempus_selftest
+# (TEMPUS had an archive of its own here, libsilica_bees_tempus.a: Ed25519 over OpenSSL. TEMPUS checks tokens with
+# ML-DSA-87 through PQC_encrypt now, roadmap D60, and has no foreign function of its own.)
 
 # The hosted (:store) carrier's Fifi wrappers (D46, spikes/N0d-store-config.md): Silica's compiler/stdlib/net/silica_store.c built
 # into libsilica_store.a, the way the socket wrappers are above; its sidecar (silica_store_wrapper.meta) is reached through the

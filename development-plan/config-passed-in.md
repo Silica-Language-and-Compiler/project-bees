@@ -1,5 +1,10 @@
 # Configuration passed in by the application (branch `config-passed-in`)
 
+> **Note, 2026-12-22.** This is the record of the branch, kept as written. Since roadmap D60 the TRUST record has no `tls`, `cert`
+> or `classical` field and names the node's identity in PQC_encrypt's key store and each peer's public key instead, and the trials
+> `n3_trust`, `n4_trust_tls`, `n5_trust_mux` and `n5_trust_mux_tls` named below are gone. The records as they are now:
+> [contract/bees-specification.md](../contract/bees-specification.md) section 7. What D60 changed: [semp-pqnoise.md](semp-pqnoise.md) section 14.12.
+
 Started 2026-12-02. BEES stops reading configuration and other input files. The application reads them, however it
 likes, and calls BEES functions with the values. BEES treats every value it is given as unchecked, so it checks each
 one, at least as strictly as today.

@@ -1,44 +1,35 @@
-// ---- BEES TEMPUS client library, active part (C2; development-plan/tempus-design.md section 16.4): pasted by
-// tools/bees_tempus_gen.py (--part example_tempus_clients/silica/lib/bees_tempus_client.part) into the dangerous_ root unit of an application
-// that is a TEMPUS client, after the TEMPUS link edge (src/tempus/bees_tempus_link.part). It is here and not in a unit
-// because it dials and listens: the carrier's spawn site stays in the root unit (SD-17) and a root unit may not call a
-// function of a dangerous_ unit (E4042). A client is an ordinary TEMPUS peer on the wire: every connection is the node's
-// own connection actor (dangerous_bees_tempus_conn@tcon: mutual TLS 1.3, the adverts, the channel binding, the token
-// rules, the two proofs, one request and one reply), in both positions. Nothing here reads a file or holds a default:
-// every value is an argument (the application passes values). It drives no node by actor messages.
+// ---- BEES TEMPUS client library, active part (C2; development-plan/tempus-design.md section 16.4; tempus/2:
+// development-plan/semp-pqnoise.md 14.12): pasted by tools/bees_tempus_gen.py (--part
+// example_tempus_clients/silica/lib/bees_tempus_client.part) into the root unit of an application that is a TEMPUS
+// client, after the TEMPUS link part (src/tempus/bees_tempus_link.part). It is here and not in a unit because it dials
+// and listens: the carrier's spawn site stays in the root unit (SD-17). A client is an ordinary TEMPUS peer on the
+// wire: every connection is the node's own connection actor (dangerous_bees_tempus_conn@tcon: a PQNoise session, the
+// adverts, the channel binding, the token rules, one request and one reply), in both positions. Nothing here reads a
+// file or holds a default: every value is an argument (the application passes values). It drives no node by actor
+// messages.
 //
 // tempus_client_start(app, ci) -> the client actor. ci is
-//   { id, pub, seed, seed2, addr, token, listen, spec, wl, kid, ppub, now, skew, count, ms, mst }: the client's TEMPUS
-//   identity (peer id, public key, private seed), the seed of a second signer (it signs the proof of a dial whose flags
-//   say so: the way to a node's refusal of a wrong proof; "" gives a signer that signs with no key), the address in the
-//   client's advert, its token, the carrier's listen text ("" for a client that never listens), the engine's credential
-//   text (tempus_spec), the tempus whitelist, the current producer key (kid, ppub), the clock in seconds for the client's
-//   own token checks, clock_skew, the most entries a frame may hold, and the bound of a connection as a number and as text.
+//   { id, pub, hid, addr, token, listen, wl, kid, ppub, now, skew, count, ms, mst }: the client's TEMPUS identity (peer
+//   id, public key, and the handle of the identity in PQC_encrypt's key store: tempus_new_identity makes one and
+//   prints the three), the address in the client's advert, its token, the carrier's listen text ("" for a client that
+//   never listens), the tempus whitelist, the current producer key (kid, ppub), the clock in seconds for the client's
+//   own token checks, clock_skew, the most entries a frame may hold, and the bound of a connection as a number and as
+//   text.
 // What the application may ask of the client actor:
-//   tempus_client_dial(cl, addr, req, cid, flags)   one connection to "a.b.c.d:port" with the one request `req` (a frame
-//       body of bees_tempus_client; "" closes after admission); flags 1: the proof is signed by the second signer.
-//       The request goes to whoever is admitted at that address: this dial names no peer
-//   tempus_client_dial_to(cl, addr, req, cid, flags, expect)   the same dial by a caller that names the peer it means:
-//       expect is that peer's id, 64 bytes (the SHA-512 of its public key). An address is only where a peer was last
-//       seen to listen, and any admitted peer may hold it now. After admission and before the request is sent, the
-//       admitted peer's id is compared with expect (the id admission checked against the SHA-512 of the key of the
-//       peer's TLS certificate, never one a frame claims). When it is another peer the connection closes with nothing
-//       sent and the application is told 61 "unexpected_peer" (below). An expect that is not 64 bytes is the caller's
-//       error: nothing is dialed and the application is told 61 "expect_not_64". With the right peer it is
-//       tempus_client_dial. (The design "check the callee before sending" of 2026-12-04; every library does the same.)
+//   tempus_client_dial(cl, addr, key, req, cid)     one connection to "a.b.c.d:port", to the holder of the public key
+//       `key` (1568 bytes: a sentinel's from the application's values, any other peer's from its descriptor,
+//       bees_tempus_client@pub_of), with the one request `req` (a frame body of bees_tempus_client; "" closes after
+//       admission). Only the holder of `key` completes the handshake, so the request goes to that peer or to no one:
+//       an address is only where a peer was last seen to listen. A key that is not 1568 bytes is the caller's error:
+//       nothing is dialed and the application is told 61 "key_not_1568" (below)
 //   tempus_client_set(cl, what, s, n)               a value for the connections that follow: what 3 the token (s), 4 the
 //       peer id (s), 5 the clock (n, seconds), 6 the current kid (s), 7 the public key in the advert (s), 8 the whitelist (s)
 // What the application is told, as (:bees, op, s1, s2, cid, m, who):
 //   66 the client listens (s1: "port:N")
 //   60 the reply of a dialed request (s1: the frame body, its entries verified; s2 and m: the admitted peer's descriptor
 //      and 4 * (whitelist index + 1) + its type)                                     61 the dialed connection failed (s1: why)
-//      Two values of 61's s1 come only from tempus_client_dial_to, both with m 0 (the request was not sent):
-//        "unexpected_peer"  another peer than `expect` was admitted; s2: that peer's descriptor (who answered), so the
-//                           application can report or forget it. In every library's words: refused at=advert not the
-//                           expected peer
-//        "expect_not_64"    expect was not 64 bytes; nothing was dialed. In every library's words: unreachable at=tls
-//                           the expected peer id is not 64 bytes
-//      bees_tempus_client@expect_text(s1) gives those words ("" for any other s1)
+//      One value of 61's s1 comes before anything is dialed, with m 0: "key_not_1568". In every library's words
+//      (bees_tempus_client@dial_text): unreachable at=handshake the peer's key is not 1568 bytes
 //   62 the peer answered key_rotated (s1: the kid it named)                          65 admitted and closed (no request)
 //   63 an admitted peer's request to the listening client (s1: the frame body, s2: the peer's descriptor as ETF bytes;
 //      cid: the accepted connection's number; who: its actor). The application answers every one, when it chooses:
@@ -46,27 +37,26 @@
 //   64 an accepted connection has closed
 //   67 the connection actor refused an accepted peer (s1: the audit event; s2: the peer's descriptor when m is 1, its id
 //      alone when m is 0; ruling NQ-19: a bridge scores it, a client has no use for it)
-fn tc_cfg(s: $CS$, flags: int64) -> $CFG$ {
+fn tc_cfg(s: $CS$) -> $CFG$ {
     d: $D$ <- bees_tempus_frame@desc(s.c.id, s.c.pub, s.c.addr, s.c.token);
-    { node: s.app, sig: case flags == 1 of { true -> s.sig2; false -> s.sig }, edge: s.edge, rnd: s.rnd, mine: bees_tempus_frame@enc_advert(d), mtok: s.c.token, kid: s.c.kid, ppub: s.c.ppub, wl: s.c.wl, now: s.c.now, skew: s.c.skew, count: s.c.count, ms: s.c.ms, ext: false }
+    { node: s.app, mine: bees_tempus_frame@enc_advert(d), mtok: s.c.token, kid: s.c.kid, ppub: s.c.ppub, wl: s.c.wl, now: s.c.now, skew: s.c.skew, count: s.c.count, ms: s.c.ms, ext: false }
 }
-fn tc_with(s: $CS$, na: int64, c: $CI$) -> $CS$ { { app: s.app, sig: s.sig, sig2: s.sig2, edge: s.edge, rnd: s.rnd, na: na, c: c } }
+fn tc_with(s: $CS$, na: int64, c: $CI$) -> $CS$ { { app: s.app, keeper: s.keeper, na: na, c: c } }
 fn tc_set(c: $CI$, what: int64, v: string, n: int64) -> $CI$ {
-    { id: case what == 4 of { true -> v; false -> c.id }, pub: case what == 7 of { true -> v; false -> c.pub }, seed: c.seed, seed2: c.seed2, addr: c.addr, token: case what == 3 of { true -> v; false -> c.token }, listen: c.listen, spec: c.spec, wl: case what == 8 of { true -> v; false -> c.wl }, kid: case what == 6 of { true -> v; false -> c.kid }, ppub: c.ppub, now: case what == 5 of { true -> n; false -> c.now }, skew: c.skew, count: c.count, ms: c.ms, mst: c.mst }
+    { id: case what == 4 of { true -> v; false -> c.id }, pub: case what == 7 of { true -> v; false -> c.pub }, hid: c.hid, addr: c.addr, token: case what == 3 of { true -> v; false -> c.token }, listen: c.listen, wl: case what == 8 of { true -> v; false -> c.wl }, kid: case what == 6 of { true -> v; false -> c.kid }, ppub: c.ppub, now: case what == 5 of { true -> n; false -> c.now }, skew: c.skew, count: c.count, ms: c.ms, mst: c.mst }
 }
 fn tc_tell(s: $CS$, me: actor_ref, op: int64, s1: string) -> boolean {
     sequence proc[concurrency]
         ok: boolean <- cast(s.app, (:bees, op, s1, "", 0, 0, me) impl ActorMessage {})
     produces pure ok end
 }
-// a dial that names its peer (3): s1 is the 64 bytes of the expected id and then the address (tempus_client_dial_to
-// made it so). The id goes to the connection's own actor and is not kept here: this actor lives as long as the client
-fn tc_dial_to(s: $CS$, b: $NB$) -> $CS$ {
-    cfg: $CFG$ <- tc_cfg(s, b.m);
-    want: string <- bees_trust_frame@cut(b.s1, 0, 64);
-    addr: string <- bees_trust_frame@cut(b.s1, 64, length_bytes(b.s1));
+// a dial (1): s1 is the 1568 bytes of the peer's key and then the address (tempus_client_dial made it so: a message
+// has two strings and the request is the other)
+fn tc_dial(s: $CS$, b: $NB$) -> $CS$ {
+    key: string <- bees_trust_frame@cut(b.s1, 0, 1568);
+    addr: string <- bees_trust_frame@cut(b.s1, 1568, length_bytes(b.s1));
     sequence
-        _: boolean <- tempus_dial_to(cfg, addr, b.s2, b.n, s.c.spec, s.c.mst, s.c.ms, want)
+        _: boolean <- tempus_dial(tc_cfg(s), addr, key, b.s2, b.n, { keeper: s.keeper, hid: s.c.hid }, s.c.ms)
     produces pure s end
 }
 // a dial that was not made (4): the application is told 61 with why (s1), under the dial's own number
@@ -77,8 +67,7 @@ fn tc_undialed(s: $CS$, me: actor_ref, b: $NB$) -> $CS$ {
 }
 fn tc_bees(s: $CS$, me: actor_ref, b: $NB$) -> $CS$ {
     case b.op of {
-        1 -> { sequence _: boolean <- tempus_dial(tc_cfg(s, b.m), b.s1, b.s2, b.n, s.c.spec, s.c.mst, s.c.ms) produces pure s end };
-        3 -> tc_dial_to(s, b);
+        1 -> tc_dial(s, b);
         4 -> tc_undialed(s, me, b);
         2 -> tc_with(s, s.na, tc_set(s.c, b.m, b.s1, b.n));
         _: int64 -> s
@@ -88,7 +77,7 @@ fn tcli(msg: $NM$, s: $CS$) -> (:no_reply, $CS$) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         s2: $CS$ <- case msg of {
-            (:accepted, l: dangerous_actor_ref, _i: string) -> { sequence _: boolean <- tempus_accept(tc_cfg(s, 0), l, s.na + 1) produces pure tc_with(s, s.na + 1, s.c) end };
+            (:accepted, l: actor_ref, _i: string) -> { sequence _: boolean <- tempus_accept(tc_cfg(s), l, s.na + 1) produces pure tc_with(s, s.na + 1, s.c) end };
             (:link_up, info: string) -> { sequence _: boolean <- tc_tell(s, me, 66, info) produces pure s end };
             (:rx, _s: string) -> s;
             (:tx_credit, _n: int64) -> s;
@@ -100,33 +89,25 @@ fn tcli(msg: $NM$, s: $CS$) -> (:no_reply, $CS$) {
 }
 fn tempus_client_start(app: actor_ref, ci: $CI$) -> actor_ref {
     sequence proc[concurrency]
-        e: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_tempus_edge@ted, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        r: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_trust_edge@trnd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        sg: actor_ref <- tempus_signer(e, ci.seed);
-        sg2: actor_ref <- tempus_signer(e, ci.seed2);
-        cl: actor_ref <- spawn({ app: app, sig: sg, sig2: sg2, edge: e, rnd: r, na: 0, c: ci }, tcli, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        _: boolean <- case length_bytes(ci.listen) > 0 of { true -> tempus_listen(cl, ci.listen, ci.spec, ci.ms); false -> true }
+        _: atom <- tempus_engine();
+        kp: actor_ref <- spawn({ size: tempus_keeper_size(), live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        cl: actor_ref <- spawn({ app: app, keeper: kp, na: 0, c: ci }, tcli, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- case length_bytes(ci.listen) > 0 of { true -> tempus_listen(cl, ci.listen, kp, ci.hid, ci.ms); false -> true }
     produces pure cl end
 }
-fn tempus_client_dial(cl: actor_ref, addr: string, req: string, cid: int64, flags: int64) -> boolean {
-    sequence proc[concurrency]
-        ok: boolean <- cast(cl, (:bees, 1, addr, req, cid, flags, cl) impl ActorMessage {})
-    produces pure ok end
-}
-// The dial of a caller that names its peer (the head of this part says what it does). The expected id travels to the
-// client actor in front of the address, in one string: a message has two strings and the request is the other. Its
-// length is checked here, before anything is dialed, so the client actor can cut it off again.
-fn tempus_client_dial_to(cl: actor_ref, addr: string, req: string, cid: int64, flags: int64, expect: string) -> boolean {
-    case length_bytes(expect) == 64 of {
+// The key travels to the client actor in front of the address, in one string (a message has two strings and the
+// request is the other). Its length is checked here, before anything is dialed, so the client actor can cut it off.
+fn tempus_client_dial(cl: actor_ref, addr: string, key: string, req: string, cid: int64) -> boolean {
+    case length_bytes(key) == 1568 of {
         true -> {
-            dest: string <- bees_trust_frame@cat2(expect, addr);
+            dest: string <- bees_trust_frame@cat2(key, addr);
             sequence proc[concurrency]
-                ok: boolean <- cast(cl, (:bees, 3, dest, req, cid, flags, cl) impl ActorMessage {})
+                ok: boolean <- cast(cl, (:bees, 1, dest, req, cid, 0, cl) impl ActorMessage {})
             produces pure ok end
         };
         false -> {
             sequence proc[concurrency]
-                ok: boolean <- cast(cl, (:bees, 4, "expect_not_64", "", cid, 0, cl) impl ActorMessage {})
+                ok: boolean <- cast(cl, (:bees, 4, "key_not_1568", "", cid, 0, cl) impl ActorMessage {})
             produces pure ok end
         }
     }

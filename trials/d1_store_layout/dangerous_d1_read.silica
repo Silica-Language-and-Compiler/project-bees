@@ -1,6 +1,6 @@
 // D1: a backing the packer wrote, read through the hosted (:store) carrier and decoded.
 use bees_reporter;
-use carrier;
+use Carrier;
 use wireframe;
 use wire_etf;
 use storelog;

@@ -1,0 +1,36 @@
+step 1: an edge with a good token
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d1
+[tempus audit] admitted peer=<id of s> tempus_sentinel, tempus whitelist entry 0 d1
+step 1 outcome: a reply, frame kind 8
+step 2: another peer's advert on this node's connection (a relay in the middle)
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d2
+[tempus audit] admitted peer=<id of s> tempus_sentinel, tempus whitelist entry 0 d2
+[tempus audit] closed_by_peer peer=<id of s> stage reply d2
+step 2 outcome: the connection failed: closed_by_peer
+step 3: a tempus_bridge token for a peer id the listener's whitelist does not hold
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d3
+[tempus audit] admitted peer=<id of s> tempus_sentinel, tempus whitelist entry 0 d3
+[tempus audit] closed_by_peer peer=<id of s> stage reply d3
+step 3 outcome: the connection failed: closed_by_peer
+step 4: a token under the old kid
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d4
+[tempus audit] admitted peer=<id of s> tempus_sentinel, tempus whitelist entry 0 d4
+[tempus audit] key_rotated peer=<id of s> the peer says this node's token is under another kid than its current one d4
+step 4 outcome: key_rotated, the peer's current kid is k1
+step 5: an expired token
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d5
+[tempus audit] admitted peer=<id of s> tempus_sentinel, tempus whitelist entry 0 d5
+[tempus audit] closed_by_peer peer=<id of s> stage reply d5
+step 5 outcome: the connection failed: closed_by_peer
+step 6: the listener's address dialed with another node's key
+step 6 outcome: the connection failed: connect_failed
+step 7: this node's whitelist is empty: the listener's sentinel token is not acceptable
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d7
+[tempus audit] whitelist_reject peer=<id of s> a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist d7
+step 7 outcome: the connection failed: whitelist_reject
+step 8: this node's current kid is k9: the listener's token is under another kid
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d8
+[tempus audit] key_rotated peer=<id of s> the peer's token is under another kid; it was told the current one d8
+step 8 outcome: the connection failed: key_rotated_sent
+done
+exit=0

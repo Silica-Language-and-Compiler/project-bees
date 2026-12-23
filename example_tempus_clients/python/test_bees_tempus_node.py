@@ -18,8 +18,8 @@
   replies         a reply must be the reply of its request, and its entries must verify.
   a node          in this process, with a clock, timers and a random source the test steps by hand.
 
-The keys, certificates and tokens are TEST ONLY (bees_tempus_testing.py and the certificates of
-tools/bees_tempus_certs.py).
+The keys and tokens are TEST ONLY (bees_tempus_testing.py): identity keys and the producer's key from fixed seeds,
+written to a temporary directory as the files a configuration names.
 """
 import glob
 import os
@@ -45,7 +45,22 @@ import bees_tempus_store as store  # noqa: E402
 import bees_tempus_testing as t  # noqa: E402
 import bees_tempus_view as view  # noqa: E402
 
-CERTS = os.path.join(ROOT, "trials", "t5_tempus_tls", "certs")
+# TEST ONLY identities by name: the first byte of each one's seed (bees_tempus_testing.seed_of). setUpModule writes each
+# one's key file (NAME-key.pem) into KEYS, and the whitelist's public key files into WHITELIST.
+# The whitelisted two (sentinel, bridge) have seeds no test's caller uses: the whitelist names KEYS, so a caller made
+# from a whitelisted seed would BE that sentinel or bridge.
+SEEDS = {"node": 32, "other": 64, "sentinel": 208, "bridge": 224, "x1": 176, "x2": 192}
+KEYS = None
+
+
+def pub_of(name):
+    return t.Identity(t.seed_of(SEEDS[name]), b"").pub
+
+
+def keyfile(name):
+    return os.path.join(KEYS, name + "-key.pem")
+
+
 A = codec.Atom
 
 
@@ -244,61 +259,52 @@ class Admission(unittest.TestCase):
     def verdict(self, case):
         fx = self.fx
         try:
-            if case["kind"] == 1:
-                d = codec.descriptor(case["id"], case["pub"], fx.ADDR, case["token"])
-                self.v.check_entry(d, {v: k for k, v in fx.STORE.items()}[case["want"]])
-            else:
-                self.v.check_proof(case["pub"], case["nonce"], case["token"], case["sig"])
+            d = codec.descriptor(case["id"], case["pub"], fx.ADDR, case["token"])
+            self.v.check_entry(d, {v: k for k, v in fx.STORE.items()}[case["want"]])
         except codec.Refused as why:
             return str(why)
         return ""
 
     def test_every_case_of_t4_with_the_silica_reason(self):
-        cases = [c for c in self.fx.cases() if c["kind"] in (1, 2)]
-        self.assertGreaterEqual(len(cases), 19)
-        want = {"the proof of possession does not verify": "the signature does not verify"}
+        cases = self.fx.cases()
+        self.assertGreaterEqual(len(cases), 18)
         for case in cases:
-            got = self.verdict(case)
-            self.assertEqual(want.get(got, got), case["expect"], case["name"])
-        # and the recorded output of the Silica trial says the same, line for line
-        for path, lines in golden_lines("t4_tempus_admission", "dangerous_admit.*.scout"):
+            self.assertEqual(self.verdict(case), case["expect"], case["name"])
+        # and the recorded output of the Silica trial says the same, line for line (the tokens of a run are other
+        # bytes than these: an ML-DSA signature is new every time; the verdicts are what is compared)
+        goldens = golden_lines("t4_tempus_admission", "dangerous_admit.*.scout")
+        self.assertTrue(goldens)
+        for path, lines in goldens:
             by = dict(ln.split(": ", 1) for ln in lines if ": " in ln)
             for case in cases:
                 got = self.verdict(case)
-                got = want.get(got, got)
                 self.assertEqual(by[case["name"]], "admitted" if got == "" else "refused: " + got, path)
-
-    def test_the_node_signs_as_the_fixture(self):
-        fx = self.fx
-        case = [c for c in fx.cases() if c["kind"] == 3][0]
-        me = t.Identity(case["pub"], case["token"], fx.ADDR)
-        self.assertEqual(me.prove(case["nonce"]), case["sig"])
 
     def advert(self, typ="tempus_edge", **kw):
         return t.fixture_identity(64, typ, 1000, 2000, addr="127.0.0.1:1", **kw)
 
-    def refusal(self, v, d, cert_pub, cert_fp=b"f" * 64):
+    def refusal(self, v, d, peer_key):
         with self.assertRaises(codec.Refused) as e:
-            v.check_advert(d, cert_pub, cert_fp)
+            v.check_advert(d, peer_key)
         return e.exception.event, str(e.exception)
 
     def test_the_order_of_an_adverts_checks(self):
         v = adm.Verifier(self.fx.PRODUCER_PUB, "k1", 1500, 10, [])
         good = self.advert()
-        self.assertEqual(v.check_advert(good.descriptor(), good.pub, b"f" * 64)[0]["typ"], "tempus_edge")
-        other = bytes(32)
+        self.assertEqual(v.check_advert(good.descriptor(), good.pub)[0]["typ"], "tempus_edge")
+        other = pub_of("x1")
         # the binding is judged before anything of the token: an expired token under another kid, by a key that is
-        # not the producer's, presented under another certificate, is a binding refusal
+        # not the producer's, presented on a session with another key, is a binding refusal
         worst = self.advert(kid="k0", producer=t.fixture_key(96)).descriptor()
         self.assertEqual(self.refusal(v, worst, other),
-                         ("binding_refused", "the advert's pub is not the key of the peer's TLS certificate"))
+                         ("binding_refused", "the advert's pub is not the key of the handshake"))
         # then the kid, before the time
         old = t.fixture_identity(64, "tempus_edge", 1000, 1400, addr="127.0.0.1:1", kid="k0", producer=t.fixture_key(96))
         self.assertEqual(self.refusal(v, old.descriptor(), old.pub), ("key_rotated", "key_rotated"))
         # then the time, before sub
-        late = t.fixture_identity(64, "tempus_edge", 1000, 1400, addr="127.0.0.1:1", sub=bytes(32))
+        late = t.fixture_identity(64, "tempus_edge", 1000, 1400, addr="127.0.0.1:1", sub=other)
         self.assertEqual(self.refusal(v, late.descriptor(), late.pub), ("admission_refused", "the token has expired"))
-        sub = self.advert(sub=bytes(32))
+        sub = self.advert(sub=other)
         self.assertEqual(self.refusal(v, sub.descriptor(), sub.pub), ("admission_refused", "sub is not the peer's key"))
         # then the whitelist, before the two key operations
         forged = self.advert("tempus_sentinel", producer=t.fixture_key(96))
@@ -310,38 +316,38 @@ class Admission(unittest.TestCase):
         self.assertEqual(self.refusal(v, forged.descriptor(), forged.pub), ("admission_refused", "the signature does not verify"))
 
     def test_the_tempus_whitelist_rule_both_ways(self):
-        fp = b"w" * 64
-        v = adm.Verifier(self.fx.PRODUCER_PUB, "k1", 1500, 10, [b"x" * 64, fp])
+        # the whitelist holds peer ids; the peer's id is the SHA-512 of the key of the handshake
+        me = self.advert()
+        listed = adm.Verifier(self.fx.PRODUCER_PUB, "k1", 1500, 10, [b"x" * 64, me.peer_id])
+        unlisted = adm.Verifier(self.fx.PRODUCER_PUB, "k1", 1500, 10, [b"x" * 64])
         edge, sentinel, bridge = self.advert(), self.advert("tempus_sentinel"), self.advert("tempus_bridge")
-        self.assertEqual(v.check_advert(edge.descriptor(), edge.pub, b"n" * 64)[1], -1)
-        self.assertEqual(v.check_advert(sentinel.descriptor(), sentinel.pub, fp)[1], 1)
-        self.assertEqual(v.check_advert(bridge.descriptor(), bridge.pub, fp)[1], 1)
-        self.assertEqual(self.refusal(v, sentinel.descriptor(), sentinel.pub, b"n" * 64), (
-            "whitelist_reject", "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist"))
-        self.assertEqual(self.refusal(v, edge.descriptor(), edge.pub, fp), (
-            "whitelist_reject", "a certificate of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel"))
+        self.assertEqual(unlisted.check_advert(edge.descriptor(), edge.pub)[1], -1)
+        self.assertEqual(listed.check_advert(sentinel.descriptor(), sentinel.pub)[1], 1)
+        self.assertEqual(listed.check_advert(bridge.descriptor(), bridge.pub)[1], 1)
+        self.assertEqual(self.refusal(unlisted, sentinel.descriptor(), sentinel.pub), (
+            "whitelist_reject", "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist"))
+        self.assertEqual(self.refusal(listed, edge.descriptor(), edge.pub), (
+            "whitelist_reject", "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel"))
         # an empty whitelist accepts no bridge and no sentinel
         none = adm.Verifier(self.fx.PRODUCER_PUB, "k1", 1500, 10, [])
-        self.assertEqual(self.refusal(none, sentinel.descriptor(), sentinel.pub, fp)[0], "whitelist_reject")
+        self.assertEqual(self.refusal(none, sentinel.descriptor(), sentinel.pub)[0], "whitelist_reject")
 
-    def test_a_fingerprint_names_a_certificate_not_a_key(self):
-        key = t.fixture_key(64)
-        one = adm.fingerprint(adm.certificate_der(t.certificate_pem(key, "one", 1)))
-        two = adm.fingerprint(adm.certificate_der(t.certificate_pem(key, "two", 2)))
-        self.assertEqual(len(one), 64)
-        self.assertNotEqual(one, two)
+    def test_a_whitelist_entry_names_a_key(self):
+        # one key, one peer id: there is no certificate whose reissue would be another entry
+        self.assertEqual(self.advert().peer_id, codec.peer_id(pub_of("other")))
+        self.assertEqual(len(self.advert().peer_id), 64)
 
 
 # ---------------------------------------------------------------- configuration
 def values(**kw):
     v = {"role": "edge", "listen_address": "127.0.0.1", "port": 24300,
-         "sentinels": [("127.0.0.1", 24310, "sentinel.pem")],
+         "sentinels": [("127.0.0.1", 24310, "sentinel.pub")],
          "edge": {"capacity": 4, "shuffle_length": 3, "tick_ms": 1000},
          "bridge": {"capacity": 4, "shuffle_length": 2, "tick_ms": 1000},
          "sentinel": {"capacity": 4, "shuffle_length": 2, "tick_ms": 1000},
-         "producer_key": ("k1", "00" * 32),
-         "identity_keyfile": os.path.join(CERTS, "other-key.pem"), "identity_certfile": os.path.join(CERTS, "other.pem"),
-         "whitelist_cert_dir": WHITELIST,
+         "producer_key": ("k1", t.producer_pub()),
+         "identity_keyfile": keyfile("other"),
+         "whitelist_key_dir": WHITELIST,
          "shuffle_timeout_ms": 2000, "inflight_max": 4, "clock_skew_ms": 10000,
          "clock_back": "follow", "clock_fail": "pause", "clock_read_ms": 1000,
          "join_retry_initial_ms": 200, "join_retry_max_ms": 800}
@@ -357,14 +363,20 @@ WHITELIST = None
 
 
 def setUpModule():
-    global WHITELIST
-    WHITELIST = tempfile.mkdtemp(prefix="bees_tempus_whitelist_")
+    global WHITELIST, KEYS
+    KEYS = tempfile.mkdtemp(prefix="bees_tempus_keys_")
+    WHITELIST = os.path.join(KEYS, "whitelist")
+    os.mkdir(WHITELIST)
+    for name, first in SEEDS.items():
+        os.rename(t.Identity(t.seed_of(first), b"").write_pem(KEYS), keyfile(name))
     for name in ("sentinel", "bridge"):
-        shutil.copy(os.path.join(CERTS, name + ".pem"), WHITELIST)
+        t.Identity(t.seed_of(SEEDS[name]), b"").write_pub(WHITELIST, name)
+    with open(os.path.join(KEYS, "producer.pub"), "w") as f:
+        f.write(t.producer_pub().hex() + "\n")
 
 
 def tearDownModule():
-    shutil.rmtree(WHITELIST)
+    shutil.rmtree(KEYS)
 
 
 class Configuration(unittest.TestCase):
@@ -382,16 +394,21 @@ class Configuration(unittest.TestCase):
         c = config.node_config(values())
         self.assertEqual((c.role, c.typ, c.port, c.clock_skew_s), ("edge", "tempus_edge", 24300, 10))
         self.assertEqual(c.stores["tempus_edge"], {"capacity": 4, "shuffle_length": 3, "tick_ms": 1000})
-        self.assertEqual(c.sentinels, [("127.0.0.1:24310", "sentinel.pem")])
-        self.assertEqual(c.whitelist_names, ["bridge.pem", "sentinel.pem"])
-        self.assertEqual([len(f) for f in c.whitelist], [64, 64])
+        self.assertEqual(c.sentinels, [("127.0.0.1:24310", "sentinel.pub", pub_of("sentinel"))])
+        self.assertEqual(c.whitelist_names, ["bridge.pub", "sentinel.pub"])
+        self.assertEqual(c.whitelist, [codec.peer_id(pub_of("bridge")), codec.peer_id(pub_of("sentinel"))])
+        self.assertEqual(c.producer_pub, t.producer_pub())
+        # the producer's key may be given as the file the Silica node's configuration names
+        self.assertEqual(config.node_config(values(producer_key=("k1", os.path.join(KEYS, "producer.pub")))).producer_pub,
+                         t.producer_pub())
         self.assertIsNone(c.clock_back_limit_s)
 
     def test_the_refusals_of_the_silica_configuration_in_the_same_words(self):
         # tools/test_bees_tempus_conf.py: test_bounds, test_sentinels, test_section_and_mode_agree
         self.refused("257 is above 256", edge=self.edge(capacity=257))
         self.refused("above the capacity 4", edge=self.edge(shuffle_length=5))
-        self.refused("32 bytes", producer_key=("k1", "00" * 31))
+        self.refused("2592 bytes", producer_key=("k1", keyfile("other")))
+        self.refused("2592 bytes", producer_key=("k1", bytes(2591)))
         self.refused("below join_retry_initial_ms", join_retry_max_ms=150)
         self.refused("required unless the node is the first sentinel", sentinels=None)
         self.assertEqual(config.node_config(values(role="sentinel", sentinels=None)).sentinels, [])
@@ -433,10 +450,10 @@ class Configuration(unittest.TestCase):
             self.refused("is above %d" % hi, bridge=self.edge(**{name: hi + 1}))
         self.refused("tempus.sentinel.tick_ms: required (no default)", sentinel={"capacity": 4, "shuffle_length": 2})
         self.refused("unknown key", colour="blue")
-        self.refused("the kid is not 1 to 64 bytes", producer_key=("", "00" * 32))
-        self.refused("names no certificate of the tempus whitelist", sentinels=[("127.0.0.1", 1, "nobody.pem")])
+        self.refused("the kid is not 1 to 64 bytes", producer_key=("", t.producer_pub()))
+        self.refused("names no public key file of the tempus whitelist", sentinels=[("127.0.0.1", 1, "nobody.pub")])
         self.refused("1 to 16", sentinels=[])
-        self.refused("is not an IPv4 literal", sentinels=[("sentinel.example", 1, "sentinel.pem")])
+        self.refused("is not an IPv4 literal", sentinels=[("sentinel.example", 1, "sentinel.pub")])
         self.refused("not read by the Python extension", whitelist_file="whitelist.config")
         self.refused("tempus.term_depth_max: required when the node serves calls", edge_spec="any")
 
@@ -489,7 +506,7 @@ class Configuration(unittest.TestCase):
                         (dict(inflight_total=0), "inflight_total is not 1 to 64"),
                         (dict(call_timeout_ms=0), "call_timeout_ms is not 1 to 3600000")):
             self.assertEqual(limits(**kw).refusal(), why)
-        pub = t._raw_public(t.fixture_key(64))
+        pub = pub_of("other")
         tok = t.make_token(t.fixture_key(0), "k1", pub, "tempus_edge", 1000, 2000)
         for kw, lim, why in (({}, limits(table_size=0), "table_size is not 1 to 4096"),
                              (dict(role="sentinel", sentinels=None), limits(), "the TEMPUS identity's type is not edge")):
@@ -509,26 +526,27 @@ class Configuration(unittest.TestCase):
         return str(e.exception)
 
     def test_the_boot_refusals_of_c4(self):
-        golden = [ln for _p, lines in golden_lines("c4_tempus_boot", "dangerous_*.macos_applesilicon.scout") for ln in lines]
-        pub = t._raw_public(t.fixture_key(64))
+        golden = [ln for _p, lines in golden_lines("c4_tempus_boot", "boot.*.macos_applesilicon.scout") for ln in lines]
+        pub = pub_of("other")
         tok = lambda **kw: t.make_token(t.fixture_key(0), "k1", kw.get("sub", pub), kw.get("typ", "tempus_edge"), 1000, 2000)  # noqa: E731
         # the node's token: the same words as the Silica node's boot check
         why = self.boot(tok(typ="tempus_sentinel"))
         self.assertEqual(why, "the node's token is for another peer type than the node's")
         self.assertIn("tempus: boot refused: " + why, golden)
-        self.assertEqual(self.boot(tok(sub=bytes(32))), "the node's token names another key")
+        self.assertEqual(self.boot(tok(sub=pub_of("x1"))), "the node's token names another key")
         self.assertTrue(self.boot(tok()[:-1]).startswith("the node's token does not read: "))
         # the other cases of c4 are values of the configuration here, refused before any node exists
         self.assertIn("tempus: boot refused: tempus_edge: capacity is not 1 to 256", golden)
         self.refused("tempus.edge.capacity", edge=self.edge(capacity=0))
         self.assertIn("tempus: boot refused: tempus_edge: shuffle_length is not 1 to 64 and at most the capacity", golden)
         self.refused("tempus.edge.shuffle_length", edge=self.edge(shuffle_length=5))
-        self.assertIn("tempus: boot refused: the producer key is not a kid of 1 to 64 bytes and a 32-byte key", golden)
+        self.assertIn("tempus: boot refused: the producer key is not a kid of 1 to 64 bytes and a 2592-byte key", golden)
         self.refused("tempus.producer_key", producer_key=("k1", b"short"))
         self.assertIn("tempus: boot refused: clock_back is not follow (1), hold (2) or stop (3)", golden)
         self.refused("tempus.clock_back", clock_back="4")
-        # an identity whose certificate is over another key
-        self.assertIn("could not be loaded", self.boot(tok(), identity_certfile=os.path.join(CERTS, "node.pem")))
+        # an identity key file that is not an ML-KEM-1024 key, and one that is not there
+        self.assertIn("could not be loaded", self.boot(tok(), identity_keyfile=os.path.join(KEYS, "producer.pub")))
+        self.assertIn("could not be loaded", self.boot(tok(), identity_keyfile=os.path.join(KEYS, "nobody-key.pem")))
 
 
 # ---------------------------------------------------------------- the codec
@@ -593,7 +611,7 @@ class Codec(unittest.TestCase):
                 for ln in f:
                     held.update(ln.split("#")[0].split())
         self.assertEqual(set(codec.NODE_ATOMS), held)
-        self.assertEqual(len(held), 68)
+        self.assertEqual(len(held), 66)
 
 
     def test_the_nesting_limit_of_trusts_frames(self):
@@ -682,47 +700,44 @@ def raw_call(d, kind="call"):
 
 
 # ---------------------------------------------------------------- replies
-class DialExpect(unittest.TestCase):
-    """bees_tempus_peer.dial's expect: the request goes to the peer the caller names or to no one."""
+class DialToAKey(unittest.TestCase):
+    """bees_tempus_peer.dial is given the key of the peer it means to reach: the request goes to the holder of that key
+    or to no one (tempus/2: the handshake succeeds only with that holder)."""
 
     def identity(self, name):
-        import bees_tempus_certs as certs
-        token = t.make_token(t.fixture_key(0), "k1", certs.public_bytes(name), "tempus_edge", 1000, 2000)
-        return peer.Identity(os.path.join(CERTS, name + ".pem"), os.path.join(CERTS, name + "-key.pem"), token, "127.0.0.1:24399")
+        token = t.make_token(t.fixture_key(0), "k1", pub_of(name), "tempus_edge", 1000, 2000)
+        return peer.Identity(keyfile(name), token, "127.0.0.1:24399")
 
-    def test_dial_with_an_expected_peer(self):
-        import hashlib
-        import bees_tempus_certs as certs
-        v = adm.Verifier(t._raw_public(t.fixture_key(0)), "k1", 1500, 10, [])
+    def test_dial_reaches_the_holder_of_the_key_or_nobody(self):
+        v = adm.Verifier(t.producer_pub(), "k1", 1500, 10, [])
         requests = []
 
         def handler(rq):
             requests.append(rq)
             return codec.sample_reply("tempus_edge", [])
-        me, other = self.identity("other"), hashlib.sha512(certs.public_bytes("x1")).digest()
-        listener = self.identity("node")
-        node_id = hashlib.sha512(certs.public_bytes("node")).digest()
+        me, listener = self.identity("other"), self.identity("node")
         with peer.Listener(listener, v, handler, host="127.0.0.1", port=0, timeout=5.0, shuffle_length=3) as lis:
             ask = codec.sample("tempus_edge", 1)
-            right = peer.dial(lis.address, me, v, ask, timeout=5.0, shuffle_length=3, expect=node_id)
+            right = peer.dial(lis.address, pub_of("node"), me, v, ask, timeout=5.0, shuffle_length=3)
             self.assertEqual(right.what, "reply", right.line())
-            wrong = peer.dial(lis.address, me, v, ask, timeout=5.0, shuffle_length=3, expect=other)
-            self.assertEqual((wrong.what, wrong.stage, wrong.reason), ("refused", "advert", "not the expected peer"))
-            self.assertEqual(wrong.advert[A("id")], node_id)                    # who answered is still told
-            short = peer.dial(lis.address, me, v, ask, timeout=5.0, shuffle_length=3, expect=node_id[:63])
-            self.assertEqual((short.what, short.stage, short.reason), ("unreachable", "tls", "the expected peer id is not 64 bytes"))
-            self.assertIsNone(short.advert)
+            self.assertEqual(right.advert[A("id")], codec.peer_id(pub_of("node")))
+            # the same address, another peer's key: no session, so no advert of this side and no request reach anyone
+            wrong = peer.dial(lis.address, pub_of("x1"), me, v, ask, timeout=5.0, shuffle_length=3)
+            self.assertEqual((wrong.what, wrong.stage), ("handshake_failed", "handshake"), wrong.line())
+            self.assertIsNone(wrong.advert)
+            short = peer.dial(lis.address, pub_of("node")[:1567], me, v, ask, timeout=5.0, shuffle_length=3)
+            self.assertEqual((short.what, short.stage, short.reason), ("unreachable", "handshake", "the peer's key is not 1568 bytes"))
             heard = lis.outcomes(2)
             time.sleep(0.2)
-        self.assertEqual(len(lis.outcomes()), 2)                                 # the 63-byte one never connected
+        self.assertEqual(len(lis.outcomes()), 2)                                 # the short key never connected
         self.assertEqual(heard[0].what, "served")
-        self.assertNotEqual(heard[1].what, "served", heard[1].line())
+        self.assertEqual((heard[1].what, heard[1].stage), ("handshake_failed", "handshake"), heard[1].line())
         self.assertEqual(len(requests), 1)                                       # the wrong dial sent no request
 
 
 class Replies(unittest.TestCase):
     def setUp(self):
-        self.v = adm.Verifier(t._raw_public(t.fixture_key(0)), "k1", 1500, 10, [])
+        self.v = adm.Verifier(t.producer_pub(), "k1", 1500, 10, [])
         self.x = t.fixture_identity(64, "tempus_edge", 1000, 2000, addr="127.0.0.1:1")
         self.y = t.fixture_identity(96, "tempus_edge", 1000, 2000, addr="127.0.0.1:2")
         self.z = t.fixture_identity(128, "tempus_edge", 1000, 2000, addr="127.0.0.1:3")
@@ -767,11 +782,10 @@ class Stepped:
         self.answer = answer
         self.clock, self.timers = t.TestClock(clock), t.TestTimers()
         conf = config.node_config(values(role=role, port=port, sentinels=sentinels,
-                                         identity_keyfile=os.path.join(CERTS, name + "-key.pem"),
-                                         identity_certfile=os.path.join(CERTS, name + ".pem"),
-                                         producer_key=("k1", t._raw_public(t.fixture_key(0))), **kw))
-        import bees_tempus_certs as certs
-        token = t.make_token(t.fixture_key(0), "k1", certs.public_bytes(name), typ, 1000, 2000)
+                                         identity_keyfile=keyfile(name),
+                                         producer_key=("k1", t.producer_pub()), **kw))
+        token = t.make_token(t.fixture_key(0), "k1", pub_of(name), typ, 1000, 2000)
+        self.pub = pub_of(name)
         self.node = node.Node(conf, token=token, address=advertise or "127.0.0.1:%d" % port, on_event=self.told,
                               log=self.lines.append, clock=self.clock, timers=self.timers,
                               random=random or t.TestRandom(), atoms=atoms, serving=serving)
@@ -796,6 +810,7 @@ class Stepped:
 class ANode(unittest.TestCase):
     def setUp(self):
         self.nodes = []
+        self.keys = {}          # port -> the public key of the node listening there (a connection is dialed to a key)
 
     def tearDown(self):
         for n in self.nodes:
@@ -804,6 +819,7 @@ class ANode(unittest.TestCase):
     def start(self, *a, **kw):
         n = Stepped(*a, **kw)
         self.nodes.append(n)
+        self.keys[a[2]] = n.pub
         n.node.start()
         return n
 
@@ -819,7 +835,7 @@ class ANode(unittest.TestCase):
         ps, pa, pb = self.port(), self.port(), self.port()
         s = self.start("sentinel", "sentinel", ps, "tempus_sentinel")
         s.wait("join: no sentinel is configured")
-        sent = [("127.0.0.1", ps, "sentinel.pem")]
+        sent = [("127.0.0.1", ps, "sentinel.pub")]
         a = self.start("edge", "other", pa, "tempus_edge", sent)
         a.wait("join: done")
         # a tick that finds the view empty asks a sentinel again; the sentinel's answer names the asker itself (it
@@ -855,11 +871,12 @@ class ANode(unittest.TestCase):
         self.assertTrue(s.timers.fire("tick tempus_edge"))
         s.wait("tick tempus_edge: skipped (no draws)")
         me = t.fixture_identity(64, "tempus_edge", 1000, 2000, addr="127.0.0.1:1")
-        v = t.Verifier(t._raw_public(t.fixture_key(0)), "k1", 1500, 10)
-        out = t.dial("127.0.0.1:%d" % p, me, v, t.sample("tempus_edge", 1), timeout=3.0)
-        # no nonce can be made either: the connection is closed, and the line says whose fault it is
-        self.assertEqual(out.what, "closed")
-        s.wait("[tempus audit] internal_error peer=- random bytes refused a1")
+        v = t.Verifier(t.producer_pub(), "k1", 1500, 10)
+        out = t.dial("127.0.0.1:%d" % p, self.keys[p], me, v, t.sample("tempus_edge", 1), timeout=3.0)
+        # tempus/2 has no nonce: admission needs no random bytes of this node, so the peer is admitted; its sample
+        # cannot be drawn, and the connection closes with no reply
+        self.assertEqual((out.what, out.stage), ("closed", "reply"), out.line())
+        s.wait("[tempus audit] admitted peer=%s tempus_edge, token and handshake a1" % me.peer_id[:8].hex())
 
     def test_a_listen_address_in_use_is_said(self):
         import socket
@@ -881,11 +898,11 @@ class ANode(unittest.TestCase):
 
     def nobody(self):
         """a sentinel nobody listens for: an edge node must name one; its join fails and waits for a timer never fired"""
-        return [("127.0.0.1", self.port(), "sentinel.pem")]
+        return [("127.0.0.1", self.port(), "sentinel.pub")]
 
     def dial(self, port, me, body):
-        v = t.Verifier(t._raw_public(t.fixture_key(0)), "k1", 1500, 10)
-        return t.dial("127.0.0.1:%d" % port, me, v, body, timeout=5.0)
+        v = t.Verifier(t.producer_pub(), "k1", 1500, 10)
+        return t.dial("127.0.0.1:%d" % port, self.keys[port], me, v, body, timeout=5.0)
 
     def test_a_node_that_serves_no_call(self):
         # ruling NQ-25 (and NQ-27 for a sentinel): permission_denied with the m:f/arity text, or protocol_error with
@@ -994,9 +1011,10 @@ class ANode(unittest.TestCase):
         forger = copy.copy(other)
         forger.peer_id = me.peer_id
         self.assertEqual(self.dial(p, forger, codec.call_frame_terms(b"5", "demo", "add", [1, 1])).what, "closed")
-        b.wait("admission_refused")
-        b.wait("id is not the SHA-512 of pub")
+        # the audit line names the PROVEN caller (the SHA-512 of the key of its handshake), never the id it claimed
+        b.wait("[tempus audit] admission_refused peer=%s id is not the SHA-512 of pub" % other.peer_id[:8].hex())
         b.settle()
+        self.assertFalse(any("admission_refused peer=%s" % me.peer_id[:8].hex() in ln for ln in b.lines), "\n".join(b.lines))
         self.assertEqual(len([e for e in b.events if e.name == "served"]), 4)
 
     def test_a_failed_function_and_the_call_timeout(self):
@@ -1056,13 +1074,14 @@ class ANode(unittest.TestCase):
         self.assertEqual(closed[:2], [(8, "closed_by_peer", False), (9, "a call goes to a tempus node or a bridge", False)])
         self.assertEqual((closed[2][0], closed[2][2]), (10, True))
 
-    def test_a_call_answered_by_another_node_is_closed_before_the_request(self):
-        # the callee is checked before the request is sent: B advertises D's address; A holds B's descriptor (both
-        # joined through S) and calls it; D answers and is admitted, but it is not B. Closed, removed, nothing sent.
+    def test_a_call_dialed_to_another_nodes_address_reaches_nobody(self):
+        # a call is dialed to the callee's KEY: B advertises D's address; A holds B's descriptor (both joined through
+        # S) and calls it; D answers the TCP connection but does not hold B's key, so the handshake fails. No session,
+        # no advert, no request: D learns nothing of the call. The callee is lost and removed.
         ps, pa, pb, pd = self.port(), self.port(), self.port(), self.port()
         s = self.start("sentinel", "sentinel", ps, "tempus_sentinel")
         s.wait("join: no sentinel is configured")
-        sent = [("127.0.0.1", ps, "sentinel.pem")]
+        sent = [("127.0.0.1", ps, "sentinel.pub")]
         d = self.start("edge", "node", pd, "tempus_edge", sent, edge_spec={"demo": [("add", 2)]}, term_depth_max=6,
                        serving=self.serving([self.add()]), answer=lambda rq: rq.run())
         d.wait("join: done")
@@ -1077,15 +1096,16 @@ class ANode(unittest.TestCase):
         a.node.call("tempus_edge", held[idb], codec.call_frame_terms(b"1", "demo", "add", [1, 2]), 1)
         a.wait("call: %s is removed from the tempus_edge store" % node.peer8(idb))
         a.settle()
-        line = [ln for ln in a.lines if ln.startswith("call: to %s at 127.0.0.1:%d d" % (node.peer8(idb), pd))
-                and ln.endswith(": not the expected peer (answered by %s)" % node.peer8(idd))]
+        line = [ln for ln in a.lines if ln.startswith("call: %s closed, connect_failed d" % node.peer8(idb))]
         self.assertEqual(len(line), 1, "\n".join(a.lines))
-        self.assertEqual([(e.tag, e.why, e.removed) for e in a.events if e.name == "call_closed"], [(1, "not the expected peer", True)])
+        self.assertEqual([(e.tag, e.why, e.removed) for e in a.events if e.name == "call_closed"], [(1, "connect_failed", True)])
         self.assertNotIn(idb, [e[0] for e in a.node.peers("tempus_edge")])     # gone from the store
         time.sleep(0.2)
         d.settle()
         self.assertEqual([e for e in d.events if e.name == "served"], [])        # D's application was handed nothing
         self.assertFalse(any("bridge_" in ln for ln in d.lines))                # and its table saw nothing: no score
+        self.assertFalse(any("admitted peer=%s" % node.peer8(a.node.identity.peer_id) in ln for ln in d.lines), "\n".join(d.lines))
+        self.assertTrue(any("[tempus audit] pq_refused peer=- " in ln for ln in d.lines), "\n".join(d.lines))
         # the call to the node that is at its own address is unchanged
         a.node.call("tempus_edge", d.node.identity.descriptor(), codec.call_frame_terms(b"2", "demo", "add", [2, 40]), 2)
         a.wait("call: %s answered d" % node.peer8(idd))

@@ -14,7 +14,7 @@ fn tck() -> string { bees_tempus_test@tick(1) }
 fn old() -> string { bees_tempus_client@shuffle(1, l1(me_at(50))) }
 fn old_what() -> string { "shuffle as the initiator: itself at age 50, so that it is the oldest entry" }
 fn short_id() -> $E$ {
-    bees_tempus_client@entry(bees_trust_frame@cut(hx(tempus_ids@id_hex(5)), 0, 63), hx(tempus_ids@pub_hex(5)), at(23907), hx(tempus_ids@tok_hex(5, 1)), 0)
+    bees_tempus_client@entry(bees_trust_frame@cut(id_of(5), 0, 63), pub_of(5), adr(23907), tok_of(5, 1), 0)
 }
 fn step_a(k: int64) -> $CST$ {
     case k of {
@@ -42,9 +42,9 @@ fn step_a(k: int64) -> $CST$ {
         22 -> sa("row 12: an expired token", smp(), 5, 1, 0);
         23 -> sa("row 12: a token that is not yet valid", smp(), 7, 1, 0);
         24 -> sa("row 12: a token whose sub is another key", smp(), 9, 1, 0);
-        25 -> sa("row 12: a tempus_bridge token under a certificate the whitelist does not hold (typ not allowed)", smp(), 2, 1, 0);
+        25 -> sa("row 12: a tempus_bridge token with a peer id the whitelist does not hold (typ not allowed)", smp(), 2, 1, 0);
         26 -> sa("row 12: an id that is not the hash of the key", smp(), 6, 4, 0);
-        27 -> sa("row 12: a proof signed with another key", smp(), 6, 1, 1);
+        27 -> sa("row 12: the node's address dialed with another peer's key (tempus/2 has no proof of possession of its own: the handshake is the proof)", smp(), 6, 1, 5);
         _: int64 -> sa("row 13: a token under the old kid", smp(), 4, 1, 0)
     }
 }
@@ -61,10 +61,10 @@ fn step_b(k: int64) -> $CST$ {
         37 -> s("row 19: more entries than the shuffle length", bees_tempus_client@shuffle(1, l4(me_at(0), x(1, 1), x(2, 1), x(3, 1))));
         38 -> s("row 19: an age above 65535", bees_tempus_client@shuffle(1, l1(me_at(65536))));
         39 -> s("row 19: an id of 63 bytes", bees_tempus_client@shuffle(1, l1(short_id())));
-        40 -> s("row 19: a frame of 131073 bytes", zeros(bees_trust_frame@b1(0), 131073));
+        40 -> s("row 19: a frame of 1048577 bytes", zeros(bees_trust_frame@b1(0), 1048577));
         41 -> s("row 19: a sample that asks for more than the shuffle length", bees_tempus_client@sample(1, 9));
         42 -> s("row 9: a shuffle of the edge store with an entry whose token says tempus_sentinel", bees_tempus_client@shuffle(1, l1(ent(2, 3, 23907, 0))));
-        43 -> { tok: 14, idv: 1, kid: kid1(), lkid: "", now: tempus_ids@now(), flags: 0, to: 1, req: tck(), what: "row 37: a tick to node O, which is not a test node (its clock runs: the client's token for it ends far away)" };
+        43 -> { tok: 14, idv: 1, kid: kid1(), lkid: "", now: 1500, flags: 0, to: 1, req: tck(), what: "row 37: a tick to node O, which is not a test node (its clock runs: the client's token for it ends far away)" };
         44 -> s("shuffle as the initiator: one entry whose token ends at 1600 (row 16)", bees_tempus_client@shuffle(1, l1(ent(3, 10, 23907, 1))));
         45 -> s("the node's clock is set to 1700 s", bees_tempus_test@clock(1700000));
         46 -> sn("a tick: the entry whose token has ended leaves the view (row 16)", tck(), 1700);

@@ -9,8 +9,8 @@ Silica has no type aliases, and an actor's message and state types are written o
   §CAR the type of the link's carrier reference                                           given, the rest as a link begins
   §RM §RS  the relay's, §OM §OS the owner's, §DS the driver's (trials/p1_pq_link only)
 
-The same is done for src/shim/bees_trust_link_pq.part.in, the part of a TRUST node's root unit that uses the link. And
-src/trust/dangerous_bees_trust.silica is written a second time with its link's reference as an actor_ref (LINK_FORMS).
+The same is done for src/shim/bees_trust_link_pq.part.in, the part of a TRUST node's root unit that uses the link.
+(TRUST has one link form since roadmap D60, so nothing is written a second time for another.)
 
 A .silica.in file may define shorthands of its own, each on one line that is left out of what is written:
 
@@ -39,25 +39,8 @@ SOURCES = (
     ("trials/p1_pq_link/dangerous_main.silica.in", "trials/p1_pq_link/dangerous_main.silica", "actor_ref"),
     ("trials/p2_pq_tcp/dangerous_main.silica.in", "trials/p2_pq_tcp/dangerous_main.silica", "dangerous_actor_ref"),
     ("src/shim/bees_trust_link_pq.part.in", "src/shim/bees_trust_link_pq.part", "dangerous_actor_ref"),
+    ("src/tempus/bees_tempus_link.part.in", "src/tempus/bees_tempus_link.part", "dangerous_actor_ref"),
 )
-# TRUST's connection actors hold their link's reference, and its type is written at every function that takes their
-# state. The TLS link is an FFI worker (dangerous_actor_ref); the session link is a plain actor (actor_ref), and Silica
-# has no coercion between the two. So the module is written a second time, for a node whose links are session links:
-# (the source, the file written, whether it holds link references). Every dangerous_actor_ref of such a module becomes
-# actor_ref, except the edge worker's (`edge: dangerous_actor_ref`), which is an FFI worker in both.
-#
-# The second difference is a name. BEES's units name the language's carrier module `carrier` (each leaf links
-# Carrier.silica of the standard library under that name); PQC_encrypt's key store names it `Carrier`, the file's own
-# name. A module's name is its file's, letter for letter, and a file system that ignores case holds one of the two
-# names in a leaf's lib/. So in a program that holds PQC_encrypt the module is `Carrier`, in BEES's units too.
-LINK_FORMS = (
-    ("src/trust/dangerous_bees_trust.silica", "src/trust/pq/dangerous_bees_trust.silica", True),
-    ("src/trust/bees_trust_frame.silica", "src/trust/pq/bees_trust_frame.silica", False),
-)
-LINK_FORM_NOTE = ("// THIS FILE IS GENERATED from %s by tools/bees_pq_gen.py, for a TRUST node whose links are PQNoise session\n"
-                  "// links (src/shim/bees_trust_link_pq.part). Two things differ from the source, and nothing else: a link's\n"
-                  "// reference is an actor_ref (the source has the TLS worker's dangerous_actor_ref), and the language's carrier\n"
-                  "// module is named Carrier, as PQC_encrypt names it (the source: carrier). Edit the source.\n")
 
 R = ("{ op: atom, id: int64, reply_to: atom, reply: actor_ref, answer: atom, data: string, key: string, info: string, nonce: string, "
      "length: int64, key_id: int64 }")
@@ -74,7 +57,8 @@ FIELDS = [("owner", "actor_ref", None), ("car", "§CAR", None), ("keeper", "acto
           ("wl", "actor_ref", "actor_ref_of_word(0)"), ("ask", "boolean", "false"), ("aud", "boolean", "false"),
           ("ct", "uint64", "0"), ("m1", "string", '""'), ("sp", "int64", "0"), ("wu", "int64", "0"),
           ("closing", "boolean", "false"), ("au", "boolean", "false"), ("hheld", "boolean", "false"),
-          ("held", "string", '""')]
+          ("held", "string", '""'), ("ik", "boolean", "false"), ("tok", "string", '""'),
+          ("txq", "string", '""'), ("txh", "int64", "0 - 1"), ("txl", "string", '""')]
 NAMES = [f[0] for f in FIELDS]
 S = "{ " + ", ".join("%s: %s" % (n, t) for n, t, _ in FIELDS) + " }"
 SHORTHANDS = (  # longest names first: §RM before §R, §KM before §M's prefix-free siblings
@@ -167,22 +151,11 @@ def expand(text, where="input", car="actor_ref"):
     return out
 
 
-def link_form(text, rel, refs):
-    """The module as a program with session links and PQC_encrypt needs it (see LINK_FORMS)."""
-    out = re.sub(r"(?<!edge: )dangerous_actor_ref", "actor_ref", text) if refs else text
-    out = out.replace("\nuse carrier;\n", "\nuse Carrier;\n")
-    out = re.sub(r"(?<![A-Za-z0-9_])carrier@", "Carrier@", out)
-    return LINK_FORM_NOTE % rel + out
-
-
 def wanted():
     """(the source, the file written, its text) for every file this tool writes."""
     for rel, written, car in SOURCES:
         with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
             yield rel, written, expand(f.read(), rel, car)
-    for rel, written, refs in LINK_FORMS:
-        with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
-            yield rel, written, link_form(f.read(), rel, refs)
 
 
 def main():

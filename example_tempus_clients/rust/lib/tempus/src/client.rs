@@ -1,10 +1,15 @@
-//! The order of a connection (design sections 4 and 5): the two adverts, the two challenges, the two responses, one
-//! request, one reply; and `dial`.
+//! The order of a connection (design sections 4 and 5; development-plan/semp-pqnoise.md 14.12): the handshake, the
+//! dialer's advert, the listener's advert, one request, one reply; and `dial`.
+//!
+//! WHAT A DIALER MUST KNOW. pqIK is dialed to a KEY: the handshake cannot begin without the 1568-byte public key of the
+//! peer, and it succeeds only with the holder of that key. So an address alone reaches nobody. A sentinel's key comes
+//! from the application's configuration; every other peer's from its descriptor (`pub`).
 use crate::admission::{Identity, Outcome, Verifier};
-use crate::crypto::random_bytes;
+use crate::crypto::KEM_PUBLIC_BYTES;
 use crate::etf::FRAME_MAX;
 use crate::frames::{self, frame, read_any, read_body, Descriptor, Frame, ENTRIES_MAX};
-use crate::tls::{Conn, ReadResult, TlsContext, ALPN};
+use crate::pqnoise::Failed;
+use crate::wire::{Conn, ReadResult};
 use crate::Refused;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -37,67 +42,44 @@ pub(crate) fn end_read(conn: &mut Conn, result: ReadResult, stage: &str, state: 
         ReadResult::Oversize => end(conn, "refused", stage, state, "a frame above the ceiling"),
         ReadResult::Closed(why) => end(conn, "closed", stage, state, &why),
         ReadResult::Timeout => end(conn, "timeout", stage, state, ""),
-        ReadResult::TlsFailed(why) => end(conn, "tls_failed", stage, state, &why),
+        ReadResult::HandshakeFailed(why) => end(conn, "handshake_failed", stage, state, &why),
         ReadResult::Frame(_) => end(conn, "closed", stage, state, ""),
     }
 }
 
-/// The next frame, which must be one of the kinds `want`; otherwise the Outcome that ended the connection (this side
-/// then closes without a reply, design section 5).
-fn read_frame(conn: &mut Conn, stage: &str, state: &State, want: &[&str], shuffle_length: usize) -> Result<Frame, Outcome> {
-    let body = match conn.read() {
-        ReadResult::Frame(body) => body,
-        other => return Err(end_read(conn, other, stage, state)),
-    };
-    match read_body(&body, shuffle_length) {
-        Ok(f) => {
-            if !want.contains(&f.kind()) {
-                let reason = format!("{} where {} was due", f.kind(), want.join(" or "));
-                return Err(end(conn, "refused", stage, state, &reason));
-            }
-            Ok(f)
-        }
-        Err(why) => Err(end(conn, "refused", stage, state, &why.0)),
+/// The Outcome of a handshake that did not give a session.
+pub(crate) fn no_session(why: Failed) -> Outcome {
+    match why {
+        Failed::Timeout => Outcome::new("timeout", "handshake", ""),
+        Failed::Closed(text) | Failed::Refused(text) => Outcome::new("handshake_failed", "handshake", &text),
     }
 }
 
-/// After the handshake: the version, the group, the ALPN protocol and the peer's certificate (DER), with what tempus/1
-/// requires of it.
-pub(crate) fn tls_checks(conn: &Conn) -> Result<Vec<u8>, Refused> {
-    if conn.version() != "TLSv1.3" {
-        return Err(Refused::new("the TLS version is not 1.3"));
-    }
-    if conn.selected_alpn().as_deref() != Some(ALPN) {
-        return Err(Refused::new("the ALPN protocol is not tempus/1"));
-    }
-    if conn.group().to_uppercase() != "X25519MLKEM768" {
-        return Err(Refused::new("the key exchange group is not X25519MLKEM768"));
-    }
-    let der = conn.peer_certificate().and_then(|c| c.der()).ok_or_else(|| Refused::new("the peer presented no certificate"))?;
-    crate::crypto::certificate_key(&der)?;
-    Ok(der)
-}
-
-/// Admission, the same at both ends (design sections 4 and 5). Ok when both directions passed, else the Outcome.
+/// Admission, the same at both ends (design sections 4 and 5; semp-pqnoise.md 14.12): this side's advert at once (a
+/// dialer's is the first sealed message of the session; a listener has read that message by now, see Conn::open);
+/// then the peer's advert, checked against the key of the handshake. A token under another kid is answered with the
+/// one key_rotated frame, and what the peer still sends is then read and dropped until it closes. There is no
+/// challenge and no response: the session is the proof of possession. Ok when the peer is admitted, else the Outcome.
 /// `claim`: the advert to send in place of this peer's own (dial_with_advert, TEST ONLY); None sends its own.
-pub(crate) fn admit(conn: &mut Conn, me: &Identity, addr: Option<&str>, verifier: &Verifier, nonce: Option<Vec<u8>>, cert_der: &[u8],
-                    state: &mut State, shuffle_length: usize, claim: Option<&Descriptor>) -> Result<(), Outcome> {
-    let internal = |conn: &mut Conn, state: &State, what: String| end(conn, "closed", "advert", state, &format!("internal error: {}", what));
-    let nonce = match nonce.map(Ok).unwrap_or_else(|| random_bytes(32)) {
-        Ok(n) => n,
-        Err(e) => return Err(internal(conn, state, e.0)),
-    };
-    let mine = match claim.map(|d| frames::advert(d)).unwrap_or_else(|| me.advert(addr)).and_then(|b| frame(&b)) {
+pub(crate) fn admit(conn: &mut Conn, me: &Identity, addr: Option<&str>, verifier: &Verifier, state: &mut State, shuffle_length: usize,
+                    claim: Option<&Descriptor>) -> Result<(), Outcome> {
+    let mine = match claim.map(frames::advert).unwrap_or_else(|| me.advert(addr)).and_then(|b| frame(&b)) {
         Ok(b) => b,
-        Err(e) => return Err(internal(conn, state, e.0)),
+        Err(e) => return Err(end(conn, "closed", "advert", state, &format!("internal error: {}", e.0))),
     };
     conn.send(&mine);
-    let theirs = match read_frame(conn, "advert", state, &["advert"], shuffle_length)? {
-        Frame::Advert(d) => d,
-        _ => return Err(end(conn, "refused", "advert", state, "")),
+    let body = match conn.read() {
+        ReadResult::Frame(body) => body,
+        other => return Err(end_read(conn, other, "advert", state)),
+    };
+    let theirs = match read_body(&body, shuffle_length) {
+        Ok(Frame::Advert(d)) => d,
+        Ok(f) => return Err(end(conn, "refused", "advert", state, &format!("{} where advert was due", f.kind()))),
+        Err(why) => return Err(end(conn, "refused", "advert", state, &why.0)),
     };
     state.advert = Some(theirs.clone());
-    match verifier.check_descriptor(&theirs, Some(cert_der)) {
+    let peer_key = conn.peer_key().to_vec();
+    match verifier.check_descriptor(&theirs, Some(&peer_key)) {
         Ok(fields) => state.typ = fields.typ,
         Err(why) => {
             if why.0 == "key_rotated" {
@@ -106,37 +88,25 @@ pub(crate) fn admit(conn: &mut Conn, me: &Identity, addr: Option<&str>, verifier
                 // reset the connection and destroy the frame before the peer has read it
                 if let Ok(b) = frames::key_rotated(&verifier.kid).and_then(|b| frame(&b)) {
                     conn.send(&b);
-                    while let ReadResult::Frame(_) = conn.read() {}
+                    conn.drain();
                 }
             }
             return Err(end(conn, "refused", "advert", state, &why.0));
         }
     }
-    match frames::challenge(&nonce).and_then(|b| frame(&b)) {
-        Ok(b) => conn.send(&b),
-        Err(e) => return Err(internal(conn, state, e.0)),
-    };
-    let their_nonce = match read_frame(conn, "challenge", state, &["pop_challenge", "key_rotated"], shuffle_length)? {
-        Frame::KeyRotated { kid } => {
-            let mut o = end(conn, "key_rotated", "challenge", state, "");
-            o.kid = Some(kid);
-            return Err(o);
-        }
-        Frame::PopChallenge { nonce } => nonce,
-        _ => return Err(end(conn, "refused", "challenge", state, "")),
-    };
-    match me.prove(&their_nonce).and_then(|sig| frames::response(&sig)).and_then(|b| frame(&b)) {
-        Ok(b) => conn.send(&b),
-        Err(e) => return Err(internal(conn, state, e.0)),
-    };
-    let sig = match read_frame(conn, "response", state, &["pop_response"], shuffle_length)? {
-        Frame::PopResponse { sig } => sig,
-        _ => return Err(end(conn, "refused", "response", state, "")),
-    };
-    if let Err(why) = verifier.check_proof(&theirs.public_key, &nonce, &theirs.token, &sig) {
-        return Err(end(conn, "refused", "response", state, &why.0));
-    }
     Ok(())
+}
+
+/// The body read after admission, unless it is the peer's key_rotated frame: then the Outcome "key_rotated" at
+/// `stage`, with the kid the peer named. A peer that refuses THIS side's token under another kid says so where its
+/// next frame is read: a dialer reads it in place of the reply, a listener in place of the request.
+pub(crate) fn rotated_or(conn: &mut Conn, body: Vec<u8>, stage: &str, state: &State) -> Result<Vec<u8>, Outcome> {
+    if let Ok(Frame::KeyRotated { kid }) = read_body(&body, ENTRIES_MAX) {
+        let mut out = end(conn, "key_rotated", stage, state, "");
+        out.kid = Some(kid);
+        return Err(out);
+    }
+    Ok(body)
 }
 
 /// Every entry of a shuffle or sample frame must verify before any of them is used; one that does not refuses the frame.
@@ -189,50 +159,49 @@ pub fn check_reply(request: &[u8], reply: &Frame) -> Result<(), Refused> {
     }
 }
 
-/// What `dial` takes beside the peer, the identity and the verifier.
+/// What `dial` takes beside the peer, its key, the identity and the verifier.
 pub struct DialOptions {
     /// One bound for the whole connection. No default: the caller says.
     pub timeout: Duration,
-    /// The 32-byte challenge; None takes it from the system's secure random source, which is what a client does.
-    pub nonce: Option<Vec<u8>>,
     /// The shuffle length of the network this client joined.
     pub shuffle_length: usize,
     /// false leaves the entries of a reply unjudged; the caller must then check each with Verifier::check_entry.
     pub verify_entries: bool,
-    /// The peer id (64 bytes) the caller means to reach. When the admitted peer's id differs, the connection closes
-    /// after admission and before the request is sent: "refused" at "advert", "not the expected peer" (the outcome's
-    /// advert still says who answered). An id that is not 64 bytes is refused before anything is dialed: "unreachable"
-    /// at "tls". None checks nothing.
-    pub expect: Option<Vec<u8>>,
 }
 
-/// Connect to the TEMPUS peer at "host:port", be admitted, send ONE request body and read one reply.
+/// Connect to the TEMPUS peer at "host:port" whose public key is `key` (1568 bytes: a sentinel's from the
+/// configuration, any other peer's from its descriptor), be admitted, send ONE request body and read one reply.
 ///
 /// `request` is a body from frames::shuffle, frames::sample or frames::call_frame. `identity.addr` is the listen
 /// address this peer advertises. The reply is checked against its request (check_reply) and every entry of it is
 /// verified before the outcome says "reply". When `request` is a cast, no reply comes: the outcome is "closed" at
 /// stage "reply".
-pub fn dial(addr: &str, identity: &Identity, verifier: &Verifier, request: &[u8], options: DialOptions) -> Outcome {
-    dial_as(addr, identity, None, verifier, request, options)
+///
+/// Only the holder of `key` can complete the handshake, so the peer reached is the peer meant: its id is the SHA-512
+/// of `key`. When another program listens at the address, the outcome is "handshake_failed" at "handshake". A key that
+/// is not 1568 bytes is refused before anything is dialed: "unreachable" at "handshake".
+pub fn dial(addr: &str, key: &[u8], identity: &Identity, verifier: &Verifier, request: &[u8], options: DialOptions) -> Outcome {
+    dial_as(addr, key, identity, None, verifier, request, options)
 }
 
-/// TEST ONLY: `dial` under `identity`'s key and certificate, sending `advert` in place of the identity's own advert:
-/// a peer that claims an id, a key or a token that is not its own. A node refuses such a peer at admission (an id
-/// that is not the SHA-512 of pub, a pub that is not the key of the peer's TLS certificate); this exists so that a
-/// test can show it. A client never sends an advert that is not its own.
+/// TEST ONLY: `dial` under `identity`'s key, sending `advert` in place of the identity's own advert: a peer that
+/// claims an id, a key or a token that is not its own. A node refuses such a peer at admission (an id that is not the
+/// SHA-512 of pub, a pub that is not the key of the handshake); this exists so that a test can show it. A client
+/// never sends an advert that is not its own.
 #[doc(hidden)]
-pub fn dial_with_advert(addr: &str, identity: &Identity, advert: &Descriptor, verifier: &Verifier, request: &[u8],
+pub fn dial_with_advert(addr: &str, key: &[u8], identity: &Identity, advert: &Descriptor, verifier: &Verifier, request: &[u8],
                         options: DialOptions) -> Outcome {
-    dial_as(addr, identity, Some(advert), verifier, request, options)
+    dial_as(addr, key, identity, Some(advert), verifier, request, options)
 }
 
-fn dial_as(addr: &str, identity: &Identity, claim: Option<&Descriptor>, verifier: &Verifier, request: &[u8], options: DialOptions) -> Outcome {
-    if options.expect.as_ref().is_some_and(|e| e.len() != 64) {
-        return Outcome::new("unreachable", "tls", "the expected peer id is not 64 bytes");
+fn dial_as(addr: &str, key: &[u8], identity: &Identity, claim: Option<&Descriptor>, verifier: &Verifier, request: &[u8], options: DialOptions)
+           -> Outcome {
+    if key.len() != KEM_PUBLIC_BYTES {
+        return Outcome::new("unreachable", "handshake", "the peer's key is not 1568 bytes");
     }
     let deadline = Instant::now() + options.timeout;
     let mut state = State::default();
-    let unusable = || Outcome::new("unreachable", "tls", "the address, the identity or the request cannot be used");
+    let unusable = || Outcome::new("unreachable", "handshake", "the address, the identity or the request cannot be used");
     let (host, port) = match split_address(addr) {
         Some(x) => x,
         None => return unusable(),
@@ -240,44 +209,23 @@ fn dial_as(addr: &str, identity: &Identity, claim: Option<&Descriptor>, verifier
     if identity.addr.as_deref().and_then(split_address).is_none() || request.len() > FRAME_MAX {
         return unusable();
     }
-    let context = match TlsContext::new(false, &identity.key, &identity.cert_der, "ed25519", true, false) {
-        Ok(c) => c,
-        Err(_) => return unusable(),
-    };
     let target = match (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.next()) {
         Some(a) => a,
-        None => return Outcome::new("unreachable", "tls", ""),
+        None => return Outcome::new("unreachable", "handshake", ""),
     };
     let stream = match TcpStream::connect_timeout(&target, options.timeout) {
         Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Outcome::new("timeout", "tls", ""),
-        Err(_) => return Outcome::new("unreachable", "tls", ""),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Outcome::new("timeout", "handshake", ""),
+        Err(_) => return Outcome::new("unreachable", "handshake", ""),
     };
-    let mut conn = match Conn::new(&context, stream, false, deadline) {
+    let mut conn = match Conn::open(stream, &identity.key, &identity.token, false, deadline, Some(key)) {
         Ok(c) => c,
-        Err(e) => return Outcome::new("tls_failed", "tls", &e.0),
+        Err(why) => return no_session(why),
     };
-    if let Some(failed) = conn.handshake() {
-        conn.close();
-        return match failed {
-            ReadResult::Timeout => Outcome::new("timeout", "tls", ""),
-            ReadResult::TlsFailed(why) => Outcome::new("tls_failed", "tls", &why),
-            _ => Outcome::new("tls_failed", "tls", "closed during the handshake"),
-        };
-    }
-    let cert_der = match tls_checks(&conn) {
-        Ok(der) => der,
-        Err(why) => return end(&mut conn, "refused", "tls", &state, &why.0),
-    };
-    // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's TLS
-    // refusal shows as an alert on the first read, reported as tls_failed at "advert".
-    if let Err(out) = admit(&mut conn, identity, None, verifier, options.nonce, &cert_der, &mut state, options.shuffle_length, claim) {
+    // the listener answers nothing before it has opened this side's first sealed message, the advert: a listener that
+    // does not accept the session shows as a close where its advert was due
+    if let Err(out) = admit(&mut conn, identity, None, verifier, &mut state, options.shuffle_length, claim) {
         return out;
-    }
-    if let Some(expect) = &options.expect {
-        if state.advert.as_ref().map(|d| &d.id) != Some(expect) {
-            return end(&mut conn, "refused", "advert", &state, "not the expected peer");
-        }
     }
     match frame(request) {
         Ok(b) => conn.send(&b),
@@ -286,6 +234,10 @@ fn dial_as(addr: &str, identity: &Identity, claim: Option<&Descriptor>, verifier
     let body = match conn.read() {
         ReadResult::Frame(body) => body,
         other => return end_read(&mut conn, other, "reply", &state),
+    };
+    let body = match rotated_or(&mut conn, body, "reply", &state) {
+        Ok(b) => b,
+        Err(out) => return out,
     };
     let judged = read_any(&body, options.shuffle_length).and_then(|f| {
         check_reply(request, &f)?;

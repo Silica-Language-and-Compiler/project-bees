@@ -18,7 +18,7 @@
 // values it needs, taken on the node thread when the connection begins; it never touches a store. The application's
 // listener is called on the node thread, in order.
 //
-// The clock, the timers, the draws and the nonces come from a NodeEnvironment. NodeEnvironment.System() is the
+// The clock, the timers and the draws come from a NodeEnvironment. NodeEnvironment.System() is the
 // machine's clock, real timers and the system's secure random source: an application passes nothing else. A test
 // passes its own. No frame a peer can send sets the clock or causes a tick.
 using System;
@@ -68,7 +68,7 @@ namespace Bees.Tempus
             public ExportedFunction Function { get; internal set; }
             public IReadOnlyList<Term> Args { get; internal set; }
             /// <summary>
-            /// The admitted caller's peer id: the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes; a
+            /// The admitted caller's peer id: the SHA-512 of the ML-KEM-1024 key it proved in the handshake (64 bytes; a
             /// copy). It is the id admission established, never an id a frame or an advert claims.
             /// </summary>
             public byte[] PeerId => (byte[])peerId.Clone();
@@ -198,7 +198,7 @@ namespace Bees.Tempus
     }
 
     /// <summary>
-    /// Where a node takes the time, its timers, its draws and its nonces, and where its lines go. System() is what an
+    /// Where a node takes the time, its timers and its draws, and where its lines go. System() is what an
     /// application uses. The constructor is for a test, which supplies its own clock, timers and draws.
     /// </summary>
     public sealed class NodeEnvironment
@@ -207,25 +207,25 @@ namespace Bees.Tempus
         public Func<long?> Clock { get; }
         public INodeTimers Timers { get; }
         public IDrawSource Draws { get; }
-        /// <summary>32 fresh random bytes for one challenge, or null when the random source gave none.</summary>
-        public Func<byte[]> Nonce { get; }
         public Action<string> Log { get; }
 
-        public NodeEnvironment(Func<long?> clock, INodeTimers timers, IDrawSource draws, Func<byte[]> nonce, Action<string> log)
+        public NodeEnvironment(Func<long?> clock, INodeTimers timers, IDrawSource draws, Action<string> log)
         {
-            Clock = clock; Timers = timers; Draws = draws; Nonce = nonce; Log = log;
+            Clock = clock; Timers = timers; Draws = draws; Log = log;
         }
 
         /// <summary>The machine's clock, real timers, the system's secure random source. log null: lines go to the standard output.</summary>
         public static NodeEnvironment System(Action<string> log = null) =>
-            new NodeEnvironment(Bees.Tempus.Clock.SystemSeconds, new SystemTimers(), new SecureDraws(), () => Crypto.RandomBytes(32), log ?? Console.WriteLine);
+            new NodeEnvironment(Bees.Tempus.Clock.SystemSeconds, new SystemTimers(), new SecureDraws(), log ?? Console.WriteLine);
     }
 
     /// <summary>The values one connection needs, copied on the node thread when the connection begins.</summary>
     internal sealed class ConnValues
     {
-        public Identity Me; public byte[] Kid, ProducerKey; public long Now, Skew; public IReadOnlyList<string> Whitelist; public int Count; public long Deadline;
-        /// <summary>The atoms the node holds besides tempus/1's and TRUST's (a serving node's call table's), or null.</summary>
+        public Identity Me; public byte[] Kid, ProducerKey; public long Now, Skew;
+        /// <summary>The tempus whitelist: peer ids as lower-case hex, in the order the audit lines count them in.</summary>
+        public IReadOnlyList<string> Whitelist; public int Count; public long Deadline;
+        /// <summary>The atoms the node holds besides tempus/2's and TRUST's (a serving node's call table's), or null.</summary>
         public ISet<string> Atoms;
     }
 
@@ -320,10 +320,9 @@ namespace Bees.Tempus
         readonly BlockingCollection<Action> queue = new BlockingCollection<Action>();
         readonly Thread thread;
         readonly List<string> whitelist;
-        readonly List<string> sentinels;
+        readonly List<(string Addr, byte[] Key)> sentinels;     // a sentinel is an address AND a key: a connection is dialed to a key
         readonly string myId;
         readonly object logLock = new object();
-        internal readonly TlsContext ServerContext, ClientContext;
         // calls (T9): term_depth_max; the atoms held besides WireAtoms (a serving node's table's); the table actor's
         // logic and the bounds when the node serves calls (null when it serves none)
         readonly int depth;
@@ -353,16 +352,14 @@ namespace Bees.Tempus
             depth = config.DepthMax;
             atoms = table?.Atoms;
             this.limits = limits;
-            if (table != null) serve = new ServeTable(limits, table, config.SpecOf, Say, Tls.NowMs);
+            if (table != null) serve = new ServeTable(limits, table, config.SpecOf, Say, Wire.NowMs);
             me = identity; kid = config.ProducerKid; producerKey = config.ProducerKey;
-            whitelist = (config.Whitelist ?? Array.Empty<KeyValuePair<string, Certificate>>()).Select(w => w.Value.Fingerprint).ToList();
-            sentinels = (config.Sentinels ?? Array.Empty<SentinelAddress>()).Select(s => s.Address).ToList();
+            var listed = config.Whitelist ?? Array.Empty<KeyValuePair<string, byte[]>>();
+            whitelist = listed.Select(w => Hex.Of(Crypto.PeerId(w.Value))).ToList();
+            sentinels = (config.Sentinels ?? Array.Empty<SentinelAddress>()).Select(s => (s.Address, listed.First(w => w.Key == s.KeyName).Value)).ToList();
             myId = Hex.Of(identity.PeerId);
             joinDelay = config.JoinRetryInitialMs;
             foreach (var t in Types) stores[t] = new Store<Descriptor>(myId, identity.Descriptor(), t == config.Typ, config.Store(t).Capacity, config.Store(t).ShuffleLength);
-            // A node lets a P-256 certificate through the handshake, as a BEES node does, and refuses it afterwards (tempus_cert_key).
-            ServerContext = new TlsContext(true, identity, "ed25519:ecdsa_secp256r1_sha256", true);
-            ClientContext = new TlsContext(false, identity, "ed25519:ecdsa_secp256r1_sha256", false);
             thread = new Thread(Run) { IsBackground = true, Name = "tempus-node" };
             thread.Start();
         }
@@ -391,8 +388,6 @@ namespace Bees.Tempus
 
         internal bool IsClosed => closed;
 
-        internal byte[] Nonce() { try { return env.Nonce(); } catch (Exception) { return null; } }
-
         // ---------------------------------------------------------------- what the application may call
         /// <summary>
         /// A new token from the producer. The node's own entry carries it from the next shuffle on, and ticking starts
@@ -400,7 +395,7 @@ namespace Bees.Tempus
         /// </summary>
         public void SetToken(byte[] token)
         {
-            if (token == null || token.Length < 65 || token.Length > 1024) throw new ArgumentException("a token is 65 to 1024 bytes");
+            if (token == null || token.Length < Frames.TokenMin || token.Length > Frames.TokenMax) throw new ArgumentException("a token is 4628 to 6675 bytes");
             var copy = (byte[])token.Clone();
             Post(() =>
             {
@@ -411,11 +406,11 @@ namespace Bees.Tempus
             });
         }
 
-        /// <summary>A new producer key (ruling NQ-5): its kid and the 32 raw bytes of the key.</summary>
+        /// <summary>A new producer key (ruling NQ-5): its kid and the 2592 raw bytes of the key (ML-DSA-87).</summary>
         public void SetProducerKey(byte[] newKid, byte[] key)
         {
-            if (newKid == null || key == null || newKid.Length < 1 || newKid.Length > 64 || key.Length != 32)
-                throw new ArgumentException("a producer key is a kid of 1 to 64 bytes and a 32-byte key");
+            if (newKid == null || key == null || newKid.Length < 1 || newKid.Length > 64 || key.Length != Crypto.ProducerPubBytes)
+                throw new ArgumentException("a producer key is a kid of 1 to 64 bytes and a 2592-byte key");
             var k = (byte[])newKid.Clone(); var p = (byte[])key.Clone();
             Post(() =>
             {
@@ -525,7 +520,7 @@ namespace Bees.Tempus
             Socket s = null;
             try
             {
-                var ep = Tls.EndPoint(config.ListenAddress + ":" + config.Port) ?? throw new SocketException((int)SocketError.HostNotFound);
+                var ep = Wire.EndPoint(config.ListenAddress + ":" + config.Port) ?? throw new SocketException((int)SocketError.HostNotFound);
                 s = new Socket(ep.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
                 s.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 s.Bind(ep);
@@ -545,7 +540,7 @@ namespace Bees.Tempus
                 {
                     Socket raw;
                     try { raw = s.Accept(); } catch (Exception) { break; }
-                    long at = Tls.NowMs();
+                    long at = Wire.NowMs();
                     Post(() => OnAccepted(raw, at));
                 }
                 if (!closed) Post(() => { Say("the listening link has gone down"); Tell(new NodeEvent.ListenFailed { Why = "the listener closed" }); });
@@ -559,7 +554,7 @@ namespace Bees.Tempus
         }
 
         // The decision is made here, at the accept: the clock's state first, then the inflight limit. A connection that
-        // is closed for either reason still has its TLS handshake completed, and does not count as served.
+        // is closed for either reason still has its handshake completed, and does not count as served.
         void OnAccepted(Socket raw, long at)
         {
             accepted += 1;
@@ -593,11 +588,11 @@ namespace Bees.Tempus
             if (ck == ClockState.Stopped) return;
             dialed += 1;
             int cid = dialed;
-            string addr = sentinels[index];
+            var (addr, key) = sentinels[index];
             int count = config.Store(typ).ShuffleLength;
             Say("join: asking the sentinel at " + addr + " for " + typ + " d" + cid);
             joinInFlight.Add(typ);
-            Dial(addr, Frames.Sample(typ, count), cid, Values(count, Tls.NowMs()), o => Joined(typ, index, start, cid, o));
+            Dial(addr, key, Frames.Sample(typ, count), cid, Values(count, Wire.NowMs()), o => Joined(typ, index, start, cid, o));
         }
 
         void Joined(string typ, int index, bool start, int cid, Dialed o)
@@ -682,7 +677,7 @@ namespace Bees.Tempus
                     dialed += 1;
                     int cid = dialed;
                     Say(head + " at " + addr + " d" + cid);
-                    Dial(addr, Frames.Shuffle(typ, t.Buffer.Select(e => new Entry(e.Age, e.Value))), cid, Values(s.Count, Tls.NowMs()), o =>
+                    Dial(addr, d.Pub, Frames.Shuffle(typ, t.Buffer.Select(e => new Entry(e.Age, e.Value))), cid, Values(s.Count, Wire.NowMs()), o =>
                     {
                         if (o.Replied)
                         {
@@ -711,13 +706,14 @@ namespace Bees.Tempus
         }
 
         // ---------------------------------------------------------------- dialing
+        // key: the public key of the peer dialed (a sentinel's is in the configuration, any other peer's in its descriptor).
         // expect: the callee's id for a call; null for gossip's own dials (a shuffle or a join takes any admitted peer)
-        void Dial(string addr, byte[] request, int cid, ConnValues v, Action<Dialed> then, byte[] expect = null)
+        void Dial(string addr, byte[] key, byte[] request, int cid, ConnValues v, Action<Dialed> then, byte[] expect = null)
         {
             new Thread(() =>
             {
                 Dialed o;
-                try { o = new NodeConn(this, v, "d" + cid).Dial(addr, request, expect); }
+                try { o = new NodeConn(this, v, "d" + cid).Dial(addr, key, request, expect); }
                 catch (Exception e)
                 {
                     Say("internal error: connection d" + cid + ": " + e.GetType().Name + ": " + e.Message);
@@ -741,6 +737,8 @@ namespace Bees.Tempus
         /// The peer of an accepted connection answered this node's advert with key_rotated.
         internal void Rotated(byte[] named) => Post(() => Tell(new NodeEvent.KeyRotated { Kid = named, Dialed = false }));
 
+        // a line about an admitted peer's request: r.Peer.Id is the proven id (admission checked that it is the SHA-512
+        // of the key of the handshake)
         byte[] Refuse(PeerRequest r, string ev, string what)
         {
             Say("[tempus audit] " + ev + " peer=" + r.Peer.Id8() + " " + what + " a" + r.Cid);
@@ -758,11 +756,7 @@ namespace Bees.Tempus
                     Refill(b.Store);
                     var o = s.Request(Hex.Of(r.Peer.Id), b.List.Select(HeldOf).ToList());
                     Refill(b.Store);
-                    if (o == null)
-                    {
-                        Say("[tempus audit] shuffle_refused peer=- the store refused the frame a" + r.Cid);
-                        return null;
-                    }
+                    if (o == null) return Refuse(r, "shuffle_refused", "the store refused the frame");
                     Show(b.Store);
                     return Frames.ShuffleReply(b.Store, o.Select(e => new Entry(e.Age, e.Value)));
                 }
@@ -879,7 +873,7 @@ namespace Bees.Tempus
             string addr = callee.AddrText();
             var id = callee.Id;
             Say("call: to " + Peer8(id) + " at " + addr + " d" + cid);
-            Dial(addr, req, cid, Values(config.Store(store).ShuffleLength, Tls.NowMs()), d => Called(store, id, addr, cid, d, o), id);
+            Dial(addr, callee.Pub, req, cid, Values(config.Store(store).ShuffleLength, Wire.NowMs()), d => Called(store, id, addr, cid, d, o), id);
         }
 
         // the reply: a result within this node's term_depth_max, from a peer whose token has the type of the store

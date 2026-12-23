@@ -1,4 +1,4 @@
-// Admission as the node judges it (design section 4), with the order and the reason texts of
+// Admission as the node judges it (design section 4; development-plan/semp-pqnoise.md 14.12), with the order and the reason texts of
 // src/tempus/bees_tempus_admit.silica and of the connection actor (src/tempus/dangerous_bees_tempus_conn.silica), so
 // that a node of this extension and a Silica node write the same audit line for the same refusal.
 import TempusClient
@@ -11,8 +11,8 @@ public enum Admission {
     /// nbf - skew <= now < exp + skew, sub, and, when `want` is given, the token's type. "" when all pass.
     public static func pre(_ d: Descriptor, kid: Bytes, now: Int64, skew: Int64, want: PeerType?)
         -> (why: String, fields: TokenFields?, payload: Bytes, sig: Bytes) {
-        guard d.id.count == 64, d.pub.count == 32, d.addr.count >= 3, d.addr.count <= 261,
-              d.token.count >= 65, d.token.count <= 1024 else {
+        guard d.id.count == 64, d.pub.count == publicKeyBytes, d.addr.count >= 3, d.addr.count <= 261,
+              d.token.count >= tokenMin, d.token.count <= tokenMax else {
             return ("a field of the descriptor has a wrong length", nil, [], [])
         }
         let t: (fields: TokenFields, payload: Bytes, sig: Bytes)
@@ -30,11 +30,11 @@ public enum Admission {
         return ("", f, t.payload, t.sig)
     }
 
-    /// The two key operations that follow pre(): the id is the SHA-512 of pub, and the producer's signature over the
-    /// token's payload as received. "" when both pass.
+    /// The two key operations that follow pre(): the id is the SHA-512 of pub, and the producer's signature (ML-DSA-87,
+    /// with the context "tempus/2 token") over the token's payload as received. "" when both pass.
     public static func keys(_ d: Descriptor, payload: Bytes, sig: Bytes, producerKey: Bytes) -> String {
         if sha512(d.pub) != d.id { return "id is not the SHA-512 of pub" }
-        if !ed25519Verify(pub: producerKey, message: payload, sig: sig) { return "the signature does not verify" }
+        if !mldsa87Verify(pub: producerKey, message: payload, sig: sig, context: tokenContext) { return "the signature does not verify" }
         return ""
     }
 
@@ -44,31 +44,23 @@ public enum Admission {
         return p.why.isEmpty ? keys(d, payload: p.payload, sig: p.sig, producerKey: producerKey) : p.why
     }
 
-    /// The whitelist rule (rulings OQ-3, NQ-4), both sides: `listed` says whether the peer's certificate is in the
-    /// tempus whitelist. "" when it holds.
+    /// The whitelist rule (rulings OQ-3, NQ-4), both sides: `listed` says whether the peer's id, the SHA-512 of the
+    /// key of the handshake, is in the tempus whitelist. "" when it holds.
     public static func whitelist(typ: String, listed: Bool) -> String {
-        if typ == PeerType.edge.rawValue {
-            return listed ? "a certificate of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel" : ""
-        }
-        return listed ? "" : "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist"
-    }
-
-    /// True when `sig` is the peer's signature over nonce || token.
-    public static func proof(pub: Bytes, nonce: Bytes, token: Bytes, sig: Bytes) -> Bool {
-        ed25519Verify(pub: pub, message: nonce + token, sig: sig)
+        whitelistWhy(typ: typ, listed: listed)
     }
 }
 
 // ---------------------------------------------------------------- what a body is, as the node's connection reads it
-let requestKinds = ["advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample",
-                    "sample_reply", "done", "call", "cast", "result"]
+let requestKinds = ["advert", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done", "call", "cast",
+                    "result"]
 /// Every atom a production BEES node holds: exactly the union of src/tempus/bees_tempus.atoms and
 /// src/trust/bees_trust.atoms (a Silica node is built with both files). A body with any other atom is refused as
 /// `unknown_atom`, which is what a Silica node says of the test-only tick and clock frames. tempus-node-tests reads the
 /// two files and requires this list to equal their union, so the list cannot drift from them.
 package let knownAtoms: Set<String> = [
     // src/tempus/bees_tempus.atoms: message kinds, peer types, keys of the frames and of the token
-    "advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done",
+    "advert", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done",
     "tempus_edge", "tempus_bridge", "tempus_sentinel",
     "d", "id", "pub", "addr", "nonce", "sig", "kid", "store", "entries", "age", "n", "sub", "typ", "nbf", "exp",
     // src/trust/bees_trust.atoms: frame keys and frame kinds
@@ -83,13 +75,13 @@ package let knownAtoms: Set<String> = [
 
 // ---------------------------------------------------------------- the structure check of a node
 // Every frame a node receives is walked before its kind is looked at, as the Silica node walks it: src/tempus/
-// bees_tempus_frame.silica (kind, why_refused) runs bees_trust_frame@check(body, 6, 131072) of
+// bees_tempus_frame.silica (kind, why_refused) runs bees_trust_frame@check of
 // src/trust/bees_trust_frame.silica on every body. The walk accepts integers (97, 98, 110), floats (70), atoms of the
 // four atom tags that name an atom of knownAtoms (else unknown_atom), binaries (109), byte lists (107), proper lists
 // (108 ending in 106, else bad_tag), tuples (104, 105) and maps (116); every other tag is unsupported. At the top: one
 // map of at most 16 pairs with atom keys, none of the keys of onceKeys twice, nested at most 6 deep, with no trailing
 // bytes. The same walk as structure_reason of the Python extension (bees_tempus_codec.py), check by check and in the
-// same order. (check also bounds args at 131072 bytes; a body is at most 131072 bytes, so no args is ever longer.)
+// same order. (check also bounds args at the frame ceiling; a body is at most that long, so no args is ever longer.)
 
 /// The keys the walk refuses twice (key_bit of src/trust/bees_trust_frame.silica).
 private let onceKeys: Set<String> = ["t", "ver", "req_id", "m", "f", "a", "args", "opts", "value", "token"]
@@ -272,8 +264,8 @@ package func kindAt(_ body: Bytes, depth: Int, atoms: Set<Bytes> = knownAtomByte
 /// kind: bees_tempus_frame@kind and why_refused, the connection actor's reading of every frame, which takes TRUST's
 /// frames up to the ceiling (a node then walks a call or cast with its own term_depth_max: kindAt). Every frame is
 /// walked first, whatever its kind: a call or a cast whose args hold tuples or floats is a call or a cast, which the
-/// node then judges as a request; a tempus/1 frame that passes the walk is then read by its kind's decoder
-/// (readFrame), which reads tempus/1's subset only and says what it refuses.
+/// node then judges as a request; a tempus/2 frame that passes the walk is then read by its kind's decoder
+/// (readFrame), which reads tempus/2's subset only and says what it refuses.
 package func bodyKind(_ body: Bytes, atoms: Set<Bytes> = knownAtomBytes) -> (kind: String?, why: String) {
     kindAt(body, depth: depthCeiling, atoms: atoms)
 }

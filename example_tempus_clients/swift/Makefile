@@ -1,19 +1,19 @@
 # The Swift TEMPUS extension: build and unit tests. A usable example, to be used with care (README.md).
 # Needs Apple's Command Line Tools (swiftc and the Swift Package Manager; Xcode is not needed) and an installed OpenSSL
-# with X25519MLKEM768 and Ed25519 (the one the BEES Makefiles use: native/macos/platform.mk, or OPENSSL_PREFIX=...).
+# with ML-KEM-1024 and ML-DSA-87 (3.5 or later; 4.1.0 was used: the one the BEES Makefiles find, or OPENSSL_PREFIX=...).
 # Nothing is fetched: the package has no remote dependency.
 #   make build   the two libraries and every program (Package.swift lists them), in .build/
 #   make test    build, then the unit tests of the client part and of the node part (they read the recorded outputs of
-#                trials/t2_tempus_frames, t0_tempus_clock and t4_tempus_admission and the TEST ONLY certificates of
-#                trials/t5_tempus_tls/certs), the comparison of the node's stores with the Python models of tools/, and
-#                the check that no library depends on the TEST ONLY target
+#                trials/t2_tempus_frames, t0_tempus_clock and t4_tempus_admission), the comparison of the node's stores
+#                with the Python models of tools/, and the check that no library depends on the TEST ONLY target
 #   make gossip  build, then four instances of the driver (tempus-client gossip, a node each) as one TEMPUS network on this machine
-#                (../gossip/gossip_run.py run swift; it needs python3 with the `cryptography` package for the test tokens)
+#                (../gossip/gossip_run.py run swift; it needs python3 with the `cryptography` package, 50.0.2 or later,
+#                for the test keys and tokens)
 #   make clean   remove .build/
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BEES_ROOT := $(abspath $(HERE)/../..)
 include $(BEES_ROOT)/tools/platform.mk
-OPENSSL_PREFIX ?= $(firstword $(foreach p,$(PLATFORM_OPENSSL_DIRS),$(if $(wildcard $(p)/include/openssl/ssl.h),$(p))))
+OPENSSL_PREFIX ?= $(firstword $(foreach p,$(PLATFORM_OPENSSL_DIRS),$(if $(wildcard $(p)/include/openssl/evp.h),$(p))))
 SWIFT ?= swift
 BIN := $(HERE)/.build/debug
 # --disable-sandbox: the package manager's own sandbox cannot start inside another sandbox, and this package has no

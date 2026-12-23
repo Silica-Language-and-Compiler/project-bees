@@ -74,7 +74,7 @@ class ServedCall internal constructor(private val table: ServeTable, internal va
     /** m:f/arity, as the audit lines write it */
     val mfa: String get() = function.mfa
     /**
-     * The admitted caller's peer id: the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes; a copy).
+     * The admitted caller's peer id: the SHA-512 of the ML-KEM-1024 key it proved in the handshake (64 bytes; a copy).
      * It is the id admission established, never an id a frame or an advert claims. peerType is the caller's type as
      * its token states it: "tempus_edge", "tempus_bridge" or "tempus_sentinel".
      */
@@ -272,7 +272,7 @@ internal class ServeTable(private val node: TempusNode, private val config: Temp
 
     /**
      * The connection refused this accepted peer (ruling NQ-19; the Silica node's 83): its score rises by one. proven:
-     * the peer's descriptor once its token's signature verified; otherwise only its id (the SHA-512 of its certificate's
+     * the peer's descriptor once its token's signature verified; otherwise only its id (the SHA-512 of the handshake's
      * key) is known, and a peer the table does not hold gets no entry from it.
      */
     fun connRefused(event: String, proven: Descriptor?, id: ByteArray, cid: Int, now: Long) {

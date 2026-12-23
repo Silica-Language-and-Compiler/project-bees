@@ -25,7 +25,7 @@ fn call2(rid: string, f: atom, a: int64, b: int64) -> string { bees_tempus_clien
 fn call1(rid: string, f: atom, a: int64) -> string { bees_tempus_client@call_frame(rid, demo(), f, 1, args1(a)) }
 fn add(rid: string) -> string { call2(rid, bees_atoms@a_add(), 2, 3) }
 // a step to address `to` (0 bridge B1, 1 bridge B2, 9 the bridge pick_bridge chose); flags 2: not waited for (a held call)
-fn stp(what: string, req: string, to: int64, flags: int64) -> $CST$ { { tok: 0, idv: me_id(), kid: kid1(), lkid: "", now: tempus_ids@now(), flags: flags, to: to, req: req, what: what } }
+fn stp(what: string, req: string, to: int64, flags: int64) -> $CST$ { { tok: 0, idv: me_id(), kid: kid1(), lkid: "", now: 1500, flags: flags, to: to, req: req, what: what } }
 fn step_of(k: int64) -> $CST$ {
     case k of {
         1 -> stp("sample of B1's bridge store (row 30: the application gets a bridge)", bees_tempus_client@sample(2, 2), 0, 0);

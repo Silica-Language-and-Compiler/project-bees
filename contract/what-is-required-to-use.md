@@ -1,24 +1,24 @@
 # What is required to use BEES
 
-**Status: written 2026-11-10 (roadmap D40, the TLS engine decision).** BEES does **not** ship any TLS library. Anyone building a program with BEES installs the engine for their platform themselves. This page says which, which versions, and why.
+**Status: written 2026-11-10 (roadmap D40, the TLS engine decision); brought up to date 2026-12-22 for roadmap D60.** SEMP's two modes, TRUST and TEMPUS, and the bridges between them use **PQC_encrypt and nothing else** for their cryptography (section 5): they need no TLS library. **Only BEAM mode with `transport tls` uses TLS**, and for that BEES does **not** ship any TLS library: anyone building such a program installs the engine for their platform themselves. This page says which, which versions, and why.
 
-## 1. TLS engine and random source, by platform
+## 1. TLS engine (BEAM mode with `transport tls` only) and random source, by platform
 
 | Platform | TLS engine | Random source | Minimum version |
 |---|---|---|---|
 | macOS and other Apple platforms | OpenSSL (you install it; macOS's bundled TLS library is not OpenSSL) | The platform's system CSPRNG | **OpenSSL 4.1.0** |
 | Linux | OpenSSL | The Linux kernel CSPRNG | **OpenSSL 4.1.0** |
 
-The NUCLEO-L476RG, the ESP32-S3 and other boards too small for PQC_encrypt have no TLS engine and no TRUST, TEMPUS or bridge node (section 4).
+A program that is a TRUST node, a TEMPUS node or a bridge and has no BEAM-mode TLS link does not use the engine and does not need OpenSSL. The NUCLEO-L476RG, the ESP32-S3 and other boards too small for PQC_encrypt have no TLS engine and no TRUST, TEMPUS or bridge node (section 4).
 
 The programmer obtains and installs these. BEES neither downloads, vendors nor builds them.
 
 **Enforced, with no exception (user ruling 2026-11-12):** on hosted platforms an OpenSSL older than 4.1.0 is refused three ways.
 `native/tls/silica_bees_tls.c` stops at compile time (`OPENSSL_VERSION_NUMBER < 0x40100000L`); `native/Makefile` refuses to build
 the TLS engine and says which OpenSSL it found (`OPENSSL_PREFIX`, default the platform's list in `native/<platform>/platform.mk`: on macOS Homebrew's `/opt/homebrew/opt/openssl`, then
-`openssl@4`) and that 4.1.0 is the minimum; and a TRUST node's TLS link refuses at run time when the OpenSSL library it loaded is
-older (the engine reports `OpenSSL_version_num()`, the link decides). The trials that need TLS fail with the Makefile's message;
-they do not skip. BEAM-mode and plaintext (`plaintext_test_only`) TRUST programs do not use the engine. Verified on macOS (Apple
+`openssl@4`) and that 4.1.0 is the minimum; and a BEAM-mode TLS link refuses at run time when the OpenSSL library it loaded is
+older (the engine reports `OpenSSL_version_num()`, the link decides). The trials that need TLS (the BEAM-mode TLS trials) fail
+with the Makefile's message; they do not skip. The engine has one profile, BEAM distribution; TRUST and TEMPUS left it with D60. Verified on macOS (Apple
 Silicon) with OpenSSL 4.1.0 (23 Oct 2026, Homebrew).
 
 ### Linux: getting OpenSSL 4.1.0 (usage note, 2026-11-17)
@@ -35,7 +35,7 @@ Verified install on the Linux test machine: OpenSSL 4.1.0 at `/opt/openssl`.
 
 ## 2. How the minimum is chosen
 
-- **Hosted platforms (Apple, Linux):** the minimum is **the latest release that supports X25519MLKEM768**, the hybrid post-quantum key exchange that TRUST's TLS profile requires (spike S12, requirement R3). It is not the oldest release that supports it. When a newer release that supports it ships, this page is updated to that release.
+- **Hosted platforms (Apple, Linux):** the minimum is **the latest release that supports X25519MLKEM768**, the hybrid post-quantum key exchange that the BEAM-mode TLS profile prefers (it was required by TRUST's TLS profile while TRUST used TLS: spike S12, requirement R3). It is not the oldest release that supports it. When a newer release that supports it ships, this page is updated to that release.
 
 ## 3. X25519MLKEM768 support, checked 2026-11-10
 
@@ -51,22 +51,24 @@ Method: read-only web checks of the projects' own release pages and change logs.
 
 **Decided 2026-12-19 (owner).** A board too small for PQC_encrypt is not handled: BEES gives it no TRUST, TEMPUS or bridge node of its own. The NUCLEO-L476RG and the ESP32-S3 are such boards (PQC_encrypt suggests 16 MB of free memory as the least, and does not support either). **Use a bridge node on a larger board or a host.** Support for the ESP32-S3 and the NUCLEO-L476RG, specifically for boards that have small amounts of RAM, is a future enhancement; see PQC_encrypt for the RAM size limits.
 
-This withdraws the earlier plan of Mbed TLS with classical X25519 on the two boards (roadmap D40 and D41, 2026-11-10; withdrawn by D59). The option `classical_allowed_certs` (D44), which was made for those boards, is still in the TLS link and has no planned user.
+This withdraws the earlier plan of Mbed TLS with classical X25519 on the two boards (roadmap D40 and D41, 2026-11-10; withdrawn by D59). The option `classical_allowed_certs` (D44), which was made for those boards, went with TRUST's TLS link (D60): the configuration reader refuses it by name.
 
 ## 5. Other requirements
 
 - **BEES pins no version of the Silica compiler and no version of PQC_encrypt. It floats to the latest release of each** (the owner's decision, 2026-12-12). Both come through the silica command line (<https://github.com/Silica-Language-and-Compiler/silica-cli>).
 - The Silica compiler is the latest release, in `~/.silica/bin`, with the standard library sources of the same release in `~/.silica/stdlib`. `make compilers` runs `silica update` and records the compiler's generation in `tools/silica.generation`, one line per platform: macOS on Apple Silicon, Linux on x86-64 and Linux on AArch64. That file records what the trials were last run with; nothing is refused for differing from it. `make check-compiler` prints the compiler in use and what is recorded.
-- PQC_encrypt is the latest release. `make ext` asks the silica command line for it; the command line checks the release against its published SHA-256, refuses a package without a CBOM, unpacks it into `ext/PQC_encrypt`, and writes the release it installed into `silica.bom`, at the top of the repository. That line records the release BEES was last built with; nobody edits it. `make check-pqc` says whether what is installed is what is recorded. A TRUST node built with the PQNoise link part uses it (`tools/bees_trust_gen.py edge --link pq`; development-plan/semp-pqnoise.md, section 14.7); every other TRUST node still uses the TLS link and needs none of it.
+- PQC_encrypt is the latest release. `make ext` asks the silica command line for it; the command line checks the release against its published SHA-256, refuses a package without a CBOM, unpacks it into `ext/PQC_encrypt`, and writes the release it installed into `silica.bom`, at the top of the repository. That line records the release BEES was last built with; nobody edits it. `make check-pqc` says whether what is installed is what is recorded. Every TRUST node, TEMPUS node and bridge uses it (development-plan/semp-pqnoise.md, sections 14.7 and 14.12); a BEAM-mode program uses none of it.
   - On macOS a program that uses it links the Security and CoreFoundation frameworks, and PQC_encrypt's key store keeps its key-encryption keys in the login Keychain. A Keychain item belongs to the program that made it, so **a program must be signed with a stable identity** for a new build of it to open the key store an older build wrote; an unsigned or ad-hoc-signed build loses its node's identity at every rebuild (ext/PQC_encrypt/docs/key-store.md).
-  - On Linux the key store keeps its key-encryption keys in a TPM 2.0, so a program that uses it needs `libtss2-dev` to build and links `tss2-esys` and `tss2-tctildr`, and its user must be able to open the TPM (on most systems: be in the group `tss`). A machine without a TPM runs a software one (`swtpm`), named in `PQC_TPM_TCTI`; its state is a file and protects nothing a real TPM would. Any process that may open the TPM can read those keys, which is a weaker boundary than the macOS Keychain's (ext/PQC_encrypt/docs/key-store.md). BEES's trials on Linux each run against a software TPM of their own. The link's own trials were run by hand on Linux on 2026-12-12; no golden is recorded there yet (development-plan/semp-pqnoise.md, section 14.8).
+  - On Linux the key store keeps its key-encryption keys in a TPM 2.0, so a program that uses it needs `libtss2-dev` to build and links `tss2-esys` and `tss2-tctildr`, and its user must be able to open the TPM (on most systems: be in the group `tss`). A machine without a TPM runs a software one (`swtpm`), named in `PQC_TPM_TCTI`; its state is a file and protects nothing a real TPM would. Any process that may open the TPM can read those keys, which is a weaker boundary than the macOS Keychain's (ext/PQC_encrypt/docs/key-store.md). BEES's trials on Linux each run against a software TPM of their own. The trials have recorded outputs on Linux x86-64; Linux AArch64 as each trial's directory shows.
   - A program reads `PQC_TPM_TCTI` only when the key store's C was compiled with `-DPQC_TPM_TCTI_FROM_ENV` (PQC_encrypt v0.2.0 and later). BEES's trials are built so. A program for use is built without it, and then uses the machine's TPM whatever its environment says.
-  - BEES compiles only the actors of PQC_encrypt it uses: `session` and `hasher` for a TRUST node (`signer` too for TEMPUS, when it is built), in a package that the release's own `tools/package.py` makes (`tools/bees_pqc.py`). The other actors, the partner protocol and PQC_encrypt's TCP link are not compiled into a BEES program.
+  - BEES compiles only the actors of PQC_encrypt it uses: `session` and `hasher` for a TRUST node, and `signer` too for a TEMPUS node or a bridge, in a package that the release's own `tools/package.py` makes (`tools/bees_pqc.py`). The other actors, the partner protocol and PQC_encrypt's TCP link are not compiled into a BEES program.
   - PQC_encrypt suggests at least 16 MB of memory free for a program, and its compiler needs up to about 8 GB to compile a program with the actors.
-  - **SEMP's only encryption is PQC_encrypt** (owner's decision, 2026-12-20). The OpenSSL of section 1 is then for BEAM mode only; until the TLS link is taken out of TRUST and TEMPUS, programs built with it still need OpenSSL.
-  - A node over PQNoise gets its identity from a provisioning run of its own program (`trust_new_identity`), which prints the handle, the public key and the fingerprint. Its configuration names the identity by handle and fingerprint and gives each peer's public key; no secret is in any configuration.
+  - **SEMP's only encryption is PQC_encrypt** (owner's decision, 2026-12-20; done with roadmap D60). TRUST runs over PQNoise pqKK and TEMPUS over PQNoise pqIK, both with ML-KEM-1024, AES-256-GCM and SHA-512; a TEMPUS token is signed by its producer with ML-DSA-87. The OpenSSL of section 1 is for BEAM mode only.
+  - A node gets its identity from a provisioning run of its own program (`trust_new_identity` for TRUST, `tempus_new_identity` for TEMPUS; a bridge runs both and has two identities in one key store), which prints the handle, the public key and the fingerprint or peer id. Its configuration names the identity by its handle and gives each peer's public key; no secret is in any configuration, and no certificate exists.
+  - A TEMPUS connection is dialed to a key: a node needs a sentinel's address AND its public key. The producer of tokens is outside BEES: it signs with ML-DSA-87 (FIPS 204, the context string `tempus/2 token`), and a node is configured with the producer's public key (2592 bytes).
+  - The example TEMPUS clients in other languages (`example_tempus_clients/`) need ML-KEM-1024, ML-DSA-87 verification, AES-256-GCM and SHA-512 from their own platform. The Python client uses the `cryptography` package, 50.0.2 or later (the first release with ML-KEM-1024 and ML-DSA-87). The Swift client uses Apple's Command Line Tools and the `libcrypto` of an installed OpenSSL, 3.5 or later, for all of it. The Kotlin client uses a JDK of release 27 for ML-KEM-1024, AES-256-GCM, SHA-512 and HMAC, and at run time the `libcrypto` of an installed OpenSSL, 3.5 or later, to verify ML-DSA-87 tokens and to derive the public key of a key read from a file. The C# client uses the .NET SDK 11 for AES-256-GCM, SHA-512 and HMAC, and the `libcrypto` of OpenSSL 4.1.0 or later for ML-KEM-1024 and ML-DSA-87. The Rust client uses cargo and rustc and the `libcrypto` of an installed OpenSSL, 3.5 or later, for all of it. None of the four fetches a package. The four were run on macOS on Apple Silicon only, with OpenSSL 4.1.0.
 - Everything on this page that has a version is also in the bill of materials, `contract/bom.cdx.json` (CycloneDX), which `tools/bees_bom.py generate` writes from the files that decide each version and `make kit` checks. The cryptography is in the CBOM, `contract/cbom.cdx.json`.
-- BEES builds on macOS and Apple Silicon first; Linux follows Silica's phase 3. The native C is common code plus one directory per platform (`native/macos/` and `native/linux/` built; `native/esp32s3/` and `native/nucleo/` are placeholders that are not going to be filled for TLS, section 4); see `native/README.md`.
+- BEES builds on macOS on Apple Silicon, Linux x86-64 and Linux AArch64. The native C is common code plus one directory per platform (`native/macos/` and `native/linux/` built; `native/esp32s3/` and `native/nucleo/` are placeholders, section 4); see `native/README.md`.
 - Goldens carry the platform in their name (`NAME.macos_applesilicon.scout`); a run compares only with its own platform's golden and fails loudly when there is none (`tools/README.md`).
 
 ## 6. Configuration source and size limits (decided 2026-11-18, not built yet)

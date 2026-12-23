@@ -1,7 +1,7 @@
 // BEES BEAM mode over TLS (N2T, development-plan/spikes/N2T-beam-tls.md): the TLS link between the language's (:tcp) carrier and
 // the BEAM-mode connection actors (dangerous_beam_net@conn, tx, lsn, epm), so that a BEES node interoperates with a stock Erlang
 // node started with `erl -proto_dist inet_tls` and BEES-to-BEES BEAM links can be encrypted. A FORK of TRUST's link
-// (src/trust/dangerous_bees_tls.silica, which has the reasons for every rule kept here: two FFI workers per connection because a
+// (src/trust/dangerous_bees_tls.silica, removed with TRUST over TLS on 2026-12-22; the reasons for every rule kept here: two FFI workers per connection because a
 // worker has ONE tainted cast, the listener kept apart, one receive credit at the carrier, no heap value in a state) WITHOUT
 // TRUST's rules: no ALPN, no pin, no fingerprint handed up, no whitelist. Nothing of TRUST is used (D36): the values come from
 // the record the application passes (bees_beam_conf@derive, asked of the holder), the engine is native/tls/silica_bees_tls.c with its profile 16 (BEAM distribution).

@@ -60,11 +60,11 @@ A node runs in exactly one mode. No node is both. The two modes share no code.
 | --- | --- | --- |
 | What it is | TRUST, TEMPUS, or both in one program (a bridge) | Standard Erlang distribution |
 | Default | Yes | No. An explicit downgrade, for talking to Erlang/OTP nodes |
-| Peer identity | A SHA-512 fingerprint of the peer's certificate or public key | A node name and a shared cookie |
-| Discovery | None. A caller dials an explicit host and port. TEMPUS adds gossip sampling among admitted nodes | EPMD, or fixed ports |
+| Peer identity | The SHA-512 of the peer's ML-KEM-1024 public key. TRUST calls it the fingerprint, TEMPUS the peer id | A node name and a shared cookie |
+| Discovery | None. A caller dials an explicit host and port, and must know the peer's public key before the dial. TEMPUS adds gossip sampling among admitted nodes | EPMD, or fixed ports |
 | Authority | Nothing is allowed unless granted, per peer | Any connected node may send to any name the node serves |
 | A refused peer | Is told nothing. The refusal is written to the local log | As Erlang distribution does it |
-| Transport | TRUST: mutual TLS 1.3, or a PQNoise pqKK session. TEMPUS: mutual TLS 1.3 | TCP, or TLS 1.3 compatible with Erlang's `inet_tls_dist` |
+| Transport | PQNoise sessions through the Silica extension PQC_encrypt, and nothing else. TRUST: a pqKK session. TEMPUS: a pqIK session. No TLS | TCP, or TLS 1.3 compatible with Erlang's `inet_tls_dist` |
 
 ### BEAM mode
 
@@ -74,7 +74,9 @@ Not built in BEAM mode: remote spawn, `global`, `pg`, `net_kernel` beyond its `i
 
 ### SEMP mode: TRUST and TEMPUS
 
-TRUST is for nodes that stay up. It lets one node call a function on another node, and nothing more. TEMPUS is for nodes that come and go: it admits them by a short-lived signed token and lets them find each other by gossip. A bridge is a TRUST node and a TEMPUS node in one program, with two identities and two keys.
+TRUST is for nodes that stay up. It lets one node call a function on another node, and nothing more. TEMPUS is for nodes that come and go: it admits them by a short-lived signed token and lets them find each other by gossip. A bridge is a TRUST node and a TEMPUS node in one program, with two identities in one key store.
+
+Neither uses TLS or certificates. A node's identity is an ML-KEM-1024 key pair kept in PQC_encrypt's key store, and every connection is a PQNoise session: pqKK for TRUST, pqIK for TEMPUS. TLS remains only in BEAM mode with `transport tls`.
 
 [Security and cryptography]({{ '/security/' | relative_url }}) explains both.
 
@@ -92,6 +94,6 @@ Today `bees.config` is read when the program is built, and the result is compile
 | --- | --- |
 | macOS on Apple Silicon | Built. The trial tree runs here with recorded results |
 | Linux x86_64 | Built, with recorded results |
-| Linux AArch64 | Built, with recorded results |
+| Linux AArch64 | Built, with recorded results, the trials of TRUST and TEMPUS over PQNoise among them |
 | ESP32-S3, bare metal | A balancing program is written. TRUST and TEMPUS do not run there: the board is too small for PQC_encrypt. Use a bridge node on a larger board or a host |
 | NUCLEO-L476RG, bare metal | Not built. Too small for PQC_encrypt: use a bridge node on a larger board or a host |

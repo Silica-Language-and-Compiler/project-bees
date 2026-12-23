@@ -1,13 +1,28 @@
-// Ed25519, SHA-512 and certificates, through the OpenSSL installed on the machine.
-// CryptoKit is not used: its Ed25519 signatures are randomized, so the same key and message give different bytes on
-// every call, and the tokens and proofs of the trials could not be compared byte for byte.
+// The cryptography of tempus/2, through the OpenSSL installed on the machine (4.1.0 was used; ML-KEM-1024 and
+// ML-DSA-87 need 3.5 or later): ML-KEM-1024 (a peer's identity key and the keys of a handshake), ML-DSA-87
+// verification with a context string (the producer's signature on a token), SHA-512, HMAC with SHA-512 and
+// AES-256-GCM (the session). Nothing of TLS, X.509 or Ed25519: tempus/2 has none.
+// No private key leaves this file as bytes: an identity key is an OpenSSL key object, read from a key file or made
+// new, and it is never logged or sent.
 // A usable example, to be used with care (README.md says what care means).
 import COpenSSL
+import Darwin
 
 public struct CryptoFailure: Error, CustomStringConvertible {
     public let description: String
-    init(_ text: String) { description = text }
+    package init(_ text: String) { description = text }
 }
+
+/// An ML-KEM-1024 public key (the encapsulation key): a peer is known by it.
+public let publicKeyBytes = 1568
+/// An ML-KEM-1024 ciphertext.
+package let ciphertextBytes = 1568
+/// An ML-DSA-87 public key: the producer's.
+public let producerKeyBytes = 2592
+/// An ML-DSA-87 signature: the first bytes of a token.
+public let signatureBytes = 4627
+/// The context string of the producer's signature on a token (FIPS 204's context input).
+public let tokenContext = Bytes("tempus/2 token".utf8)
 
 /// The SHA-512 of some bytes.
 public func sha512(_ data: Bytes) -> Bytes {
@@ -28,183 +43,229 @@ public func randomBytes(_ n: Int) throws -> Bytes {
     return out
 }
 
-/// An Ed25519 private key, from its 32-byte seed.
-public final class SigningKey {
+/// HMAC with SHA-512.
+package func hmacSHA512(key: Bytes, _ data: Bytes) -> Bytes {
+    var out = Bytes(repeating: 0, count: 64)
+    var n: UInt32 = 0
+    // a pointer is passed for an empty key and for empty data too (an empty Swift array may have none)
+    let k = key.isEmpty ? [0] : key, d = data.isEmpty ? [0] : data
+    let ok = HMAC(EVP_sha512(), k, Int32(key.count), d, data.count, &out, &n)
+    precondition(ok != nil && n == 64, "HMAC-SHA-512 failed")
+    return out
+}
+
+private func rawPublic(_ pkey: OpaquePointer, _ size: Int) -> Bytes? {
+    var raw = Bytes(repeating: 0, count: size)
+    var n = size
+    guard EVP_PKEY_get_raw_public_key(pkey, &raw, &n) == 1, n == size else { return nil }
+    return raw
+}
+
+/// An ML-KEM-1024 key pair: a peer's TEMPUS identity. `pub` is its public key, 1568 bytes; the peer id is the SHA-512
+/// of it. The private half stays an OpenSSL key object.
+public final class IdentityKey: @unchecked Sendable {
     package let pkey: OpaquePointer
     public let pub: Bytes
 
-    public init(seed: Bytes) throws {
-        guard seed.count == 32 else { throw CryptoFailure("an Ed25519 seed is 32 bytes") }
-        guard let k = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nil, seed, 32) else {
-            throw CryptoFailure("the Ed25519 key could not be made")
+    /// A new key, from the system's secure random source.
+    public init() throws {
+        guard let ctx = EVP_PKEY_CTX_new_from_name(nil, "ML-KEM-1024", nil) else {
+            ERR_clear_error()
+            throw CryptoFailure("this OpenSSL has no ML-KEM-1024 (3.5 or later is needed)")
+        }
+        defer { EVP_PKEY_CTX_free(ctx) }
+        var made: OpaquePointer?
+        guard EVP_PKEY_keygen_init(ctx) == 1, EVP_PKEY_generate(ctx, &made) == 1, let k = made, let raw = rawPublic(k, publicKeyBytes) else {
+            if let made { EVP_PKEY_free(made) }
+            ERR_clear_error()
+            throw CryptoFailure("an ML-KEM-1024 key could not be made")
         }
         pkey = k
-        var raw = Bytes(repeating: 0, count: 32)
-        var n = 32
-        guard EVP_PKEY_get_raw_public_key(k, &raw, &n) == 1, n == 32 else {
-            EVP_PKEY_free(k)
-            throw CryptoFailure("the Ed25519 public key could not be read")
+        pub = raw
+    }
+
+    /// The key of a key file: PEM, PKCS#8, not encrypted (the form `openssl genpkey -algorithm ML-KEM-1024` writes,
+    /// and write(pemFile:) below). A file that holds another kind of key is refused, never taken silently.
+    public init(pemFile path: String) throws {
+        guard let bio = BIO_new_file(path, "r") else {
+            ERR_clear_error()
+            throw CryptoFailure("the key file \(path) cannot be read")
         }
+        defer { BIO_free(bio) }
+        guard let k = PEM_read_bio_PrivateKey(bio, nil, nil, nil) else {
+            ERR_clear_error()
+            throw CryptoFailure("the key file \(path) holds no private key in PEM (PKCS#8, not encrypted)")
+        }
+        guard EVP_PKEY_is_a(k, "ML-KEM-1024") == 1, let raw = rawPublic(k, publicKeyBytes) else {
+            EVP_PKEY_free(k)
+            ERR_clear_error()
+            throw CryptoFailure("the identity key is not an ML-KEM-1024 key")
+        }
+        pkey = k
+        pub = raw
+    }
+
+    /// An OpenSSL key object that is an ML-KEM-1024 key pair; this object owns it from here on. (How the TEST ONLY
+    /// keys from fixed seeds come in: testing/TempusClientTesting.)
+    package init(pkey k: OpaquePointer) throws {
+        guard EVP_PKEY_is_a(k, "ML-KEM-1024") == 1, let raw = rawPublic(k, publicKeyBytes) else {
+            EVP_PKEY_free(k)
+            ERR_clear_error()
+            throw CryptoFailure("the identity key is not an ML-KEM-1024 key")
+        }
+        pkey = k
         pub = raw
     }
 
     deinit { EVP_PKEY_free(pkey) }
 
-    /// The Ed25519 signature of a message: 64 bytes, the same bytes on every call (RFC 8032).
-    public func sign(_ message: Bytes) throws -> Bytes {
-        guard let ctx = EVP_MD_CTX_new() else { throw CryptoFailure("no digest context") }
-        defer { EVP_MD_CTX_free(ctx) }
-        var sig = Bytes(repeating: 0, count: 64)
-        var n = 64
-        guard EVP_DigestSignInit(ctx, nil, nil, nil, pkey) == 1,
-              EVP_DigestSign(ctx, &sig, &n, message, message.count) == 1, n == 64 else {
-            throw CryptoFailure("the signature could not be made")
+    /// The peer id of this key: the SHA-512 of its public key, 64 bytes.
+    public var peerId: Bytes { sha512(pub) }
+
+    /// Writes the key as a key file (PEM, PKCS#8, not encrypted), readable by its owner only (mode 0600).
+    public func write(pemFile path: String) throws {
+        guard let bio = BIO_new(BIO_s_mem()) else { throw CryptoFailure("no memory") }
+        defer { BIO_free(bio) }
+        guard PEM_write_bio_PrivateKey(bio, pkey, nil, nil, 0, nil, nil) == 1 else {
+            ERR_clear_error()
+            throw CryptoFailure("the key could not be written as PEM")
         }
-        return sig
+        var pem = Bytes()
+        var buf = Bytes(repeating: 0, count: 4096)
+        while true {
+            let n = BIO_read(bio, &buf, Int32(buf.count))
+            if n <= 0 { break }
+            pem += buf[..<Int(n)]
+        }
+        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        guard fd >= 0 else { throw CryptoFailure("the key file \(path) cannot be written") }
+        defer { close(fd) }
+        guard fchmod(fd, 0o600) == 0, pem.withUnsafeBytes({ Darwin.write(fd, $0.baseAddress, $0.count) }) == pem.count else {
+            throw CryptoFailure("the key file \(path) cannot be written")
+        }
+    }
+
+    /// The shared secret of a ciphertext made for this key (32 bytes). A ciphertext of another length is refused;
+    /// one of the right length that was not made for this key gives a secret nobody else has (FIPS 203), so what
+    /// follows it does not open.
+    package func decapsulate(_ ct: Bytes) throws -> Bytes {
+        guard ct.count == ciphertextBytes, let ctx = EVP_PKEY_CTX_new_from_pkey(nil, pkey, nil) else {
+            throw SessionFailure.failed("a ciphertext was not accepted")
+        }
+        defer { EVP_PKEY_CTX_free(ctx) }
+        var secret = Bytes(repeating: 0, count: 32)
+        var n = 32
+        guard EVP_PKEY_decapsulate_init(ctx, nil) == 1, EVP_PKEY_decapsulate(ctx, &secret, &n, ct, ct.count) == 1, n == 32 else {
+            ERR_clear_error()
+            throw SessionFailure.failed("a ciphertext was not accepted")
+        }
+        return secret
     }
 }
 
-/// True when `sig` is the Ed25519 signature of `message` under the raw 32-byte public key `pub`.
-public func ed25519Verify(pub: Bytes, message: Bytes, sig: Bytes) -> Bool {
-    guard pub.count == 32, sig.count == 64,
-          let k = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nil, pub, 32) else { return false }
+/// A ciphertext (1568 bytes) and the shared secret (32 bytes) for the holder of the ML-KEM-1024 public key `pub`.
+package func encapsulate(to pub: Bytes) throws -> (ct: Bytes, secret: Bytes) {
+    guard pub.count == publicKeyBytes, let k = EVP_PKEY_new_raw_public_key_ex(nil, "ML-KEM-1024", nil, pub, pub.count) else {
+        ERR_clear_error()
+        throw SessionFailure.failed("not an ML-KEM-1024 encapsulation key")
+    }
+    defer { EVP_PKEY_free(k) }
+    guard let ctx = EVP_PKEY_CTX_new_from_pkey(nil, k, nil) else { throw SessionFailure.failed("not an ML-KEM-1024 encapsulation key") }
+    defer { EVP_PKEY_CTX_free(ctx) }
+    var ct = Bytes(repeating: 0, count: ciphertextBytes), secret = Bytes(repeating: 0, count: 32)
+    var cn = ct.count, sn = secret.count
+    guard EVP_PKEY_encapsulate_init(ctx, nil) == 1, EVP_PKEY_encapsulate(ctx, &ct, &cn, &secret, &sn) == 1,
+          cn == ciphertextBytes, sn == 32 else {
+        ERR_clear_error()
+        throw SessionFailure.failed("not an ML-KEM-1024 encapsulation key")
+    }
+    return (ct, secret)
+}
+
+/// True when `sig` is the ML-DSA-87 signature of `message` under the raw public key `pub` (2592 bytes), made with the
+/// context string `context` (FIPS 204). A signature made with another context, or with none, does not verify.
+public func mldsa87Verify(pub: Bytes, message: Bytes, sig: Bytes, context: Bytes) -> Bool {
+    guard pub.count == producerKeyBytes, sig.count == signatureBytes,
+          let k = EVP_PKEY_new_raw_public_key_ex(nil, "ML-DSA-87", nil, pub, pub.count) else {
+        ERR_clear_error()
+        return false
+    }
     defer { EVP_PKEY_free(k) }
     guard let ctx = EVP_MD_CTX_new() else { return false }
     defer { EVP_MD_CTX_free(ctx) }
-    guard EVP_DigestVerifyInit(ctx, nil, nil, nil, k) == 1 else { return false }
-    let ok = EVP_DigestVerify(ctx, sig, sig.count, message, message.count) == 1
+    var ctxBytes = context.isEmpty ? [0] : context
+    // an OSSL_PARAM keeps the pointer to its name: the name must live as long as the parameter is used
+    let ok = "context-string".withCString { name in
+        ctxBytes.withUnsafeMutableBytes { c -> Bool in
+            var params = [OSSL_PARAM_construct_octet_string(name, c.baseAddress, context.count), OSSL_PARAM_construct_end()]
+            guard EVP_DigestVerifyInit_ex(ctx, nil, nil, nil, nil, k, &params) == 1 else { return false }
+            let m = message.isEmpty ? [0] : message
+            return EVP_DigestVerify(ctx, sig, sig.count, m, message.count) == 1
+        }
+    }
     ERR_clear_error()
     return ok
 }
 
-// ---------------------------------------------------------------- certificates
-package func derOf(_ x: OpaquePointer) -> Bytes? {
-    let n = i2d_X509(x, nil)
-    guard n > 0 else { return nil }
-    var out = Bytes(repeating: 0, count: Int(n))
-    let written = out.withUnsafeMutableBufferPointer { buf -> Int32 in
-        var p = buf.baseAddress
-        return i2d_X509(x, &p)
-    }
-    return written == n ? out : nil
-}
+/// AES-256-GCM with a 12-byte nonce and a 16-byte tag, for one key.
+package struct AESGCM: Sendable {
+    let key: Bytes
 
-package func x509(der: Bytes) -> OpaquePointer? {
-    der.withUnsafeBufferPointer { buf -> OpaquePointer? in
-        var p = buf.baseAddress
-        let x = d2i_X509(nil, &p, der.count)
-        if let x, p != buf.baseAddress.map({ $0 + der.count }) {      // bytes after the certificate
-            X509_free(x)
-            return nil
+    package init(key: Bytes) {
+        precondition(key.count == 32, "an AES-256 key is 32 bytes")
+        self.key = key
+    }
+
+    /// The ciphertext followed by the tag.
+    package func seal(nonce: Bytes, _ plaintext: Bytes, ad: Bytes) throws -> Bytes {
+        guard nonce.count == 12, let ctx = EVP_CIPHER_CTX_new() else { throw SessionFailure.failed("the cipher could not be used") }
+        defer { EVP_CIPHER_CTX_free(ctx) }
+        var out = Bytes(repeating: 0, count: plaintext.count + 16)
+        var n: Int32 = 0, total = 0
+        guard EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nil, key, nonce) == 1 else { throw SessionFailure.failed("the cipher could not be used") }
+        if !ad.isEmpty {
+            guard EVP_EncryptUpdate(ctx, nil, &n, ad, Int32(ad.count)) == 1 else { throw SessionFailure.failed("the cipher could not be used") }
         }
-        return x
-    }
-}
-
-/// The 32-byte seed of an Ed25519 private key given as PEM text (PKCS#8, not encrypted): the form `openssl genpkey
-/// -algorithm ed25519` writes. nil when the text holds no such key.
-public func ed25519Seed(pkcs8PEM pem: String) -> Bytes? {
-    let lines = pem.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }).map(String.init)
-    guard let a = lines.firstIndex(of: "-----BEGIN PRIVATE KEY-----"),
-          let b = lines[a...].firstIndex(of: "-----END PRIVATE KEY-----"),
-          let der = base64Decode(lines[(a + 1)..<b].joined()) else { return nil }
-    // PrivateKeyInfo of RFC 8410: these 16 bytes, then the 32 bytes of the seed
-    let head: Bytes = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]
-    guard der.count == 48, Array(der.prefix(16)) == head else { return nil }
-    return Array(der.suffix(32))
-}
-
-/// The certificate of a PEM text (the first one in it), as DER.
-public func certificateDER(pem: String) -> Bytes? {
-    let lines = pem.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }).map(String.init)
-    guard let a = lines.firstIndex(of: "-----BEGIN CERTIFICATE-----"),
-          let b = lines[a...].firstIndex(of: "-----END CERTIFICATE-----") else { return nil }
-    return base64Decode(lines[(a + 1)..<b].joined())
-}
-
-public func certificatePEM(der: Bytes) -> String {
-    let b64 = Array(base64Encode(der))
-    var out = "-----BEGIN CERTIFICATE-----\n"
-    var i = 0
-    while i < b64.count {
-        out += String(b64[i..<min(i + 64, b64.count)]) + "\n"
-        i += 64
-    }
-    return out + "-----END CERTIFICATE-----\n"
-}
-
-private let b64Alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8)
-
-func base64Encode(_ data: Bytes) -> String {
-    var out = Bytes()
-    var i = 0
-    while i < data.count {
-        let a = data[i], b = i + 1 < data.count ? data[i + 1] : 0, c = i + 2 < data.count ? data[i + 2] : 0
-        out.append(b64Alphabet[Int(a >> 2)])
-        out.append(b64Alphabet[Int((a & 3) << 4 | b >> 4)])
-        out.append(i + 1 < data.count ? b64Alphabet[Int((b & 15) << 2 | c >> 6)] : 61)
-        out.append(i + 2 < data.count ? b64Alphabet[Int(c & 63)] : 61)
-        i += 3
-    }
-    return String(decoding: out, as: UTF8.self)
-}
-
-func base64Decode(_ text: String) -> Bytes? {
-    var out = Bytes()
-    var acc = 0, bits = 0
-    for ch in text.utf8 where ch != 61 {
-        guard let v = b64Alphabet.firstIndex(of: ch) else { return nil }
-        acc = (acc << 6) | v
-        bits += 6
-        if bits >= 8 {
-            bits -= 8
-            out.append(UInt8((acc >> bits) & 0xFF))
+        if !plaintext.isEmpty {
+            guard EVP_EncryptUpdate(ctx, &out, &n, plaintext, Int32(plaintext.count)) == 1 else { throw SessionFailure.failed("the cipher could not be used") }
+            total = Int(n)
         }
+        let ok = out.withUnsafeMutableBufferPointer { buf -> Bool in
+            guard EVP_EncryptFinal_ex(ctx, buf.baseAddress! + total, &n) == 1 else { return false }
+            total += Int(n)
+            return total == plaintext.count && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16, buf.baseAddress! + total) == 1
+        }
+        guard ok else {
+            ERR_clear_error()
+            throw SessionFailure.failed("the cipher could not be used")
+        }
+        return out
     }
-    return out
-}
 
-/// A certificate self-signed over `key`, as DER: version 3, no extensions, the subject and issuer one common name.
-/// With the dates and serial numbers of tools/bees_tempus_certs.py it is byte for byte the certificate that tool
-/// writes, because an Ed25519 signature is the same on every run. `notBefore` and `notAfter` are UTCTime texts,
-/// "YYMMDDHHMMSSZ".
-public func selfSignedCertificate(key: SigningKey, commonName: String, serial: Int,
-                                  notBefore: String = "260101000000Z", notAfter: String = "460101000000Z") throws -> Bytes {
-    guard let x = X509_new() else { throw CryptoFailure("no certificate") }
-    defer { X509_free(x) }
-    guard let name = X509_NAME_new() else { throw CryptoFailure("no name") }
-    defer { X509_NAME_free(name) }
-    let cn = Array(commonName.utf8)
-    guard X509_set_version(x, 2) == 1,
-          ASN1_INTEGER_set(X509_get_serialNumber(x), serial) == 1,
-          X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_UTF8, cn, Int32(cn.count), -1, 0) == 1,
-          X509_set_subject_name(x, name) == 1, X509_set_issuer_name(x, name) == 1,
-          ASN1_TIME_set_string(X509_getm_notBefore(x), notBefore) == 1,
-          ASN1_TIME_set_string(X509_getm_notAfter(x), notAfter) == 1,
-          X509_set_pubkey(x, key.pkey) == 1,
-          X509_sign(x, key.pkey, nil) > 0,
-          let der = derOf(x) else {
-        throw CryptoFailure("the certificate could not be made")
-    }
-    return der
-}
-
-/// The raw 32-byte Ed25519 key of a certificate (DER), after checking what tempus/1 requires of it: an Ed25519 key,
-/// issuer equal to subject, and the signature verifying under its own key. The validity dates are not checked
-/// (ruling NQ-10: the producer token carries the validity window).
-public func certificateKey(der: Bytes) throws -> Bytes {
-    guard let x = x509(der: der), let key = X509_get0_pubkey(x) else {
+    /// The plaintext, or nil when the tag does not verify (a changed message, another key, another nonce, other
+    /// associated data).
+    package func open(nonce: Bytes, _ sealed: Bytes, ad: Bytes) -> Bytes? {
+        guard nonce.count == 12, sealed.count >= 16, let ctx = EVP_CIPHER_CTX_new() else { return nil }
+        defer { EVP_CIPHER_CTX_free(ctx) }
+        let size = sealed.count - 16
+        var out = Bytes(repeating: 0, count: max(size, 1))
+        var n: Int32 = 0
+        guard EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nil, key, nonce) == 1 else { return nil }
+        if !ad.isEmpty {
+            guard EVP_DecryptUpdate(ctx, nil, &n, ad, Int32(ad.count)) == 1 else { return nil }
+        }
+        var total = 0
+        if size > 0 {
+            guard EVP_DecryptUpdate(ctx, &out, &n, sealed, Int32(size)) == 1 else { return nil }
+            total = Int(n)
+        }
+        var tag = Bytes(sealed[size...])
+        let ok = out.withUnsafeMutableBufferPointer { buf -> Bool in
+            guard EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, 16, &tag) == 1 else { return false }
+            return EVP_DecryptFinal_ex(ctx, buf.baseAddress! + total, &n) == 1
+        }
         ERR_clear_error()
-        throw Refused("the certificate cannot be read")
+        guard ok, total + Int(n) == size else { return nil }
+        return Bytes(out[..<size])
     }
-    defer { X509_free(x) }
-    guard EVP_PKEY_get_base_id(key) == EVP_PKEY_ED25519 else { throw Refused("the certificate's key is not Ed25519") }
-    guard X509_NAME_cmp(X509_get_issuer_name(x), X509_get_subject_name(x)) == 0, X509_verify(x, key) == 1 else {
-        ERR_clear_error()
-        throw Refused("the certificate is not self-signed")
-    }
-    var raw = Bytes(repeating: 0, count: 32)
-    var n = 32
-    guard EVP_PKEY_get_raw_public_key(key, &raw, &n) == 1, n == 32 else { throw Refused("the certificate cannot be read") }
-    return raw
 }

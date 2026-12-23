@@ -5,15 +5,19 @@
 // Group 1, the frames golden: trials/t2_tempus_frames prints, for every frame and token it writes or mutates, a line
 // `NAME hex HEX` and a line `NAME read: ...` saying what the Silica reader made of it. These tests build the same
 // frames and tokens from the same inputs and require the same bytes, and read every HEX and require the same verdict.
-// Group 2, the codec on its own. Group 3, the TEST ONLY identities and tokens of tools/bees_tempus_ids.py, byte for
-// byte (Ed25519 signatures are deterministic). Group 4, the admission cases of trials/t4_tempus_admission. Group 5,
-// the client against itself over mutual TLS 1.3 on 127.0.0.1, a port the system assigns. No Silica program runs.
-// Every line printed is the same on every run.
+// Group 2, the codec on its own. Group 3, the TEST ONLY identities and tokens: the keys of fixed seeds against the
+// Python extension's (test/fixture_cases.py), key files both ways, real ML-DSA-87 tokens with the context "tempus/2
+// token", the channel binding and the whitelist rule. Group 4, the admission cases of trials/t4_tempus_admission, made
+// anew by the Python extension for every run, against the verdicts the Silica node recorded. Group 5, the client
+// against itself over PQNoise sessions (tempus/2) on 127.0.0.1, a port the system assigns, and the session's refusals.
+// No Silica program runs. No line printed holds a token or a port.
 package bees.tempus.test
 
 import bees.tempus.*
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.Security
 import kotlin.system.exitProcess
 
 private var passed = 0
@@ -46,8 +50,8 @@ private fun refusedWith(why: String?, block: () -> Unit) {
 
 // ---------------------------------------------------------------- group 1: the fixed values of trials/t2_tempus_frames
 private const val ADDR = "127.0.0.1:22801"
-private val SIG = ByteArray(64) { 'S'.code.toByte() }
-private val PUB = ByteArray(32) { 'p'.code.toByte() }
+private val SIG = ByteArray(4627) { 'S'.code.toByte() }
+private val PUB = ByteArray(1568) { 'p'.code.toByte() }
 private val TOKEN = SIG + tokenPayload("k1", PUB, "tempus_edge", 1000, 2000)
 private const val SHUFFLE_LENGTH = 3
 // what the Silica library does not read and this client does not either: the frames of the test unit
@@ -63,31 +67,27 @@ private fun built(): Map<String, ByteArray> {
     fun one(d: Descriptor) = listOf(Entry(0, d))
     return linkedMapOf(
         "advert" to advert(desc(rep('A', 64))),
-        "pop_challenge" to challenge(rep('N', 32)),
-        "pop_response" to response(rep('G', 64)),
         "key_rotated" to keyRotated("k2".toByteArray()),
         "shuffle" to shuffle("tempus_edge", three),
         "shuffle_reply" to shuffleReply("tempus_bridge", emptyList()),
         "sample" to sample("tempus_sentinel", 2),
         "sample_reply" to sampleReply("tempus_sentinel", listOf(peer('B', 7))),
         "token" to TOKEN,
-        "token of a bridge" to SIG + tokenPayload("producer-key-2026", rep('q', 32), "tempus_bridge", 0, 1763424300),
+        "token of a bridge" to SIG + tokenPayload("producer-key-2026", rep('q', 1568), "tempus_bridge", 0, 1763424300),
         "token whose exp is not after nbf" to SIG + tokenPayload("k1", PUB, "tempus_edge", 2000, 2000),
-        "token with a 31-byte sub" to SIG + tokenPayload("k1", rep('p', 31), "tempus_edge", 1000, 2000),
+        "token with a 1567-byte sub" to SIG + tokenPayload("k1", rep('p', 1567), "tempus_edge", 1000, 2000),
         "token with an empty kid" to SIG + tokenPayload("", PUB, "tempus_edge", 1000, 2000),
         "token with a 65-byte kid" to SIG + tokenPayload("k".repeat(65), PUB, "tempus_edge", 1000, 2000),
         "shuffle of four entries, shuffle length three" to shuffle("tempus_edge", four),
         "entry of age 65536" to shuffle("tempus_edge", listOf(peer('A', 65536))),
         "entry with a 63-byte id" to shuffle("tempus_edge", one(desc(rep('A', 63)))),
-        "entry with a 31-byte pub" to shuffle("tempus_edge", one(desc(rep('A', 64), pub = rep('p', 31)))),
+        "entry with a 1567-byte pub" to shuffle("tempus_edge", one(desc(rep('A', 64), pub = rep('p', 1567)))),
         "entry with a 2-byte addr" to shuffle("tempus_edge", one(desc(rep('A', 64), addr = "a:"))),
         "entry with a 262-byte addr" to shuffle("tempus_edge", one(desc(rep('A', 64), addr = "a".repeat(262)))),
-        "entry with a 64-byte token" to shuffle("tempus_edge", one(desc(rep('A', 64), token = SIG))),
+        "entry with a 4627-byte token" to shuffle("tempus_edge", one(desc(rep('A', 64), token = SIG))),
         "advert with a 65-byte id" to advert(desc(rep('A', 65))),
         "sample of 0" to sample("tempus_edge", 0),
         "sample of 4, shuffle length three" to sample("tempus_edge", 4),
-        "nonce of 31 bytes" to challenge(rep('N', 31)),
-        "sig of 65 bytes" to response(rep('G', 65)),
         "kid of no bytes" to keyRotated(ByteArray(0)),
     )
 }
@@ -96,8 +96,10 @@ private fun built(): Map<String, ByteArray> {
 private fun parse(path: Path): Map<String, Pair<ByteArray, String>> {
     val hexes = LinkedHashMap<String, ByteArray>()
     val reads = HashMap<String, String>()
+    // a run of 8 or more equal bytes is written [N*HH] (trials/t2_tempus_frames/frames.silica)
+    val run = Regex("""\[(\d+)\*([0-9a-f]{2})\]""")
     for (line in Files.readAllLines(path)) {
-        if (line.contains(" hex ")) hexes[line.substringBefore(" hex ")] = unhex(line.substringAfter(" hex "))
+        if (line.contains(" hex ")) hexes[line.substringBefore(" hex ")] = unhex(run.replace(line.substringAfter(" hex ")) { it.groupValues[2].repeat(it.groupValues[1].toInt()) })
         else if (line.endsWith(" hex")) hexes[line.removeSuffix(" hex")] = ByteArray(0)
         else if (line.contains(" read: ")) reads[line.substringBefore(" read: ")] = line.substringAfter(" read: ")
     }
@@ -141,7 +143,12 @@ private fun framesGolden(root: Path) {
             eq(b.kind to b.store, "shuffle" to "tempus_edge")
             eq(b.entries.map { it.age to String(it.d.id.copyOf(4)) }, listOf(0 to "AAAA", 7 to "BBBB", 65535 to "CCCC"))
             val t = readToken(seen.getValue("token").first)
-            eq(listOf(String(t.kid), t.typ, t.nbf, t.exp, t.payload.size), listOf("k1", "tempus_edge", 1000L, 2000L, 98))
+            eq(listOf(String(t.kid), t.typ, t.nbf, t.exp, t.payload.size, t.sig.size), listOf("k1", "tempus_edge", 1000L, 2000L, 1634, 4627))
+            // the two frames tempus/1 had for a proof of possession are refused by both readers
+            for (old in listOf("a pop_challenge of tempus/1", "a pop_response of tempus/1")) {
+                eq(seen.getValue(old).second.contains("refused"), true, old)
+                eq(accepts(old, seen.getValue(old).first) != null, true, "$old is refused here too")
+            }
             val s = readBody(seen.getValue("sample").first, SHUFFLE_LENGTH) as Body.Sample
             eq(s.store to s.n, "tempus_sentinel" to 2)
             val a = readBody(seen.getValue("advert").first, SHUFFLE_LENGTH) as Body.Advert
@@ -284,12 +291,12 @@ private fun termProfile() {
         unencodable("a float that is not finite") { etfEncode(TFloat(Double.POSITIVE_INFINITY), term) }
         unencodable("an improper list with a list tail") { etfEncode(TImproperList(ints(1), TList(ints(2))), term) }
     }
-    check("codec: the TEMPUS profile is unchanged: it neither writes nor reads the terms outside tempus/1") {
+    check("codec: the TEMPUS profile is unchanged: it neither writes nor reads the terms outside tempus/2") {
         unencodable("a tuple") { etfEncode(TTuple(ints(1, 2))) }
         unencodable("a float") { etfEncode(TFloat(1.5)) }
-        eq(refusal { etfDecode(unhex("83463ff8000000000000")) }, "bad_tag", "the tempus/1 reader refuses a float")
-        eq(refusal { etfDecode(unhex("836b0003010203")) }, "bad_tag", "the tempus/1 reader refuses STRING_EXT")
-        eq(refusal { etfDecode(PID) }, "unsupported", "the tempus/1 reader refuses a pid")
+        eq(refusal { etfDecode(unhex("83463ff8000000000000")) }, "bad_tag", "the tempus/2 reader refuses a float")
+        eq(refusal { etfDecode(unhex("836b0003010203")) }, "bad_tag", "the tempus/2 reader refuses STRING_EXT")
+        eq(refusal { etfDecode(PID) }, "unsupported", "the tempus/2 reader refuses a pid")
     }
     check("codec: TRUST's frames with arguments and values of any shape") {
         eq(hex(termRequestFrame("call", "1".toByteArray(), "bees_c3", "add", ints(2, 40))),
@@ -303,8 +310,8 @@ private fun termProfile() {
         val res = resultFrame("2".toByteArray(), value)
         val r = readBody(res, 3) as Body.Result
         eq(String(r.reqId) to r.value, "2" to value, "a result with a tuple value")
-        eq(refusal { etfDecode(res) }, "bad_tag", "a result with a tuple value is no term of tempus/1's subset")
-        // only TRUST's result is read in the TRUST profile: a tempus/1 frame that carries a tuple is still refused
+        eq(refusal { etfDecode(res) }, "bad_tag", "a result with a tuple value is no term of TEMPUS's subset")
+        // only TRUST's result is read in the TRUST profile: a tempus/2 frame that carries a tuple is still refused
         val sample = etfEncode(TMap(mapOf("t" to TAtom("sample"), "store" to TAtom("tempus_edge"), "n" to TTuple(ints(1)))), term)
         eq(refusal { readBody(sample, 3) }, "bad_tag", "a sample whose n is a tuple")
     }
@@ -380,117 +387,145 @@ private fun termProfile() {
 }
 
 // ---------------------------------------------------------------- group 3: the TEST ONLY identities and tokens
-private fun identities(root: Path) {
-    val certs = Certs(root)
-    val text = String(Files.readAllBytes(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")))
-    val names = table(text, "name")
+private fun identities(cases: FixtureCases, made: Path) {
+    val ids = Ids()
     val producer = fixtureKey(0)
     val old = fixtureKey(96)
-    val producerPub = unhex(constant(text, "producer_pub_hex"))
-    check("identities: the eight TEST ONLY certificates are Ed25519 and self-signed, and their keys, identifiers and fingerprints are those of tools/bees_tempus_ids.py") {
-        eq(names, certs.seeds.keys.toList())
-        names.forEachIndexed { i, name ->
-            val cert = certs.cert(name)
-            eq(hex(certificateKey(cert)), table(text, "pub_hex")[i], "$name pub")
-            eq(hex(peerId(certificateKey(cert))), table(text, "id_hex")[i], "$name id")
-            eq(fingerprint(cert), table(text, "fp_hex")[i], "$name fingerprint")
+    val out = ArrayList<String>()          // what Kotlin made, for the Python extension to check (fixture_cases.py verify)
+    check("identities: the keys of fixed seeds are the keys the Python extension makes of the same seeds (8 ML-KEM-1024, 4 ML-DSA-87)") {
+        val kem = cases.all("kem")
+        eq(kem.map { it[0].toInt() }.sorted(), ids.seeds.values.sorted())
+        for ((first, pub) in kem) {
+            val (_, mine) = fixtureKemKey(seedOf(first.toInt()))
+            eq(mine.size, 1568); eq(hex(mine), pub, "the identity key of seed $first")
+            eq(hex(peerId(mine)), hex(sha512(mine)), "its peer id")
+        }
+        val dsa = cases.all("producer")
+        eq(dsa.size, 4)
+        for ((first, pub) in dsa) { eq(fixtureKey(first.toInt()).pub.size, 2592); eq(hex(fixtureKey(first.toInt()).pub), pub, "the producer key of seed $first") }
+        out.add("pub|32|${hex(ids.pub("node"))}")
+    }
+    check("identities: a key file is written for its owner only and read back as the same key; a key file the Python extension wrote is read as the same key") {
+        val dir = made.parent
+        ids.write("node", dir)
+        val file = dir.resolve("node-key.pem")
+        eq(java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)), "rw-------")
+        val me = Identity.load(file, NO_TOKEN, "127.0.0.1:1")
+        eq(hex(me.pub), hex(ids.pub("node"))); eq(hex(me.peerId), hex(peerId(ids.pub("node"))))
+        eq(hex(readPublicKeyFile(dir.resolve("node.pub"))), hex(ids.pub("node")), "the public key file")
+        out.add("keyfile|$file|${hex(me.pub)}")
+        val (path, pub) = cases.one("keyfile")
+        eq(hex(Identity.load(Path.of(path), NO_TOKEN, "127.0.0.1:1").pub), pub, "the Python extension's key file")
+        // a key the application makes: its public key is the pair's, and the file holds the same key
+        val pair = Identity.newKey()
+        val fresh = dir.resolve("fresh-key.pem")
+        Identity.writeKey(pair.private, fresh)
+        eq(hex(Identity.load(fresh, NO_TOKEN, "127.0.0.1:1").pub), hex(mlkemPublicBytes(pair.public)), "a new key, written and read")
+        eq(Identity.of(pair, NO_TOKEN, "127.0.0.1:1").pub.size, 1568)
+        Files.delete(fresh)
+    }
+    check("identities: the three forms a key file may have (the seed, the expanded key, both) give the same public key") {
+        // the JDK writes the form its security property names; the same key pair is written in each
+        val pair = Identity.newKey()
+        val want = hex(mlkemPublicBytes(pair.public))
+        val before = Security.getProperty("jdk.mlkem.pkcs8.encoding")
+        val sizes = ArrayList<Int>()
+        try {
+            for (form in listOf("seed", "expandedkey", "both")) {
+                Security.setProperty("jdk.mlkem.pkcs8.encoding", form)
+                val der = java.security.KeyFactory.getInstance("ML-KEM-1024").translateKey(pair.private).encoded
+                sizes.add(der.size)
+                val pem = "-----BEGIN PRIVATE KEY-----\n" + java.util.Base64.getMimeEncoder().encodeToString(der) + "\n-----END PRIVATE KEY-----\n"
+                eq(hex(readIdentityKey(pem.toByteArray()).second), want, "the form $form")
+            }
+        } finally {
+            Security.setProperty("jdk.mlkem.pkcs8.encoding", before ?: "seed")
+        }
+        eq(sizes, listOf(86, 3196, 3266), "the three forms were three forms")
+    }
+    check("identities: a private key that is not the public key's is refused, and a key or a token of another size") {
+        val a = fixtureKemKey(seedOf(32)); val b = fixtureKemKey(seedOf(64))
+        for (bad in listOf<() -> Unit>({ Identity(a.first, b.second, NO_TOKEN, "127.0.0.1:1") }, { Identity(a.first, a.second.copyOf(1567), NO_TOKEN, "127.0.0.1:1") },
+            { Identity(a.first, a.second, ByteArray(4627), "127.0.0.1:1") }, { Identity(a.first, a.second, NO_TOKEN, "a:") },
+            { readIdentityKey("-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n-----END PRIVATE KEY-----\n".toByteArray()) })) {
+            try { bad(); throw AssertionError("not refused") } catch (e: IllegalArgumentException) { }
         }
     }
-    check("identities: each key file is the key of its seed and of its certificate") {
-        val message = "the same message".toByteArray()
-        for ((name, first) in certs.seeds) {
-            val me = Identity.load(certs.certPath(name), certs.keyPath(name), ByteArray(65), "127.0.0.1:1")
-            eq(hex(ed25519Sign(me.key, message)), hex(ed25519Sign(fixtureKey(first), message)), name)
-            if (!ed25519Verify(me.pub, message, ed25519Sign(me.key, message))) throw AssertionError(name)
-        }
-        if (!ed25519Verify(producerPub, message, ed25519Sign(producer, message))) throw AssertionError("the producer's key")
-    }
-    check("identities: the 112 tokens of tools/bees_tempus_ids.py, made here from the same seeds, are the same bytes") {
-        // token 9 is issued for another key, the one of seed 96. The JDK cannot derive a public key from a seed, so that
-        // key is read from the recorded token and shown to be the key of seed 96 by a signature.
-        val oldPub = readToken(unhex(table(text, "tok9")[0])).sub
-        if (!ed25519Verify(oldPub, "seed 96".toByteArray(), ed25519Sign(old, "seed 96".toByteArray()))) throw AssertionError("token 9's sub is not the key of seed 96")
-        var n = 0
-        names.forEachIndexed { i, name ->
-            val pub = certificateKey(certs.cert(name))
-            val mine = mapOf(
-                1 to makeToken(producer, "k1", pub, "tempus_edge", 1000, 2000), 2 to makeToken(producer, "k1", pub, "tempus_bridge", 1000, 2000),
-                3 to makeToken(producer, "k1", pub, "tempus_sentinel", 1000, 2000), 4 to makeToken(old, "k0", pub, "tempus_edge", 1000, 2000),
-                5 to makeToken(producer, "k1", pub, "tempus_edge", 1000, 1400), 6 to makeToken(producer, "k1", pub, "tempus_edge", 1000, 3000),
-                7 to makeToken(producer, "k1", pub, "tempus_edge", 1800, 2000), 8 to makeToken(old, "k1", pub, "tempus_edge", 1000, 2000),
-                9 to makeToken(producer, "k1", oldPub, "tempus_edge", 1000, 2000), 10 to makeToken(producer, "k1", pub, "tempus_edge", 1000, 1600),
-                11 to makeToken(producer, "k1", pub, "tempus_sentinel", 1000, 3000), 12 to makeToken(producer, "k1", pub, "tempus_edge", 1000, 2500),
-                13 to makeToken(producer, "k1", pub, "tempus_bridge", 1000, 3000), 14 to makeToken(producer, "k1", pub, "tempus_edge", 1000, 4000000000))
-            for ((v, token) in mine) { eq(hex(token), table(text, "tok$v")[i], "$name token $v"); n += 1 }
-        }
-        eq(n, 112)
-    }
-    check("identities: a real token is verified, and refused outside its time, under another kid, under another key and when changed") {
-        val sub = certificateKey(certs.cert("node"))
+    check("identities: a real token is verified, and refused outside its time, under another kid, under another key, when changed, and without the context") {
+        val sub = ids.pub("node")
         val token = makeToken(producer, "k1", sub, "tempus_edge", 1000, 2000)
-        eq(token.size, 64 + 98)
+        eq(token.size, 4627 + tokenPayload("k1", sub, "tempus_edge", 1000, 2000).size)
+        out.add("token|${hex(sub)}|${hex(token)}")
         val d = Descriptor(peerId(sub), sub, ADDR.toByteArray(), token)
-        fun v(now: Long, skew: Long, kid: String = "k1", key: ByteArray = producerPub) = Verifier(key, kid.toByteArray(), { now }, skew, emptySet())
+        fun v(now: Long, skew: Long, kid: String = "k1", key: ByteArray = producer.pub) = Verifier(key, kid.toByteArray(), { now }, skew, emptyList())
         eq(hex(v(1500, 0).checkEntry(d, "tempus_edge").sub), hex(sub))
         for ((now, skew, ok) in listOf(Triple(999L, 0L, false), Triple(999L, 1L, true), Triple(2000L, 0L, false), Triple(2000L, 1L, true), Triple(2001L, 1L, false))) {
             if (ok) v(now, skew).checkEntry(d, "tempus_edge") else refusedWith(null) { v(now, skew).checkEntry(d, "tempus_edge") }
         }
         refusedWith("key_rotated") { v(1500, 0, kid = "k2").checkEntry(d, "tempus_edge") }
-        refusedWith("the signature does not verify") { v(1500, 0, key = sub).checkEntry(d, "tempus_edge") }
-        val flipped = token.copyOf(); flipped[70] = (flipped[70].toInt() xor 1).toByte()
-        refusedWith(null) { v(1500, 0).checkEntry(Descriptor(d.id, d.pub, d.addr, flipped), "tempus_edge") }
+        refusedWith("the signature does not verify") { v(1500, 0, key = old.pub).checkEntry(d, "tempus_edge") }
+        for (at in listOf(70, 4700)) {                      // a bit of the signature, a bit of the payload
+            val flipped = token.copyOf(); flipped[at] = (flipped[at].toInt() xor 1).toByte()
+            refusedWith(null) { v(1500, 0).checkEntry(Descriptor(d.id, d.pub, d.addr, flipped), "tempus_edge") }
+        }
         refusedWith("typ is not the store's type") { v(1500, 0).checkEntry(d, "tempus_bridge") }
+        // the signature is made with the context "tempus/2 token": the same key without it, or with another, does not verify
+        val payload = tokenPayload("k1", sub, "tempus_edge", 1000, 2000)
+        for (context in listOf(ByteArray(0), "tempus/1 token".toByteArray())) {
+            val other = producer.sign(payload, context) + payload
+            eq(OpenSsl.mldsa87Verify(producer.pub, payload, other.copyOf(4627), context), true, "it is a signature under its own context")
+            refusedWith("the signature does not verify") { v(1500, 0).checkEntry(Descriptor(d.id, d.pub, d.addr, other), "tempus_edge") }
+        }
+        // two tokens for the same payload are not the same bytes, and both verify
+        val again = makeToken(producer, "k1", sub, "tempus_edge", 1000, 2000)
+        eq(again.contentEquals(token), false, "ML-DSA signs with fresh randomness")
+        v(1500, 0).checkEntry(Descriptor(d.id, d.pub, d.addr, again), "tempus_edge")
+        // a token the Python extension's test support signed (OpenSSL through the cryptography package) verifies here
+        val (pyPub, pyToken) = cases.one("token")
+        eq(pyPub, hex(sub), "the Python identity of seed 32 is this one")
+        eq(v(1500, 0).checkEntry(Descriptor(d.id, d.pub, d.addr, unhex(pyToken)), "tempus_edge").typ, "tempus_edge")
     }
     check("identities: the channel binding and the whitelist rule") {
         val now = { 1500L }
-        val node = certs.identity("node", "tempus_edge", 1000, 2000, ADDR)
-        val sentinel = certs.identity("sentinel", "tempus_sentinel", 1000, 2000, ADDR)
-        val fp = fingerprint(certs.cert("sentinel"))
-        val none = Verifier(producerPub, "k1".toByteArray(), now, 10, emptySet())
-        val listed = Verifier(producerPub, "k1".toByteArray(), now, 10, setOf(fp))
-        eq(none.checkPeer(node.descriptor(), certs.cert("node")).typ, "tempus_edge")
-        // every field of the node's advert verifies; only the certificate is another peer's
-        refusedWith("the certificate's key is not the advert's pub") { none.checkPeer(node.descriptor(), certs.cert("other")) }
-        eq(listed.checkPeer(sentinel.descriptor(), certs.cert("sentinel")).typ, "tempus_sentinel")
-        refusedWith("not in the tempus whitelist") { none.checkPeer(sentinel.descriptor(), certs.cert("sentinel")) }
-        val edgeToken = certs.identity("sentinel", "tempus_edge", 1000, 2000, ADDR)
-        refusedWith("a certificate of the tempus whitelist with a tempus_edge token") { listed.checkPeer(edgeToken.descriptor(), certs.cert("sentinel")) }
-        eq(none.checkPeer(edgeToken.descriptor(), certs.cert("sentinel")).typ, "tempus_edge")
-        refusedWith("the certificate's key is not Ed25519") { certificateKey(readCertificate(Files.readAllBytes(root.resolve("trials/t5_tempus_tls/certs/p256.pem")))) }
+        val node = ids.identity("node", "tempus_edge", 1000, 2000, ADDR)
+        val sentinel = ids.identity("sentinel", "tempus_sentinel", 1000, 2000, ADDR)
+        val none = Verifier(producer.pub, "k1".toByteArray(), now, 10, emptyList())
+        val listed = Verifier(producer.pub, "k1".toByteArray(), now, 10, listOf(peerId(ids.pub("sentinel"))))
+        eq(none.checkPeer(node.descriptor(), ids.pub("node")).typ, "tempus_edge")
+        // every field of the node's advert verifies; only the key of the handshake is another peer's
+        refusedWith("the advert's pub is not the key of the handshake") { none.checkPeer(node.descriptor(), ids.pub("other")) }
+        eq(listed.checkPeer(sentinel.descriptor(), ids.pub("sentinel")).typ, "tempus_sentinel")
+        refusedWith("a tempus_sentinel whose peer id is not in the tempus whitelist") { none.checkPeer(sentinel.descriptor(), ids.pub("sentinel")) }
+        val edgeToken = ids.identity("sentinel", "tempus_edge", 1000, 2000, ADDR)
+        refusedWith("a peer id of the tempus whitelist with a tempus_edge token") { listed.checkPeer(edgeToken.descriptor(), ids.pub("sentinel")) }
+        eq(none.checkPeer(edgeToken.descriptor(), ids.pub("sentinel")).typ, "tempus_edge")
+        try { Verifier(producer.pub, "k1".toByteArray(), now, 10, listOf(ByteArray(63))); throw AssertionError("a 63-byte whitelist entry") } catch (e: IllegalArgumentException) { }
+        try { Verifier(ByteArray(32), "k1".toByteArray(), now, 10, emptyList()); throw AssertionError("a 32-byte producer key") } catch (e: IllegalArgumentException) { }
     }
+    Files.write(made, out)
 }
 
 // ---------------------------------------------------------------- group 4: the admission cases of trials/t4_tempus_admission
-private fun admissionCases(root: Path) {
+private fun admissionCases(root: Path, cases: FixtureCases) {
     val leaf = root.resolve("trials/t4_tempus_admission")
-    val text = String(Files.readAllBytes(leaf.resolve("lib/tempus_fixtures.silica")))
     val goldens = Files.list(leaf).use { s -> s.filter { it.fileName.toString().matches(Regex("""dangerous_admit\..*\.scout""")) }.sorted().toList() }
     val stores = mapOf("1" to "tempus_edge", "2" to "tempus_bridge", "3" to "tempus_sentinel")
-    val verifier = Verifier(unhex(constant(text, "producer_pub_hex")), constant(text, "kid").toByteArray(), { constant(text, "now").toLong() },
-        constant(text, "skew").toLong(), emptySet())
-    val names = table(text, "name"); val kinds = table(text, "kind"); val ids = table(text, "id_hex"); val pubs = table(text, "pub_hex")
-    val tokens = table(text, "token_hex"); val nonces = table(text, "nonce_hex"); val sigs = table(text, "sig_hex"); val wants = table(text, "want")
+    val (kid, now, skew, addr, producerPub) = cases.one("values")
+    val verifier = Verifier(unhex(producerPub), kid.toByteArray(), { now.toLong() }, skew.toLong(), emptyList())
+    val all = cases.all("admit")
+    check("admission cases: there is a recorded output to compare with, and the cases the Python extension made (${all.size})") {
+        eq(goldens.isNotEmpty(), true); eq(all.size >= 18, true)
+    }
     for (path in goldens) {
         val said = Files.readAllLines(path).filter { it.contains(": ") }.associate { it.substringBefore(": ") to it.substringAfter(": ") }
-        check("admission cases ${path.fileName}: the ${names.size} cases get the verdict, and the reason, the Silica node gave") {
-            eq(names.size, constant(text, "count").toInt())
-            names.forEachIndexed { i, name ->
-                val mine = when (kinds[i]) {
-                    "1" -> try {
-                        // the descriptor is read as a frame's would be (its bounds), then verified without contact
-                        val d = readDescriptor(Descriptor(unhex(ids[i]), unhex(pubs[i]), constant(text, "addr").toByteArray(), unhex(tokens[i])).term())
-                        verifier.checkEntry(d, stores.getValue(wants[i])); "admitted"
-                    } catch (e: Refused) { "refused: ${e.why}" }
-                    "2" -> try {
-                        verifier.checkProof(unhex(pubs[i]), unhex(nonces[i]), unhex(tokens[i]), unhex(sigs[i])); "admitted"
-                    } catch (e: Refused) { "refused: the signature does not verify" }
-                    else -> {
-                        val seed = unhex(pubs[i])
-                        val key = java.security.KeyFactory.getInstance("Ed25519").generatePrivate(
-                            java.security.spec.EdECPrivateKeySpec(java.security.spec.NamedParameterSpec.ED25519, seed))
-                        if (hex(ed25519Sign(key, unhex(nonces[i]) + unhex(tokens[i]))) == sigs[i]) "the same 64 bytes as the fixture's signature" else "other bytes"
-                    }
-                }
+        check("admission cases ${path.fileName}: the ${all.size} cases get the verdict, and the reason, the Silica node gave") {
+            eq(said.size, all.size, "the golden's cases")
+            for ((name, want, id, pub, token) in all) {
+                val mine = try {
+                    // the descriptor is read as a frame's would be (its bounds), then verified without contact
+                    val d = readDescriptor(Descriptor(unhex(id), unhex(pub), addr.toByteArray(), unhex(token)).term())
+                    verifier.checkEntry(d, stores.getValue(want)); "admitted"
+                } catch (e: Refused) { "refused: ${e.why}" }
                 eq(mine, said[name], name)
             }
         }
@@ -498,23 +533,41 @@ private fun admissionCases(root: Path) {
 }
 
 // ---------------------------------------------------------------- group 5: the client against itself
-private fun loopback(root: Path) {
-    val certs = Certs(root)
-    val producerPub = unhex(constant(String(Files.readAllBytes(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica"))), "producer_pub_hex"))
+/**
+ * TEST ONLY: a dialer that misbehaves in the session, as no client would. It connects to the listener and does `act`
+ * on the socket; then closes.
+ */
+private fun rawDial(address: String, act: (Socket) -> Unit) {
+    val socket = Socket()
+    socket.connect(hostPort(address), 4000)
+    try { act(socket) } finally { try { socket.close() } catch (e: java.io.IOException) { } }
+}
+
+/** reads until the peer has closed (or reset) the connection */
+private fun untilClosed(s: Socket) {
+    try { s.soTimeout = 5000; while (s.getInputStream().read() >= 0) { } } catch (e: java.io.IOException) { }
+}
+
+private fun linkFrame(body: ByteArray): ByteArray = byteArrayOf((body.size ushr 8).toByte(), body.size.toByte()) + body
+
+private fun loopback() {
+    val ids = Ids()
+    val producerPub = fixtureKey(0).pub
     val settings = Settings(4000, 3)
     val advertised = "127.0.0.1:9"          // an address in the adverts only: nothing dials it in these tests
-    fun verifier(kid: String = "k1", whitelist: Set<String> = emptySet(), now: Long = 1500) = Verifier(producerPub, kid.toByteArray(), { now }, 10, whitelist)
-    val dialer = certs.identity("node", "tempus_edge", 1000, 2000, advertised)
-    val edge = certs.identity("other", "tempus_edge", 1000, 2000, advertised)
-    val third = certs.identity("x1", "tempus_edge", 1000, 2000, advertised)
-    val sentinel = certs.identity("sentinel", "tempus_sentinel", 1000, 2000, advertised)
-    val sentinelFp = fingerprint(certs.cert("sentinel"))
+    fun verifier(kid: String = "k1", whitelist: List<ByteArray> = emptyList(), now: Long = 1500) = Verifier(producerPub, kid.toByteArray(), { now }, 10, whitelist)
+    val dialer = ids.identity("node", "tempus_edge", 1000, 2000, advertised)
+    val edge = ids.identity("other", "tempus_edge", 1000, 2000, advertised)
+    val third = ids.identity("x1", "tempus_edge", 1000, 2000, advertised)
+    val sentinel = ids.identity("sentinel", "tempus_sentinel", 1000, 2000, advertised)
+    val sentinelId = peerId(ids.pub("sentinel"))
 
-    /** one connection: the dialer's Outcome and the listener's */
+    /** one connection: the dialer's Outcome and the listener's. key: the key dialed (the listener's unless given) */
     fun exchange(request: Request, listener: Identity = edge, me: Identity = dialer, dialVerifier: Verifier = verifier(), listenVerifier: Verifier = verifier(),
-                 dialSettings: Settings = settings, handler: (Incoming) -> List<Entry>? = { emptyList() }): Pair<Outcome, Outcome> =
-        Listener(listener, listenVerifier, settings, "127.0.0.1", 0, handler).use { lis ->
-            val out = dial(lis.address, me, dialVerifier, request, dialSettings)
+                 dialSettings: Settings = settings, listenSettings: Settings = settings, key: ByteArray? = null,
+                 handler: (Incoming) -> List<Entry>? = { emptyList() }): Pair<Outcome, Outcome> =
+        Listener(listener, listenVerifier, listenSettings, "127.0.0.1", 0, handler).use { lis ->
+            val out = dial(lis.address, key ?: listener.pub, me, dialVerifier, request, dialSettings)
             out to lis.outcomes(1, 6000).single()
         }
 
@@ -532,6 +585,15 @@ private fun loopback(root: Path) {
         eq((out.body as Body.Entries).entries, listOf(edge.entry(0), third.entry(5)))
         eq(out.what to served.sent, "reply" to "reply")
     }
+    check("loopback: a frame larger than one sealed message is cut into several and put together again (64 entries, more than 4 * 65535 bytes)") {
+        val many = List(64) { third.entry(it) }
+        val wide = Settings(8000, 64)
+        var got: List<Entry> = emptyList()
+        val (out, served) = exchange(Request.Shuffle("tempus_edge", many), dialSettings = wide, listenSettings = wide) { rq -> got = (rq.body as Body.Entries).entries; got }
+        eq(out.what to served.what, "reply" to "served")
+        eq(out.bytes.size > 4 * 65535, true, "the reply's size")
+        eq(got, many); eq((out.body as Body.Entries).entries, many)
+    }
     check("loopback: a handler that answers nothing closes with no reply") {
         val (out, served) = exchange(Request.Sample("tempus_edge", 1)) { null }
         eq(out.line(), "closed at=reply peer=${edge.descriptor().id8()} typ=tempus_edge")
@@ -539,14 +601,14 @@ private fun loopback(root: Path) {
     }
     check("loopback: a call and a cast are not sent to a sentinel; a tempus node and a peer with a bridge token get them, and this client's listener answers neither") {
         for (rq in listOf(Request.Call("r1".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), Request.Cast("r2".toByteArray(), "demo", "note", listOf(TInt(7))))) {
-            val (out, served) = exchange(rq, listener = sentinel, dialVerifier = verifier(whitelist = setOf(sentinelFp)))
+            val (out, served) = exchange(rq, listener = sentinel, dialVerifier = verifier(whitelist = listOf(sentinelId)))
             eq(Triple(out.what, out.stage, out.reason), Triple("refused", "request", "a sentinel serves no call"))
             eq(served.what to served.stage, "closed" to "request")
             val (out1, served1) = exchange(rq)
             eq(out1.what to out1.stage, "closed" to "reply")
             eq(served1.what to served1.reason, "refused" to "unknown kind")
-            val bridge = certs.identity("bridge", "tempus_bridge", 1000, 2000, advertised)
-            val (out2, served2) = exchange(rq, listener = bridge, dialVerifier = verifier(whitelist = setOf(fingerprint(certs.cert("bridge")))))
+            val bridge = ids.identity("bridge", "tempus_bridge", 1000, 2000, advertised)
+            val (out2, served2) = exchange(rq, listener = bridge, dialVerifier = verifier(whitelist = listOf(peerId(ids.pub("bridge")))))
             eq(out2.what to out2.stage, "closed" to "reply")
             eq(served2.what to served2.reason, "refused" to "unknown kind")
         }
@@ -554,54 +616,56 @@ private fun loopback(root: Path) {
     check("loopback: each cause of refusing a dialer's token, seen by the listener; the dialer sees only the close") {
         val other = fixtureKey(64)
         val cases = listOf(
-            certs.identity("node", "tempus_edge", 1000, 2000, advertised, producer = other) to "the signature does not verify",
-            certs.identity("node", "tempus_edge", 1000, 1400, advertised) to "the token has expired",
-            certs.identity("node", "tempus_edge", 1000, 1490, advertised) to "the token has expired",
-            certs.identity("node", "tempus_edge", 1600, 2000, advertised) to "the token is not valid yet",
-            certs.identity("node", "tempus_edge", 1000, 2000, advertised, sub = third.pub) to "sub is not the peer's key",
-            certs.identity("node", "tempus_sentinel", 1000, 2000, advertised) to "a tempus_sentinel whose certificate is not in the tempus whitelist")
+            ids.identity("node", "tempus_edge", 1000, 2000, advertised, producer = other) to "the signature does not verify",
+            ids.identity("node", "tempus_edge", 1000, 1400, advertised) to "the token has expired",
+            ids.identity("node", "tempus_edge", 1000, 1490, advertised) to "the token has expired",
+            ids.identity("node", "tempus_edge", 1600, 2000, advertised) to "the token is not valid yet",
+            ids.identity("node", "tempus_edge", 1000, 2000, advertised, sub = third.pub) to "sub is not the peer's key",
+            ids.identity("node", "tempus_sentinel", 1000, 2000, advertised) to "a tempus_sentinel whose peer id is not in the tempus whitelist")
         for ((who, reason) in cases) {
             var asked = 0
             val (out, served) = exchange(Request.Sample("tempus_edge", 1), me = who) { asked += 1; emptyList() }
             eq(Triple(served.what, served.stage, served.reason), Triple("refused", "advert", reason))
             eq(out.what to asked, "closed" to 0, reason)
         }
-        for (who in listOf(certs.identity("node", "tempus_edge", 1000, 1495, advertised), certs.identity("node", "tempus_edge", 1505, 2000, advertised))) {
+        for (who in listOf(ids.identity("node", "tempus_edge", 1000, 1495, advertised), ids.identity("node", "tempus_edge", 1505, 2000, advertised))) {
             val (out, served) = exchange(Request.Sample("tempus_edge", 1), me = who)
             eq(out.what to served.what, "reply" to "served", "inside the skew")
         }
     }
     check("loopback: the dialer refuses a listener whose token has expired or was signed by another key") {
-        val (out, served) = exchange(Request.Sample("tempus_edge", 1), listener = certs.identity("other", "tempus_edge", 1000, 1400, advertised))
+        val (out, served) = exchange(Request.Sample("tempus_edge", 1), listener = ids.identity("other", "tempus_edge", 1000, 1400, advertised))
         eq(Triple(out.what, out.stage, out.reason), Triple("refused", "advert", "the token has expired")); eq(served.what, "closed")
-        val (out2, _) = exchange(Request.Sample("tempus_edge", 1), listener = certs.identity("other", "tempus_edge", 1000, 2000, advertised, producer = fixtureKey(128)))
+        val (out2, _) = exchange(Request.Sample("tempus_edge", 1), listener = ids.identity("other", "tempus_edge", 1000, 2000, advertised, producer = fixtureKey(128)))
         eq(Triple(out2.what, out2.stage, out2.reason), Triple("refused", "advert", "the signature does not verify"))
         eq(out2.advert?.id8(), edge.descriptor().id8(), "the refused peer's advert is still reported")
     }
     check("loopback: key_rotated, in both directions, and before every other fault of the token") {
+        // the listener answers the dialer's old token where the dialer reads its reply: the request has gone by then
         val old = fixtureKey(96)
-        val (out, served) = exchange(Request.Sample("tempus_edge", 1), me = certs.identity("node", "tempus_edge", 1000, 2000, advertised, kid = "k0", producer = old))
-        eq(out.line(), "key_rotated at=challenge kid=6b31 peer=${edge.descriptor().id8()} typ=tempus_edge")
+        val (out, served) = exchange(Request.Sample("tempus_edge", 1), me = ids.identity("node", "tempus_edge", 1000, 2000, advertised, kid = "k0", producer = old))
+        eq(out.line(), "key_rotated at=reply kid=6b31 peer=${edge.descriptor().id8()} typ=tempus_edge")
         eq(served.what to served.reason, "refused" to "key_rotated")
-        val (out2, _) = exchange(Request.Sample("tempus_edge", 1), me = certs.identity("node", "tempus_edge", 1000, 1400, advertised, kid = "k0", producer = old))
+        val (out2, _) = exchange(Request.Sample("tempus_edge", 1), me = ids.identity("node", "tempus_edge", 1000, 1400, advertised, kid = "k0", producer = old))
         eq(out2.what to out2.kid?.let { String(it) }, "key_rotated" to "k1")
-        val (out3, served3) = exchange(Request.Sample("tempus_edge", 1), listener = certs.identity("other", "tempus_edge", 1000, 2000, advertised, kid = "k0", producer = old))
+        // the other way round: the listener's token is the old one and the dialer says so, where the listener reads its request
+        val (out3, served3) = exchange(Request.Sample("tempus_edge", 1), listener = ids.identity("other", "tempus_edge", 1000, 2000, advertised, kid = "k0", producer = old))
         eq(out3.what to out3.reason, "refused" to "key_rotated")
-        eq(served3.what to served3.kid?.let { String(it) }, "key_rotated" to "k1")
+        eq(Triple(served3.what, served3.stage, served3.kid?.let { String(it) }), Triple("key_rotated", "request", "k1"))
     }
-    check("loopback: a sentinel is admitted only with its certificate in the whitelist") {
-        val (out, _) = exchange(Request.Sample("tempus_sentinel", 1), listener = sentinel, dialVerifier = verifier(whitelist = setOf(sentinelFp))) { listOf(sentinel.entry(0)) }
+    check("loopback: a sentinel is admitted only with its peer id in the whitelist") {
+        val (out, _) = exchange(Request.Sample("tempus_sentinel", 1), listener = sentinel, dialVerifier = verifier(whitelist = listOf(sentinelId))) { listOf(sentinel.entry(0)) }
         eq(out.what to out.typ, "reply" to "tempus_sentinel")
         val (out2, _) = exchange(Request.Sample("tempus_sentinel", 1), listener = sentinel)
-        eq(Triple(out2.what, out2.stage, out2.reason), Triple("refused", "advert", "a tempus_sentinel whose certificate is not in the tempus whitelist"))
+        eq(Triple(out2.what, out2.stage, out2.reason), Triple("refused", "advert", "a tempus_sentinel whose peer id is not in the tempus whitelist"))
     }
     check("loopback: a reply is refused whole when one entry does not verify, is of another store's type, or the reply is not what was asked for") {
-        val forged = certs.identity("x2", "tempus_edge", 1000, 2000, advertised, producer = fixtureKey(96))
+        val forged = ids.identity("x2", "tempus_edge", 1000, 2000, advertised, producer = fixtureKey(96))
         val (out, _) = exchange(Request.Sample("tempus_edge", 3)) { listOf(third.entry(1), forged.entry(0)) }
         eq(Triple(out.what, out.stage, out.reason), Triple("refused", "reply", "entry 1 does not verify: the signature does not verify"))
         val (out2, _) = exchange(Request.Shuffle("tempus_edge", listOf(dialer.entry(0)))) { listOf(sentinel.entry(0)) }
         eq(out2.reason, "entry 0 does not verify: typ is not the store's type")
-        val expired = certs.identity("x2", "tempus_edge", 1000, 1400, advertised)
+        val expired = ids.identity("x2", "tempus_edge", 1000, 1400, advertised)
         val (out3, _) = exchange(Request.Sample("tempus_edge", 3)) { listOf(expired.entry(0)) }
         eq(out3.reason, "entry 0 does not verify: the token has expired")
         // the listener's shuffle length is 3 and the dialer's is 2: the reply holds more entries than the dialer's network allows
@@ -611,7 +675,7 @@ private fun loopback(root: Path) {
         eq(out5.what to out5.reason, "refused" to "more entries than the shuffle length")
     }
     check("loopback: a listener refuses a shuffle whose entry does not verify, and its handler is not asked") {
-        val forged = certs.identity("x2", "tempus_edge", 1000, 2000, advertised, producer = fixtureKey(96))
+        val forged = ids.identity("x2", "tempus_edge", 1000, 2000, advertised, producer = fixtureKey(96))
         var asked = 0
         val (out, served) = exchange(Request.Shuffle("tempus_edge", listOf(dialer.entry(0), forged.entry(1)))) { asked += 1; emptyList() }
         eq(Triple(served.what, served.stage, served.reason), Triple("refused", "request", "entry 1 does not verify: the signature does not verify"))
@@ -619,44 +683,82 @@ private fun loopback(root: Path) {
     }
     check("loopback: a listener serves several connections in order") {
         Listener(edge, verifier(), settings, "127.0.0.1", 0) { emptyList() }.use { lis ->
-            for (n in 1..3) eq(dial(lis.address, dialer, verifier(), Request.Sample("tempus_edge", n), settings).what, "reply")
+            for (n in 1..3) eq(dial(lis.address, edge.pub, dialer, verifier(), Request.Sample("tempus_edge", n), settings).what, "reply")
             eq(lis.outcomes(3, 6000).map { (it.body as Body.Sample).n }, listOf(1, 2, 3))
         }
     }
-    check("loopback: dial with expect sends only to the expected peer; another id is refused at advert with no request; a 63-byte id dials nothing") {
+    check("loopback: a connection is dialed to a key: an address dialed with another peer's key reaches nobody, and a key that is not 1568 bytes dials nothing") {
         var asked = 0
-        Listener(edge, verifier(), settings, "127.0.0.1", 0) { asked += 1; emptyList() }.use { lis ->
-            val ask = Request.Sample("tempus_edge", 1)
-            val right = dial(lis.address, dialer, verifier(), ask, settings, expect = edge.descriptor().id)
-            eq(right.what, "reply")
-            val wrong = dial(lis.address, dialer, verifier(), ask, settings, expect = third.descriptor().id)
-            eq(Triple(wrong.what, wrong.stage, wrong.reason), Triple("refused", "advert", "not the expected peer"))
-            eq(wrong.advert, edge.descriptor())
-            val short = dial(lis.address, dialer, verifier(), ask, settings, expect = edge.descriptor().id.copyOf(63))
-            eq(Triple(short.what, short.stage, short.reason), Triple("unreachable", "tls", "the expected peer id is not 64 bytes"))
-            eq(short.advert, null)
-            val heard = lis.outcomes(3, 1000)
-            eq(heard.size, 2)
-            eq(heard[0].what, "served")
-            if (heard[1].what == "served") throw AssertionError("the wrong dial sent a request: ${heard[1].line()}")
-            eq(asked, 1)
+        // the listener's address with the third peer's key: only the holder of the key dialed completes the handshake
+        val (out, served) = exchange(Request.Sample("tempus_edge", 1), key = third.pub) { asked += 1; emptyList() }
+        eq(out.what to out.stage, "handshake_failed" to "handshake", out.line())
+        eq(out.advert, null, "nothing of the peer is known")
+        eq(Triple(served.what, served.stage, served.reason), Triple("handshake_failed", "handshake", "a sealed message did not open"))
+        eq(served.advert to asked, null to 0)
+        val short = dial("127.0.0.1:9", edge.pub.copyOf(1567), dialer, verifier(), Request.Sample("tempus_edge", 1), settings)
+        eq(short.line(), "unreachable at=handshake reason=\"the peer's key is not 1568 bytes\"")
+        // 1568 bytes that are no ML-KEM-1024 key (every coefficient out of range): refused before a byte is sent
+        java.net.ServerSocket(0).use { silent ->
+            val bad = dial("127.0.0.1:${silent.localPort}", ByteArray(1568) { 0xff.toByte() }, dialer, verifier(), Request.Sample("tempus_edge", 1), Settings(1500, 3))
+            eq(bad.line(), "handshake_failed at=handshake reason=\"not an ML-KEM-1024 encapsulation key\"")
+        }
+    }
+    check("loopback: the session's refusals at a listener: another prologue, bytes that are no message 1, a first sealed message that was changed, a close, silence") {
+        var asked = 0
+        fun served(listenSettings: Settings = settings, act: (Socket, String) -> Unit): Outcome =
+            Listener(edge, verifier(), listenSettings, "127.0.0.1", 0) { asked += 1; emptyList() }.use { lis ->
+                rawDial(lis.address) { act(it, lis.address) }
+                lis.outcomes(1, 6000).single()
+            }
+        fun handshakeOnly(socket: Socket, prologue: ByteArray = PQ_PROLOGUE.toByteArray()): PqSession? =
+            try { pqOpen(socket, dialer, System.nanoTime() + 4_000_000_000L, edge.pub, prologue) } catch (e: LinkRefused) { null }
+        val cases = listOf<Triple<String, (Socket, String) -> Unit, String>>(
+            Triple("another prologue", { s, _ -> eq(handshakeOnly(s, "tempus/1".toByteArray()), null, "the dialer gets no session either") }, "a sealed message did not open"),
+            Triple("the prologue with one more byte", { s, _ -> handshakeOnly(s, "tempus/2 ".toByteArray()) }, "a sealed message did not open"),
+            Triple("bytes that are no message 1", { s, _ -> s.getOutputStream().write(linkFrame("hello".repeat(8).toByteArray())); untilClosed(s) }, "a handshake message is too short"),
+            Triple("a message 1 of the right size, all zeros", { s, _ -> s.getOutputStream().write(linkFrame(ByteArray(10000))); untilClosed(s) }, "a sealed message did not open"),
+            Triple("a first sealed message that is not one", { s, _ ->
+                if (handshakeOnly(s) == null) throw AssertionError("no session")
+                s.getOutputStream().write(linkFrame(ByteArray(100) { 7 })); untilClosed(s)
+            }, "a sealed message did not open"),
+            // a dialer that closes straight after the handshake has sealed nothing: its key was never more than a claim
+            Triple("a close after the handshake", { s, _ -> if (handshakeOnly(s) == null) throw AssertionError("no session") }, "closed during the handshake"))
+        for ((name, act, reason) in cases) {
+            val out = served(act = act)
+            eq(Triple(out.what, out.stage, out.reason), Triple("handshake_failed", "handshake", reason), name)
+            eq(out.advert, null, name)
+        }
+        // a dialer that completes the handshake and then seals nothing: the listener's one bound covers that wait too
+        val silent = served(Settings(400, 3)) { s, _ -> if (handshakeOnly(s) == null) throw AssertionError("no session"); Thread.sleep(900) }
+        eq(silent.what to silent.stage, "timeout" to "handshake")
+        eq(asked, 0, "no handler was asked")
+    }
+    check("loopback: a listener with another prologue: the dialer cannot read message 2") {
+        java.net.ServerSocket(0).use { server ->
+            val t = Thread {
+                try { server.accept().use { s -> try { pqOpen(s, edge, System.nanoTime() + 3_000_000_000L, null, "tempus/1".toByteArray()) } catch (e: LinkRefused) { } } } catch (e: java.io.IOException) { }
+            }
+            t.start()
+            val out = dial("127.0.0.1:${server.localPort}", edge.pub, dialer, verifier(), Request.Sample("tempus_edge", 1), settings)
+            eq(out.what to out.stage, "handshake_failed" to "handshake", out.line())
+            t.join(5000)
         }
     }
     check("loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection") {
         val free = java.net.ServerSocket(0).use { it.localPort }
-        eq(dial("127.0.0.1:$free", dialer, verifier(), Request.Sample("tempus_edge", 1), settings).line(), "unreachable at=tls")
+        eq(dial("127.0.0.1:$free", edge.pub, dialer, verifier(), Request.Sample("tempus_edge", 1), settings).line(), "unreachable at=handshake")
         java.net.ServerSocket(0).use { silent ->
             val t0 = System.nanoTime()
-            val out = dial("127.0.0.1:${silent.localPort}", dialer, verifier(), Request.Sample("tempus_edge", 1), Settings(600, 3))
+            val out = dial("127.0.0.1:${silent.localPort}", edge.pub, dialer, verifier(), Request.Sample("tempus_edge", 1), Settings(600, 3))
             val ms = (System.nanoTime() - t0) / 1_000_000
-            eq(out.line(), "timeout at=tls")
+            eq(out.line(), "timeout at=handshake")
             if (ms < 500 || ms > 3000) throw AssertionError("the bound of 600 ms ended after $ms ms")
         }
     }
     check("loopback: a request this client cannot make is refused before anything is sent") {
-        for (bad in listOf<() -> Unit>({ dial("127.0.0.1:9", dialer, verifier(), Request.Sample("tempus_edge", 4), settings) },
-            { dial("127.0.0.1:9", dialer, verifier(), Request.Sample("tempus_node", 1), settings) },
-            { dial("127.0.0.1:9", dialer, verifier(), Request.Call(ByteArray(17), "m", "f", emptyList()), settings) })) {
+        for (bad in listOf<() -> Unit>({ dial("127.0.0.1:9", edge.pub, dialer, verifier(), Request.Sample("tempus_edge", 4), settings) },
+            { dial("127.0.0.1:9", edge.pub, dialer, verifier(), Request.Sample("tempus_node", 1), settings) },
+            { dial("127.0.0.1:9", edge.pub, dialer, verifier(), Request.Call(ByteArray(17), "m", "f", emptyList()), settings) })) {
             try { bad(); throw AssertionError("not refused") } catch (e: IllegalArgumentException) { }
         }
     }
@@ -664,18 +766,19 @@ private fun loopback(root: Path) {
 
 fun main(argv: Array<String>) {
     val root = Path.of(if (argv.isNotEmpty()) argv[0] else ".").toAbsolutePath().normalize()
-    val jdk = Runtime.version().feature()
-    val groups = javax.net.ssl.SSLContext.getInstance(TLS_VERSION).also { it.init(null, null, null) }.supportedSSLParameters.namedGroups?.toList() ?: emptyList()
-    if (TLS_GROUP !in groups) {
-        println("FAIL  this Java runtime (feature release $jdk) cannot offer the TLS key exchange group $TLS_GROUP, which a TEMPUS node requires")
+    if (argv.size < 2) { println("FAIL  usage: TestMainKt BEES_ROOT FIXTURE_CASES (build/fixture_cases.txt, which test/fixture_cases.py writes)"); exitProcess(1) }
+    val missing = OpenSsl.missing()
+    if (missing.isNotEmpty()) {
+        println("FAIL  $missing")
         exitProcess(1)
     }
+    val cases = FixtureCases(Path.of(argv[1]))
     framesGolden(root)
     codec()
     termProfile()
-    identities(root)
-    admissionCases(root)
-    loopback(root)
+    identities(cases, Path.of(argv[1]).toAbsolutePath().resolveSibling("kotlin_made.txt"))
+    admissionCases(root, cases)
+    loopback()
     println("[kotlin client tests] $passed passed, $failed failed")
     exitProcess(if (failed == 0) 0 else 1)
 }

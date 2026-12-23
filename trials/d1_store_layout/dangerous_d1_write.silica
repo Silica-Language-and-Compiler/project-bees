@@ -1,6 +1,6 @@
 // D1: the values of cases.py written through the hosted (:store) carrier; the backing it leaves is compared with the packer's image.
 use bees_reporter;
-use carrier;
+use Carrier;
 use wireframe;
 use wire_etf;
 use storelog;
@@ -122,7 +122,7 @@ fn owner(msg: (:link_up, string) | (:log, int64, int64, int64) | (:tx_credit, in
 fn main() -> int64 {
     sequence proc[concurrency, device_io]
         _: atom <- bees_reporter@start();
-        _: atom <- say_n("mtu ", carrier@mtu((:store)));
+        _: atom <- say_n("mtu ", Carrier@mtu((:store)));
         car: dangerous_actor_ref <- spawn_dangerous_carrier(journal, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         own: actor_ref <- spawn({ car: car, n: 0 }, owner, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         _: boolean <- cast(car, (:open, own, "") impl ActorMessage {});

@@ -26,7 +26,7 @@ module bees_trust_frame;
 use bees_atoms;
 use wire_etf;
 use wireframe;
-use carrier;
+use Carrier;
 
 export check/3;
 export span/2;
@@ -398,7 +398,7 @@ fn first_segment(xs: List[string, mem(normal)]) -> string {
 }
 fn frame4(body: string) -> string {
     sequence
-        segs: List[string, mem(normal)] <- wireframe@frame(body, carrier@mtu((:tcp)), carrier@boundaries((:tcp)));
+        segs: List[string, mem(normal)] <- wireframe@frame(body, Carrier@mtu((:tcp)), Carrier@boundaries((:tcp)));
         s: string <- first_segment(segs)
     produces pure s end
 }

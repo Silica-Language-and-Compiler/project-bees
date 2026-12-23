@@ -1,7 +1,14 @@
 // T5 link trial, a DIALER: it dials its listener once per step, one step after the other's outcome, each time with the
-// values step_of(k) names (whose advert, which token, which whitelist, which current kid, which signer), sends one
-// `sample` request, and prints what its connection told it. The entry's own role file gives port(), steps(), step_of/1,
-// certfile() and keyfile(): the ONE credential of the process (the engine keeps one per profile and role).
+// values step_of names (whose advert, which token, which whitelist, which current kid, which key it dials), sends one
+// `sample` request, and prints what its connection told it.
+//   arguments: PORT PAIR HANDLE PUB ID LISTENER_PUB LISTENER_ID PRODUCER_PUB NOW TOK_A TOK_B TOK_C TOK_D OTHER_PUB OTHER_ID OTHER_TOK
+//     PAIR 1: this node is an edge. TOK_A its good tempus_edge token, TOK_B a tempus_bridge token for it, TOK_C a token
+//             under the old kid, TOK_D an expired token; OTHER_* another edge's key, id and token
+//     PAIR 2: this node is a bridge whose peer id the listener's whitelist holds. TOK_A its tempus_bridge token, TOK_B a
+//             tempus_edge token for it
+//$ DV = { port: string, pair: int64, hid: int64, pub: string, id: string, lpub: string, lid: string, ppub: string, now: int64, ta: string, tb: string, tc: string, td: string, opub: string, oid: string, otok: string }
+//$ DST = { v: $DV$, kp: actor_ref, step: int64 }
+//$ STEP = { id: string, pub: string, tok: string, wl: string, kid: string, key: string, what: string }
 fn outcome(op: int64, s1: string) -> string {
     case op of {
         60 -> concat("a reply, frame kind ", num(bees_tempus_frame@kind(s1)));
@@ -11,22 +18,45 @@ fn outcome(op: int64, s1: string) -> string {
         _: int64 -> "?"
     }
 }
-fn run_step(st: { e: dangerous_actor_ref, r: dangerous_actor_ref, sig: actor_ref, sig2: actor_ref, step: int64 }, me: actor_ref, k: int64) -> int64 {
-    case k > steps() of {
+fn steps(v: $DV$) -> int64 { case v.pair == 1 of { true -> 8; false -> 2 } }
+fn s(v: $DV$, tok: string, wl: string, kid: string, what: string) -> $STEP$ {
+    { id: v.id, pub: v.pub, tok: tok, wl: wl, kid: kid, key: v.lpub, what: what }
+}
+fn step_of(v: $DV$, k: int64) -> $STEP$ {
+    wl: string <- bees_trust_frame@hex(v.lid);
+    case v.pair == 1 of {
+        true -> case k of {
+            1 -> s(v, v.ta, wl, "k1", "an edge with a good token");
+            2 -> { id: v.oid, pub: v.opub, tok: v.otok, wl: wl, kid: "k1", key: v.lpub, what: "another peer's advert on this node's connection (a relay in the middle)" };
+            3 -> s(v, v.tb, wl, "k1", "a tempus_bridge token for a peer id the listener's whitelist does not hold");
+            4 -> s(v, v.tc, wl, "k1", "a token under the old kid");
+            5 -> s(v, v.td, wl, "k1", "an expired token");
+            6 -> { id: v.id, pub: v.pub, tok: v.ta, wl: wl, kid: "k1", key: v.opub, what: "the listener's address dialed with another node's key" };
+            7 -> s(v, v.ta, "", "k1", "this node's whitelist is empty: the listener's sentinel token is not acceptable");
+            _: int64 -> s(v, v.ta, wl, "k9", "this node's current kid is k9: the listener's token is under another kid")
+        };
+        false -> case k of {
+            1 -> s(v, v.ta, wl, "k1", "a bridge with a tempus_bridge token and a whitelisted peer id");
+            _: int64 -> s(v, v.tb, wl, "k1", "a whitelisted peer id with a tempus_edge token")
+        }
+    }
+}
+fn run_step(st: $DST$, me: actor_ref, k: int64) -> int64 {
+    case k > steps(st.v) of {
         true -> { sequence _: atom <- say("done") produces pure k end };
         false -> {
-            p: { i: int64, v: int64, wl: string, kid: string, alt: boolean, what: string } <- step_of(k);
-            c: $CFG$ <- mk_cfg(me, case p.alt of { true -> st.sig2; false -> st.sig }, st.e, st.r, p.i, p.v, p.wl, p.kid);
-            sp: string <- tempus_spec(certfile(), keyfile());
+            p: $STEP$ <- step_of(st.v, k);
+            mine: string <- advert_of(p.id, p.pub, "127.0.0.1:23719", p.tok);
+            c: $CFG$ <- mk_cfg(me, mine, p.tok, st.v.ppub, p.wl, p.kid, st.v.now);
             rq: string <- bees_tempus_frame@enc_sample(1, 1);
             sequence
                 _: atom <- say(concat(concat("step ", num(k)), concat(": ", p.what)));
-                _: boolean <- tempus_dial(c, concat("127.0.0.1:", port()), rq, k, sp, "2000", 2000)
+                _: boolean <- tempus_dial(c, concat("127.0.0.1:", st.v.port), p.key, rq, k, { keeper: st.kp, hid: st.v.hid }, 2000)
             produces pure k end
         }
     }
 }
-fn d_bees(st: { e: dangerous_actor_ref, r: dangerous_actor_ref, sig: actor_ref, sig2: actor_ref, step: int64 }, me: actor_ref, op: int64, s1: string, cid: int64) -> int64 {
+fn d_bees(st: $DST$, me: actor_ref, op: int64, s1: string, cid: int64) -> int64 {
     case op == 0 of {
         true -> run_step(st, me, 1);
         false -> case op == 60 or op == 61 or op == 62 or op == 65 of {
@@ -39,11 +69,11 @@ fn d_bees(st: { e: dangerous_actor_ref, r: dangerous_actor_ref, sig: actor_ref, 
         }
     }
 }
-fn ddrv(msg: $NM$, st: { e: dangerous_actor_ref, r: dangerous_actor_ref, sig: actor_ref, sig2: actor_ref, step: int64 }) -> (:no_reply, { e: dangerous_actor_ref, r: dangerous_actor_ref, sig: actor_ref, sig2: actor_ref, step: int64 }) {
+fn ddrv(msg: $NM$, st: $DST$) -> (:no_reply, $DST$) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         nxt: int64 <- case msg of {
-            (:accepted, _l: dangerous_actor_ref, _i: string) -> st.step;
+            (:accepted, _l: actor_ref, _i: string) -> st.step;
             (:link_up, _info: string) -> st.step;
             (:rx, _s: string) -> st.step;
             (:tx_credit, _n: int64) -> st.step;
@@ -51,17 +81,22 @@ fn ddrv(msg: $NM$, st: { e: dangerous_actor_ref, r: dangerous_actor_ref, sig: ac
             (:link_down, _w2: atom) -> st.step;
             (:bees, op: int64, s1: string, _s2: string, cid: int64, _m: int64, _who: actor_ref) -> d_bees(st, me, op, s1, cid)
         }
-    produces pure (:no_reply, { e: st.e, r: st.r, sig: st.sig, sig2: st.sig2, step: nxt }) end
+    produces pure (:no_reply, { v: st.v, kp: st.kp, step: nxt }) end
+}
+fn d_start(args: List[string, mem(normal)]) -> atom {
+    sequence proc[concurrency]
+        _: atom <- tempus_engine();
+        kp: actor_ref <- spawn({ size: tempus_keeper_size(), live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        v: $DV$ <- { port: arg(args, 0), pair: arg_num(arg(args, 1), 0, 0), hid: arg_num(arg(args, 2), 0, 0), pub: hx(arg(args, 3)), id: hx(arg(args, 4)), lpub: hx(arg(args, 5)), lid: hx(arg(args, 6)), ppub: hx(arg(args, 7)), now: arg_num(arg(args, 8), 0, 0), ta: hx(arg(args, 9)), tb: hx(arg(args, 10)), tc: hx(arg(args, 11)), td: hx(arg(args, 12)), opub: hx(arg(args, 13)), oid: hx(arg(args, 14)), otok: hx(arg(args, 15)) };
+        d: actor_ref <- spawn({ v: v, kp: kp, step: 0 }, ddrv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        _: boolean <- cast(d, (:bees, 0, "", "", 0, 0, d) impl ActorMessage {})
+    produces pure :ok end
 }
 fn main() -> int64 {
     sequence proc[concurrency, device_io]
+        args: List[string, mem(normal)] <- program_args();
         _: atom <- bees_reporter@start();
-        e: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_tempus_edge@ted, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        r: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_trust_edge@trnd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        sg: actor_ref <- tempus_signer(e, hx(tempus_ids@seed_hex(me_id())));
-        sg2: actor_ref <- tempus_signer(e, hx(tempus_ids@seed_hex(1)));
-        d: actor_ref <- spawn({ e: e, r: r, sig: sg, sig2: sg2, step: 0 }, ddrv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        _: boolean <- cast(d, (:bees, 0, "", "", 0, 0, d) impl ActorMessage {});
+        _: atom <- case is_new(args) of { true -> tempus_new_identity(); false -> d_start(args) };
         _: int64 <- wait_for_exit()
     produces pure 0 end
 }

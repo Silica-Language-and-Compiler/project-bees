@@ -68,12 +68,15 @@ import hashlib
 import math
 import struct
 
-KINDS = ("advert", "pop_challenge", "pop_response", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply",
-         "done")
+KINDS = ("advert", "key_rotated", "shuffle", "shuffle_reply", "sample", "sample_reply", "done")
 TYPES = ("tempus_edge", "tempus_bridge", "tempus_sentinel")
 AGE_MAX = 65535
 ENTRIES_MAX = 64          # the literal ceiling of entries in one frame
-FRAME_MAX = 131072
+FRAME_MAX = 1048576       # tempus/2: an entry carries an ML-KEM-1024 key and an ML-DSA-87 signature
+PUB_BYTES = 1568          # an ML-KEM-1024 encapsulation key: a peer's identity key
+SIG_BYTES = 4627          # an ML-DSA-87 signature: the producer's, the first bytes of a token
+TOKEN_MIN, TOKEN_MAX = SIG_BYTES + 1, SIG_BYTES + 2048
+VER = 2
 TEMPUS = "tempus"            # the profile tempus/1 uses: the default
 TERM = "term"                # every term the Silica codec carries
 TRUST = "trust"              # the part of TERM that TRUST carries: TRUST's call, cast and result frames
@@ -728,22 +731,22 @@ def _bin(m, key, lo, hi, text):
 def check_descriptor(d):
     _check_keys(d, ("id", "pub", "addr", "token"), "descriptor")
     _bin(d, "id", 64, 64, "id is not 64 bytes")
-    _bin(d, "pub", 32, 32, "pub is not 32 bytes")
+    _bin(d, "pub", PUB_BYTES, PUB_BYTES, "pub is not 1568 bytes")
     _bin(d, "addr", 3, 261, "addr is not 3 to 261 bytes")
-    _bin(d, "token", 65, 1024, "token is not 65 to 1024 bytes")
+    _bin(d, "token", TOKEN_MIN, TOKEN_MAX, "token is not 4628 to 6675 bytes")
     return d
 
 def read_token(token):
     """The structure and bounds of a token: (fields, payload, signature). The signature is NOT verified here."""
-    if not 65 <= len(token) <= 1024:
-        raise Refused("token is not 65 to 1024 bytes")
-    sig, payload = token[:64], token[64:]
+    if not TOKEN_MIN <= len(token) <= TOKEN_MAX:
+        raise Refused("token is not 4628 to 6675 bytes")
+    sig, payload = token[:SIG_BYTES], token[SIG_BYTES:]
     m = etf_decode(payload, depth_max=2)
     if not isinstance(m, dict) or len(m) != 5:
         raise Refused("the token is not a map of five keys")
     _check_keys(m, ("kid", "sub", "typ", "nbf", "exp"), "token")
     kid = _bin(m, "kid", 1, 64, "kid is not 1 to 64 bytes")
-    sub = _bin(m, "sub", 32, 32, "sub is not 32 bytes")
+    sub = _bin(m, "sub", PUB_BYTES, PUB_BYTES, "sub is not 1568 bytes")
     typ, nbf, exp = m[Atom("typ")], m[Atom("nbf")], m[Atom("exp")]
     if not isinstance(typ, Atom) or typ not in TYPES:
         raise Refused("typ is not a peer type")
@@ -763,15 +766,7 @@ def _typ(store):
 
 
 def advert(d):
-    return etf_encode({Atom("t"): Atom("advert"), Atom("ver"): 1, Atom("d"): d})
-
-
-def challenge(nonce):
-    return etf_encode({Atom("t"): Atom("pop_challenge"), Atom("nonce"): bytes(nonce)})
-
-
-def response(sig):
-    return etf_encode({Atom("t"): Atom("pop_response"), Atom("sig"): bytes(sig)})
+    return etf_encode({Atom("t"): Atom("advert"), Atom("ver"): VER, Atom("d"): d})
 
 
 def key_rotated(kid):
@@ -815,15 +810,9 @@ def read_body(body, shuffle_length):
     kind = str(t)
     if kind == "advert":
         _check_keys(m, ("t", "ver", "d"), kind)
-        if m[Atom("ver")] != 1:
-            raise Refused("ver is not 1")
+        if m[Atom("ver")] != VER:
+            raise Refused("ver is not 2")
         return kind, {"d": check_descriptor(m[Atom("d")])}
-    if kind == "pop_challenge":
-        _check_keys(m, ("t", "nonce"), kind)
-        return kind, {"nonce": _bin(m, "nonce", 32, 32, "nonce is not 32 bytes")}
-    if kind == "pop_response":
-        _check_keys(m, ("t", "sig"), kind)
-        return kind, {"sig": _bin(m, "sig", 64, 64, "sig is not 64 bytes")}
     if kind == "key_rotated":
         _check_keys(m, ("t", "kid"), kind)
         return kind, {"kid": _bin(m, "kid", 1, 64, "kid is not 1 to 64 bytes")}
@@ -930,7 +919,7 @@ NODE_ATOMS = frozenset((
     "a", "addr", "advert", "age", "args", "bad_tag", "bad_variant", "bad_version", "call", "cast", "closed",
     "connect_failed", "d", "deadline_ms", "dns_error", "done", "duplicate_field", "entries", "erlang", "error", "exp",
     "f", "goaway", "hello", "id", "key_rotated", "kid", "m", "missing_field", "n", "nbf", "nonce", "ok", "opts",
-    "out_of_range", "pop_challenge", "pop_response", "protocol_error", "pub", "req_id", "result", "sample",
+    "out_of_range", "protocol_error", "pub", "req_id", "result", "sample",
     "sample_reply", "server_not_pinned", "shuffle", "shuffle_reply", "sig", "store", "sub", "t", "tempus_bridge",
     "tempus_edge", "tempus_sentinel", "timeout", "token", "token_issue", "token_present", "too_deep", "too_large",
     "too_long", "trailing_bytes", "truncated", "typ", "unknown_atom", "unknown_field", "unsupported", "value", "ver"))

@@ -2,9 +2,9 @@
 //! through gossip dials the address the client advertises. The same admission runs, then ONE request is read and
 //! answered.
 use crate::admission::{Identity, Outcome, Verifier};
-use crate::client::{admit, check_entries, end, end_read, tls_checks, State};
+use crate::client::{admit, check_entries, end, end_read, no_session, rotated_or, State};
 use crate::frames::{self, frame, read_any, Descriptor, Entry, Frame};
-use crate::tls::{Conn, ReadResult, TlsContext};
+use crate::wire::{Conn, ReadResult};
 use crate::Fault;
 use std::collections::BTreeMap;
 use std::net::{TcpListener, TcpStream};
@@ -55,8 +55,6 @@ pub struct ListenOptions {
     pub timeout: Duration,
     pub shuffle_length: usize,
     pub verify_entries: bool,
-    /// A fixed challenge nonce per connection number, for a test; None takes each from the secure random source.
-    pub nonce: Option<Box<dyn Fn(usize) -> Vec<u8> + Send + Sync>>,
     /// Called with each connection's outcome, in accept order.
     pub on_outcome: Option<Box<OnOutcome>>,
 }
@@ -74,15 +72,16 @@ struct Inner {
     verifier: Verifier,
     handler: Box<Handler>,
     options: ListenOptions,
-    context: TlsContext,
     address: String,
     shared: Mutex<Shared>,
     changed: Condvar,
 }
 
 /// A thread accepts connections, and each connection, in its own thread, is admitted, has ONE request read, and is
-/// answered by the handler. Every connection ends as one Outcome, kept in accept order. Any self-signed Ed25519
-/// certificate passes the handshake, and admission decides.
+/// answered by the handler. Every connection ends as one Outcome, kept in accept order. A peer with any ML-KEM-1024
+/// key can complete the handshake; admission decides. The dialer's key, which message 1 of the handshake carries, is a
+/// claim until the dialer's first sealed message has opened: that message is read before the key is treated as the
+/// peer's and before anything is sent.
 pub struct Listener {
     inner: Arc<Inner>,
     socket: Option<TcpListener>,
@@ -90,14 +89,13 @@ pub struct Listener {
 
 impl Listener {
     pub fn new(identity: Identity, verifier: Verifier, options: ListenOptions, handler: Box<Handler>) -> Result<Listener, Fault> {
-        let context = TlsContext::new(true, &identity.key, &identity.cert_der, "ed25519", true, false)?;
         let socket = TcpListener::bind((options.host.as_str(), options.port))
             .map_err(|e| Fault(format!("cannot listen on {}:{} ({})", options.host, options.port, e)))?;
         let port = socket.local_addr().map(|a| a.port()).unwrap_or(options.port);
         let address = format!("{}:{}", options.host, port);
         socket.set_nonblocking(true).map_err(|_| Fault::new("the listener could not be set up"))?;
         let shared = Shared { done: BTreeMap::new(), reported: 0, stopping: false, running: 0, accepting: false };
-        Ok(Listener { inner: Arc::new(Inner { identity, verifier, handler, options, context, address, shared: Mutex::new(shared),
+        Ok(Listener { inner: Arc::new(Inner { identity, verifier, handler, options, address, shared: Mutex::new(shared),
                                               changed: Condvar::new() }), socket: Some(socket) })
     }
 
@@ -183,31 +181,21 @@ fn accept_loop(inner: Arc<Inner>, socket: TcpListener) {
 fn serve(inner: &Inner, stream: TcpStream, index: usize) -> Outcome {
     let deadline = Instant::now() + inner.options.timeout;
     let mut state = State::default();
-    let mut conn = match Conn::new(&inner.context, stream, true, deadline) {
+    let mut conn = match Conn::open(stream, &inner.identity.key, &inner.identity.token, true, deadline, None) {
         Ok(c) => c,
-        Err(e) => return Outcome::new("tls_failed", "tls", &e.0),
-    };
-    if let Some(failed) = conn.handshake() {
-        conn.close();
-        return match failed {
-            ReadResult::Timeout => Outcome::new("timeout", "tls", ""),
-            ReadResult::TlsFailed(why) => Outcome::new("tls_failed", "tls", &why),
-            _ => Outcome::new("tls_failed", "tls", "closed during the handshake"),
-        };
-    }
-    let cert_der = match tls_checks(&conn) {
-        Ok(der) => der,
-        Err(why) => return end(&mut conn, "refused", "tls", &state, &why.0),
+        Err(why) => return no_session(why),
     };
     let addr = inner.identity.addr.clone().unwrap_or_else(|| inner.address.clone());
-    let nonce = inner.options.nonce.as_ref().map(|f| f(index));
-    if let Err(out) = admit(&mut conn, &inner.identity, Some(&addr), &inner.verifier, nonce, &cert_der, &mut state,
-                            inner.options.shuffle_length, None) {
+    if let Err(out) = admit(&mut conn, &inner.identity, Some(&addr), &inner.verifier, &mut state, inner.options.shuffle_length, None) {
         return out;
     }
     let body = match conn.read() {
         ReadResult::Frame(body) => body,
         other => return end_read(&mut conn, other, "request", &state),
+    };
+    let body = match rotated_or(&mut conn, body, "request", &state) {
+        Ok(b) => b,
+        Err(out) => return out,
     };
     let judged = read_any(&body, inner.options.shuffle_length).and_then(|f| {
         if inner.options.verify_entries {

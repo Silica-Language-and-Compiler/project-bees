@@ -1,4 +1,4 @@
-[bees] TEST ONLY: no authentication, no encryption on this transport (127.0.0.1); TRUST's TLS is not built yet
+[bees] TEST ONLY: no authentication, no encryption on this transport (127.0.0.1)
 [bees audit] unlisted node, link closed x@127.0.0.1 -1
 [bees audit] link down, proxies ended; reason closed 0
 [bees audit] frames delivered - 0

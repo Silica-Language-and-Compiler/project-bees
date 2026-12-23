@@ -269,6 +269,13 @@ def prepare(leaf, root=ROOT, stdlib=None, cc=None, extra=(), actors=ACTORS, tpm_
         for d in sorted(os.listdir(pack)):
             folders[d] = os.path.join(pack, d)
     cc = cc or os.environ.get("CC") or "cc"
+    # Nothing is written through a symbolic link: a leaf whose dangerous_exposure_source (or a folder of it) is a link
+    # to a shared directory would have its sidecars and archives written there, over that directory's own files (a
+    # leaf of the TLS form links native/dangerous_exposure_source, whose `sockets` is the language's stdlib folder).
+    for d in [des, os.path.join(des, "lib")] + [os.path.join(des, f) for f in sorted(folders)]:
+        if os.path.islink(d):
+            return ["%s is a symbolic link: a leaf that uses PQC_encrypt has a dangerous_exposure_source directory of "
+                    "its own (remove the link; the directory is made here)" % d], notes
     os.makedirs(os.path.join(des, "lib"), exist_ok=True)
     for folder, src in sorted(folders.items()):
         os.makedirs(os.path.join(des, folder), exist_ok=True)

@@ -1,4 +1,4 @@
-// BEES TEMPUS (T2): the tempus/1 frames (development-plan/tempus-design.md sections 4, 5 and 8). Pure functions over byte
+// BEES TEMPUS (T2): the tempus/2 frames (development-plan/tempus-design.md sections 4, 5 and 8). Pure functions over byte
 // strings; nothing here touches a carrier, a key or a clock. A frame body is one ETF map (the 4-byte length around it is
 // wireframe's, as in TRUST). Every message has at most four keys and every nested map at most four, so the language's own
 // decode((:etf), ...) reads a whole body into a typed record (SD-37 limits a decoded record to four fields on Apple Silicon)
@@ -11,16 +11,17 @@
 // checks every bound of section 8. Unknown or missing keys are refused by the language (the record type is exact).
 // Every dec_ answers { ok, why, ... }: why is "" or the reason in words, for the audit line; a refused frame yields nothing else.
 //
-// The nesting limit (ruling NQ-28 of 2026-11-30; design section 8). A frame of tempus/1 is nested at most 6, a literal.
+// The nesting limit (ruling NQ-28 of 2026-11-30; design section 8). A frame of TEMPUS's own kinds is nested at most 6, a literal.
 // TRUST's frames (call, cast, result) are nested at most the node's configured term_depth_max, whose literal ceiling is
 // depth_max() (128, TRUST's). The walk runs before `t` is known, so kind(body) walks with 6 and, only when that walk
 // says too_deep, walks again with the ceiling and takes the frame only when its `t` is call, cast or result: a
-// tempus/1 frame nested deeper than 6 stays refused. kind_at(body, dmax) is the same with a configured limit in place
+// frame of TEMPUS's own kinds nested deeper than 6 stays refused. kind_at(body, dmax) is the same with a configured limit in place
 // of the ceiling (dmax below 6 bounds TRUST's frames below 6): the node part calls it for every call and cast before
 // anything is decoded (src/tempus/bees_tempus_node.part: tn_rq_call) and for a result its own call brought back.
 // why_refused and why_refused_at say why kind and kind_at answered 0.
 //
-// Kinds: 1 advert, 2 pop_challenge, 3 pop_response, 4 key_rotated, 5 shuffle, 6 shuffle_reply, 7 sample, 8 sample_reply,
+// Kinds: 1 advert, 4 key_rotated (2 and 3 were pop_challenge and pop_response of tempus/1: tempus/2 has no proof of
+// possession beside its handshake, roadmap D60), 5 shuffle, 6 shuffle_reply, 7 sample, 8 sample_reply,
 // 11 done, 12 call, 13 cast, 14 result (TRUST's frames: bees_trust_frame reads them), 0 refused. 9 and 10 are not kinds
 // of this unit: they were the test-only tick and clock frames, which no unit of src/tempus reads or writes any more
 // (owner's ruling of 2026-11-20; they are in src/tempus_test/bees_tempus_test.silica, a unit only a test program
@@ -31,7 +32,12 @@
 // A descriptor is { addr, id, pub, token }. In a view (bees_tempus_view) an entry's `d` is the descriptor's own ETF bytes
 // (desc_bytes), so the view stays opaque and a frame is built from a view without a second representation.
 //
-// The token (ruled 2026-11-18, design OQ-7): 64 signature bytes, then the payload, the ETF map
+// SIZES (tempus/2): a peer's `pub` is its ML-KEM-1024 public key, 1568 bytes, and its id the SHA-512 of that. A token is
+// the producer's ML-DSA-87 signature, 4627 bytes, then the payload; the payload holds `sub`, the 1568-byte key, so a
+// token is 4628 to 6675 bytes (a payload of at most 2048) and a descriptor about 8.6 KB. A frame of entries_max()
+// descriptors is about 560 KB, so a frame may be 1048576 bytes (frame_max; it was 131072 with Ed25519's sizes).
+//
+// The token (ruled 2026-11-18, design OQ-7; the sizes of 2026-12-21): 4627 signature bytes, then the payload, the ETF map
 // #{exp, kid, nbf, sub, typ}. tok(token) reads its structure and bounds only; whether the signature is the producer's is
 // admission's question (T4), which signs nothing here and verifies over tok().payload exactly as received.
 module bees_tempus_frame;
@@ -51,8 +57,6 @@ export desc_ok/1;
 export desc_bytes/1;
 export desc_of/1;
 export enc_advert/1;
-export enc_challenge/1;
-export enc_response/1;
 export enc_rotated/1;
 export enc_entries/3;
 export enc_sample/2;
@@ -64,14 +68,14 @@ export dec_sample/2;
 export dec_done/1;
 export tok/1;
 export entries_max/0;
+export frame_max/0;
 
 fn entries_max() -> int64 { 64 }
+fn frame_max() -> int64 { 1048576 }
 
 // ---- kinds and stores ----
 fn kind_of(a: atom) -> int64 {
     case a == bees_atoms@a_advert() of { true -> 1; false ->
-    case a == bees_atoms@a_pop_challenge() of { true -> 2; false ->
-    case a == bees_atoms@a_pop_response() of { true -> 3; false ->
     case a == bees_atoms@a_key_rotated() of { true -> 4; false ->
     case a == bees_atoms@a_shuffle() of { true -> 5; false ->
     case a == bees_atoms@a_shuffle_reply() of { true -> 6; false ->
@@ -80,13 +84,11 @@ fn kind_of(a: atom) -> int64 {
     case a == bees_atoms@a_done() of { true -> 11; false ->
     case a == bees_atoms@a_call() of { true -> 12; false ->
     case a == bees_atoms@a_cast() of { true -> 13; false ->
-    case a == bees_atoms@a_result() of { true -> 14; false -> 0 } } } } } } } } } } } }
+    case a == bees_atoms@a_result() of { true -> 14; false -> 0 } } } } } } } } } }
 }
 fn kind_atom(k: int64) -> atom {
     case k of {
         1 -> bees_atoms@a_advert();
-        2 -> bees_atoms@a_pop_challenge();
-        3 -> bees_atoms@a_pop_response();
         4 -> bees_atoms@a_key_rotated();
         5 -> bees_atoms@a_shuffle();
         6 -> bees_atoms@a_shuffle_reply();
@@ -120,12 +122,12 @@ fn t_kind(body: string) -> int64 {
 fn kind_within(body: string, k: int64, dmax: int64) -> int64 {
     case rpc(k) and dmax < 6 of {
         false -> k;
-        true -> case bees_trust_frame@check(body, dmax, 131072) == 0 of { true -> k; false -> 0 }
+        true -> case bees_trust_frame@check(body, dmax, 1048576) == 0 of { true -> k; false -> 0 }
     }
 }
 // a frame the walk with 6 refused as too deep: taken only when the walk with dmax passes and it is a call, cast or result
 fn kind_deep(body: string, dmax: int64) -> int64 {
-    case bees_trust_frame@check(body, under_ceiling(dmax), 131072) == 0 of {
+    case bees_trust_frame@check(body, under_ceiling(dmax), 1048576) == 0 of {
         false -> 0;
         true -> { k: int64 <- t_kind(body); case rpc(k) of { true -> k; false -> 0 } }
     }
@@ -133,7 +135,7 @@ fn kind_deep(body: string, dmax: int64) -> int64 {
 // the kind of a body under the nesting limit dmax for TRUST's frames (6 for every other frame), 0 when its structure
 // is refused or its t is not a kind
 fn kind_at(body: string, dmax: int64) -> int64 {
-    c: int64 <- bees_trust_frame@check(body, 6, 131072);
+    c: int64 <- bees_trust_frame@check(body, 6, 1048576);
     case c == 0 of {
         true -> kind_within(body, t_kind(body), dmax);
         false -> case c == 6 and dmax > 6 of { true -> kind_deep(body, dmax); false -> 0 }
@@ -145,7 +147,7 @@ fn t_ext(r: (:ok, atom) | (:rejected, atom)) -> boolean {
     case r of { (:ok, a: atom) -> kind_of(a) == 0; (:rejected, _w: atom) -> false }
 }
 fn ext_request(body: string) -> boolean {
-    c: int64 <- bees_trust_frame@check(body, 6, 131072);
+    c: int64 <- bees_trust_frame@check(body, 6, 1048576);
     case c == 0 of {
         false -> false;
         true -> {
@@ -155,23 +157,23 @@ fn ext_request(body: string) -> boolean {
         }
     }
 }
-// why kind_at(body, dmax) answered 0, in words: the walk's reason, or "unknown kind". A frame of tempus/1 nested deeper
+// why kind_at(body, dmax) answered 0, in words: the walk's reason, or "unknown kind". A frame of TEMPUS's own kinds nested deeper
 // than 6, and a call, cast or result nested deeper than dmax, are too_deep.
 fn why_deep(body: string, dmax: int64) -> string {
-    c: int64 <- bees_trust_frame@check(body, under_ceiling(dmax), 131072);
+    c: int64 <- bees_trust_frame@check(body, under_ceiling(dmax), 1048576);
     case c == 0 of {
         true -> bees_atoms@spelling(bees_trust_frame@reason(6));
         false -> bees_atoms@spelling(bees_trust_frame@reason(c))
     }
 }
 fn why_within(body: string, dmax: int64) -> string {
-    case rpc(t_kind(body)) and dmax < 6 and bees_trust_frame@check(body, dmax, 131072) != 0 of {
-        true -> bees_atoms@spelling(bees_trust_frame@reason(bees_trust_frame@check(body, dmax, 131072)));
+    case rpc(t_kind(body)) and dmax < 6 and bees_trust_frame@check(body, dmax, 1048576) != 0 of {
+        true -> bees_atoms@spelling(bees_trust_frame@reason(bees_trust_frame@check(body, dmax, 1048576)));
         false -> "unknown kind"
     }
 }
 fn why_refused_at(body: string, dmax: int64) -> string {
-    c: int64 <- bees_trust_frame@check(body, 6, 131072);
+    c: int64 <- bees_trust_frame@check(body, 6, 1048576);
     case c == 0 of {
         true -> why_within(body, dmax);
         false -> case c == 6 and dmax > 6 of {
@@ -189,9 +191,9 @@ fn blank() -> { addr: string, id: string, pub: string, token: string } { desc(""
 // the bounds of section 8: "" or what is wrong
 fn desc_why(d: { addr: string, id: string, pub: string, token: string }) -> string {
     case length_bytes(d.id) != 64 of { true -> "id is not 64 bytes"; false ->
-    case length_bytes(d.pub) != 32 of { true -> "pub is not 32 bytes"; false ->
+    case length_bytes(d.pub) != 1568 of { true -> "pub is not 1568 bytes"; false ->
     case length_bytes(d.addr) < 3 or length_bytes(d.addr) > 261 of { true -> "addr is not 3 to 261 bytes"; false ->
-    case length_bytes(d.token) < 65 or length_bytes(d.token) > 1024 of { true -> "token is not 65 to 1024 bytes"; false -> "" } } } }
+    case length_bytes(d.token) < 4628 or length_bytes(d.token) > 6675 of { true -> "token is not 4628 to 6675 bytes"; false -> "" } } } }
 }
 fn desc_ok(d: { addr: string, id: string, pub: string, token: string }) -> boolean { length_bytes(desc_why(d)) == 0 }
 fn desc_bytes(d: { addr: string, id: string, pub: string, token: string }) -> string {
@@ -208,7 +210,7 @@ fn desc_read(r: (:ok, { addr: string, id: string, pub: string, token: string }) 
 // the descriptor held in a view entry's d
 fn desc_of(raw: string) -> { ok: boolean, d: { addr: string, id: string, pub: string, token: string } } {
     sequence proc[mem(normal), transport]
-        r: (:ok, { addr: string, id: string, pub: string, token: string }) | (:rejected, atom) <- decode((:etf), raw, { max_bytes: 2048, max_depth: 2, max_length: 1024 })
+        r: (:ok, { addr: string, id: string, pub: string, token: string }) | (:rejected, atom) <- decode((:etf), raw, { max_bytes: 16384, max_depth: 2, max_length: 8192 })
     produces pure desc_read(r) end
 }
 
@@ -216,21 +218,7 @@ fn desc_of(raw: string) -> { ok: boolean, d: { addr: string, id: string, pub: st
 fn enc_advert(d: { addr: string, id: string, pub: string, token: string }) -> string {
     sequence proc[mem(normal), transport]
         t: atom <- kind_atom(1);
-        m: { d: { addr: string, id: string, pub: string, token: string }, t: atom, ver: int64 } <- { d: d, t: t, ver: 1 };
-        s: string <- encode((:etf), m)
-    produces pure s end
-}
-fn enc_challenge(nonce: string) -> string {
-    sequence proc[mem(normal), transport]
-        t: atom <- kind_atom(2);
-        m: { nonce: string, t: atom } <- { nonce: nonce, t: t };
-        s: string <- encode((:etf), m)
-    produces pure s end
-}
-fn enc_response(sig: string) -> string {
-    sequence proc[mem(normal), transport]
-        t: atom <- kind_atom(3);
-        m: { sig: string, t: atom } <- { sig: sig, t: t };
+        m: { d: { addr: string, id: string, pub: string, token: string }, t: atom, ver: int64 } <- { d: d, t: t, ver: 2 };
         s: string <- encode((:etf), m)
     produces pure s end
 }
@@ -308,7 +296,7 @@ fn advert_read(r: (:ok, { d: { addr: string, id: string, pub: string, token: str
         (:rejected, w: atom) -> { ok: false, why: said(w), d: blank() };
         (:ok, m: { d: { addr: string, id: string, pub: string, token: string }, t: atom, ver: int64 }) -> {
             dw: string <- desc_why(m.d);
-            w: string <- case kind_of(m.t) != 1 of { true -> "not an advert"; false -> case m.ver != 1 of { true -> "ver is not 1"; false -> dw } };
+            w: string <- case kind_of(m.t) != 1 of { true -> "not an advert"; false -> case m.ver != 2 of { true -> "ver is not 2"; false -> dw } };
             case length_bytes(w) == 0 of {
                 true -> { ok: true, why: "", d: m.d };
                 false -> { ok: false, why: w, d: blank() }
@@ -318,7 +306,7 @@ fn advert_read(r: (:ok, { d: { addr: string, id: string, pub: string, token: str
 }
 fn dec_advert(body: string) -> { ok: boolean, why: string, d: { addr: string, id: string, pub: string, token: string } } {
     sequence proc[mem(normal), transport]
-        r: (:ok, { d: { addr: string, id: string, pub: string, token: string }, t: atom, ver: int64 }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 4096, max_depth: 3, max_length: 1024 })
+        r: (:ok, { d: { addr: string, id: string, pub: string, token: string }, t: atom, ver: int64 }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 16384, max_depth: 3, max_length: 8192 })
     produces pure advert_read(r) end
 }
 fn field_answer(ok: boolean, why: string, v: string) -> { ok: boolean, why: string, v: string } { { ok: ok, why: why, v: v } }
@@ -332,44 +320,20 @@ fn field_checked(k: int64, t: atom, v: string, lo: int64, hi: int64, what: strin
         }
     }
 }
-fn nonce_read(r: (:ok, { nonce: string, t: atom }) | (:rejected, atom)) -> { ok: boolean, why: string, v: string } {
-    case r of {
-        (:rejected, w: atom) -> field_answer(false, said(w), "");
-        (:ok, m: { nonce: string, t: atom }) -> field_checked(2, m.t, m.nonce, 32, 32, "nonce is not 32 bytes")
-    }
-}
-fn sig_read(r: (:ok, { sig: string, t: atom }) | (:rejected, atom)) -> { ok: boolean, why: string, v: string } {
-    case r of {
-        (:rejected, w: atom) -> field_answer(false, said(w), "");
-        (:ok, m: { sig: string, t: atom }) -> field_checked(3, m.t, m.sig, 64, 64, "sig is not 64 bytes")
-    }
-}
 fn kid_read(r: (:ok, { kid: string, t: atom }) | (:rejected, atom)) -> { ok: boolean, why: string, v: string } {
     case r of {
         (:rejected, w: atom) -> field_answer(false, said(w), "");
         (:ok, m: { kid: string, t: atom }) -> field_checked(4, m.t, m.kid, 1, 64, "kid is not 1 to 64 bytes")
     }
 }
-fn dec_nonce(body: string) -> { ok: boolean, why: string, v: string } {
-    sequence proc[mem(normal), transport]
-        r: (:ok, { nonce: string, t: atom }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 128, max_depth: 2, max_length: 32 })
-    produces pure nonce_read(r) end
-}
-fn dec_sig(body: string) -> { ok: boolean, why: string, v: string } {
-    sequence proc[mem(normal), transport]
-        r: (:ok, { sig: string, t: atom }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 128, max_depth: 2, max_length: 64 })
-    produces pure sig_read(r) end
-}
 fn dec_kid(body: string) -> { ok: boolean, why: string, v: string } {
     sequence proc[mem(normal), transport]
         r: (:ok, { kid: string, t: atom }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 128, max_depth: 2, max_length: 64 })
     produces pure kid_read(r) end
 }
-// the one byte string of a pop_challenge (k 2: the nonce), a pop_response (3: the sig) or a key_rotated (4: the kid)
+// the one byte string of a key_rotated (k 4: the kid)
 fn dec_field(body: string, k: int64) -> { ok: boolean, why: string, v: string } {
     case k of {
-        2 -> dec_nonce(body);
-        3 -> dec_sig(body);
         4 -> dec_kid(body);
         _: int64 -> field_answer(false, "another kind", "")
     }
@@ -437,7 +401,7 @@ fn entries_read(r: (:ok, { entries: List[{ age: int64, d: { addr: string, id: st
 // a shuffle, a shuffle_reply or a sample_reply; count is the configured shuffle length (at most entries_max)
 fn dec_entries(body: string, count: int64) -> { ok: boolean, why: string, store: int64, entries: List[{ id: string, d: string, age: int64 }, mem(normal)] } {
     sequence proc[mem(normal), transport]
-        r: (:ok, { entries: List[{ age: int64, d: { addr: string, id: string, pub: string, token: string } }, mem(normal)], store: atom, t: atom }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 131072, max_depth: 5, max_length: 1024 })
+        r: (:ok, { entries: List[{ age: int64, d: { addr: string, id: string, pub: string, token: string } }, mem(normal)], store: atom, t: atom }) | (:rejected, atom) <- decode((:etf), body, { max_bytes: 1048576, max_depth: 5, max_length: 8192 })
     produces pure entries_read(r, count) end
 }
 fn sample_read(r: (:ok, { n: int64, store: atom, t: atom }) | (:rejected, atom), count: int64) -> { ok: boolean, why: string, store: int64, n: int64 } {
@@ -505,7 +469,7 @@ fn tok_fields(payload: string, sig: string) -> { ok: boolean, why: string, kid: 
     r_exp: (:ok, int64) | (:rejected, atom) <- bees_trust_frame@dec_int(bees_trust_frame@span(payload, "exp"));
     exp: int64 <- int_or(r_exp);
     w: string <- case length_bytes(kid) < 1 or length_bytes(kid) > 64 of { true -> "kid is not 1 to 64 bytes"; false ->
-        case length_bytes(sub) != 32 of { true -> "sub is not 32 bytes"; false ->
+        case length_bytes(sub) != 1568 of { true -> "sub is not 1568 bytes"; false ->
         case typ == 0 of { true -> "typ is not a peer type"; false ->
         case nbf < 0 or exp < 0 of { true -> "nbf or exp is not a time"; false ->
         case exp <= nbf of { true -> "exp is not after nbf"; false -> "" } } } } };
@@ -514,14 +478,14 @@ fn tok_fields(payload: string, sig: string) -> { ok: boolean, why: string, kid: 
         true -> { ok: true, why: "", kid: kid, sub: sub, typ: typ, nbf: nbf, exp: exp, payload: payload, sig: sig }
     }
 }
-// the structure and bounds of a token: 64 signature bytes, then a map of exactly kid, sub, typ, nbf, exp
+// the structure and bounds of a token: 4627 signature bytes, then a map of exactly kid, sub, typ, nbf, exp
 fn tok(token: string) -> { ok: boolean, why: string, kid: string, sub: string, typ: int64, nbf: int64, exp: int64, payload: string, sig: string } {
     n: int64 <- length_bytes(token);
-    case n < 65 or n > 1024 of {
-        true -> tok_bad("token is not 65 to 1024 bytes");
+    case n < 4628 or n > 6675 of {
+        true -> tok_bad("token is not 4628 to 6675 bytes");
         false -> {
-            sig: string <- bees_trust_frame@cut(token, 0, 64);
-            payload: string <- bees_trust_frame@cut(token, 64, n);
+            sig: string <- bees_trust_frame@cut(token, 0, 4627);
+            payload: string <- bees_trust_frame@cut(token, 4627, n);
             c: int64 <- bees_trust_frame@check(payload, 2, 0);
             case c != 0 of {
                 true -> tok_bad(bees_atoms@spelling(bees_trust_frame@reason(c)));

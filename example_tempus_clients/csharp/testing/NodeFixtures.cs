@@ -89,13 +89,13 @@ namespace Bees.Tempus.Testing
         public string Await(string pattern, long waitMs = 20000)
         {
             var rx = new Regex(pattern);
-            long until = Tls.NowMs() + waitMs;
+            long until = Wire.NowMs() + waitMs;
             lock (all)
             {
                 while (true)
                 {
                     for (int i = seen; i < all.Count; i++) if (rx.IsMatch(all[i])) { seen = i + 1; return all[i]; }
-                    long left = until - Tls.NowMs();
+                    long left = until - Wire.NowMs();
                     if (left <= 0) return null;
                     Monitor.Wait(all, (int)Math.Min(left, 200));
                 }
@@ -105,8 +105,8 @@ namespace Bees.Tempus.Testing
 
     public static class TestEnvironment
     {
-        /// <summary>TEST ONLY: the environment of a test node. The nonces are real random bytes.</summary>
+        /// <summary>TEST ONLY: the environment of a test node.</summary>
         public static NodeEnvironment Of(TestClock clock, ManualTimers timers, IEnumerable<long> draws, Lines lines) =>
-            new NodeEnvironment(clock.Seconds, timers, new LiteralDraws(draws), () => Crypto.RandomBytes(32), lines.Add);
+            new NodeEnvironment(clock.Seconds, timers, new LiteralDraws(draws), lines.Add);
     }
 }

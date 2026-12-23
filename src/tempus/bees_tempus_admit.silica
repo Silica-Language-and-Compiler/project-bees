@@ -5,19 +5,17 @@
 //   now is inside nbf - skew .. exp + skew, the end excluded (ruling, OQ-16; times in seconds)
 //   the token's sub is the descriptor's pub
 //   the token's typ is the store's type (`want`; 0 accepts any type: an advert, before the request names a store)
-// and then, by two key operations the caller has the edge do (dangerous_bees_tempus_verify):
+// and then, by two operations the caller asks of PQC_encrypt (bees_tempus_pq):
 //   the descriptor's id is the SHA-512 of its pub                                               (ruling, OQ-8)
-//   the token's signature is the producer's over the payload bytes as received                   (ruling, OQ-7)
+//   the token's signature is the producer's (ML-DSA-87) over the payload bytes as received       (ruling, OQ-7)
 // pre/5 answers "" and the two inputs of those operations, or the reason in words.
-// Proof of possession (ruling, OQ-9): the peer signs nonce || token with its own key; pop_input/4 is what the edge verifies.
+// There is no proof of possession beside the handshake: pqIK proves the peer holds the key its advert names (roadmap D60).
 module bees_tempus_admit;
 use bees_trust_frame;
 use bees_tempus_frame;
 
 export pre/5;
 export producer_input/3;
-export pop_message/2;
-export pop_input/4;
 export rotated/0;
 
 fn rotated() -> string { "key_rotated" }
@@ -64,9 +62,5 @@ fn pre(d: { addr: string, id: string, pub: string, token: string }, kid: string,
     }
 }
 fn cat(a: string, b: string) -> string { bees_trust_frame@cat2(a, b) }
-// what the edge verifies for the token: producer key || signature || payload
+// what is verified for the token: producer key || signature || payload (bees_tempus_pq@ask, op 1)
 fn producer_input(producer_pub: string, sig: string, payload: string) -> string { cat(producer_pub, cat(sig, payload)) }
-// what a peer signs to prove possession
-fn pop_message(nonce: string, token: string) -> string { cat(nonce, token) }
-// what the edge verifies for the proof: the peer's key || its signature || nonce || token
-fn pop_input(pub: string, sig: string, nonce: string, token: string) -> string { cat(pub, cat(sig, pop_message(nonce, token))) }

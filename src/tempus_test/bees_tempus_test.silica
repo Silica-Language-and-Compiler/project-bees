@@ -10,7 +10,7 @@
 //     clock_fail like a reading of the system clock;
 //   - a peer's `tick` frame is one tick of a store, answered `done` when the shuffle it started has ended.
 // Everything of the two frames is here: their atoms, their encoders (the clients of trials send them), their decoders,
-// and what is done with them. The node hands this actor every well-formed frame of no tempus/1 kind from an admitted peer
+// and what is done with them. The node hands this actor every well-formed frame of no tempus/2 kind from an admitted peer
 // and reads none of it.
 //
 // The safeguards (ruling OQ-20, kept): the node must listen on a loopback address (the node gives its own listen text
@@ -34,7 +34,7 @@
 //
 // The actor (tdrv): messages (:bees, op, s1, s2, n, m, who), state { node, on }.
 //   133  from the node, once, at its start: who the node, s1 its listen text
-//   68   from the node: an admitted peer's frame of no tempus/1 kind (s1 the body, s2 the peer's descriptor, n the
+//   68   from the node: an admitted peer's frame of no tempus/2 kind (s1 the body, s2 the peer's descriptor, n the
 //        accepted connection's number, who its connection actor, which is answered exactly once)
 //   131  from the node: the tick with tag n has ended (who: the connection actor)
 //   132  from the node: the reading with tag n is taken (who: the connection actor)

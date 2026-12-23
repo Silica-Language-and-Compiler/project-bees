@@ -1,7 +1,7 @@
 // The Term profile of the codec (the Silica codec's terms), the same checks and the same bytes as block B of the
 // Swift example's tests (example_tempus_clients/swift/test/tempus-client-tests/main.swift). Each byte string is what
 // term_to_binary/1 writes for the term. The Tempus profile must still neither write nor read anything outside
-// tempus/1, and the Trust profile, which TRUST's frames use, nothing outside TRUST's subset
+// tempus/2, and the Trust profile, which TRUST's frames use, nothing outside TRUST's subset
 // (src/trust/bees_trust_frame.silica, skip_tag).
 use std::collections::BTreeMap;
 use tempus::crypto::{hex, unhex};
@@ -114,12 +114,12 @@ fn term_profile_refusals() {
 
 #[test]
 fn tempus_profile_unchanged() {
-    assert!(etf_encode(&Term::Tuple(vec![int(1), int(2)])).is_err(), "a tuple has no tempus/1 form");
-    assert!(etf_encode(&Term::Float(1.5)).is_err(), "a float has no tempus/1 form");
-    assert_eq!(etf_decode(&h("83463ff8000000000000")).unwrap_err().0, "bad_tag", "the tempus/1 reader refuses a float");
-    assert_eq!(etf_decode(&h("836b0003010203")).unwrap_err().0, "bad_tag", "the tempus/1 reader refuses STRING_EXT");
+    assert!(etf_encode(&Term::Tuple(vec![int(1), int(2)])).is_err(), "a tuple has no tempus/2 form");
+    assert!(etf_encode(&Term::Float(1.5)).is_err(), "a float has no tempus/2 form");
+    assert_eq!(etf_decode(&h("83463ff8000000000000")).unwrap_err().0, "bad_tag", "the tempus/2 reader refuses a float");
+    assert_eq!(etf_decode(&h("836b0003010203")).unwrap_err().0, "bad_tag", "the tempus/2 reader refuses STRING_EXT");
     let pid = h(&format!("8358{}{}{}{}", "7703614062", "00000001", "00000000", "00000000"));
-    assert_eq!(etf_decode(&pid).unwrap_err().0, "unsupported", "the tempus/1 reader refuses a pid");
+    assert_eq!(etf_decode(&pid).unwrap_err().0, "unsupported", "the tempus/2 reader refuses a pid");
     // and the default reader is the Tempus profile
     assert_eq!(refusal(&pid, Profile::Tempus), "unsupported");
     assert_eq!(etf_encode(&Term::List(vec![int(1), int(2), int(3)])).unwrap(), h("836c000000036101610261036a"),
@@ -147,7 +147,7 @@ fn trust_frames_with_terms_of_any_shape() {
     fields.insert("value".to_string(), value);
     fields.insert("ver".to_string(), int(1));
     assert_eq!(read_any(&res, 3).unwrap(), Frame::Other { kind: "result".to_string(), fields }, "a result with a tuple value");
-    assert_eq!(read_body(&res, 3).unwrap_err().0, "bad_tag", "a result with a tuple value is still no tempus/1 frame");
+    assert_eq!(read_body(&res, 3).unwrap_err().0, "bad_tag", "a result with a tuple value is still no tempus/2 frame");
 }
 
 #[test]

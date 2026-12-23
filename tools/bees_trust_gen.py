@@ -53,19 +53,13 @@ program can run. Whether a node multiplexes is the application's choice at start
 session units already in OUT_DIR are left as they are (the trials' application-side tool, tools/bees_config_trust.py, writes
 them for a trial whose bees.config writes trust.session).
 
-The root unit: the BEES carrier edge (src/shim/bees_tcp_edge.part: carrier_new), the TLS link (src/shim/bees_trust_link_tls.part;
-TRUST is always TLS) and the TRUST node edge (src/shim/bees_trust_node.part: boot check, start, trpc, test helpers), then the
-role files; the same shape as tools/bees_edge_gen.py writes for BEAM mode, kept separate (D36). The session part
-(src/shim/bees_trust_mux.part) is pasted when the program is built with the session code: when lib/bees_trust_slots.silica is
-beside the root unit. `--use UNIT` adds `use UNIT;` (the application's own units, as the trials' bees_trust_conf).
-
-`--link pq` (before the name; `--link tls` is the default): the node's links are PQNoise session links
-(development-plan/semp-pqnoise.md 14.7). The PQNoise link part (src/shim/bees_trust_link_pq.part) is pasted in place of
-the TLS one; BEES_LINK_REF, which the node part and a role write for the type of a link's reference, becomes actor_ref
-(dangerous_actor_ref with the TLS link, whose worker is an FFI worker); the language's carrier module is named Carrier,
-as PQC_encrypt names it; and NAME.atoms is written beside the root unit with the atoms the link part writes in it. Such a
-program links dangerous_bees_trust and bees_trust_frame from src/trust/pq/ (tools/bees_pq_gen.py writes them), and its
-session unit, when it is built with the session code, is written with `mfa --link pq --sessions ROWS`.
+The root unit: the BEES carrier edge (src/shim/bees_tcp_edge.part: carrier_new), the link part
+(src/shim/bees_trust_link_pq.part: PQNoise session links through PQC_encrypt, TRUST's only link, roadmap D60) and the
+TRUST node edge (src/shim/bees_trust_node.part: boot check, start, trpc, test helpers), then the role files; the same
+shape as tools/bees_edge_gen.py writes for BEAM mode, kept separate (D36). The session part (src/shim/bees_trust_mux.part)
+is pasted when the program is built with the session code: when lib/bees_trust_slots.silica is beside the root unit.
+`--use UNIT` adds `use UNIT;` (the application's own units). NAME.atoms is written beside the root unit with the atoms
+the link part writes in it. A link's reference is an actor_ref.
 """
 import os
 import re
@@ -74,11 +68,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TCP_PART = os.path.join(HERE, "..", "src", "shim", "bees_tcp_edge.part")
 NODE_PART = os.path.join(HERE, "..", "src", "shim", "bees_trust_node.part")
-LINK_TLS = os.path.join(HERE, "..", "src", "shim", "bees_trust_link_tls.part")
 MUX_PART = os.path.join(HERE, "..", "src", "shim", "bees_trust_mux.part")
 LINK_PQ = os.path.join(HERE, "..", "src", "shim", "bees_trust_link_pq.part")
-TLS_USES = ["dangerous_bees_tls_native", "dangerous_bees_tls"]
-# a node whose links are PQNoise session links (edge --link pq): PQC_encrypt's root and its readiness helper, the link
+# every node's links are PQNoise session links: PQC_encrypt's root and its readiness helper, the link
 # and its listener. The root unit's own atoms (the registered names and the words of PQC_encrypt's requests it writes)
 # go in a manifest beside it, NAME.atoms, which the build's atom check reads (D30).
 PQ_USES = ["Supervisor", "dangerous_PqcEncrypt", "PqcReady", "bees_pq_link", "dangerous_bees_pq_net"]
@@ -88,7 +80,7 @@ PQ_ATOMS = ["peer", "pin", "pqc_session", "pqc_encrypt", "pqc_hasher", "pqc_sha5
 # bees_trust_mux.part replaces (the originals stay in the root unit under the name with _b1)
 MUX_USES = ["bees_trust_mux_frame", "bees_trust_slots", "dangerous_bees_trust_mux"]
 MUX_RENAMES = ("trust_start", "trust_listen", "trpc_request")
-HEADER_USES = ["bees_atoms", "carrier", "wireframe", "wire_etf", "dangerous_sockets", "dangerous_tcp_carrier", "bees_trust_frame",
+HEADER_USES = ["bees_atoms", "Carrier", "wireframe", "wire_etf", "dangerous_sockets", "dangerous_tcp_carrier", "bees_trust_frame",
                "bees_check_trust", "bees_trust_values", "bees_trust_mfa", "dangerous_bees_trust_edge", "dangerous_bees_trust"]
 # what the node part asks of the build: the rows of the session tables (0: built without the session code) and BEES's own
 # registered names of a session node
@@ -214,22 +206,19 @@ def gen_mfa(out_dir, entries, lim="{ max_bytes: 4294967296, max_depth: 32, max_l
         fh.write("\n".join(L))
 
 
-def gen_edge(name, out, roles, uses=(), link="tls"):
+def gen_edge(name, out, roles, uses=()):
     if not name.startswith("dangerous_"):
         raise SystemExit("the root unit of a TRUST node must be named dangerous_* (it installs FFI workers)")
-    # TRUST is always TLS: the TLS link and its engine are in every TRUST program. The session part is a build option: it is
+    # The link part (PQNoise, PQC_encrypt) is in every TRUST program. The session part is a build option: it is
     # pasted when the program was built with the session code, that is when its session units are in lib/ beside the root
     # unit (mfa --sessions ROWS). Its trust_start, trust_listen and trpc_request replace the node part's (renamed here, in the
     # generated text only). Nothing is chosen from a configuration.
     lib = os.path.join(os.path.dirname(os.path.abspath(out)), "lib")
     mux = os.path.isfile(os.path.join(lib, "bees_trust_slots.silica"))
-    pq = link == "pq"
-    link_part = LINK_PQ if pq else LINK_TLS
+    link_part = LINK_PQ
     text = "// Generated by tools/bees_trust_gen.py from src/shim/bees_tcp_edge.part, src/shim/bees_trust_node.part, %s%s and %s. Do not edit.\n" \
         % (os.path.basename(link_part), ", bees_trust_mux.part" if mux else "", " ".join(os.path.basename(r) for r in roles))
-    # with PQC_encrypt in the program the language's carrier module is named Carrier (tools/bees_pq_gen.py, LINK_FORMS)
-    header = ["Carrier" if (pq and u == "carrier") else u for u in HEADER_USES]
-    all_uses = header + (PQ_USES if pq else TLS_USES) + (MUX_USES if mux else [])
+    all_uses = HEADER_USES + PQ_USES + (MUX_USES if mux else [])
     text += "".join(f"use {u};\n" for u in all_uses + [u for u in uses if u not in all_uses])
     text += f"module {name};\n\n"
     node = open(NODE_PART).read()
@@ -242,29 +231,18 @@ def gen_edge(name, out, roles, uses=(), link="tls"):
     text += open(TCP_PART).read() + "\n" + (SESSIONS_BUILT if mux else SESSIONS_NONE) + "\n" + open(link_part).read() + "\n" + node
     for r in roles:
         text += "\n" + open(r).read()
-    # the type of a link's reference, in the node part and in a role that holds a link (a raw peer of the trials)
-    text = text.replace("BEES_LINK_REF", "actor_ref" if pq else "dangerous_actor_ref")
     with open(out, "w") as fh:
         fh.write(text)
-    if pq:
-        with open(os.path.splitext(out)[0] + ".atoms", "w") as fh:
-            fh.write("# generated by tools/bees_trust_gen.py: the atoms the PQNoise link part writes in this root unit\n"
-                     + "".join(a + "\n" for a in PQ_ATOMS))
+    with open(os.path.splitext(out)[0] + ".atoms", "w") as fh:
+        fh.write("# generated by tools/bees_trust_gen.py: the atoms the PQNoise link part writes in this root unit\n"
+                 + "".join(a + "\n" for a in PQ_ATOMS))
 
 
 def main(argv):
     if len(argv) >= 4 and argv[1] == "mfa" and argv[2] == "-o":
         rest = argv[4:]
         depth = rows = None
-        mfa_link = "tls"
-        while len(rest) >= 2 and rest[0] in ("--config", "--depth", "--sessions", "--link"):
-            if rest[0] == "--link":
-                if rest[1] not in ("tls", "pq"):
-                    print("error: --link is tls or pq: %r" % rest[1], file=sys.stderr)
-                    return 2
-                mfa_link = rest[1]
-                rest = rest[2:]
-                continue
+        while len(rest) >= 2 and rest[0] in ("--config", "--depth", "--sessions"):
             if rest[0] == "--config":
                 print("error: --config is gone: the decode limits are the manifest's args_len_max and term_depth_max lines, and "
                       "the session code is --sessions ROWS (nothing is read from bees.config)", file=sys.stderr)
@@ -286,23 +264,17 @@ def main(argv):
         if rows is not None:
             sys.path.insert(0, HERE)
             import bees_trust_mux_gen as M
-            M.generate(argv[3], rows, mfa_link)
+            M.generate(argv[3], rows)
         return 0
     if len(argv) >= 5 and argv[1] == "edge":
-        rest, uses, link = argv[2:], [], "tls"
-        while len(rest) >= 2 and rest[0] in ("--use", "--link"):
-            if rest[0] == "--link":
-                if rest[1] not in ("tls", "pq"):
-                    print("error: --link is tls or pq: %r" % rest[1], file=sys.stderr)
-                    return 2
-                link = rest[1]
-            else:
-                uses.append(rest[1])
+        rest, uses = argv[2:], []
+        while len(rest) >= 2 and rest[0] == "--use":
+            uses.append(rest[1])
             rest = rest[2:]
         if len(rest) < 3:
             print(__doc__, file=sys.stderr)
             return 2
-        gen_edge(rest[0], rest[1], rest[2:], uses, link)
+        gen_edge(rest[0], rest[1], rest[2:], uses)
         return 0
     print(__doc__, file=sys.stderr)
     return 2

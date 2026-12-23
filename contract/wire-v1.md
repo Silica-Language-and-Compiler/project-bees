@@ -4,6 +4,8 @@
 version of this file (the tag-free typed frame of milestone M1), which no code produces any more.** The file keeps its
 name so that links to it stay valid. It describes what the reference implementation **does**, not what was planned.
 
+**Note, 2026-12-22.** This file describes the first milestones (M1b to M5) and is kept as written. Where it says "planned" or "not built" about BEAM mode's cookie, BEAM mode's TLS or TRUST, those are built: see [bees-specification.md](bees-specification.md) sections 4, 5 and 8. TRUST does not use TLS. Since roadmap D60 TRUST and TEMPUS run over PQNoise sessions through the Silica extension PQC_encrypt (specification sections 5.5, 8.3 and 8.4), so the words "mutual TLS 1.3, ALPN `trust/1`" below are history.
+
 **What this is.** BEES nodes talk to each other with the wire of the Erlang distribution protocol, latest handshake
 version (6), and carry typed messages as the External Term Format (ETF). It is a **profile**: a strict subset of what
 OTP 28 speaks, with a few places where BEES deliberately differs (section 9). It is complete enough to write a second

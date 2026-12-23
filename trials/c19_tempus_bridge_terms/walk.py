@@ -4,7 +4,7 @@
     walk.py LEAF_DIR
 
 The nodes (ports are this trial's block in tools/trial_ports.py), each built and run in its own directory under nodes/:
-  T  +0  a plain TRUST node. It offers demo:far/1 to the bridge's TRUST certificate.
+  T  +0  a plain TRUST node. It offers demo:far/1 to the bridge's TRUST identity.
   B  +1  a bridge: the TRUST node as built and a TEMPUS node of role bridge in one program. A test program (its clock
          is the test unit's). It offers demo:scale/1, demo:mid/2 and demo:onward/1 to edges.
 The edge is the Python extension's test support (example_tempus_clients/python, imported as bees_tempus_client): one
@@ -24,7 +24,9 @@ Steps, each written to the transcript (walk.sout) as one line and checked here (
              bridge's table refuses them (check_args), and for onward nothing goes to node T.
 What the edge sees of every refusal is the connection closed with no reply (design: no error body). What the bridge
 decided is read from its output, one audit line at a time (a step waits for the line that ends the bridge's work on
-it), and written beside the step. Nothing of the wall clock is printed. Keys, certificates and tokens are TEST ONLY.
+it), and written beside the step. Nothing of the wall clock is printed. Keys and tokens are TEST ONLY. Every node's
+identities are made by provisioning runs in its own directory and are new in every run (the bridge has two: one for
+TRUST, one for TEMPUS); a TEMPUS peer id is written <b> and a TRUST fingerprint <t's TRUST fingerprint> in every output.
 """
 import os
 import struct
@@ -100,9 +102,14 @@ class Walk:
         self.atoms = bees_tempus_codec.NODE_ATOMS | node_atoms(leaf)
 
     def start(self):
-        t = self.nodes["t"] = T.Node(os.path.join(self.leaf, "nodes", "t"), "dangerous_t")
+        net = self.net = T.Net(self.leaf, {n: "nodes/%s/dangerous_%s" % (n, n) for n in ("t", "b")}, trust=("t", "b"), tempus=("b",))
+        tt, bt = net.tids["t"], net.tids["b"]
+        # T: its identity, and its one whitelist entry, the bridge's TRUST identity (trials/n6_trust_pq/roles/keys.role)
+        t = self.nodes["t"] = net.node("t", [tt["handle"], tt["fp"], bt["fp"], bt["key"]])
         t.wait(r"listening on 127\.0\.0\.1")
-        b = self.nodes["b"] = T.Node(os.path.join(self.leaf, "nodes", "b"), "dangerous_b")
+        # B: the TEMPUS side's values, then the TRUST side's by name (roles/bridge.role)
+        b = self.nodes["b"] = net.node("b", net.args("b", net.token("b", "tempus_bridge", 1000, 3000), [net.id("b")])
+                                       + ["trust.handle", bt["handle"], "trust.fp", bt["fp"], "t.fp", tt["fp"], "t.key", tt["key"]])
         b.wait(r"^join: no sentinel is configured$")
         T.quiet()
 
@@ -110,10 +117,12 @@ class Walk:
         for name in ("b", "t"):
             if name in self.nodes:
                 self.nodes.pop(name).stop()
+        if hasattr(self, "net"):
+            self.net.forget()
 
     def ask(self, body):
         """one dialed connection with one request: the Outcome"""
-        return c.dial(B_ADDR, self.edge, self.peer.verifier, body)
+        return c.dial(B_ADDR, self.net.key("b"), self.edge, self.peer.verifier, body)
 
     # ---- a request the bridge serves
     def call(self, k, f, args, value, more=()):
@@ -197,7 +206,7 @@ class Walk:
         say("K4 cast demo:scale([(mark,0.25,8)]): a cast with a tuple argument -> " + text)
         T.quiet()
         text, _ = self.call("k5", "onward", [(A("pt"), 1.25, 4)], (A("far"), 5.0),
-                            [r"^\[trust audit\] tls_established fp=- .* as client \d+$"])
+                            [r"^\[trust audit\] pq_established fp=- .* as initiator \d+$"])
         seen = [t.wait(r"^\[trust audit\] admitted fp=\S+ (call demo:far/1) \d+$").group(1), line(t, r"^\[terms\] far got .*$")]
         say("K5 call demo:onward([(pt,1.25,4)]): the bridge's application calls demo:far/1 on node T with the same arguments -> "
             + text + "; node T: admitted " + " | ".join(seen))
@@ -244,7 +253,7 @@ def main(argv):
     finally:
         walk.close()
     with open(os.path.join(walk.leaf, "walk.sout"), "w") as f:
-        f.write("".join(ln + "\n" for ln in SAID))
+        f.write(walk.net.rename("".join(ln + "\n" for ln in SAID)) if hasattr(walk, "net") else "".join(ln + "\n" for ln in SAID))
         f.write("exit=%d\n" % rc)
     if rc == 0:
         print("[%s] the walk ended: %d lines" % (NAME, len(SAID)))

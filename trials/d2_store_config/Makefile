@@ -5,7 +5,7 @@
 #   dangerous_d2_beam    carried_on config: (:store) (:backing, "node_beam.sildat", 65536, :stop)
 #   dangerous_d2_trust   carried_on config: (:store) (:backing, "node_trust.sildat", 65536, :stop)
 #
-# cases.py packs a BEAM-mode and a TRUST-mode bees.config (with a cookie, a whitelist and certificates) and runs the roots on
+# cases.py packs a BEAM-mode and a TRUST-mode bees.config (with a cookie, a whitelist and public key files) and runs the roots on
 # them, then on stores that must be refused: absent, of another size, damaged, for the other mode, truncated, with a group
 # missing or given twice, with an unknown record kind, with a value out of bounds, with a record of the wrong shape. A secret
 # (the cookie) is in the store and in the value the application gets; no output line shows it.

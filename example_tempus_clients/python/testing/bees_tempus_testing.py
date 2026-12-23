@@ -6,40 +6,39 @@ application may have. All of them are here, and only here:
 
   - the two TEST-ONLY frames, tick and clock, that a test program's node understands (src/tempus_test/ on the Silica
     side); a production node refuses both as frames of no kind, and so does the extension's node;
-  - token making: a token is made by the producer. The trials have a test producer whose key is a fixed seed;
-  - keys from fixed seeds, and certificates made for them: keys that belong to nobody and that anyone can reproduce;
-  - fixed nonces, so that a trial's bytes are the same on every run;
-  - peers that misbehave on purpose (rows 12, 17, 18, 19 and 26 of design section 16.2): a wrong advert, a wrong or
-    missing proof, a close or silence at any step, a wrong, oversize or raw frame, TLS 1.2, another ALPN name, no
-    certificate, a certificate whose key is not Ed25519;
+  - token making: a token is made by the producer. The trials have a test producer whose ML-DSA-87 key is made from a
+    fixed seed;
+  - identity keys from fixed seeds: ML-KEM-1024 keys that belong to nobody and that anyone can reproduce;
+  - peers that misbehave on purpose (rows 12, 17, 18, 19 and 26 of design section 16.2): a wrong advert, a close or
+    silence at any step, a wrong, oversize or raw frame, and the handshake's refusals: another prologue, bytes that
+    are no handshake message, a first sealed message that does not open;
   - a dial() and a Listener that can do all of that and that report whatever the peer sent, checked or not, because a
     trial wants to see what a node really answers. (The extension's own dial and Listener, in bees_tempus_peer.py,
     refuse a reply that does not match its request and verify every entry.)
-  - a Listener that takes the certificates of the peers expected to dial it as trust anchors (`trusted`), as the
-    trials were written before the extension could accept a certificate it had never seen;
   - for the node (bees_tempus_node.py): a clock, a timer source and a random source that a test steps by hand.
 
+A token is not the same bytes on every run: ML-DSA signs with fresh randomness (the hedged form of FIPS 204). What a
+trial records must therefore not hold a token's signature.
+
 It is built on the extension's own codec, admission checks and connection (bees_tempus_codec.py,
-bees_tempus_admission.py, bees_tempus_peer.py). The trial tools import it under its old name, bees_tempus_client.
+bees_tempus_admission.py, bees_tempus_peer.py, bees_tempus_pqnoise.py). The trial tools import it under its old name,
+bees_tempus_client.
 """
-import datetime
 import os
 import socket
-import ssl
 import struct
-import tempfile
 import threading
 import time
 
 import bees_tempus_codec as _codec
-from bees_tempus_admission import Verifier as _Verifier, certificate_key, fingerprint  # noqa: F401
+import bees_tempus_pqnoise as pqnoise
+from bees_tempus_admission import TOKEN_CONTEXT, Verifier as _Verifier  # noqa: F401
 from bees_tempus_codec import (AGE_MAX, ENTRIES_MAX, FRAME_MAX, TEMPUS, TERM, TRUST, TYPES, Atom, BitString, ImproperList,  # noqa: F401
                                Opaque, Pairs, Refused, _bin, _check_keys, _entries, _typ, advert, call_frame,
-                               call_frame_terms, challenge, check_descriptor, descriptor, done, etf_decode, etf_encode,
-                               frame, key_rotated, peer_id, read_token, response, result_frame, sample, sample_reply,
+                               call_frame_terms, check_descriptor, descriptor, done, etf_decode, etf_encode,
+                               frame, key_rotated, peer_id, read_token, result_frame, sample, sample_reply,
                                shuffle, shuffle_reply)
-from bees_tempus_peer import (ALPN, LINGER, OUTCOMES, Outcome, Wire as _Conn, _ed25519, _raw_public, _show,  # noqa: F401
-                              _ssl_reason, result_value)
+from bees_tempus_peer import LINGER, OUTCOMES, Outcome, Wire as _Conn, _show, result_value  # noqa: F401
 
 KINDS = _codec.KINDS[:-1] + ("tick", "clock", "done")
 CLOCK_MAX = 2 ** 53
@@ -55,9 +54,10 @@ def token_payload(kid, sub, typ, nbf, exp):
 
 
 def make_token(signing_key, kid, sub, typ, nbf, exp):
-    """A token signed with an Ed25519 private key object of the `cryptography` package."""
+    """A token signed with an ML-DSA-87 private key object of the `cryptography` package: the 4627-byte signature (with
+    the context "tempus/2 token") and then the payload."""
     payload = token_payload(kid, sub, typ, nbf, exp)
-    return signing_key.sign(payload) + payload
+    return signing_key.sign(payload, TOKEN_CONTEXT) + payload
 
 
 def verify_token(token, producer_public_key, kid, now, skew=0):
@@ -66,7 +66,7 @@ def verify_token(token, producer_public_key, kid, now, skew=0):
     if fields["kid"] != (kid.encode() if isinstance(kid, str) else kid):
         raise Refused("key_rotated")
     try:
-        producer_public_key.verify(sig, payload)
+        producer_public_key.verify(sig, payload, TOKEN_CONTEXT)
     except Exception:
         raise Refused("the signature is not the producer's")
     if not fields["nbf"] - skew <= now < fields["exp"] + skew:
@@ -74,7 +74,6 @@ def verify_token(token, producer_public_key, kid, now, skew=0):
     return fields
 
 
-# ---------------------------------------------------------------- the two TEST-ONLY frames
 def tick(store):
     """TEST ONLY: a frame of the test unit (src/tempus_test/bees_tempus_test.silica), which only a test program lists
     in its build; a node without it refuses the frame as any frame that is not a request."""
@@ -123,77 +122,39 @@ def read_body(body, shuffle_length):
 
 
 # ---------------------------------------------------------------- identities (TEST ONLY: keys from fixed seeds)
-STAGES = ("advert", "challenge", "response", "request")     # the frames one side sends, in order (a listener: no request)
-CERT_NOT_BEFORE = datetime.datetime(2026, 1, 1)             # as tools/bees_tempus_certs.py
-CERT_NOT_AFTER = datetime.datetime(2046, 1, 1)
+STAGES = ("advert", "request")     # the frames one side sends, in order (a listener: no request)
 ON_PURPOSE = "closed by this side on purpose"
 
 
-
-def _key_pem(key):
-    from cryptography.hazmat.primitives import serialization
-    return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-
-
-def certificate_pem(key, common_name, serial=1, issuer_key=None, issuer_name=None):
-    """A certificate over `key`, self-signed unless issuer_key is given; built exactly as tools/bees_tempus_certs.py
-    builds its files (fixed dates and serial, so an Ed25519 certificate is the same bytes on every run). TEST ONLY."""
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.x509.oid import NameOID
-    who = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
-    by = who if issuer_name is None else x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer_name)])
-    signer = key if issuer_key is None else issuer_key
-    builder = (x509.CertificateBuilder().subject_name(who).issuer_name(by).public_key(key.public_key())
-               .serial_number(serial).not_valid_before(CERT_NOT_BEFORE).not_valid_after(CERT_NOT_AFTER))
-    if isinstance(signer, _ed25519().Ed25519PrivateKey):
-        cert = builder.sign(signer, None)
-    else:
-        try:
-            cert = builder.sign(signer, hashes.SHA256(), ecdsa_deterministic=True)
-        except Exception:                                    # an older package or engine: a random ECDSA nonce
-            cert = builder.sign(signer, hashes.SHA256())
-    return cert.public_bytes(serialization.Encoding.PEM)
+def _mlkem():
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+    return mlkem
 
 
-def p256_certificate(private_value=0x42454553, common_name="bees tempus test p256"):
-    """(cert_pem, key_pem) of a self-signed ECDSA P-256 certificate, for row 26 (a tempus/1 peer must present an Ed25519
-    one). TEST ONLY: the key is a fixed number."""
-    from cryptography.hazmat.primitives.asymmetric import ec
-    key = ec.derive_private_key(private_value, ec.SECP256R1())
-    return certificate_pem(key, common_name), _key_pem(key)
+def _mldsa():
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+    return mldsa
 
 
-def rsa_certificate(common_name="bees tempus test rsa"):
-    """(cert_pem, key_pem) of a self-signed RSA certificate, for row 26 (the engine's BEAM-distribution profile accepts
-    RSA; a tempus/1 peer must not). TEST ONLY: the key's primes are the Mersenne primes 2^1279 - 1 and 2^2203 - 1, fixed
-    numbers that are nobody's key."""
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    p, q, e = 2 ** 1279 - 1, 2 ** 2203 - 1, 65537
-    d = pow(e, -1, (p - 1) * (q - 1))
-    numbers = rsa.RSAPrivateNumbers(p, q, d, d % (p - 1), d % (q - 1), pow(q, -1, p), rsa.RSAPublicNumbers(e, p * q))
-    key = numbers.private_key()
-    return certificate_pem(key, common_name), _key_pem(key)
-
+def seed_of(first):
+    """TEST ONLY: the 64 bytes first, first+1, ... (modulo 256): the seed of an identity key that belongs to nobody"""
+    return bytes((first + i) % 256 for i in range(64))
 
 
 class Identity:
-    """One TEST peer: an Ed25519 key from a seed given as bytes, pub, peer_id = SHA-512(pub), a self-signed certificate
-    and its key as PEM, the token bytes and the listen address text "host:port" (None: a Listener advertises the
-    address it bound). The extension's own Identity (bees_tempus_peer.py) takes key and certificate files and never a
-    seed."""
+    """One TEST peer: an ML-KEM-1024 key from a 64-byte seed, pub, peer_id = SHA-512(pub), the token bytes and the
+    listen address text "host:port" (None: a Listener advertises the address it bound). The extension's own Identity
+    (bees_tempus_peer.py) takes a key file and never a seed."""
 
-    def __init__(self, seed, token, addr=None, cert_pem=None, common_name="bees tempus test client", serial=1):
-        if len(seed) != 32:
-            raise ValueError("an Ed25519 seed is 32 bytes")
+    def __init__(self, seed, token, addr=None):
+        if len(seed) != 64:
+            raise ValueError("an ML-KEM-1024 seed is 64 bytes")
         self.seed = bytes(seed)
-        self.key = _ed25519().Ed25519PrivateKey.from_private_bytes(self.seed)
-        self.pub = _raw_public(self.key)
+        self.key = _mlkem().MLKEM1024PrivateKey.from_seed_bytes(self.seed)
+        self.pub = pqnoise.public_bytes(self.key)
         self.peer_id = peer_id(self.pub)
         self.token = bytes(token)
         self.addr = addr
-        self.cert_pem = cert_pem if cert_pem is not None else certificate_pem(self.key, common_name, serial)
-        self.key_pem = _key_pem(self.key)
 
     def descriptor(self, addr=None):
         addr = self.addr if addr is None else addr
@@ -207,42 +168,47 @@ class Identity:
     def entry(self, age=0, addr=None):
         return (age, self.descriptor(addr))
 
-    def prove(self, nonce, token=None):
-        """The proof of possession: this key's signature over nonce || token."""
-        return self.key.sign(bytes(nonce) + (self.token if token is None else token))
-
     def with_token(self, token):
-        return Identity(self.seed, token, self.addr, self.cert_pem)
+        return Identity(self.seed, token, self.addr)
 
     def with_addr(self, addr):
-        return Identity(self.seed, self.token, addr, self.cert_pem)
+        return Identity(self.seed, self.token, addr)
 
     def write_pem(self, directory):
-        """Writes cert.pem and key.pem into `directory` (a tempfile directory, never the tree); returns the two paths."""
-        return _write_pem(directory, self.cert_pem, self.key_pem)
-
-
-def _write_pem(directory, cert_pem, key_pem):
-    paths = os.path.join(directory, "cert.pem"), os.path.join(directory, "key.pem")
-    for path, data in zip(paths, (cert_pem, key_pem)):
+        """Writes key.pem (PKCS8, not encrypted, mode 0600) into `directory` (a tempfile directory, never the tree);
+        returns its path: what the extension's Identity and a node's identity_keyfile take."""
+        from cryptography.hazmat.primitives import serialization
+        path = os.path.join(directory, "key.pem")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as f:
-            f.write(data)
-    return paths
+            f.write(self.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+        return path
+
+    def write_pub(self, directory, name):
+        """Writes NAME.pub, the public key as 3136 hex digits: an entry of a whitelist_key_dir. Returns the file's name."""
+        with open(os.path.join(directory, name + ".pub"), "w") as f:
+            f.write(self.pub.hex() + "\n")
+        return name + ".pub"
 
 
 def fixture_key(first):
-    """TEST ONLY: the Ed25519 key whose seed is the 32 bytes first, first+1, ... (a key that belongs to nobody)."""
-    return _ed25519().Ed25519PrivateKey.from_private_bytes(bytes(range(first, first + 32)))
+    """TEST ONLY: the ML-DSA-87 key whose seed is the 32 bytes first, first+1, ... (a producer key that belongs to
+    nobody). fixture_key(0) is the test producer."""
+    return _mldsa().MLDSA87PrivateKey.from_seed_bytes(bytes(range(first, first + 32)))
+
+
+def producer_pub(key=None):
+    """the 2592 raw bytes of a producer key's public half (default: the test producer's)"""
+    return (fixture_key(0) if key is None else key).public_key().public_bytes_raw()
 
 
 def fixture_identity(first, typ, nbf, exp, addr=None, kid="k1", producer=None, sub=None):
-    """TEST ONLY: the identity of seed first..first+31 with a token signed by `producer` (default: fixture_key(0), the
-    test producer of tools/bees_tempus_fixtures.py). `sub` (default the identity's own key) makes a token for another key."""
-    seed = bytes(range(first, first + 32))
-    pub = _raw_public(_ed25519().Ed25519PrivateKey.from_private_bytes(seed))
-    token = make_token(fixture_key(0) if producer is None else producer, kid, pub if sub is None else sub, typ, nbf, exp)
-    return Identity(seed, token, addr)
+    """TEST ONLY: the identity of seed_of(first) with a token signed by `producer` (default: fixture_key(0), the test
+    producer). `sub` (default the identity's own key) makes a token for another key."""
+    me = Identity(seed_of(first), b"", addr)
+    token = make_token(fixture_key(0) if producer is None else producer, kid, me.pub if sub is None else sub, typ, nbf, exp)
+    return me.with_token(token)
 
 
 # ---------------------------------------------------------------- the verifier, as the trials construct it
@@ -255,28 +221,23 @@ class Verifier(_Verifier):
         _Verifier.__init__(self, producer_pub, kid, now, skew, whitelist)
         self.types = tuple(types)
 
-    def check_descriptor(self, d, cert_pub=None, cert_fp=None):
+    def check_descriptor(self, d, peer_key=None):
         """The token's fields when the descriptor verifies; Refused(reason) otherwise, reason "key_rotated" for a token
-        under another kid. cert_pub, when given, is the key of the peer's TLS certificate: the channel binding, checked
-        first, as a node checks it."""
+        under another kid. peer_key, when given, is the key of the handshake: the channel binding, checked first, as a
+        node checks it."""
         check_descriptor(d)
-        try:
-            fields, _index = self.check_advert(d, d[Atom("pub")] if cert_pub is None else cert_pub, cert_fp)
-        except Refused as why:
-            if why.event == "binding_refused":
-                raise Refused("the certificate's key is not the advert's pub", why.event)
-            raise
+        fields, _index = self.check_advert(d, d[Atom("pub")] if peer_key is None else peer_key)
         if fields["typ"] not in self.types:
             raise Refused("typ is not allowed")
         return fields
 
 
 def read_any(body, shuffle_length=ENTRIES_MAX):
-    """(kind, fields) of any body: a tempus/1 frame by read_body; a map whose `t` is no tempus/1 kind (TRUST's result,
+    """(kind, fields) of any body: a tempus/2 frame by read_body; a map whose `t` is no tempus/2 kind (TRUST's result,
     call, cast) with its fields as decoded, unchecked; else ("undecoded", {"why": reason}). A TRUST frame is read in
     the TRUST profile, so its args or value may be any term of TRUST's subset (tuples, floats, and so on) and a frame
     holding anything else (a pid, a bit string, an improper list, an integer beyond 255 bytes) is undecoded; a
-    tempus/1 frame, and the test-only tick and clock, are still read only in tempus/1's subset."""
+    tempus/2 frame, and the test-only tick and clock, are still read only in tempus/2's subset."""
     try:
         return read_body(body, shuffle_length)
     except Refused as why:
@@ -295,20 +256,19 @@ def read_any(body, shuffle_length=ENTRIES_MAX):
 # ---------------------------------------------------------------- C2: deliberate misbehaviour (rows 12, 17, 18, 19 of 16.2)
 class Misbehaviour:
     """What one side does wrong on purpose during a connection. Stages are the frames a side sends, in order: "advert",
-    "challenge", "response", and for a dialer "request".
+    and for a dialer "request".
       replace  stage -> bytes written INSTEAD of that stage's frame (already framed; the protocol then goes on)
       skip     stages at which nothing is sent (the protocol goes on, so the next frame arrives where this one was due)
       stop     (stage, None): close when that stage's frame is due; (stage, seconds): stay silent that long, then close
-      proof    a function (identity, nonce) -> the 64 signature bytes sent as the proof of possession
     Build one with the functions below; several combine with `+`."""
 
-    def __init__(self, replace=None, skip=(), stop=None, proof=None):
-        self.replace, self.skip, self.stop, self.proof = dict(replace or {}), frozenset(skip), stop, proof
+    def __init__(self, replace=None, skip=(), stop=None):
+        self.replace, self.skip, self.stop = dict(replace or {}), frozenset(skip), stop
 
     def __add__(self, other):
         merged = dict(self.replace)
         merged.update(other.replace)
-        return Misbehaviour(merged, self.skip | other.skip, other.stop or self.stop, other.proof or self.proof)
+        return Misbehaviour(merged, self.skip | other.skip, other.stop or self.stop)
 
 
 def _stage(stage):
@@ -328,33 +288,18 @@ def wrong_advert(body):
     return Misbehaviour(replace={"advert": raw_frame(body)})
 
 
-def wrong_proof_other_nonce():
-    """Row 12, wrong proof: a real signature by the right key over another nonce."""
-    return Misbehaviour(proof=lambda me, nonce: me.prove(bytes(b ^ 0xFF for b in nonce)))
-
-
-def wrong_proof_other_key(key):
-    """Row 12, wrong proof: a signature over the right bytes by another Ed25519 key."""
-    return Misbehaviour(proof=lambda me, nonce: key.sign(bytes(nonce) + me.token))
-
-
-def wrong_proof_bytes(sig=bytes(64)):
-    """Row 12, wrong proof: these bytes as the signature (64 of them, or another length for row 19)."""
-    return Misbehaviour(proof=lambda me, nonce: sig)
-
-
-def no_proof():
-    """Row 12, no proof: the response is left out; the next frame (a dialer's request) arrives where it was due."""
-    return Misbehaviour(skip=("response",))
+def no_advert():
+    """Row 12: the advert is left out; the next frame (a dialer's request) arrives where it was due."""
+    return Misbehaviour(skip=("advert",))
 
 
 def close_at(stage):
-    """Row 18, closes early: close where this stage's frame was due. close_at("challenge") is closing after the advert."""
+    """Row 18, closes early: close where this stage's frame was due. close_at("request") is closing after the advert."""
     return Misbehaviour(stop=(_stage(stage), None))
 
 
 def close_after_advert():
-    return close_at("challenge")
+    return close_at("request")
 
 
 def silent_at(stage, seconds):
@@ -390,51 +335,23 @@ def send_raw(data):
     return ("raw", bytes(data))
 
 
-# Row 26, the TLS refusals: keyword arguments for dial() (or Listener), as  dial(..., **tls12_only()).
-def tls12_only():
-    return {"tls_version": "1.2"}
+# Row 26, the handshake's refusals: keyword arguments for dial(), as  dial(..., **other_prologue()).
+def other_prologue(name=b"tempus/1"):
+    """The handshake with another prologue: both ends must hold the same one, so the node cannot read message 1."""
+    return {"prologue": bytes(name)}
 
 
-def other_alpn(name="h2"):
-    """Another ALPN protocol; None offers no ALPN at all."""
-    return {"alpn": name}
+def raw_handshake(data):
+    """These bytes as the first link frame, in place of message 1 (they are given their 2-byte length)."""
+    return {"message1": bytes(data)}
 
 
-def no_certificate():
-    return {"tls_cert": None}
-
-
-def p256_cert():
-    return {"tls_cert": p256_certificate()}
-
-
-def rsa_cert():
-    return {"tls_cert": rsa_certificate()}
+def tampered_session():
+    """A good handshake, then a first sealed message with one bit changed: it does not open at the node."""
+    return {"tamper": True}
 
 
 # ---------------------------------------------------------------- C2: the connection
-def _context(server, identity, tls_version, alpn, tls_cert, trusted):
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
-    version = {"1.3": ssl.TLSVersion.TLSv1_3, "1.2": ssl.TLSVersion.TLSv1_2}[tls_version]
-    ctx.minimum_version = version
-    ctx.maximum_version = version
-    if alpn is not None:
-        ctx.set_alpn_protocols([alpn])
-    if tls_cert is not None:
-        cert_pem, key_pem = (identity.cert_pem, identity.key_pem) if tls_cert == "own" else tls_cert
-        with tempfile.TemporaryDirectory(prefix="bees_tempus_") as tmp:      # ssl loads from files only
-            ctx.load_cert_chain(*_write_pem(tmp, cert_pem, key_pem))
-    if server:
-        ctx.verify_mode = ssl.CERT_REQUIRED          # the only way Python's ssl gives a server the client's certificate
-        for pem in trusted:
-            ctx.load_verify_locations(cadata=pem.decode() if isinstance(pem, bytes) else pem)
-    else:
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE              # the certificate is checked by certificate_key() and the binding
-    return ctx
-
-
-
 def _end(conn, what, stage, state, reason=""):
     conn.close()
     return Outcome(what, stage, reason, advert=state.get("advert"), typ=state.get("typ", ""))
@@ -474,19 +391,8 @@ def _emit(conn, mis, stage, state, body):
     return None
 
 
-def _tls_checks(tls, state, alpn_wanted=ALPN):
-    """After the handshake: the ALPN protocol and the peer's certificate. The certificate's raw key, or Refused."""
-    if tls.selected_alpn_protocol() != alpn_wanted:
-        raise Refused("the ALPN protocol is not tempus/1")
-    der = tls.getpeercert(binary_form=True)
-    if not der:
-        raise Refused("the peer presented no certificate")
-    return certificate_key(der)
-
-
-def _admit(conn, me, addr, verifier, nonce, mis, cert_pub, state, shuffle_length):
-    """Admission, the same at both ends (design sections 4 and 5). None when both directions passed, else the Outcome."""
-    nonce = os.urandom(32) if nonce is None else bytes(nonce)
+def _admit(conn, me, addr, verifier, mis, peer_key, state, shuffle_length):
+    """Admission, the same at both ends (semp-pqnoise.md 14.12). None when both directions passed, else the Outcome."""
     out = _emit(conn, mis, "advert", state, me.advert(addr))
     if out:
         return out
@@ -496,32 +402,12 @@ def _admit(conn, me, addr, verifier, nonce, mis, cert_pub, state, shuffle_length
     theirs = fields["d"]
     state["advert"] = theirs
     try:
-        state["typ"] = verifier.check_descriptor(theirs, cert_pub)["typ"]
+        state["typ"] = verifier.check_descriptor(theirs, peer_key)["typ"]
     except Refused as why:
         if str(why) == "key_rotated":                # the one exception to silence (ruling OQ-10): one frame, then close
             conn.send(frame(key_rotated(verifier.kid)))
+            conn.drain()
         return _end(conn, "refused", "advert", state, str(why))
-    out = _emit(conn, mis, "challenge", state, challenge(nonce))
-    if out:
-        return out
-    fields, out, kind = _read(conn, "challenge", state, ("pop_challenge", "key_rotated"), shuffle_length)
-    if out:
-        return out
-    if kind == "key_rotated":
-        out = _end(conn, "key_rotated", "challenge", state)
-        out.kid = fields["kid"]
-        return out
-    sig = mis.proof(me, fields["nonce"]) if mis is not None and mis.proof else me.prove(fields["nonce"])
-    out = _emit(conn, mis, "response", state, etf_encode({Atom("t"): Atom("pop_response"), Atom("sig"): bytes(sig)}))
-    if out:
-        return out
-    fields, out, _ = _read(conn, "response", state, ("pop_response",), shuffle_length)
-    if out:
-        return out
-    try:
-        verifier.check_proof(theirs[Atom("pub")], nonce, theirs[Atom("token")], fields["sig"])
-    except Refused as why:
-        return _end(conn, "refused", "response", state, str(why))
     return None
 
 
@@ -530,42 +416,68 @@ def _addr(text):
     return host, int(port)
 
 
-def dial(addr, identity, verifier, request, *, timeout=5.0, nonce=None, misbehaviour=None, shuffle_length=ENTRIES_MAX,
-         tls_version="1.3", alpn=ALPN, tls_cert="own"):
-    """Connect to the TEMPUS peer at "host:port", be admitted, send ONE request body (bytes: shuffle(), sample(), tick(),
-    clock(), or TRUST's call or cast as bytes) and read one reply. Returns an Outcome; `timeout` is for the whole
-    connection. identity.addr is the listen address this peer advertises. tls_version, alpn and tls_cert ("own", None for
-    no certificate, or (cert_pem, key_pem)) are the row-26 switches."""
-    ctx = _context(False, identity, tls_version, alpn, tls_cert, ())
+def _arm(sock, deadline):
+    def arm():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout()
+        sock.settimeout(left)
+    return arm
+
+
+class _Tamper:
+    """a socket whose first write after the handshake has one bit changed"""
+
+    def __init__(self, sock):
+        self._sock, self.armed = sock, False
+
+    def sendall(self, data):
+        if self.armed:
+            self.armed = False
+            data = data[:-1] + bytes([data[-1] ^ 1])
+        return self._sock.sendall(data)
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+def dial(addr, key, identity, verifier, request, *, timeout=5.0, misbehaviour=None, shuffle_length=ENTRIES_MAX,
+         prologue=pqnoise.PROLOGUE, message1=None, tamper=False):
+    """Connect to the TEMPUS peer at "host:port" whose public key is `key` (1568 bytes), be admitted, send ONE request
+    body (bytes: shuffle(), sample(), tick(), clock(), or TRUST's call or cast as bytes) and read one reply. Returns an
+    Outcome; `timeout` is for the whole connection. identity.addr is the listen address this peer advertises. prologue,
+    message1 and tamper are the row-26 switches (other_prologue(), raw_handshake(), tampered_session())."""
     deadline = time.monotonic() + timeout
     state = {}
     try:
         sock = socket.create_connection(_addr(addr), timeout=timeout)
     except socket.timeout:
-        return Outcome("timeout", "tls")
+        return Outcome("timeout", "handshake")
     except OSError:
-        return Outcome("unreachable", "tls")
+        return Outcome("unreachable", "handshake")
+    arm = _arm(sock, deadline)
+    wrapped = _Tamper(sock) if tamper else sock
     try:
-        sock.settimeout(max(0.001, deadline - time.monotonic()))
-        tls = ctx.wrap_socket(sock)
+        arm()
+        if message1 is not None:
+            sock.sendall(struct.pack(">H", len(message1)) + message1)
+            pqnoise._read_frame(sock, arm)           # the node answers nothing it can be read as: it closes
+            sock.close()
+            return Outcome("handshake_failed", "handshake", "the node answered bytes that are no handshake message")
+        session = pqnoise.initiate(wrapped, identity.key, bytes(key), identity.token, before=arm, prologue=prologue)
     except socket.timeout:
         sock.close()
-        return Outcome("timeout", "tls")
-    except ssl.SSLError as exc:
+        return Outcome("timeout", "handshake")
+    except pqnoise.Closed:
         sock.close()
-        return Outcome("tls_failed", "tls", _ssl_reason(exc))
-    except OSError:
+        return Outcome("handshake_failed", "handshake", "closed during the handshake")
+    except (pqnoise.Failed, OSError) as exc:
         sock.close()
-        return Outcome("tls_failed", "tls", "closed during the handshake")
-    conn = _Conn(tls, deadline)
-    try:
-        # a dialer that offers another ALPN on purpose goes on, to see what the peer does about it
-        cert_pub = _tls_checks(tls, state, ALPN if alpn == ALPN else tls.selected_alpn_protocol())
-    except Refused as why:
-        return _end(conn, "refused", "tls", state, str(why))
-    # In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's TLS
-    # refusal (no certificate, an unknown one) shows as an alert on the first read, reported as tls_failed at "advert".
-    out = _admit(conn, identity, None, verifier, nonce, misbehaviour, cert_pub, state, shuffle_length)
+        return Outcome("handshake_failed", "handshake", str(exc) or type(exc).__name__)
+    if tamper:
+        wrapped.armed = True
+    conn = _Conn(session, deadline)
+    out = _admit(conn, identity, None, verifier, misbehaviour, session.peer, state, shuffle_length)
     if out:
         return out
     out = _emit(conn, misbehaviour, "request", state, request)
@@ -579,6 +491,9 @@ def dial(addr, identity, verifier, request, *, timeout=5.0, nonce=None, misbehav
     kind, fields = read_any(value, shuffle_length)
     if kind == "undecoded":
         out = _end(conn, "refused", "reply", state, fields["why"])
+    elif kind == "key_rotated":                      # the node's answer to this side's token (ruling OQ-10)
+        out = _end(conn, "key_rotated", "reply", state)
+        out.kid = fields["kid"]
     else:
         out = _end(conn, "reply", "done", state)
         out.kind, out.fields = kind, fields
@@ -601,15 +516,13 @@ class Listener:
     handler(Request), which returns the reply body (bytes), or None (nothing, close), or CLOSE, stay_silent(seconds),
     send_raw(bytes). Every connection ends as one Outcome, kept in accept order: outcomes(count) waits for them.
 
-    trusted: the PEM certificates of the peers expected to dial (see the module text: Python's ssl gives a server no
-    other way to receive a self-signed client certificate). nonce and misbehaviour may each be a value for every
-    connection or a function of the connection's number."""
+    Whoever dials must know identity.pub: a tempus/2 connection is dialed to a key. misbehaviour may be a value for
+    every connection or a function of the connection's number."""
 
-    def __init__(self, identity, verifier, handler, trusted, *, host="127.0.0.1", port=0, timeout=5.0, nonce=None,
-                 misbehaviour=None, shuffle_length=ENTRIES_MAX, tls_version="1.3", alpn=ALPN, tls_cert="own"):
+    def __init__(self, identity, verifier, handler, *, host="127.0.0.1", port=0, timeout=5.0,
+                 misbehaviour=None, shuffle_length=ENTRIES_MAX, prologue=pqnoise.PROLOGUE):
         self.identity, self.verifier, self.handler, self.timeout = identity, verifier, handler, timeout
-        self.nonce, self.misbehaviour, self.shuffle_length = nonce, misbehaviour, shuffle_length
-        self._ctx = _context(True, identity, tls_version, alpn, tls_cert, trusted)
+        self.misbehaviour, self.shuffle_length, self.prologue = misbehaviour, shuffle_length, prologue
         self._sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._sock.bind((host, port))
@@ -673,7 +586,7 @@ class Listener:
         try:
             out = self._serve(sock, index)
         except Exception as exc:                     # a fault of this tool or of the handler, never the peer's doing: say so
-            out = Outcome("closed", "tls", "internal error: %s: %s" % (type(exc).__name__, exc))
+            out = Outcome("closed", "handshake", "internal error: %s: %s" % (type(exc).__name__, exc))
             try:
                 sock.close()
             except OSError:
@@ -688,26 +601,24 @@ class Listener:
     def _serve(self, sock, index):
         deadline = time.monotonic() + self.timeout
         state = {}
+        arm = _arm(sock, deadline)
         try:
-            sock.settimeout(self.timeout)
-            tls = self._ctx.wrap_socket(sock, server_side=True)
+            arm()
+            session = pqnoise.respond(sock, self.identity.key, before=arm, prologue=self.prologue)
+            session.confirm()                        # the dialer's first sealed message: only now is the key the peer's
         except socket.timeout:
             sock.close()
-            return Outcome("timeout", "tls")
-        except ssl.SSLError as exc:
+            return Outcome("timeout", "handshake")
+        except pqnoise.Closed:
             sock.close()
-            return Outcome("tls_failed", "tls", _ssl_reason(exc))
-        except OSError:
+            return Outcome("handshake_failed", "handshake", "closed during the handshake")
+        except (pqnoise.Failed, OSError) as exc:
             sock.close()
-            return Outcome("tls_failed", "tls", "closed during the handshake")
-        conn = _Conn(tls, deadline)
-        try:
-            cert_pub = _tls_checks(tls, state)
-        except Refused as why:
-            return _end(conn, "refused", "tls", state, str(why))
+            return Outcome("handshake_failed", "handshake", str(exc) or type(exc).__name__)
+        conn = _Conn(session, deadline)
         addr = self.identity.addr or self.address
-        out = _admit(conn, self.identity, addr, self.verifier, self._per(self.nonce, index),
-                     self._per(self.misbehaviour, index), cert_pub, state, self.shuffle_length)
+        out = _admit(conn, self.identity, addr, self.verifier, self._per(self.misbehaviour, index), session.peer, state,
+                     self.shuffle_length)
         if out:
             return out
         what, value = conn.read()
@@ -719,6 +630,10 @@ class Listener:
         if kind == "undecoded":
             out = _end(conn, "refused", "request", state, fields["why"])
             out.body = value
+            return out
+        if kind == "key_rotated":                    # the dialer's answer to this side's token (ruling OQ-10)
+            out = _end(conn, "key_rotated", "request", state)
+            out.kid, out.body = fields["kid"], value
             return out
         answer = self.handler(Request(kind, fields, value, state["advert"], state["typ"], index))
         if answer is None:
@@ -742,20 +657,28 @@ class Listener:
 
 
 # ---------------------------------------------------------------- the command line
+def _hex_arg(text):
+    """hex digits, or @FILE: a file that holds them (white space ignored)"""
+    if text.startswith("@"):
+        with open(text[1:]) as f:
+            text = "".join(f.read().split())
+    return bytes.fromhex(text)
+
+
 def _dial_command(argv):
     import argparse
     ap = argparse.ArgumentParser(prog="bees_tempus_client.py dial")
     ap.add_argument("peer", help="HOST:PORT of the node")
-    ap.add_argument("--seed", required=True, help="this client's Ed25519 seed, 64 hex digits (TEST ONLY keys)")
+    ap.add_argument("--key", required=True, help="the node's public key, 3136 hex digits, or @FILE holding them")
+    ap.add_argument("--seed", required=True, help="this client's ML-KEM-1024 seed, 128 hex digits (TEST ONLY keys)")
     ap.add_argument("--addr", required=True, help="the listen address this client advertises, HOST:PORT")
-    ap.add_argument("--producer-pub", required=True, help="the current producer key, 64 hex digits")
+    ap.add_argument("--producer-pub", required=True, help="the current producer key, 5184 hex digits, or @FILE holding them")
     ap.add_argument("--kid", required=True)
     ap.add_argument("--now", required=True, type=int, help="the clock for token checks, whole seconds")
     ap.add_argument("--skew", type=int, default=0)
     ap.add_argument("--token", help="this client's token, hex")
     ap.add_argument("--test-token", help="TYP:NBF:EXP, signed with the TEST producer seed 00..1f under --kid")
     ap.add_argument("--timeout", type=float, default=5.0)
-    ap.add_argument("--nonce", help="the challenge nonce, 64 hex digits (default: the system's random source)")
     ap.add_argument("--shuffle-length", type=int, default=ENTRIES_MAX)
     ap.add_argument("request", nargs="+", help="sample STORE N | tick STORE | clock MS | shuffle STORE | raw HEX")
     o = ap.parse_args(argv)
@@ -766,8 +689,7 @@ def _dial_command(argv):
         token = bytes.fromhex(o.token)
     else:
         typ, nbf, exp = o.test_token.split(":")
-        pub = _raw_public(_ed25519().Ed25519PrivateKey.from_private_bytes(seed))
-        token = make_token(fixture_key(0), o.kid, pub, typ, int(nbf), int(exp))
+        token = make_token(fixture_key(0), o.kid, Identity(seed, b"").pub, typ, int(nbf), int(exp))
     me = Identity(seed, token, o.addr)
     r = o.request
     if r[0] == "sample" and len(r) == 3:
@@ -782,9 +704,8 @@ def _dial_command(argv):
         body = bytes.fromhex(r[1])
     else:
         ap.error("the request is: sample STORE N | tick STORE | clock MS | shuffle STORE | raw HEX")
-    verifier = Verifier(bytes.fromhex(o.producer_pub), o.kid, o.now, o.skew)
-    out = dial(o.peer, me, verifier, body, timeout=o.timeout, nonce=bytes.fromhex(o.nonce) if o.nonce else None,
-               shuffle_length=o.shuffle_length)
+    verifier = Verifier(_hex_arg(o.producer_pub), o.kid, o.now, o.skew)
+    out = dial(o.peer, _hex_arg(o.key), me, verifier, body, timeout=o.timeout, shuffle_length=o.shuffle_length)
     print(out.line())
     return 0
 

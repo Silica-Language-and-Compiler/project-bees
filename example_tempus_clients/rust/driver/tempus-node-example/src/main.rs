@@ -4,9 +4,12 @@
 //
 //   tempus-node-example KEY=VALUE ...      every key is required unless marked optional; nothing has a default
 //     role=edge|sentinel  listen_address=A.B.C.D  port=N  address=A.B.C.D:PORT (what other nodes dial)
-//     seed_file=PATH (the 32 bytes of the Ed25519 private seed)  cert_file=PATH (PEM)  token_file=PATH (the token's bytes)
-//     producer_kid=TEXT  producer_key=HEX  sentinels=A.B.C.D:PORT,... (optional for a first sentinel)
-//     whitelist=PEM_FILE,... (optional)  edge=CAPACITY/SHUFFLE_LENGTH/TICK_MS  bridge=...  sentinel=...
+//     key_file=PATH (the node's ML-KEM-1024 identity key: PEM, PKCS#8, not encrypted)  token_file=PATH (the token's bytes)
+//     producer_kid=TEXT  producer_key_file=PATH (the producer's ML-DSA-87 public key, 2592 bytes, as 5184 hex digits)
+//     sentinels=A.B.C.D:PORT/KEYFILE,... (optional for a first sentinel; KEYFILE holds the sentinel's ML-KEM-1024 public
+//       key, 1568 bytes, as 3136 hex digits: a tempus/2 connection is dialed to a key)
+//     whitelist=KEYFILE,... (optional: the public keys of the bridges and sentinels this node accepts, files as above)
+//     edge=CAPACITY/SHUFFLE_LENGTH/TICK_MS  bridge=...  sentinel=...
 //     shuffle_timeout_ms=N  inflight_max=N  clock_skew_ms=N  clock_back=follow|hold|stop  clock_back_limit_s=N (with stop)
 //     clock_fail=continue|pause  clock_read_ms=N  join_retry_initial_ms=N  join_retry_max_ms=N
 //     term_depth_max=N (optional: the nesting limit of a call or cast frame, 1 to 128; 6 without it)
@@ -15,7 +18,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
-use tempus::crypto::{certificate_der, unhex};
+use tempus::crypto::{unhex, KemKey};
 use tempus::node::clock::{ClockBack, ClockFail};
 use tempus::node::config::{NodeIdentity, PeerType, Sentinel, Spec, StoreConfig, TempusConfig};
 use tempus::node::{NodeEvent, TempusNode};
@@ -36,8 +39,17 @@ fn file(path: &str) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|_| fail(&format!("cannot read {}", path)))
 }
 
-fn certificate(path: &str) -> Vec<u8> {
-    certificate_der(&String::from_utf8_lossy(&file(path))).unwrap_or_else(|| fail(&format!("{} holds no certificate", path)))
+/// The `size` bytes a file holds as hex digits (white space is ignored).
+fn hex_file(path: &str, size: usize, what: &str) -> Vec<u8> {
+    let text: String = String::from_utf8_lossy(&file(path)).split_whitespace().collect();
+    match unhex(&text) {
+        Some(b) if b.len() == size => b,
+        _ => fail(&format!("{} does not hold {} ({} bytes as {} hex digits)", path, what, size, 2 * size)),
+    }
+}
+
+fn public_key(path: &str) -> Vec<u8> {
+    hex_file(path, 1568, "an ML-KEM-1024 public key")
 }
 
 fn main() {
@@ -61,15 +73,18 @@ fn main() {
     let role = PeerType::from_name(&format!("tempus_{}", need("role"))).unwrap_or_else(|| fail("role is not edge, bridge or sentinel"));
     let back = ClockBack::from_name(&need("clock_back")).unwrap_or_else(|| fail("clock_back is not follow, hold or stop"));
     let clock_fail = ClockFail::from_name(&need("clock_fail")).unwrap_or_else(|| fail("clock_fail is not continue or pause"));
-    let sentinels = list("sentinels").iter().map(|text| match text.rsplit_once(':').and_then(|(h, p)| p.parse().ok().map(|p| (h, p))) {
-        Some((host, port)) => Sentinel { host: host.to_string(), port },
-        None => fail("a sentinel is A.B.C.D:PORT"),
+    let sentinels = list("sentinels").iter().map(|text| {
+        let (at, keyfile) = text.split_once('/').unwrap_or_else(|| fail("a sentinel is A.B.C.D:PORT/KEYFILE: an address and its public key"));
+        match at.rsplit_once(':').and_then(|(h, p)| p.parse().ok().map(|p| (h, p))) {
+            Some((host, port)) => Sentinel { host: host.to_string(), port, key: public_key(keyfile) },
+            None => fail("a sentinel is A.B.C.D:PORT/KEYFILE: an address and its public key"),
+        }
     }).collect();
     let config = TempusConfig {
         role, listen_address: need("listen_address"), port: number("port"), sentinels,
         edge: store("edge"), bridge: store("bridge"), sentinel: store("sentinel"),
-        producer_kid: need("producer_kid").into_bytes(), producer_key: unhex(&need("producer_key")).unwrap_or_else(|| fail("producer_key is not hex")),
-        whitelist: list("whitelist").iter().map(|p| certificate(p)).collect(),
+        producer_kid: need("producer_kid").into_bytes(), producer_key: hex_file(&need("producer_key_file"), 2592, "an ML-DSA-87 public key"),
+        whitelist: list("whitelist").iter().map(|p| public_key(p)).collect(),
         shuffle_timeout_ms: number("shuffle_timeout_ms"), inflight_max: number("inflight_max"), clock_skew_ms: number("clock_skew_ms"),
         clock_back: back, clock_back_limit_s: given.get("clock_back_limit_s").map(|_| number("clock_back_limit_s")),
         clock_fail, clock_read_ms: number("clock_read_ms"),
@@ -77,8 +92,9 @@ fn main() {
         edge_spec: Spec::None, bridge_spec: Spec::None, sentinel_spec: Spec::None,
         term_depth_max: given.get("term_depth_max").map(|_| number("term_depth_max")),
     };
-    let identity = NodeIdentity { seed: file(&need("seed_file")), certificate_der: certificate(&need("cert_file")), token: file(&need("token_file")),
-                                  address: need("address") };
+    let key = KemKey::from_pkcs8_pem(&String::from_utf8_lossy(&file(&need("key_file"))))
+        .unwrap_or_else(|_| fail("key_file does not hold an unencrypted PKCS#8 ML-KEM-1024 key in PEM"));
+    let identity = NodeIdentity { key: Arc::new(key), token: file(&need("token_file")), address: need("address") };
     // what the application is told; an application acts on these (a new token, a new node), this one prints them
     let events = Box::new(|event: NodeEvent| match event {
         NodeEvent::OwnTokenNotValid { reason } => say(&format!("application: told that the node's own token is not valid any more: {}", reason)),

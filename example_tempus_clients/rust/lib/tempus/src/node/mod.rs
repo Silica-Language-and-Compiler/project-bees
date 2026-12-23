@@ -31,10 +31,9 @@ use self::conn::{ConnValues, DialOutcome, NodeConn};
 use self::serve::{forbidden, Export, NodeOptions, Table};
 use self::sources::{Sources, TimerPurpose};
 use self::view::{Store, TickStep, ViewEntry};
-use crate::crypto::{certificate_key, hex, sha512, SigningKey};
+use crate::crypto::{hex, sha512, KemKey};
 use crate::etf::{etf_decode_within_as, Profile, Term, FRAME_MAX};
 use crate::frames::{self, read_token, Descriptor, Entry, Frame};
-use crate::tls::TlsContext;
 use std::collections::{HashMap, HashSet};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,7 +61,7 @@ pub enum NodeEvent {
     ClockNotRead(String),
     /// The clock went back by more than clock_back_limit_s under clock_back stop: the node has stopped for good.
     Stopped(String),
-    /// An accepted peer was refused. `peer_id` is the SHA-512 of the key of its TLS certificate, never the id an
+    /// An accepted peer was refused. `peer_id` is the SHA-512 of the key of its handshake, never the id an
     /// advert claims; `token_verified` says whether the producer's signature on its token had verified. A node that
     /// serves no call keeps no score: this is for the application's own records (a node that serves calls has also
     /// raised the peer's score in its table, ruling NQ-19). An admitted call or cast nested deeper than term_depth_max
@@ -97,7 +96,7 @@ pub struct ServedRequest {
     pub slot: usize,
     /// A cast is closed with no reply when its outcome is known; a call's result goes back as a result frame.
     pub cast: bool,
-    /// The admitted caller's peer id: the SHA-512 of the Ed25519 key it proved in the TLS handshake (64 bytes). It is
+    /// The admitted caller's peer id: the SHA-512 of the ML-KEM-1024 key it proved in the handshake (64 bytes). It is
     /// the id admission established, never an id a frame or an advert claims.
     pub peer_id: Vec<u8>,
     /// The admitted caller's type, as its token states it: "tempus_edge", "tempus_bridge" or "tempus_sentinel".
@@ -177,7 +176,7 @@ pub(crate) enum Msg {
     /// The one request of an admitted peer on an accepted connection (frame None: a call or a cast), with its body.
     Request { frame: Option<Frame>, body: Vec<u8>, peer: Descriptor, typ: String, cid: usize, reply: Sender<Answer> },
     Report(NodeEvent),
-    /// The connection refused an accepted peer (ruling NQ-19): peer_id the SHA-512 of its certificate's key; the
+    /// The connection refused an accepted peer (ruling NQ-19): peer_id the SHA-512 of the key of its handshake; the
     /// descriptor when its token verified.
     PeerRefused { event: String, peer_id: Vec<u8>, peer: Option<Descriptor>, cid: usize },
     Served(u64, ServedAnswer),
@@ -192,10 +191,8 @@ pub(crate) enum Msg {
 pub(crate) struct Shared {
     pub(crate) config: TempusConfig,
     pub(crate) sources: Sources,
-    pub(crate) key: SigningKey,
-    pub(crate) server_context: TlsContext,
-    pub(crate) client_context: TlsContext,
-    /// The SHA-512 of each whitelisted certificate's DER, in the order given.
+    pub(crate) key: Arc<KemKey>,
+    /// The peer id (the SHA-512 of the public key) of each entry of the tempus whitelist, in the order given.
     pub(crate) whitelist: Vec<Vec<u8>>,
     /// The atoms the program holds beyond admit::WIRE_ATOMS (NodeOptions::atoms and the exports' names).
     pub(crate) atoms: Vec<String>,
@@ -266,33 +263,16 @@ impl TempusNode {
         if let Some(why) = config.refusal() {
             return Err(refuse(&why));
         }
-        let key = match SigningKey::from_seed(&identity.seed) {
-            Ok(k) => k,
-            Err(_) => return Err(refuse("the identity is not a 32-byte seed")),
-        };
+        let key = identity.key.clone();
         if let Some(why) = identity_refusal(config.role, key.public(), &identity.token) {
             return Err(refuse(&why));
-        }
-        if certificate_key(&identity.certificate_der).ok().as_deref() != Some(key.public()) {
-            return Err(refuse("the identity certificate is not a certificate self-signed over the identity key"));
         }
         if !dialable(identity.address.as_bytes()) {
             return Err(refuse("the node's address is not a dotted quad, a colon and a port"));
         }
-        if config.whitelist.iter().any(|der| certificate_key(der).is_err()) {
-            return Err(refuse("a certificate of the tempus whitelist is not a certificate self-signed over an Ed25519 key"));
-        }
-        // a node also lets a P-256 certificate through the handshake, to refuse it afterwards as a Silica node does
-        let both = "ed25519:ecdsa_secp256r1_sha256";
-        let contexts = TlsContext::new(true, &key, &identity.certificate_der, both, true, true)
-            .and_then(|s| TlsContext::new(false, &key, &identity.certificate_der, both, true, false).map(|c| (s, c)));
-        let (server_context, client_context) = match contexts {
-            Ok(x) => x,
-            Err(_) => return Err(refuse("this node's TEMPUS certificate or key could not be loaded")),
-        };
         let public_key = key.public().to_vec();
         let peer_id = sha512(&public_key);
-        let whitelist = config.whitelist.iter().map(|der| sha512(der)).collect();
+        let whitelist = config.whitelist.iter().map(|key| sha512(key)).collect();
         let mut atoms = options.atoms.clone();
         if let Some(serving) = &options.serving {
             for e in &serving.exports {
@@ -302,8 +282,7 @@ impl TempusNode {
         }
         let serve = options.serving.map(|s| Serve { table: Table::new(s.limits), exports: Arc::new(s.exports), epoch: Instant::now(),
                                                     pending: HashMap::new(), next: 0 });
-        let shared = Arc::new(Shared { config: config.clone(), sources: given.unwrap_or_else(Sources::system), key, server_context,
-                                       client_context, whitelist, atoms, lines, line_lock: Mutex::new(()), ended: AtomicBool::new(false) });
+        let shared = Arc::new(Shared { config: config.clone(), sources: given.unwrap_or_else(Sources::system), key, whitelist, atoms, lines, line_lock: Mutex::new(()), ended: AtomicBool::new(false) });
         let d = Descriptor { id: peer_id.clone(), public_key: public_key.clone(), addr: identity.address.as_bytes().to_vec(), token: identity.token.clone() };
         let stores = PeerType::ALL.map(|t| {
             let s = config.store(t);
@@ -349,7 +328,8 @@ impl TempusNode {
         let _ = self.tx.send(Msg::ReplaceToken(token));
     }
 
-    /// A new current producer key (ruling NQ-5).
+    /// A new current producer key (ruling NQ-5): its kid (1 to 64 bytes) and the ML-DSA-87 public key (2592 bytes).
+    /// A key of another length verifies no token.
     pub fn replace_producer_key(&self, kid: Vec<u8>, public_key: Vec<u8>) {
         let _ = self.tx.send(Msg::ReplaceKey(kid, public_key));
     }
@@ -692,12 +672,12 @@ impl Core {
         self.dialed_count += 1;
         let cid = self.dialed_count;
         let s = &self.shared.config.sentinels[x / 2];
-        let addr = format!("{}:{}", s.host, s.port);
+        let (addr, key) = (format!("{}:{}", s.host, s.port), s.key.clone());
         self.say(&format!("join: asking the sentinel at {} for {} d{}", addr, st.name(), cid));
         self.dials.insert(cid, Dial::Join(st, x));
         self.join_pending.insert(st);
         let body = frames::sample(st.name(), self.count(st)).unwrap_or_default();
-        self.dial(cid, addr, body, self.count(st), None);
+        self.dial(cid, addr, key, body, self.count(st), None);
     }
 
     fn join_goes_on(&mut self, st: PeerType, x: usize) {
@@ -782,7 +762,7 @@ impl Core {
                         let addr = String::from_utf8_lossy(&partner.d.addr).into_owned();
                         self.say(&format!("{} at {} d{}", with, addr, cid));
                         self.dials.insert(cid, Dial::Shuffle(st));
-                        self.dial(cid, addr, body, self.count(st), None);
+                        self.dial(cid, addr, partner.d.public_key.clone(), body, self.count(st), None);
                     }
                     _ => {
                         self.say(&format!("{}: its address is not one this build dials", with));
@@ -800,11 +780,13 @@ impl Core {
     }
 
     // ---------------------------------------------------------------- dialed connections
-    /// `expect`: the callee's id for a call; None for gossip's own dials (a shuffle or a join takes any admitted peer).
-    fn dial(&self, cid: usize, addr: String, request: Vec<u8>, count: i64, expect: Option<Vec<u8>>) {
+    /// `key`: the public key of the peer dialed (a sentinel's is in the configuration, any other peer's in its
+    /// descriptor). `expect`: the callee's id for a call; None for gossip's own dials (a shuffle or a join takes any
+    /// admitted peer).
+    fn dial(&self, cid: usize, addr: String, key: Vec<u8>, request: Vec<u8>, count: i64, expect: Option<Vec<u8>>) {
         let (shared, tx, v) = (self.shared.clone(), self.tx.clone(), self.snapshot(cid, true, count));
         thread::spawn(move || {
-            let (out, sent) = NodeConn::new(shared, tx.clone(), v).dial(&addr, &request, expect.as_deref());
+            let (out, sent) = NodeConn::new(shared, tx.clone(), v).dial(&addr, &key, &request, expect.as_deref());
             let _ = tx.send(Msg::Dialed(cid, out, sent));
         });
     }
@@ -885,10 +867,10 @@ impl Core {
                 }
                 None => {
                     // the callee is lost (ruling NQ-24; tn_call_lost): it could not be dialed, failed the handshake or
-                    // admission before the request was sent (not this node's own signer or random source), or timed
-                    // out at any stage. A key_rotated answer, and a close after the request was sent, leave it.
+                    // admission before the request was sent, or timed out at any stage. A key_rotated answer, and a
+                    // close after the request was sent, leave it.
                     let rotated = failure == "key_rotated";
-                    let lost = !rotated && (failure == "timeout" || (!sent && failure != "internal_error"));
+                    let lost = !rotated && (failure == "timeout" || !sent);
                     self.call_closed(store, tag, &callee, cid, &failure, lost);
                 }
             },
@@ -920,7 +902,7 @@ impl Core {
         let addr = String::from_utf8_lossy(&callee.addr).into_owned();
         self.say(&format!("call: to {} at {} d{}", id8(&callee.id), addr, cid));
         self.dials.insert(cid, Dial::Call { store, tag, callee: callee.id.clone(), addr: addr.clone() });
-        self.dial(cid, addr, request, self.count(store), Some(callee.id.clone()));
+        self.dial(cid, addr, callee.public_key.clone(), request, self.count(store), Some(callee.id.clone()));
     }
 
     /// The reply: a result within this node's term_depth_max, from a peer whose token has the type of the store.
@@ -954,6 +936,8 @@ impl Core {
     }
 
     // ---------------------------------------------------------------- what connections ask of the node
+    /// A line about an ADMITTED peer: its descriptor's id is then the SHA-512 of the key of its handshake (admission
+    /// checked both), so this is the proven id the connection's own lines name.
     fn audit(&self, event: &str, peer: &Descriptor, what: &str, cid: usize) {
         self.say(&format!("[tempus audit] {} peer={} {} a{}", event, hex(&peer.id[..8]), what, cid));
     }
@@ -974,7 +958,7 @@ impl Core {
                         Answer::Reply(body)
                     }
                     None => {
-                        self.say(&format!("[tempus audit] shuffle_refused peer=- the store refused the frame a{}", cid));
+                        self.audit("shuffle_refused", peer, "the store refused the frame", cid);
                         Answer::Close
                     }
                 }

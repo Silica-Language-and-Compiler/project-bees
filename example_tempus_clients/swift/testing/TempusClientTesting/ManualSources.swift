@@ -48,13 +48,12 @@ public final class ManualTimers: NodeTimers, @unchecked Sendable {
     }
 }
 
-/// TEST ONLY: draws from a literal list, turned by one place per request, and a fixed nonce per request number, so
-/// that a trial's output is the same on every run. `empty` true gives no draws at all.
+/// TEST ONLY: draws from a literal list, turned by one place per request, so that a trial's output is the same on
+/// every run. An empty list gives no draws at all.
 public final class ListRandom: NodeRandom, @unchecked Sendable {
     private let lock = NSLock()
     private let list: [Int]
     private var turns = 0
-    private var nonces = 0
 
     public init(_ list: [Int]) { self.list = list }
 
@@ -65,12 +64,5 @@ public final class ListRandom: NodeRandom, @unchecked Sendable {
         let k = turns % list.count
         turns += 1
         return Array(list[k...] + list[..<k])
-    }
-
-    public func nonce() -> Bytes? {
-        lock.lock()
-        defer { lock.unlock() }
-        nonces += 1
-        return (0..<32).map { UInt8(truncatingIfNeeded: nonces &+ $0) }
     }
 }

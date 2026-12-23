@@ -1,0 +1,9 @@
+case: the public key and the peer id of another node
+tempus: boot refused: the public key given is not the key of the identity that PQC_encrypt's key store holds under the handle given
+exit=0
+case: a handle that names no identity
+tempus: boot refused: PQC_encrypt's key store holds no identity under the handle given
+exit=0
+case: a peer id that is not the public key's
+tempus: boot refused: the peer id given is not the SHA-512 of the public key given
+exit=0

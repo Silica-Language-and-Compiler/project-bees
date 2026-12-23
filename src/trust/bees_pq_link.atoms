@@ -22,6 +22,8 @@ pqc_done_initiator_unauthenticated
 pqc_key_store_not_ready
 pqc_forget_key
 pqc_handshake_start_kk
+pqc_handshake_start_ik
+pqc_handshake_accept_ik
 pqc_handshake_accept_kk
 pqc_handshake_answer
 pqc_handshake_finish

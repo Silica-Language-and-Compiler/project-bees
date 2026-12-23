@@ -10,11 +10,10 @@
 // State: pend, one byte per answer still to come (the code, plus 128 on a request's last answer); got, the bytes of the
 // request in hand; bad, whether one of its answers was refused.
 //
-// tck, the clock actor of a node that is not externally driven (ruling NQ-11; one per node, spawned by the node part). It asks
-// the TEMPUS native edge (dangerous_bees_tempus_edge@ted, op 5) for the system clock and tells the node each reading:
+// tck, the clock actor of a node that is not externally driven (ruling NQ-11; one per node, spawned by the node part). It reads
+// the system clock with the language's current_time (milliseconds since 1970) and tells the node each reading:
 //   (:bees, 1, "", "", _)        read the clock now (from the node part at start, and from its own timer)
-//   (:bees, 35, etf, "", _)      the edge's answer: 8 bytes, the seconds since 1970, most significant first; anything
-//                                else means the operating system gave no time
+// (No other message is acted on: 35 was the answer of the TEMPUS native edge, which is gone; ck_seconds read it.)
 // The node is told (:bees, 130, "", "", seconds, 0, me), seconds -1 for no time, and the next reading is asked for
 // `every` ms later: the node's clock_read_ms, a value its application passes (ruling NQ-22 of 2026-11-20: configured, no
 // default here). The node's clock is in whole seconds.
@@ -113,19 +112,21 @@ fn ck_seconds(etf: string) -> int64 {
         false -> case at(b, 0) >= 128 of { true -> 0 - 1; false -> ck_from(b, 0, 0) }
     }
 }
-fn tck(msg: (:bees, int64, string, string, int64), st: { node: actor_ref, edge: dangerous_actor_ref, every: uint64 }) -> (:no_reply, { node: actor_ref, edge: dangerous_actor_ref, every: uint64 }) {
+fn tck(msg: (:bees, int64, string, string, int64), st: { node: actor_ref, every: uint64 }) -> (:no_reply, { node: actor_ref, every: uint64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         k: int64 <- rc_k(msg);
         _: boolean <- case k of {
-            1 -> cast(st.edge, (5, "0", 0, me) impl ActorMessage {});
-            35 -> {
+            // a reading: the language's wall clock, milliseconds since 1970 (current_time; it was the native edge's
+            // bees_tempus_wall_clock). A reading below zero is told as -1, no time, as a failed reading was
+            1 -> {
                 sequence proc[concurrency]
-                    ok: boolean <- cast(st.node, (:bees, 130, "", "", ck_seconds(rc_s(msg)), 0, me) impl ActorMessage {});
+                    ms: int64 <- current_time();
+                    ok: boolean <- cast(st.node, (:bees, 130, "", "", case ms < 0 of { true -> 0 - 1; false -> ms / 1000 }, 0, me) impl ActorMessage {});
                     t: timer_ref <- send_after(st.every, me, (:bees, 1, "", "", 0) impl ActorMessage {})
                 produces pure ok end
             };
             _: int64 -> true
         }
-    produces pure (:no_reply, { node: st.node, edge: st.edge, every: st.every }) end
+    produces pure (:no_reply, { node: st.node, every: st.every }) end
 }

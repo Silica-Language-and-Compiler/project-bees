@@ -1,20 +1,20 @@
-// C11: the client half of the Kotlin extension (example_tempus_clients/kotlin) against real bridge nodes on 127.0.0.1:
-// two bridges, B1 and B2 (each a TRUST node and a TEMPUS node in one Silica program), and the TRUST node T behind
-// them. TEST CODE of this trial; it is not part of the extension. It uses the client as an application would (dial,
-// Listener) with the TEST ONLY identities of tools/bees_tempus_certs.py, checks every step and prints one line per
-// step. Nothing printed depends on the time of day. COVERAGE.md beside this file says which row of the design's
-// section 16.2 each step reaches.
+// C11: the client half of the Kotlin extension (example_tempus_clients/kotlin) against real bridge nodes on 127.0.0.1,
+// over tempus/2 (PQNoise sessions): two bridges, B1 and B2 (each a TRUST node and a TEMPUS node in one Silica program),
+// and the TRUST node T behind them. TEST CODE of this trial; it is not part of the extension. It uses the client as an
+// application would (dial, Listener) with TEST ONLY identities from fixed seeds (the extension's test/Fixtures.kt),
+// checks every step and prints one line per step. Nothing printed depends on the time of day; a bridge's peer id,
+// which is new in every run, is written <b1> or <b2> by the trial tool. COVERAGE.md beside this file says which row of
+// the design's section 16.2 each step reaches.
 //
 // What a client cannot do is asked of the trial tool (walk.py beside this file), one line `@request` on the standard
-// output answered by one line on the standard input: starting and stopping a node process, waiting for a line of its
-// output, and sending a bridge (a test program) the test-only tick and clock frames, with the Python test support.
+// output answered by one line on the standard input: a bridge's public key and its own token (its identities are made
+// when the trial runs), starting and stopping a node process, waiting for a line of its output, and sending a bridge (a
+// test program) the test-only tick and clock frames, with the Python test support.
 package bees.tempus.trial
 
 import bees.tempus.*
-import bees.tempus.test.Certs
-import bees.tempus.test.constant
-import java.nio.file.Files
-import java.nio.file.Path
+import bees.tempus.test.Ids
+import bees.tempus.test.fixtureKey
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.system.exitProcess
 
@@ -41,8 +41,7 @@ private fun tool(request: String): String {
 // a node's connection actor is reaped half a second after its close: steps stand apart, so a node's lines come in one order
 private fun quiet(ms: Long = 700) = Thread.sleep(ms)
 
-// the text of a failed handshake is the TLS library's own; a close before the request and a failed handshake are one fact
-private fun line(o: Outcome): String = if (o.what == "tls_failed") "tls_failed at=${o.stage}" else o.line()
+private fun line(o: Outcome): String = o.line()
 
 private fun entries(o: Outcome): String = (o.body as? Body.Entries ?: die("no entries in: ${o.line()}")).entries.joinToString(" ") { "${hex(it.d.id.copyOf(4))}@${it.age}" }.ifEmpty { "(empty)" }
 
@@ -55,14 +54,17 @@ fun main(argv: Array<String>) {
 }
 
 private fun walk(argv: Array<String>) {
-    val root = Path.of(argv[0])
     val base = argv[1].toInt()
-    val certs = Certs(root)
-    val producerPub = unhex(constant(String(Files.readAllBytes(root.resolve("trials/c6_tempus_kotlin/lib/tempus_ids.silica"))), "producer_pub_hex"))
+    OpenSsl.missing().let { if (it.isNotEmpty()) die(it) }
+    val certs = Ids()
+    val producerPub = fixtureKey(0).pub
     val b1 = "127.0.0.1:${base + 1}"; val b2 = "127.0.0.1:${base + 2}"; val lp = "127.0.0.1:${base + 3}"; val dead = "127.0.0.1:${base + 5}"
-    val bridges = setOf(fingerprint(certs.cert("bridge")), fingerprint(certs.cert("x1")))      // the TEMPUS certificates of B1 and B2
+    // a tempus/2 connection is dialed to a key: the bridges' keys were made when the trial began
+    val b1Key = unhex(tool("key b1")); val b2Key = unhex(tool("key b2"))
+    val keyAt = mapOf(b1 to b1Key, b2 to b2Key)
+    val bridges = listOf(peerId(b1Key), peerId(b2Key))                      // the peer ids of B1 and B2
     val clock = longArrayOf(1500)
-    fun verifier(whitelist: Set<String> = bridges) = Verifier(producerPub, "k1".toByteArray(), { clock[0] }, 10, whitelist)
+    fun verifier(whitelist: List<ByteArray> = bridges) = Verifier(producerPub, "k1".toByteArray(), { clock[0] }, 10, whitelist)
     val settings = Settings(9000, 3)
     val p = certs.identity("other", "tempus_edge", 1000, 3000, lp)          // the client's edge
     val n = certs.identity("node", "tempus_edge", 1000, 3000, lp)           // a second edge
@@ -71,7 +73,8 @@ private fun walk(argv: Array<String>) {
     val q = certs.identity("x2", "tempus_edge", 1000, 3000, lp)             // the edge that asks when the bridge is full
     var step = 0
     fun say(what: String, out: String) { step += 1; println("$step $what: $out") }
-    fun ask(who: Identity, addr: String, request: Request, v: Verifier = verifier(), wait: Long = 700): Outcome = dial(addr, who, v, request, settings).also { quiet(wait) }
+    fun ask(who: Identity, addr: String, request: Request, v: Verifier = verifier(), wait: Long = 700): Outcome =
+        dial(addr, keyAt.getValue(addr), who, v, request, settings).also { quiet(wait) }
     fun call(who: Identity, addr: String, rid: String, f: String, vararg args: Long, module: String = "demo") =
         ask(who, addr, Request.Call(rid.toByteArray(), module, f, args.map { TInt(it) }))
     fun result(what: String, out: Outcome, value: Long) {
@@ -114,28 +117,29 @@ private fun walk(argv: Array<String>) {
     // B1 numbers its accepted connections; sections A and B made 16, so the held calls are connections 17, 18, 20 and 21
     // (19 is the third request of the first edge). The number tells one edge's second held call from its first.
     fun hold(i: Int, who: Identity) {
-        threads.add(Thread { held.add(dial(b1, who, verifier(), Request.Call("c$i".toByteArray(), "demo", "hold", listOf(TInt(i + 1L))), settings)) }.also { it.start() })
+        threads.add(Thread { held.add(dial(b1, b1Key, who, verifier(), Request.Call("c$i".toByteArray(), "demo", "hold", listOf(TInt(i + 1L))), settings)) }.also { it.start() })
         tool("wait b1 bridge_admitted peer=${hex(who.peerId.copyOf(8))} call demo:hold/1 a${17 + i + (if (i > 1) 1 else 0)}$")
         quiet(300)
     }
     hold(0, p); hold(1, p)
-    val third = dial(b1, p, verifier(), Request.Call("c9".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), settings)
+    val third = dial(b1, b1Key, p, verifier(), Request.Call("c9".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), settings)
     must(third.what == "closed" && third.stage == "reply", "a third request of an edge with two calls in flight: ${third.line()}")
     tool("wait b1 bridge_inflight peer=\\S+ the peer's requests in flight are at their bound")
     say("two calls of this edge are held open by the bridge's application; a third request of the same edge", "closed, no reply")
     quiet(300)
     hold(2, n); hold(3, n)
-    val fifth = dial(b1, q, verifier(), Request.Sample("tempus_bridge", 2), settings)
-    must(fifth.what in listOf("closed", "tls_failed") && fifth.stage in listOf("tls", "advert"), "the connection beyond inflight_max was served: ${fifth.line()}")
+    // the bridge closes it as soon as its session is established: this client's advert has gone, the bridge's never comes
+    val fifth = dial(b1, b1Key, q, verifier(), Request.Sample("tempus_bridge", 2), settings)
+    must(fifth.what == "closed" && fifth.stage == "advert", "the connection beyond inflight_max was served: ${fifth.line()}")
     tool("wait b1 inflight_refused")
-    say("two calls of a second edge are held open too: four connections, and a fifth, beyond inflight_max 4", "closed at once, before any frame")
+    say("two calls of a second edge are held open too: four connections, and a fifth, beyond inflight_max 4", "closed at once, before any frame of the bridge")
     threads.forEach { it.join() }
     must(held.all { it.what == "closed" }, "the held calls: ${held.map { it.line() }}")
     say("the four held calls end at the bridge's call timeout", "each closed, no reply")
     quiet()
     result("demo:release/0 afterwards, called by the second edge", call(n, b1, "c8", "release"), 2)
     for (i in 0 until 20) {
-        val out = dial(b1, r, verifier(), Request.Call("r$i".toByteArray(), "demo", "add", listOf(TInt(i.toLong()), TInt(1))), settings)
+        val out = dial(b1, b1Key, r, verifier(), Request.Call("r$i".toByteArray(), "demo", "add", listOf(TInt(i.toLong()), TInt(1))), settings)
         must(out.what == "reply" && (out.body as? Body.Result)?.value == TInt(i + 1L), "request ${i + 1} of the rate: ${out.line()}")
     }
     quiet()
@@ -144,22 +148,27 @@ private fun walk(argv: Array<String>) {
     tool("wait b1 bridge_rate peer=\\S+ more than 20 requests in 3600000 ms")
     result("another edge is served", call(n, b1, "n2", "add", 2, 3), 5)
 
-    println("== D. the whitelist rule for a bridge's certificate (rows 11, 12)")
-    val out1 = ask(p, b1, Request.Call("w1".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), verifier(emptySet()))
+    println("== D. the whitelist rule for a bridge's peer id, and a connection dialed to a key (rows 11, 12, 26)")
+    val out1 = ask(p, b1, Request.Call("w1".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), verifier(emptyList()))
     must(out1.what == "refused" && out1.stage == "advert" && out1.reason.contains("not in the tempus whitelist"), "a bridge this client does not list was accepted: ${out1.line()}")
-    say("a client whose whitelist does not hold B1's certificate refuses B1", line(out1).replace(Regex(" peer=\\S+"), ""))
-    val out2 = ask(p, b1, Request.Call("w2".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), verifier(setOf(fingerprint(certs.cert("x1")))))
-    must(out2.what == "refused" && out2.stage == "advert", "B1 was accepted under B2's certificate alone: ${out2.line()}")
-    say("the same when it lists only B2's certificate", line(out2).replace(Regex(" peer=\\S+"), ""))
+    say("a client whose whitelist does not hold B1's peer id refuses B1", line(out1).replace(Regex(" peer=\\S+"), ""))
+    val out2 = ask(p, b1, Request.Call("w2".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), verifier(listOf(peerId(b2Key))))
+    must(out2.what == "refused" && out2.stage == "advert", "B1 was accepted under B2's peer id alone: ${out2.line()}")
+    say("the same when it lists only B2's peer id", line(out2).replace(Regex(" peer=\\S+"), ""))
     val bogus = certs.identity("other", "tempus_bridge", 1000, 3000, lp)
     val out3 = ask(bogus, b1, Request.Sample("tempus_bridge", 2))
-    must(out3.what == "closed", "B1 admitted a bridge token under a certificate it does not list: ${out3.line()}")
+    must(out3.what == "closed", "B1 admitted a bridge token with a peer id it does not list: ${out3.line()}")
     tool("wait b1 whitelist_reject")
-    say("this client with a bridge token, under a certificate B1 does not list", "closed, no reply")
+    say("this client with a bridge token, its peer id not in B1's whitelist", "closed, no reply")
     val x4 = certs.identity("x4", "tempus_bridge", 1000, 3000, lp)
     val out4 = ask(x4, b1, Request.Sample("tempus_bridge", 2))
-    must(out4.what == "reply", "B1 did not admit a bridge token under a certificate of its whitelist: ${out4.line()}")
-    say("with a bridge token under a certificate B1 lists (x4): a sample of B1's bridge store", entries(out4))
+    must(out4.what == "reply", "B1 did not admit a bridge token with a peer id of its whitelist: ${out4.line()}")
+    say("with a bridge token and a peer id B1 lists (x4): a sample of B1's bridge store", entries(out4))
+    // B1's address with B2's key: only the holder of the key dialed completes the handshake
+    val out5 = dial(b1, b2Key, p, verifier(), Request.Call("w5".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), settings).also { quiet() }
+    must(out5.what == "handshake_failed" && out5.stage == "handshake" && out5.advert == null, "B1 was reached with B2's key: ${out5.line()}")
+    tool("wait b1 pq_refused")
+    say("B1's address dialed with B2's key: no session, and nothing of the peer is known", line(out5))
 
     println("== E. the node's steps a client reaches with the test frames, and finding a bridge (rows 4, 5, 7, 10, 16, 18, 21, 29, 30)")
     val d1 = certs.identity("x2", "tempus_edge", 1000, 1600, dead)          // an entry whose token ends at 1600, where nobody listens
@@ -199,13 +208,16 @@ private fun walk(argv: Array<String>) {
         tool("wait b2 ^expired in tempus_edge: ${hex(d1.peerId.copyOf(4))}$")
         say("B2's clock is set to 1700 and its store ticks: the entry whose token expired has left; the store", entries(ask(p, b2, Request.Sample("tempus_edge", 3))))
     }
-    val b1Entry = certs.identity("bridge", "tempus_bridge", 1000, 3000, b1).entry(5)
+    // B1's own descriptor: its peer id, its key, its address and the token it was started with
+    val b1Entry = Entry(5, Descriptor(peerId(b1Key), b1Key, b1.toByteArray(), unhex(tool("token b1"))))
     must(ask(x4, b2, Request.Shuffle("tempus_bridge", listOf(b1Entry))).what == "reply", "the shuffle into B2's bridge store was not answered")
     val found = ask(n, b2, Request.Sample("tempus_bridge", 2))
     say("a bridge peer shuffles B1's entry into B2's bridge store; an edge samples that store (every entry of the reply verified)", entries(found))
     val there = (found.body as Body.Entries).entries.single().d
     must(String(there.addr) == b1, "the entry's address is not B1's: ${String(there.addr)}")
-    result("the edge dials the address of the entry it was given and calls demo:add/2 there", call(n, String(there.addr), "e1", "add", 40, 2), 42)
+    must(there.pub.contentEquals(b1Key), "the entry's key is not B1's")
+    val e1 = dial(String(there.addr), there.pub, n, verifier(), Request.Call("e1".toByteArray(), "demo", "add", listOf(TInt(40), TInt(2))), settings).also { quiet() }
+    result("the edge dials the address and the key of the entry it was given and calls demo:add/2 there", e1, 42)
 
     println("== F. what a client sees when the TRUST side refuses or cannot be reached, and a bridge that is lost (design 17.7, rows 3, 33)")
     for (i in 1..3) must(call(n, b1, "t$i", "bad").what == "closed", "demo:bad/0 was answered")
@@ -218,7 +230,7 @@ private fun walk(argv: Array<String>) {
     closed("T is stopped: demo:onward/2 on B2", call(p, b2, "t7", "onward", 20, 22))
     result("B2 itself still answers", call(p, b2, "t8", "add", 2, 3), 5)
     tool("stop b1")
-    val gone = dial(b1, p, verifier(), Request.Call("t9".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), settings)
+    val gone = dial(b1, b1Key, p, verifier(), Request.Call("t9".toByteArray(), "demo", "add", listOf(TInt(2), TInt(3))), settings)
     must(gone.what == "unreachable", "a stopped bridge answered: ${gone.line()}")
     say("B1 is stopped: a call to it", gone.line())
     tool("tick b2 tempus_bridge")

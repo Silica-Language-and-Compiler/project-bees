@@ -1,0 +1,8 @@
+listening on 127.0.0.1:23701
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a1
+[tempus audit] admitted peer=<id of b> tempus_bridge, tempus whitelist entry 0 a1
+request: frame kind 7 from an admitted tempus_bridge, whitelist entry 0 a1
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a2
+[tempus audit] whitelist_reject peer=<id of b> a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel a2
+done
+exit=0

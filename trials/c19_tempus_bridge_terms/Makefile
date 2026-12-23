@@ -12,30 +12,26 @@
 #             one line per step, what the edge got and what the bridge wrote about it, each step checked
 # walk.py starts T and B, walks the steps and stops both. Each node's output is copied here as t.sout and b.sout and
 # compared with its golden, as walk.sout is.
-# Needs Python 3 with the `cryptography` package and an ssl module over OpenSSL 3.5 or later (the key exchange group
-# X25519MLKEM768), as every trial the Python client drives. Nothing is fetched.
+# Needs Python 3 with the `cryptography` package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87), as every trial the
+# Python client drives. Nothing is fetched.
 # Post-processing of the nodes' outputs: tools/bees_tempus_reports.py (the runtime's reports of actors that ended
 # normally land anywhere), and addresses printed by the runtime become 0xADDR.
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
+include $(BEES_ROOT)/tools/pqc_run.mk
 NODES := t b
 OUTS := walk t b
 N := c19_tempus_bridge_terms
 .DEFAULT_GOAL := build
-.PHONY: build run integrate record-golden clean tools natives
+.PHONY: build run integrate record-golden clean tools
 tools:
-	@python3 -c "import cryptography, ssl, sys; sys.exit(0 if ssl.OPENSSL_VERSION_INFO >= (3, 5) and hasattr(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), '_msg_callback') else 1)" 2> /dev/null || { echo "FAIL: [$(N)] needs Python 3 with the cryptography package and an ssl module over OpenSSL 3.5 or later (example_tempus_clients/python/README.md says what to install)"; exit 1; }
-natives:
-	@out=$$($(MAKE) --no-print-directory -C "$(BEES_ROOT)/native" tempus tls 2>&1); rc=$$?; \
-	[ -z "$$out" ] || printf '%s\n' "$$out" | grep -v '^ar \|^cc \|^mkdir ' ; \
-	if [ "$$rc" != 0 ]; then echo "FAIL: [$(N)] needs the TEMPUS native edge and the TLS engine (make -C native tempus tls; OpenSSL 4.1.0 or later)"; exit 1; fi
-build: tools natives
-	@python3 "$(BEES_ROOT)/tools/bees_tempus_certs.py" check > /dev/null || { echo "FAIL: [$(N)] the TEMPUS certificates are not what tools/bees_tempus_certs.py writes"; exit 1; }
+	@python3 -c "from cryptography.hazmat.primitives.asymmetric import mlkem, mldsa" 2> /dev/null || { echo "FAIL: [$(N)] needs Python 3 with the cryptography package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87)"; exit 1; }
+build: tools
 	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" build SILICA_COMPILER="$(SILICA_COMPILER)" || exit 1; done
 run: build
 	@cd "$(HERE)" && for o in $(OUTS); do : > "$$o.sout"; done; \
-	python3 walk.py . ; rc=$$?; \
+	$(PQC_TPM_RUN) python3 walk.py . ; rc=$$?; \
 	for n in $(NODES); do [ ! -f nodes/$$n/dangerous_$$n.sout ] || cp nodes/$$n/dangerous_$$n.sout $$n.sout; done; \
 	python3 "$(BEES_ROOT)/tools/bees_tempus_reports.py" t.sout b.sout; \
 	$(SED_I) -E -e 's/0x[0-9a-f]{6,}/0xADDR/g' t.sout b.sout; exit $$rc

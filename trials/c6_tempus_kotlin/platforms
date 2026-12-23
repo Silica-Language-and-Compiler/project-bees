@@ -1,2 +1,2 @@
-# c6_tempus_kotlin needs the Swift and/or Kotlin toolchains (and a JDK 27), installed on the Mac only: declared for the Mac, N/A elsewhere
+# c6_tempus_kotlin needs the Kotlin compiler, a JDK 27 and the installed OpenSSL, on the Mac only: declared for the Mac, N/A elsewhere
 macos_applesilicon

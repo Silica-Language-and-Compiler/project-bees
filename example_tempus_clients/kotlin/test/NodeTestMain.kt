@@ -8,11 +8,11 @@
 // same answer. Group 2, the clock: every line of the golden of trials/t0_tempus_clock is computed again. Group 3, the
 // configuration: the refusals of tools/test_bees_tempus_conf.py that a value can show, and the start refusals of
 // trials/c4_tempus_boot with their texts. Group 4, the node's own judgement of an entry on the cases of
-// trials/t4_tempus_admission, and the walk every frame goes through before its kind is read, with the nesting limit of
+// trials/t4_tempus_admission (made anew by the Python extension for every run: test/fixture_cases.py), and the walk every frame goes through before its kind is read, with the nesting limit of
 // call, cast and result frames (term_depth_max), TRUST's request check, the forbidden guard and the permission spec.
 // Group 3b, the configuration of calls (specs, term_depth_max) and the bounds of a node that serves calls. Group 5, three nodes of
-// this extension in one process, over mutual TLS 1.3 on 127.0.0.1: a sentinel and two edges that are given the
-// sentinel's address only, with test clocks, timers the test runs and literal draws; each edge must come to hold the
+// this extension in one process, over PQNoise sessions (tempus/2) on 127.0.0.1: a sentinel and two edges that are given
+// the sentinel's address and public key only, with test clocks, timers the test runs and literal draws; each edge must come to hold the
 // other. Group 6, calls between tempus nodes of this extension: a sentinel, a tempus node that serves calls, one that
 // serves none and one that calls them both, with the lines of each checked. No Silica program runs. Every line
 // printed is the same on every run.
@@ -20,7 +20,7 @@ package bees.tempus.test
 
 import bees.tempus.*
 import java.net.ServerSocket
-import javax.net.ssl.SSLSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.system.exitProcess
@@ -159,14 +159,15 @@ private fun clockGolden(root: Path) {
 
 // ---------------------------------------------------------------- group 3: the configuration
 private fun configuration(root: Path) {
-    val certs = Certs(root)
+    val certs = Ids()
     val store = StoreConfig(4, 3, 1000)
     val small = StoreConfig(4, 2, 1000)
-    val sentinelCert = certs.cert("sentinel")
+    val sentinelKey = certs.pub("sentinel")
     fun conf(role: String = "edge", addr: String = "127.0.0.1", port: Int = 24300, sentinels: List<SentinelAddress> = listOf(SentinelAddress("127.0.0.1", 24301, "s1")),
-             edge: StoreConfig = store, key: ByteArray = ByteArray(32), kid: String = "k1", timeout: Long = 2000, inflight: Int = 2, skew: Long = 10000,
-             back: String = "follow", limit: Long? = null, fail: String = "pause", read: Long = 1000, jinit: Long = 200, jmax: Long = 800) =
-        TempusConfig(role, addr, port, sentinels, edge, small, small, kid.toByteArray(), key, mapOf("s1" to sentinelCert), timeout, inflight, skew, back, limit,
+             edge: StoreConfig = store, key: ByteArray = ByteArray(2592), kid: String = "k1", timeout: Long = 2000, inflight: Int = 2, skew: Long = 10000,
+             back: String = "follow", limit: Long? = null, fail: String = "pause", read: Long = 1000, jinit: Long = 200, jmax: Long = 800,
+             whitelist: Map<String, ByteArray> = mapOf("s1" to sentinelKey)) =
+        TempusConfig(role, addr, port, sentinels, edge, small, small, kid.toByteArray(), key, whitelist, timeout, inflight, skew, back, limit,
             fail, read, jinit, jmax)
     fun refused(c: TempusConfig, part: String) {
         val why = c.refusal() ?: throw AssertionError("not refused, wanted \"$part\"")
@@ -182,7 +183,8 @@ private fun configuration(root: Path) {
     check("configuration: the bounds of tools/test_bees_tempus_conf.py, with its words") {
         refused(conf(edge = StoreConfig(257, 3, 1000)), "257 is above 256")
         refused(conf(edge = StoreConfig(4, 5, 1000)), "above the capacity 4")
-        refused(conf(key = ByteArray(31)), "32 bytes")
+        refused(conf(key = ByteArray(32)), "tempus.producer_key: the public key is not 2592 bytes")
+        refused(conf(whitelist = mapOf("s1" to ByteArray(32))), "a public key is an ML-KEM-1024 public key (1568 bytes)")
         refused(conf(jmax = 150), "below join_retry_initial_ms")
         refused(conf(edge = StoreConfig(4, 3, 99)), "tempus.edge.tick_ms: 99 is below 100 (bounds 100 to 3600000; never clamped)")
         refused(conf(timeout = 60001), "tempus.shuffle_timeout_ms: 60001 is above 60000")
@@ -209,18 +211,20 @@ private fun configuration(root: Path) {
     val leaf = root.resolve("trials/c4_tempus_boot")
     val me = certs.identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300")
     val three = listOf(store, small, small)
-    fun boot(typ: Int = 1, token: ByteArray = me.token, key: Int = 32, stores: List<StoreConfig> = three, back: Int = 1) =
-        bootWhy(typ, 64, me.pub, 32, token, 2, key, 2, 2000, 200, 800, 10, 128, stores, back, 0, 2, 1000, 6)
+    fun boot(typ: Int = 1, token: ByteArray = me.token, key: Int = 2592, stores: List<StoreConfig> = three, back: Int = 1, pub: ByteArray = me.pub, handle: Int = 1) =
+        bootWhy(typ, 64, pub, handle, token, 2, key, 2, 2000, 200, 800, 10, 128, stores, back, 0, 2, 1000, 6)
     val faults = linkedMapOf(
         "capacity" to boot(stores = listOf(StoreConfig(257, 3, 1000), small, small)),
         "shuffle" to boot(stores = listOf(StoreConfig(4, 5, 1000), small, small)),
-        "producer" to boot(key = 31),
+        "producer" to boot(key = 32),
+        "pub" to boot(pub = me.pub.copyOf(1567)),
+        "handle" to boot(handle = 0),
         "clockback" to boot(back = 4),
         "token" to boot(token = certs.identity("node", "tempus_bridge", 1000, 2000, "127.0.0.1:24300").token))
     check("start refusals: a good set of values is not refused") { eq(boot(), null) }
     for ((name, mine) in faults) {
-        val goldens = Files.list(leaf).use { s -> s.filter { it.fileName.toString().matches(Regex("""dangerous_$name\..*\.scout""")) }.sorted().toList() }
-        check("start refusals: the fault of trials/c4_tempus_boot dangerous_$name is refused with the Silica node's line (${goldens.size} goldens)") {
+        val goldens = Files.list(leaf).use { s -> s.filter { it.fileName.toString().matches(Regex("""boot\.$name\..*\.scout""")) }.sorted().toList() }
+        check("start refusals: the fault of trials/c4_tempus_boot boot.$name is refused with the Silica node's line (${goldens.size} goldens)") {
             eq(goldens.isNotEmpty(), true)
             for (g in goldens) eq("tempus: boot refused: $mine", Files.readAllLines(g)[0])
         }
@@ -229,20 +233,20 @@ private fun configuration(root: Path) {
         eq(startRefusal(conf(), me), null)
         eq(startRefusal(conf(role = "sentinel", sentinels = emptyList()), me), "the node's token is for another peer type than the node's")
         eq(startRefusal(conf(), me.withToken(certs.identity("other", "tempus_edge", 1000, 2000, "127.0.0.1:1").token)), "the node's token names another key")
-        eq(startRefusal(conf(), me.withToken(ByteArray(70))), "the node's token does not read: bad_version")
+        eq(startRefusal(conf(), me.withToken(ByteArray(4700))), "the node's token does not read: bad_version")
         try { TempusNode.start(conf(role = "bridge"), me, { _, _ -> }, testEnvironment(TestClock(1500), ManualTimers(), emptyList(), Lines())); throw AssertionError("started") }
         catch (e: ConfigRefused) { eq(e.why.contains("cannot be a bridge"), true) }
     }
 }
 
 // ---------------------------------------------------------------- group 3b: the configuration of calls
-private fun callConfiguration(root: Path) {
-    val certs = Certs(root)
+private fun callConfiguration() {
+    val certs = Ids()
     val small = StoreConfig(4, 2, 1000)
     fun conf(role: String = "edge", depth: Int? = null, edge: PermissionSpec = PermissionSpec.NONE, bridge: PermissionSpec = PermissionSpec.NONE,
              sentinel: PermissionSpec = PermissionSpec.NONE) =
         TempusConfig(role, "127.0.0.1", 24300, if (role == "sentinel") emptyList() else listOf(SentinelAddress("127.0.0.1", 24301, "s1")),
-            StoreConfig(4, 3, 1000), small, small, "k1".toByteArray(), ByteArray(32), mapOf("s1" to certs.cert("sentinel")), 2000, 2, 10000,
+            StoreConfig(4, 3, 1000), small, small, "k1".toByteArray(), ByteArray(2592), mapOf("s1" to certs.pub("sentinel")), 2000, 2, 10000,
             "follow", null, "pause", 1000, 200, 800, depth, edge, bridge, sentinel)
     val demo = PermissionSpec.modules(mapOf("demo" to listOf("add" to 2)))
     check("calls' configuration: term_depth_max is 1 to 128, required when a spec is not none, else 6") {
@@ -266,7 +270,7 @@ private fun callConfiguration(root: Path) {
     check("calls' configuration: the Silica node's start refusal of term_depth_max") {
         val me = certs.identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:24300")
         val three = listOf(StoreConfig(4, 3, 1000), small, small)
-        fun boot(depth: Int) = bootWhy(1, 64, me.pub, 32, me.token, 2, 32, 2, 2000, 200, 800, 10, 128, three, 1, 0, 2, 1000, depth)
+        fun boot(depth: Int) = bootWhy(1, 64, me.pub, 1, me.token, 2, 2592, 2, 2000, 200, 800, 10, 128, three, 1, 0, 2, 1000, depth)
         eq(boot(1), null); eq(boot(128), null)
         eq(boot(0), "term_depth_max is not 1 to 128"); eq(boot(129), "term_depth_max is not 1 to 128")
     }
@@ -297,30 +301,25 @@ private fun callConfiguration(root: Path) {
 }
 
 // ---------------------------------------------------------------- group 4: the node's judgement of an entry
-private fun admission(root: Path) {
+private fun admission(root: Path, cases: FixtureCases) {
     val leaf = root.resolve("trials/t4_tempus_admission")
-    val text = String(Files.readAllBytes(leaf.resolve("lib/tempus_fixtures.silica")))
     val goldens = Files.list(leaf).use { s -> s.filter { it.fileName.toString().matches(Regex("""dangerous_admit\..*\.scout""")) }.sorted().toList() }
     val stores = mapOf("1" to "tempus_edge", "2" to "tempus_bridge", "3" to "tempus_sentinel")
-    val me = Certs(root).identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:1")
-    val v = ConnValues(me, constant(text, "kid").toByteArray(), unhex(constant(text, "producer_pub_hex")), constant(text, "now").toLong(),
-        constant(text, "skew").toLong(), emptyList(), 3, 1000)
-    val names = table(text, "name"); val kinds = table(text, "kind"); val ids = table(text, "id_hex"); val pubs = table(text, "pub_hex")
-    val tokens = table(text, "token_hex"); val wants = table(text, "want")
+    val me = Ids().identity("node", "tempus_edge", 1000, 2000, "127.0.0.1:1")
+    val (kid, now, skew, addr, producerPub) = cases.one("values")
+    val v = ConnValues(me, kid.toByteArray(), unhex(producerPub), now.toLong(), skew.toLong(), emptyList(), 3, 1000)
+    val all = cases.all("admit")
     for (path in goldens) {
         val said = Files.readAllLines(path).filter { it.contains(": ") }.associate { it.substringBefore(": ") to it.substringAfter(": ") }
-        check("the node's entry check, ${path.fileName}: the verdict and the reason the Silica node gave, on every descriptor case") {
-            var n = 0
-            names.forEachIndexed { i, name ->
-                if (kinds[i] != "1") return@forEachIndexed
+        check("the node's entry check, ${path.fileName}: the verdict and the reason the Silica node gave, on every descriptor case (${all.size})") {
+            if (all.size < 18) throw AssertionError("only ${all.size} cases")
+            for ((name, want, id, pub, token) in all) {
                 val mine = try {
-                    val d = readDescriptor(Descriptor(unhex(ids[i]), unhex(pubs[i]), constant(text, "addr").toByteArray(), unhex(tokens[i])).term())
-                    entryWhy(d, stores.getValue(wants[i]), v)?.let { "refused: $it" } ?: "admitted"
+                    val d = readDescriptor(Descriptor(unhex(id), unhex(pub), addr.toByteArray(), unhex(token)).term())
+                    entryWhy(d, stores.getValue(want), v)?.let { "refused: $it" } ?: "admitted"
                 } catch (e: Refused) { "refused: ${e.why}" }
                 eq(mine, said[name], name)
-                n += 1
             }
-            if (n < 10) throw AssertionError("only $n cases")
         }
     }
 }
@@ -346,7 +345,7 @@ private fun walk() {
         eq(kind("8374000000017701746c000000016c000000016c000000016c000000016c000000016c0000000161016a6a6a6a6a6a"), "refused: too_deep", "nesting 7")
         eq(kind("837400000001770174770474696d65"), "refused: unknown_atom", "a t that names an atom no node holds")
         eq(kind("837400000001770174770a7a7a7a7a7a7a7a7a7a"), "refused: truncated", "an atom that runs past the body")
-        // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/1's
+        // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads TEMPUS's
         // subset only and refuses the float as bad_tag, the word the node then writes (as the Python node does)
         val sampleFloat = unhex("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000")
         eq(structureReason(sampleFloat), "", "a sample whose n is a float passes the walk")
@@ -359,7 +358,7 @@ private fun walk() {
     val base = mapOf("t" to TAtom("call"), "ver" to TInt(1), "req_id" to TBin("r1".toByteArray()), "m" to TAtom("erlang"), "f" to TAtom("ok"),
         "a" to TInt(1), "args" to TList(listOf(TInt(1))), "opts" to TMap(emptyMap()))
     fun deepCall(k: Int, t: String = "call"): ByteArray = frame(base + mapOf("t" to TAtom(t), "args" to nest(k)))
-    check("the nesting limit (NQ-28): tempus/1 frames 6, call, cast and result frames term_depth_max under the ceiling 128") {
+    check("the nesting limit (NQ-28): tempus/2 frames 6, call, cast and result frames term_depth_max under the ceiling 128") {
         fun at(b: ByteArray, d: Int): String = kindAt(b, d).let { (k, why) -> if (k == null) "refused: $why" else k }
         eq(at(deepCall(6), 6), "call", "a call nested 6 under 6")
         eq(at(deepCall(7), 6), "refused: too_deep", "a call nested 7 under 6")
@@ -411,32 +410,32 @@ private fun walk() {
         eq(spec.permits("calc", "anything", 9), true); eq(spec.permits("other", "add", 2), false)
         eq(PermissionSpec.NONE.permits("demo", "add", 2), false); eq(PermissionSpec.ANY.permits("demo", "add", 2), true)
         eq(pickPeer(emptyList(), 3), null)
-        val es = listOf(Entry(0, Descriptor(ByteArray(64) { 1.toByte() }, ByteArray(32), "a:1".toByteArray(), ByteArray(65))),
-            Entry(0, Descriptor(ByteArray(64) { 2.toByte() }, ByteArray(32), "a:1".toByteArray(), ByteArray(65))))
+        val es = listOf(Entry(0, Descriptor(ByteArray(64) { 1.toByte() }, ByteArray(1568), "a:1".toByteArray(), NO_TOKEN)),
+            Entry(0, Descriptor(ByteArray(64) { 2.toByte() }, ByteArray(1568), "a:1".toByteArray(), NO_TOKEN)))
         eq(pickPeer(es, 3)?.id?.get(0), 2.toByte()); eq(pickPeer(es, -4)?.id?.get(0), 1.toByte()); eq(pickPeer(es, Long.MIN_VALUE)?.id?.get(0), 1.toByte())
     }
 }
 
 // ---------------------------------------------------------------- group 5: nodes of this extension together
-private fun network(root: Path) {
-    val certs = Certs(root)
+private fun network() {
+    val certs = Ids()
     val names = listOf("sentinel", "node", "other")
     val ports = names.map { ServerSocket(0).use { s -> s.localPort } }
     val ids = names.mapIndexed { k, n -> certs.identity(n, if (k == 0) "tempus_sentinel" else "tempus_edge", 1000, 3000, "127.0.0.1:${ports[k]}") }
     val idHex = ids.map { hex(it.peerId) }
-    val producerPub = unhex(constant(Files.readString(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")), "producer_pub_hex"))
+    val producerPub = fixtureKey(0).pub
     val lines = names.map { Lines() }
     val timers = names.map { ManualTimers() }
     // the last view each node reported of each store
     val views = names.map { HashMap<String, List<Entry>>() }
     val nodes = ArrayList<TempusNode>()
     fun holds(k: Int, store: String, other: Int) = synchronized(views) { views[k][store].orEmpty().any { hex(it.d.id) == idHex[other] } }
-    check("network: two edges that know only the sentinel's address come to hold each other") {
+    check("network: two edges that know only the sentinel's address and public key come to hold each other") {
         try {
             for (k in names.indices) {
                 val config = TempusConfig(if (k == 0) "sentinel" else "edge", "127.0.0.1", ports[k],
                     if (k == 0) emptyList() else listOf(SentinelAddress("127.0.0.1", ports[0], "s")), StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000),
-                    StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.cert("sentinel")), 3000, 4, 10000, "follow", null, "pause",
+                    StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.pub("sentinel")), 3000, 4, 10000, "follow", null, "pause",
                     1000, 200, 800)
                 nodes.add(TempusNode.start(config, ids[k], { _, e -> if (e is NodeEvent.ViewChanged) synchronized(views) { views[k][e.store] = e.entries } },
                     testEnvironment(TestClock(1500), timers[k], listOf(0L, 1L, 2L, 3L), lines[k])))
@@ -465,14 +464,14 @@ private fun network(root: Path) {
 }
 
 // ---------------------------------------------------------------- group 6: calls between tempus nodes
-private fun calls(root: Path) {
-    val certs = Certs(root)
+private fun calls() {
+    val certs = Ids()
     // S a sentinel; B a tempus node that serves calls (term_depth_max 12); N one that serves none; A the caller
     val names = listOf("sentinel", "node", "other", "x1")
     val (S, B, N, A) = listOf(0, 1, 2, 3)
     val ports = names.map { ServerSocket(0).use { s -> s.localPort } }
     val ids = names.mapIndexed { k, n -> certs.identity(n, if (k == S) "tempus_sentinel" else "tempus_edge", 1000, 3000, "127.0.0.1:${ports[k]}") }
-    val producerPub = unhex(constant(Files.readString(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")), "producer_pub_hex"))
+    val producerPub = fixtureKey(0).pub
     val lines = names.map { Lines() }
     val timers = names.map { ManualTimers() }
     val views = names.map { HashMap<String, List<Entry>>() }
@@ -490,7 +489,7 @@ private fun calls(root: Path) {
     val handler = CallHandler { _, rq -> when (rq.mfa) { "demo:wait/0" -> {}; "demo:fail/0" -> rq.fail("no"); else -> rq.run() } }
     fun config(k: Int): TempusConfig = TempusConfig(if (k == S) "sentinel" else "edge", "127.0.0.1", ports[k],
         if (k == S) emptyList() else listOf(SentinelAddress("127.0.0.1", ports[S], "s")), StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000),
-        StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.cert("sentinel")), 3000, 4, 10000, "follow", null, "pause",
+        StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.pub("sentinel")), 3000, 4, 10000, "follow", null, "pause",
         1000, 200, 800, termDepthMax = if (k == B) 12 else null,
         edgeSpec = if (k == B) PermissionSpec.modules(mapOf("demo" to null)) else PermissionSpec.NONE)
     fun req(kind: String, rid: String, m: String, f: String, args: List<Term>) = termRequestFrame(kind, rid.toByteArray(), m, f, args)
@@ -586,19 +585,15 @@ private fun calls(root: Path) {
 
 // ---------------------------------------------------------------- group 7: who called (ServedCall.peerId, peerType)
 /**
- * TEST ONLY: dial the node at port as `me` and send an advert whose id is `claimed` (with me's own pub, token and
+ * TEST ONLY: dial the node at port (whose key is nodeKey) as `me` and send an advert whose id is `claimed` (with me's own pub, token and
  * address), then `request`, as no client would. The kind of what came back after the node's own advert, or "closed".
  */
-private fun forgedAdvert(port: Int, me: Identity, claimed: ByteArray, request: ByteArray): String {
-    val socket = context(me, SelfSignedEd25519()).socketFactory.createSocket() as SSLSocket
+private fun forgedAdvert(port: Int, me: Identity, nodeKey: ByteArray, claimed: ByteArray, request: ByteArray): String {
+    val socket = Socket()
     socket.connect(hostPort("127.0.0.1:$port"), 5000)
-    socket.useClientMode = true
-    restrict(socket)
-    socket.soTimeout = 5000
-    socket.startHandshake()
-    val conn = Conn(socket, System.nanoTime() + 5_000_000_000L)
+    val deadline = System.nanoTime() + 5_000_000_000L
+    val conn = Conn(pqOpen(socket, me, deadline, nodeKey), deadline)
     try {
-        tlsChecks(socket)
         val d = me.descriptor()
         conn.send(frame(advert(Descriptor(claimed, d.pub, d.addr, d.token))))
         val theirs = conn.read()
@@ -610,22 +605,22 @@ private fun forgedAdvert(port: Int, me: Identity, claimed: ByteArray, request: B
     }
 }
 
-private fun whoCalled(root: Path) {
-    val certs = Certs(root)
+private fun whoCalled() {
+    val certs = Ids()
     // B a tempus node that serves calls, whose application keeps every request it is handed; A and C call it
     val names = listOf("node", "x1", "other")
     val (B, A, C) = listOf(0, 1, 2)
     val ports = names.map { ServerSocket(0).use { s -> s.localPort } }
     val ids = names.mapIndexed { k, n -> certs.identity(n, "tempus_edge", 1000, 3000, "127.0.0.1:${ports[k]}") }
-    val producerPub = unhex(constant(Files.readString(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")), "producer_pub_hex"))
+    val producerPub = fixtureKey(0).pub
     val lines = Lines()
     val handed = java.util.Collections.synchronizedList(ArrayList<ServedCall>())
     val add = ExportedFunction("demo", "add", 2, { a -> if (a.all { it is TInt }) null else "bad_variant" }, { a -> TInt((a[0] as TInt).value + (a[1] as TInt).value) })
     val config = TempusConfig("edge", "127.0.0.1", ports[B], listOf(SentinelAddress("127.0.0.1", ServerSocket(0).use { it.localPort }, "s")),
-        StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000), StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.cert("sentinel")),
+        StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000), StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.pub("sentinel")),
         3000, 4, 10000, "follow", null, "pause", 1000, 200, 800, termDepthMax = 6, edgeSpec = PermissionSpec.modules(mapOf("demo" to null)))
-    val verifier = Verifier(producerPub, "k1".toByteArray(), { 1500L }, 10, emptySet())
-    fun send(k: Int, rq: Request) = dial("127.0.0.1:${ports[B]}", ids[k], verifier, rq, Settings(5000, 3))
+    val verifier = Verifier(producerPub, "k1".toByteArray(), { 1500L }, 10, emptyList())
+    fun send(k: Int, rq: Request) = dial("127.0.0.1:${ports[B]}", ids[B].pub, ids[k], verifier, rq, Settings(5000, 3))
     fun call(k: Int, rid: String) = send(k, Request.Call(rid.toByteArray(), "demo", "add", listOf(TInt(1), TInt(2)), EtfProfile.TRUST))
     var b: TempusNode? = null
     try {
@@ -650,9 +645,14 @@ private fun whoCalled(root: Path) {
         }
         check("who called: a peer whose advert claims another's id is refused at admission and never reaches the application") {
             val body = termRequestFrame("call", "r5".toByteArray(), "demo", "add", listOf(TInt(1), TInt(1)))
-            eq(forgedAdvert(ports[B], ids[C], ids[A].peerId, body), "closed", "the forger is closed on")
-            lines.await(Regex("admission_refused .*id is not the SHA-512 of pub")) ?: throw AssertionError("no admission refusal: ${lines.snapshot().takeLast(4)}")
+            eq(forgedAdvert(ports[B], ids[C], ids[B].pub, ids[A].peerId, body), "closed", "the forger is closed on")
+            // the audit line names the PROVEN caller (the SHA-512 of the key of its handshake), never the id it claimed
+            val forger = hex(ids[C].peerId.copyOf(8))
+            val claimed = hex(ids[A].peerId.copyOf(8))
+            lines.await(Regex("^\\[tempus audit\\] admission_refused peer=$forger id is not the SHA-512 of pub a\\d+$"))
+                ?: throw AssertionError("no admission refusal that names the forger's proven id: ${lines.snapshot().takeLast(4)}")
             Thread.sleep(200)
+            eq(lines.snapshot().none { it.contains("admission_refused peer=$claimed") }, true, "no line names the claimed id")
             eq(handed.size, 4, "nothing more was handed to the application")
         }
     } finally {
@@ -661,21 +661,21 @@ private fun whoCalled(root: Path) {
 }
 
 // ---------------------------------------------------------------- group 8: the callee is checked before the request is sent
-private fun expectedPeer(root: Path) {
-    val certs = Certs(root)
+private fun expectedPeer() {
+    val certs = Ids()
     // S a sentinel; D a tempus node that serves calls; B a tempus node that advertises D's address; A the caller
     val names = listOf("sentinel", "node", "x1", "other")
     val (S, D, B, A) = listOf(0, 1, 2, 3)
     val ports = names.map { ServerSocket(0).use { s -> s.localPort } }
     val advertised = listOf(ports[S], ports[D], ports[D], ports[A])
     val ids = names.mapIndexed { k, n -> certs.identity(n, if (k == S) "tempus_sentinel" else "tempus_edge", 1000, 3000, "127.0.0.1:${advertised[k]}") }
-    val producerPub = unhex(constant(Files.readString(root.resolve("trials/c2_tempus_clients/lib/tempus_ids.silica")), "producer_pub_hex"))
+    val producerPub = fixtureKey(0).pub
     val lines = names.map { Lines() }
     val handed = java.util.Collections.synchronizedList(ArrayList<ServedCall>())
     val add = ExportedFunction("demo", "add", 2, { a -> if (a.all { it is TInt }) null else "bad_variant" }, { a -> TInt((a[0] as TInt).value + (a[1] as TInt).value) })
     fun config(k: Int): TempusConfig = TempusConfig(if (k == S) "sentinel" else "edge", "127.0.0.1", ports[k],
         if (k == S) emptyList() else listOf(SentinelAddress("127.0.0.1", ports[S], "s")), StoreConfig(4, 3, 1000), StoreConfig(4, 2, 1000),
-        StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.cert("sentinel")), 3000, 4, 10000, "follow", null, "pause",
+        StoreConfig(4, 2, 1000), "k1".toByteArray(), producerPub, mapOf("s" to certs.pub("sentinel")), 3000, 4, 10000, "follow", null, "pause",
         1000, 200, 800, termDepthMax = if (k == D) 6 else null,
         edgeSpec = if (k == D) PermissionSpec.modules(mapOf("demo" to null)) else PermissionSpec.NONE)
     val nodes = arrayOfNulls<TempusNode>(names.size)
@@ -683,7 +683,7 @@ private fun expectedPeer(root: Path) {
     val d8 = hex(ids[D].peerId).take(8)
     fun body(rid: String) = termRequestFrame("call", rid.toByteArray(), "demo", "add", listOf(TInt(1), TInt(2)))
     try {
-        check("expected peer: a call answered at the callee's address by another node is closed before the request, the callee removed, the other node handed nothing") {
+        check("expected peer: a callee whose descriptor names another node's address is not reached: no session, the callee removed, the other node handed nothing") {
             for (k in names.indices) {
                 val env = testEnvironment(TestClock(1500), ManualTimers(), listOf(0L, 1L, 2L, 3L), lines[k])
                 nodes[k] = if (k == D) TempusNode.serve(config(k), ids[k], NodeListener { _, _ -> }, listOf(add), ServeLimits(100, 16, 1000, 60000, 4, 8, 2000),
@@ -695,16 +695,30 @@ private fun expectedPeer(root: Path) {
             val held = nodes[A]!!.sample("tempus_edge", 3).get().map { it.d }
             val b = held.firstOrNull { it.id.contentEquals(ids[B].peerId) } ?: throw AssertionError("A does not hold B")
             eq(String(b.addr), "127.0.0.1:${ports[D]}", "B's descriptor names D's address")
+            // A dials D's address with B's key: only the holder of the key dialed completes the handshake, and D is not it
             val o = nodes[A]!!.call("tempus_edge", b, body("x1")).get(20, java.util.concurrent.TimeUnit.SECONDS)
+            if (o !is CallOutcome.Closed) throw AssertionError("answered, wanted closed")
+            eq(o.why to o.removed, "connect_failed" to true, "the outcome")
+            lines[A].await(Regex("^\\[tempus audit\\] (pq_refused|closed_by_peer) peer=- .* d\\d+$|^call: $b8 closed, connect_failed d\\d+$"))
+                ?: throw AssertionError("no line of the failed call: ${lines[A].snapshot().takeLast(4)}")
+            lines[A].await(Regex("^call: $b8 is removed from the tempus_edge store$")) ?: throw AssertionError("no removal line")
+            eq(nodes[A]!!.sample("tempus_edge", 3).get().none { it.d.id.contentEquals(ids[B].peerId) }, true, "B is gone from A's store")
+            lines[D].await(Regex("^\\[tempus audit\\] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a\\d+$"))
+                ?: throw AssertionError("D wrote no pq_refused: ${lines[D].snapshot().takeLast(4)}")
+            eq(handed.size, 0, "D's application was handed nothing")
+            eq(lines[D].snapshot().none { it.contains("bridge_") }, true, "D's table saw nothing, no score")
+        }
+        check("expected peer: a descriptor whose id is not its key's is dialed by its key, and the node that answers is not the callee: closed before the request, nothing sent") {
+            // D's key and address under B's id: the handshake completes with D, whose id admission establishes
+            val d = ids[D].descriptor()
+            val forged = Descriptor(ids[B].peerId, d.pub, d.addr, d.token)
+            val o = nodes[A]!!.call("tempus_edge", forged, body("x3")).get(20, java.util.concurrent.TimeUnit.SECONDS)
             if (o !is CallOutcome.Closed) throw AssertionError("answered, wanted closed")
             eq(o.why to o.removed, "not the expected peer" to true, "the outcome")
             lines[A].await(Regex("^call: to $b8 at 127\\.0\\.0\\.1:${ports[D]} d\\d+: not the expected peer \\(answered by $d8\\)$"))
                 ?: throw AssertionError("no line naming both ids: ${lines[A].snapshot().takeLast(4)}")
-            lines[A].await(Regex("^call: $b8 is removed from the tempus_edge store$")) ?: throw AssertionError("no removal line")
-            eq(nodes[A]!!.sample("tempus_edge", 3).get().none { it.d.id.contentEquals(ids[B].peerId) }, true, "B is gone from A's store")
             Thread.sleep(200)
             eq(handed.size, 0, "D's application was handed nothing")
-            eq(lines[D].snapshot().none { it.contains("bridge_") }, true, "D's table saw nothing, no score")
         }
         check("expected peer: a call to the node at its own address is answered as before") {
             val o = nodes[A]!!.call("tempus_edge", ids[D].descriptor(), body("x2")).get(20, java.util.concurrent.TimeUnit.SECONDS)
@@ -719,16 +733,20 @@ private fun expectedPeer(root: Path) {
 
 fun main(argv: Array<String>) {
     val root = Path.of(argv.getOrElse(0) { "." })
+    if (argv.size < 3) { println("FAIL  usage: NodeTestMainKt BEES_ROOT MODEL_CASES FIXTURE_CASES"); exitProcess(1) }
+    val missing = OpenSsl.missing()
+    if (missing.isNotEmpty()) { println("FAIL  $missing"); exitProcess(1) }
+    val cases = FixtureCases(Path.of(argv[2]))
     models(Path.of(argv[1]))
     clockGolden(root)
     configuration(root)
-    admission(root)
+    admission(root, cases)
     walk()
-    network(root)
-    callConfiguration(root)
-    calls(root)
-    whoCalled(root)
-    expectedPeer(root)
+    network()
+    callConfiguration()
+    calls()
+    whoCalled()
+    expectedPeer()
     println("$passed passed, $failed failed")
     exitProcess(if (failed == 0) 0 else 1)
 }

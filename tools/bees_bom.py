@@ -172,15 +172,17 @@ def client_tools(root):
     rel = CLIENTS + "/kotlin/Makefile"
     m, n = find(root, rel, r'-ge (\d+) \]', "the JDK release")
     tool("tool/jdk", "Java Development Kit", m.group(1), "release %s or later, refused when older" % m.group(1), rel, n,
-         "Runs and builds the Kotlin example TEMPUS client; its own TLS offers the key exchange group.")
+         "Builds and runs the Kotlin example TEMPUS client (tempus/2): ML-KEM-1024, AES-256-GCM, SHA-512 and HMAC are the JDK's. "
+         "The client also calls the installed OpenSSL's libcrypto at run time, to verify ML-DSA-87 tokens and to derive the public key of a key file.")
     rel = CLIENTS + "/csharp/Directory.Build.props"
     m, n = find(root, rel, r"<TargetFramework>net(\d+\.\d+)</TargetFramework>", "the .NET release")
     tool("tool/dotnet", ".NET", m.group(1), "target framework net" + m.group(1), rel, n,
-         "Builds and runs the C# example TEMPUS client, which calls the installed OpenSSL.")
+         "Builds and runs the C# example TEMPUS client (tempus/2): AES-256-GCM, SHA-512 and HMAC are .NET's; ML-KEM-1024 and "
+         "ML-DSA-87 verification are the installed OpenSSL's libcrypto, which the client calls. No NuGet package.")
     rel = CLIENTS + "/swift/Package.swift"
     m, n = find(root, rel, r"swift-tools-version:\s*([\d.]+)", "the Swift tools version")
     tool("tool/swift", "Swift", m.group(1), "swift-tools-version %s or later" % m.group(1), rel, n,
-         "Builds the Swift example TEMPUS client, which calls the installed OpenSSL.")
+         "Builds the Swift example TEMPUS client (tempus/2), which links the installed OpenSSL's libcrypto only (there is no TLS; CryptoKit is not used).")
     rel = CLIENTS + "/rust/Cargo.toml"
     m, n = find(root, rel, r'^edition\s*=\s*"(\d+)"', "the Rust edition")
     lock = read(root, CLIENTS + "/rust/Cargo.lock")
@@ -188,15 +190,15 @@ def client_tools(root):
     crates = len(re.findall(r"(?m)^\[\[package\]\]", lock))
     tool("tool/rust", "Rust (cargo, rustc)", "edition " + m.group(1),
          "edition %s; Cargo.lock holds %d crate(s), %d from outside the workspace" % (m.group(1), crates, outside), rel, n,
-         "Builds the Rust example TEMPUS client, which calls the installed OpenSSL.")
+         "Builds the Rust example TEMPUS client (tempus/2), which links the installed OpenSSL's libcrypto only (there is no TLS).")
     rel = CLIENTS + "/python/README.md"
     m, n = find(root, rel, r"The version used here is (3\.\d+(?:\.\d+)?)", "the Python version")
-    tool("tool/python", "Python", m.group(1), "the version the client was run with; no other was run", rel, n,
+    tool("tool/python", "Python", m.group(1), "the version the client was run with on macOS and Linux x86-64; 3.13.5 on Linux AArch64", rel, n,
          "Runs the Python example TEMPUS client.")
-    m, n = find(root, rel, r"`cryptography` (\d+\.\d+(?:\.\d+)?)", "the cryptography package's version")
+    m, n = find(root, rel, r"The `cryptography` package, (\d+\.\d+(?:\.\d+)?) or later", "the cryptography package's least version")
     tool("lib/python-cryptography", "cryptography (Python package)", m.group(1),
-         "the version the client was run with; no other was run", rel, n,
-         "Ed25519 for the Python example TEMPUS client.", kind="library")
+         "the least version; the client was run with 50.0.2 and 51.0.1", rel, n,
+         "ML-KEM-1024, ML-DSA-87 verification, AES-256-GCM and SHA-512 for the Python example TEMPUS client (tempus/2). 50.0.2 is the first release with ML-KEM-1024 and ML-DSA-87, and the least that can run it.", kind="library")
     return out
 
 

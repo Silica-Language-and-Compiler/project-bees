@@ -1,5 +1,18 @@
 # BEES Inter-Nodal Modes: SEMP/TRUST and Standard BEAM Distribution
 
+> **Revised 2026-12-22 (roadmap D58, D59, D60). Read this first.** TRUST and TEMPUS use no TLS. All of SEMP's cryptography is the
+> Silica extension PQC_encrypt's: TRUST runs over a PQNoise session `Noise_pqKK_MLKEM1024_AESGCM_SHA512` (prologue `trust/2`) and
+> TEMPUS over `Noise_pqIK_MLKEM1024_AESGCM_SHA512` (prologue `tempus/2`). A node's identity is an ML-KEM-1024 key pair kept in
+> PQC_encrypt's key store, and its fingerprint (TRUST) or peer id (TEMPUS) is the SHA-512 of the public key. There are no
+> certificates, no ALPN, no Ed25519 and no proof-of-possession frames in SEMP. TRUST's frames inside the session are the
+> `trust/1` frames of section 3.6, unchanged. BEAM mode keeps TCP or TLS 1.3 and uses nothing of PQC_encrypt. SEMP runs on macOS
+> on Apple Silicon, Linux x86-64 and Linux AArch64; a board too small for PQC_encrypt (the ESP32-S3, the NUCLEO-L476RG) runs no
+> TRUST, TEMPUS or bridge node and uses a bridge node on a larger board or a host. TEMPUS is built in most parts, not post-1.0.
+> The table below, the two diagrams (sections 1 and 3.6), guarantee 1 of section 3.1 and the client flow of section 3.9 are
+> corrected to this. Sections 3.2, 3.3, 3.5 and 5 are kept as the record of the TLS design and each carries a note. The current
+> source is [contract/bees-specification.md](../contract/bees-specification.md) sections 5, 6 and 8, and
+> [semp-pqnoise.md](semp-pqnoise.md) section 14.12. The revision notes that follow are older and are kept as written.
+>
 > **Revised 2026-11-06 (roadmap D36, D37, D38).** The two modes are **two separate implementations, both presented.** **BEAM
 > mode** speaks the Erlang distribution protocol (handshake version 6, ETF) with Erlang's own cookie authentication, so stock
 > nodes can connect. **TRUST mode** is SEMP's: its wire is a 4-byte length and one ETF map per frame, one CALL or CAST of an
@@ -38,18 +51,18 @@ BEAM-language programs compiled to Silica through BEES reach other nodes in one 
 | Purpose | Secure-by-default service-to-service RPC between nodes | Interoperability with existing Erlang/OTP clusters, and BEAM-equivalent behaviour on trusted networks |
 | Programming interface for compiled code | `trpc:call/4,5`, `trpc:cast/4,5`: the BEAM_SEMP API | The standard one: `!` to remote pids and `{Name, Node}`, links, `spawn/4`, `erpc`, `rpc`, `global`, `pg` |
 | Wire | SEMP's: 4-byte length, one ETF map per frame; **not** the distribution protocol | The Erlang distribution protocol (handshake version 6, 4-byte framing, control messages) and ETF |
-| Transport | TLS 1.3 only, mTLS required, ALPN `trust/1` | TCP, optionally TLS compatible with `inet_tls_dist` |
-| Peer identity and authentication | SHA-512 fingerprint of the peer certificate; whitelist | `name@host` plus creation, and Erlang's cookie challenge and MD5 digest (N2) |
-| Talks to a regular BEAM node | **No** | **Yes** (after N2) |
-| Discovery | Explicit `host:port`; DNS A/AAAA only; no EPMD | EPMD (port 4369) |
+| Transport | A PQNoise pqKK session through PQC_encrypt, both sides authenticated; no TLS (D60) | TCP, optionally TLS 1.3 compatible with `inet_tls_dist` |
+| Peer identity and authentication | SHA-512 fingerprint of the peer's ML-KEM-1024 public key; whitelist and pins | `name@host` plus creation, and Erlang's cookie challenge and MD5 digest (N2) |
+| Talks to a regular BEAM node | **No** | **Yes** (built, N2) |
+| Discovery | Explicit `host:port`, with the server's public key pinned; no EPMD | EPMD (port 4369) |
 | Connection model | Short-lived: one request (B1), or a bounded session window (B2) | Long-lived, full mesh, with net ticks |
 | What a peer may do | Call or cast MFAs that the whitelist allows for its fingerprint and that the forbidden guard does not block. Nothing else. | What an OTP peer may do (send, link, exit), with remote spawn off unless enabled (§4.5) |
 | Failure reporting to the peer | None; failures are logged locally and scored as suspicion | As in OTP: exit reasons, `noconnection` |
 | Remote pids and links | No; not for 1.0 (roadmap decision D9) | Yes |
 
 Both modes are part of Track B ([parallel-tracks.md](parallel-tracks.md)). They are milestones B1 and B2 (TRUST) and
-B3 and B4 (BEAM mode) in the [roadmap](roadmap.md); the next stage builds them as N0 to N5 (mvp.md section 5: N2 is BEAM mode's first part, N3 to N5 are TRUST). SEMP/TRUST has no implementation today: the Erlang code in
-`BEAM_SEMP` is the **design starting point**, and BEES is the implementation. Where that code disagrees with its own
+B3 and B4 (BEAM mode) in the [roadmap](roadmap.md); the next stage builds them as N0 to N5 (mvp.md section 5: N2 is BEAM mode's first part, N3 to N5 are TRUST). Both modes are built (2026-12-22). The Erlang code in
+`BEAM_SEMP` was the **design starting point**, and BEES is the implementation. Where that code disagrees with its own
 documentation, this document follows the documentation. §3.12 lists every such discrepancy.
 
 > **Decisions.** Every decision this document cites has been made ([roadmap §6](roadmap.md#6-decisions)), except
@@ -70,21 +83,30 @@ graph TD
     APP[processes] -->|trpc:call/cast| TRPC[trpc API]
     APP -->|"! / link / erpc"| DBIF[distribution BIFs]
   end
-  TRPC --> TR[bees_trust]
-  DBIF --> DI[bees_dist]
-  TR --> TCODEC[TRUST frame codec: ETF maps]
-  DI --> CODEC[ETF codec: Silica's Transportable]
-  TCODEC --> IO[bees_io ports<br/>over the S-22 transport wrappers]
-  CODEC --> IO
-  IO <--> EDGE[(native edge:<br/>TLS, random bytes)]
-  EDGE -->|FFI-derived data| RC[re-creation<br/>S-5]
-  RC -->|pure, re-created bytes| GATE[bees_ingress]
-  IO -->|cleartext bytes| GATE
-  GATE -->|fresh, validated bees_term| TR
-  GATE --> DI
+  subgraph "SEMP mode: TRUST"
+    TR[bees_trust] <--> TCODEC[TRUST frame codec: ETF maps<br/>trust/1 frames]
+    TCODEC <--> PQL[PQNoise session link<br/>bees_pq_link, pqKK, prologue trust/2]
+    PQL <-->|by message| PQC[(PQC_encrypt, in Silica:<br/>session, hasher, key store)]
+  end
+  subgraph "BEAM mode"
+    DI[bees_dist] <--> CODEC[ETF codec:<br/>the language's encode and decode]
+    CODEC <-->|transport tls only| EDGE[(native edge:<br/>TLS 1.3 engine over OpenSSL)]
+  end
+  TRPC --> TR
+  DBIF --> DI
+  PQL <--> IOT["the language's (:tcp) carrier"]
+  CODEC <-->|transport tcp| IOB["the language's (:tcp) carrier"]
+  EDGE <--> IOB
   TR -->|allowlisted MFA via module table| W[per-request worker]
   DI -->|terms to pids and names| APP
 ```
+
+*Diagram corrected 2026-12-22 (D60).* TRUST has no TLS and no cryptography in the native edge: its sessions, hashes and its
+node's identity are PQC_encrypt's, reached by message. The native edge still gives TRUST the random bytes of its tokens and a
+constant-time compare. BEAM mode uses the TLS engine only with `transport tls`, and nothing of PQC_encrypt. A node runs one mode,
+so a program holds one of the two halves. The earlier diagram showed one shared path through `bees_io`, a native-edge TLS engine
+for both modes and re-creation (S-5); the receive step is the language's `decode` since 2026-11-10. TEMPUS uses the same session
+link in its pqIK form (prologue `tempus/2`), with PQC_encrypt's `signer` for the producer's ML-DSA-87 signature.
 
 ### 1.1 The remote invocation surface
 
@@ -112,6 +134,8 @@ BEES keeps Silica's FFI spec as written.
 - FFI-derived data stays tainted however it is copied (FFI spec §7.4).
 - It cannot be sent on a transport (§7.3).
 - It must be consumed or discarded in the handler that receives it (§7.6).
+
+*Note, 2026-12-22: this section is the design of 2026-11-06. TLS is in the native edge for BEAM mode alone now; TRUST's and TEMPUS's sessions are PQC_encrypt's, in Silica (D60).*
 
 TLS and secure random bytes come through the native edge (D17), so remote input takes one of two paths:
 
@@ -217,11 +241,11 @@ The essentials, for this document:
 
 ## 3. SEMP/TRUST
 
-TRUST is the part of SEMP for stable, long-lived nodes. TEMPUS, the part for ephemeral peers, is post-1.0 (§5).
+TRUST is the part of SEMP for stable, long-lived nodes. TEMPUS, the part for ephemeral peers, was planned for after 1.0 and is built in most parts (§5).
 
 ### 3.1 Guarantees
 
-1. Every connection is TLS 1.3 with mTLS, and **both** sides verify the other side's fingerprint (§3.3).
+1. Every connection is a PQNoise pqKK session through PQC_encrypt, which authenticates **both** sides by their ML-KEM-1024 keys: the server looks the client's fingerprint up in its whitelist before any key work, and the client completes the handshake only with the holder of the key pinned for the address (§3.3). There is no TLS (D60).
 2. A peer can invoke only the MFAs its whitelist entry allows, minus the forbidden guard.
 3. No failure detail ever leaves the node. A successful call gets a `result` frame; a successful cast gets nothing;
    everything else closes the connection with no error body.
@@ -229,6 +253,11 @@ TRUST is the part of SEMP for stable, long-lived nodes. TEMPUS, the part for eph
 5. Every connection's resources are bounded: frame sizes, requests in flight, session age and idle time.
 
 ### 3.2 TLS profile
+
+> **Superseded 2026-12-22 (D58, D60).** TRUST has no TLS profile. This section is the record of the profile TRUST had from N4.1
+> (2026-11-12) until D60, and no code implements it for TRUST now. D41 and D44 are withdrawn (D59). What TRUST runs over is
+> `Noise_pqKK_MLKEM1024_AESGCM_SHA512` with the prologue `trust/2`: [contract/bees-specification.md](../contract/bees-specification.md)
+> sections 5.5 and 8.3. The TLS engine has one profile left, BEAM mode's (specification section 4.3).
 
 BEES defines, implements and maintains this profile and every algorithm in it, through its own native edge over the TLS
 library the programmer installs (D55, 2026-12-07: BEES owns all of its cryptography; no step waits on Silica). The profile
@@ -251,6 +280,12 @@ whitelist and pins (Silica's `ethernet_direct_mtls` example trusts by pin alone)
 
 
 ### 3.3 Identity and whitelists
+
+> **Corrected 2026-12-22 (D60).** A fingerprint is the SHA-512 of the node's ML-KEM-1024 public key (1568 bytes), computed by
+> PQC_encrypt's `hasher`, not of a certificate. A whitelist entry and a pin each hold the peer's fingerprint and public key, read
+> from public key files (`whitelist_key_dir`). A node's own key pair is made by a provisioning run (`trust_new_identity`) and kept
+> in PQC_encrypt's key store. "One certificate per node" reads "one key per node". The permission specs below are unchanged.
+> The text below is the record of the certificate design.
 
 - **Fingerprint**: FP = SHA-512 of the peer certificate's full DER (D11), computed in the native edge and re-created (S-5).
 - **Server-side whitelist** (`whitelist_file`): certificate file → permission spec, exactly as the reference
@@ -275,6 +310,9 @@ whitelist and pins (Silica's `ethernet_direct_mtls` example trusts by pin alone)
 | User code raises an exception | An error frame is sent (a defect) | The worker fails (D2), and its supervisor reports the exit (D23). The connection FSM logs `user_code_error` and counts it as suspicion. **No** frame is sent (§3.12 item 1). |
 
 ### 3.5 Tokens
+
+> **Note, 2026-12-22.** Tokens are as described. The last paragraph's question of TLS session resumption (D27) no longer
+> applies: TRUST has no TLS. B2 multiplexing is built.
 
 - 48 random bytes by default (configurable from 32 to 64), from the native edge's secure random source and re-created (S-5), stored **per peer fingerprint** with
   an expiry. There is one token per fingerprint; a new one overwrites the old.
@@ -311,14 +349,16 @@ trait lands, it is a plain behaviour with an explicit phase field.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> tls: accept (bees_io port)
-  tls --> gate: TLS 1.3 ok, ALPN trust/1, client cert → FP
-  tls --> drop: alert / verify fail / ALPN mismatch
+  [*] --> link: accept (PQNoise session link, responder)
+  link --> handshake: frame 1, fingerprint in the whitelist
+  link --> drop: fingerprint not in the whitelist, before any key work (pq_unknown_peer)
+  handshake --> gate: pqKK done and the client's first sealed message opened, client proven, FP handed up
+  handshake --> drop: handshake refused / handshake timeout / more than 16 connections
   gate --> first_frame: FP whitelisted and not quarantined
   gate --> drop: whitelist miss / quarantined (log)
   first_frame --> active: hello → token_issue
   first_frame --> active: token_present valid
-  first_frame --> drop: invalid token / other frame / 2 s timeout (suspicion++)
+  first_frame --> drop: invalid token / other frame / first-frame timeout (suspicion++)
   active --> active: call/cast admitted → worker (≤ max_inflight)
   active --> draining: goaway (age / count / idle / shutdown)
   active --> drop: forbidden / denied / protocol (suspicion++)
@@ -326,6 +366,12 @@ stateDiagram-v2
   closing --> [*]
   drop --> [*]
 ```
+
+*Diagram corrected 2026-12-22 (D60).* The first state was `tls` (TLS 1.3, ALPN `trust/1`, client certificate). It is now the
+PQNoise session link in two steps. The client's fingerprint arrives in the clear with pqKK message 1 and is looked up before any
+key work. The server's connection actor is told of the connection only when the client's first sealed message has opened, because
+only then is the client proven (specification sections 8.2.3, 8.3.1 and 8.3.4). A session is offered in `hello` or `token_present`
+and accepted with `ok` (specification section 8.2.4).
 
 With the B2 limits all set to 1, `active` admits exactly one request and then closes. That is B1 behaviour, as
 requirement R-6 of the multiplexing design specifies.
@@ -370,9 +416,9 @@ values:
 
 Because the server never explains a refusal, `closed` covers every refusal. `server_not_pinned` is new.
 
-1. Resolve the host to A/AAAA records.
+1. Resolve the host to A/AAAA records. (As built: the host must be an IPv4 literal; name resolution for TRUST calls is not built, `dns_error`.)
 2. Connect to each address in turn, with the stagger.
-3. TLS 1.3 handshake; check that the server's fingerprint is pinned for this address.
+3. Check that the address is pinned (`server_not_pinned` if not), then the PQNoise pqKK handshake to the pinned public key: the client sends its fingerprint and message 1, and reads message 2. Only the holder of the pinned key can complete it. (Corrected 2026-12-22, D60; until then a TLS 1.3 handshake.)
 4. Send `token_present` with a cached token for that fingerprint, or `hello`; cache the `token_issue` reply.
 5. Send `call` or `cast`. For a call, wait for `result` until the timeout.
 6. Under B2, reuse the session until a `goaway` arrives.
@@ -437,7 +483,7 @@ are defects. BEES implements what the documentation intends.
 
 ### 3.13 Clients
 
-*Corrected 2026-11-06 (D36).* TRUST's frames are SEMP's (a 4-byte length and one ETF map), so BEES's TRUST is wire-shaped like the Erlang reference, but BEES adds frames and fields (§3.12: `hello`, `ver` in token frames, `req_id` in `result`, `goaway`), so **interoperating with the Erlang reference is not promised**, and TRUST cannot talk to a regular BEAM node at all. A language-neutral `trust/1` specification, covering the frames, the ETF subset and the TLS profile in §3.2, is a B1 deliverable (N3 and N4). Any client, in any language, can then be built from it.
+*Corrected 2026-11-06 (D36).* TRUST's frames are SEMP's (a 4-byte length and one ETF map), so BEES's TRUST is wire-shaped like the Erlang reference, but BEES adds frames and fields (§3.12: `hello`, `ver` in token frames, `req_id` in `result`, `goaway`), so **interoperating with the Erlang reference is not promised**, and TRUST cannot talk to a regular BEAM node at all. A language-neutral `trust/1` specification, covering the frames, the ETF subset and the link (the TLS profile in §3.2 when this was written; the PQNoise link since D60), is a B1 deliverable (N3 and N4). Any client, in any language, can then be built from it.
 
 ---
 
@@ -611,6 +657,13 @@ messages.
 ---
 
 ## 5. TEMPUS (post-1.0)
+
+> **Superseded 2026-12-22.** TEMPUS is built in most parts, as `tempus/2`, and is not post-1.0. It does not reuse a TLS transport:
+> it runs over the PQNoise session link in its pqIK form. A node's identity is an ML-KEM-1024 key pair in PQC_encrypt's key store,
+> not Ed25519. A producer token is signed with ML-DSA-87. There is no proof of possession beside the handshake, and a bridge has no
+> certificate: it has one TRUST identity and one TEMPUS identity in one key store. The text below is the plan of the time. Current
+> source: [contract/bees-specification.md](../contract/bees-specification.md) sections 6 and 8.4, [tempus-design.md](tempus-design.md)
+> (its head note) and [semp-pqnoise.md](semp-pqnoise.md) section 14.12.
 
 TEMPUS is SEMP's layer for ephemeral peers. Its design is in the `BEAM_SEMP` README. **TRUST is built first, and
 TEMPUS is added afterwards as a layer on top of it** (D12). TEMPUS reuses TRUST's TLS transport, framing, term

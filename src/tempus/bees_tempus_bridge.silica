@@ -26,7 +26,7 @@
 //   the function in the program (bees_trust_mfa@slot_of, +1)            its arguments' types (check_args, +1)
 // The score follows TRUST's rule (dangerous_bees_trust: +1 on a refusal, a failure or a timeout, -1 on success, floor 0;
 // refused above the limit). The refusals of the node's connection actor count too (ruling NQ-19; conn_refused): a bad
-// token, a failed proof of possession, a malformed frame, an entry that does not verify, a timeout while the peer is
+// token, an advert whose pub is not the key of the handshake, a malformed frame, an entry that does not verify, a timeout while the peer is
 // waited for. An entry lives until its token expires (pruned at each request, by the node's clock); when
 // the table is full the entry whose token expires first is dropped, audited.
 // Its message type is the node's (:bees, op, s1, s2, n, m, who):
@@ -47,7 +47,7 @@
 // The application is told (:bees, 90, args span, "m:f/arity", slot, 1 call or 2 cast, the request actor) and answers
 // every request exactly once. Just before each 90 it is told who called:
 //   (:bees, 91, peer id, "tempus_edge" | "tempus_bridge" | "tempus_sentinel", 1 | 2 | 3, 1 call or 2 cast, the same rq)
-// the admitted caller's peer id (the SHA-512 of the Ed25519 key it proved in the TLS handshake, 64 bytes: the id
+// the admitted caller's peer id (the SHA-512 of the ML-KEM-1024 key the pqIK handshake proved it holds, 64 bytes: the id
 // admission established, never one a frame or an advert claims) and its token's type. An application that does not
 // need it ignores op 91 (its catch-all); one that does keeps it until the 90 with the same rq comes, which is the next
 // message tbr sends it.

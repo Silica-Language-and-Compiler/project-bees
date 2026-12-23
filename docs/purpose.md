@@ -48,7 +48,7 @@ BEES is also the first implementation of SEMP, a secure communication overlay fo
 - It is not a compiler. Each BEAM language is compiled by its own language-to-Silica compiler, in the [to-silica](https://github.com/Silica-Language-and-Compiler/to-silica) repository.
 - It does not load or interpret `.beam` files.
 - It holds no OTP source code and depends on none.
-- It ships no TLS library. The programmer installs one. See [Required software]({{ '/required-software/' | relative_url }}).
+- It ships no cryptography of its own and no TLS library. SEMP mode takes all of its cryptography from the Silica extension PQC_encrypt and uses no TLS. Only BEAM mode with `transport tls` needs a TLS library, and the programmer installs it. See [Required software]({{ '/required-software/' | relative_url }}).
 
 ## Relationship to Silica
 

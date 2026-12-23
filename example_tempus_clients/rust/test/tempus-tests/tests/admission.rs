@@ -1,57 +1,113 @@
-// Ed25519 against RFC 8032 and against the vectors the Python extension made (native/tempus/selftest/vectors.h), the
-// certificates of tools/bees_tempus_certs.py byte for byte, the client's verifier, and admission as the node judges
-// it against every case of trials/t4_tempus_admission. Keys and tokens are TEST ONLY, from fixed seeds.
+// The cryptography the extension takes from OpenSSL (ML-KEM-1024, ML-DSA-87 verification with a context string,
+// SHA-512, HMAC, AES-256-GCM) against the keys and values the Python extension makes from the same seeds, the client's
+// verifier, and admission as the node judges it against every case of trials/t4_tempus_admission. Keys and tokens are
+// TEST ONLY, from fixed seeds.
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use tempus::admission::Verifier;
+use tempus::admission::{Verifier, TOKEN_CONTEXT};
 use tempus::crypto::*;
-use tempus::frames::Descriptor;
+use tempus::frames::{read_token, token_payload, Descriptor};
 use tempus::node::admit;
 use tempus::node::config::PeerType;
-use tempus_testing::{fixture_identity, fixture_key, make_test_token, test_certificate};
-use tempus_tests::{goldens, read};
+use tempus_testing::{fixture_identity, fixture_kem, fixture_key, kem_pem_of_seed, make_test_token, seed_of, Producer};
+use tempus_tests::goldens;
 
 const ADDR: &str = "127.0.0.1:22801";
 
 #[test]
-fn ed25519_is_rfc_8032_test_1() {
-    let k = SigningKey::from_seed(&unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").unwrap()).unwrap();
-    assert_eq!(hex(k.public()), "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
-    assert_eq!(hex(&k.sign(&[]).unwrap()),
-               "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
-    assert!(ed25519_verify(k.public(), &[], &k.sign(&[]).unwrap()));
-    assert!(!ed25519_verify(k.public(), &[1], &k.sign(&[]).unwrap()));
-    assert!(SigningKey::from_seed(&[1, 2, 3]).is_err());
+fn sha512_hmac_and_aes_gcm_against_published_vectors() {
+    // FIPS 180-4, SHA-512 of "abc"
+    assert_eq!(hex(&sha512(b"abc")), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    // RFC 4231, test case 2: HMAC-SHA-512 with the key "Jefe"
+    assert_eq!(hex(&hmac_sha512(b"Jefe", b"what do ya want for nothing?")),
+               "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737");
+    // the AES-256-GCM test of NIST's GCM specification (test case 14: a zero key, a zero nonce, 16 zero bytes)
+    let sealed = aes256gcm_seal(&[0u8; 32], &[0u8; 12], &[], &[0u8; 16]).unwrap();
+    assert_eq!(hex(&sealed), "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919");
+    assert_eq!(aes256gcm_open(&[0u8; 32], &[0u8; 12], &[], &sealed).unwrap(), vec![0u8; 16]);
+    // test case 13: nothing sealed gives the tag alone
+    assert_eq!(hex(&aes256gcm_seal(&[0u8; 32], &[0u8; 12], &[], &[]).unwrap()), "530f8afbc74536b9a963b4f1c4cb738b");
+    // one bit of the sealed bytes, of the associated data, of the nonce or of the key: it does not open
+    let sealed = aes256gcm_seal(&[7u8; 32], &[1u8; 12], b"ad", b"plain text").unwrap();
+    assert_eq!(aes256gcm_open(&[7u8; 32], &[1u8; 12], b"ad", &sealed).unwrap(), b"plain text");
+    let mut changed = sealed.clone();
+    changed[3] ^= 1;
+    assert!(aes256gcm_open(&[7u8; 32], &[1u8; 12], b"ad", &changed).is_none());
+    assert!(aes256gcm_open(&[7u8; 32], &[1u8; 12], b"ae", &sealed).is_none());
+    assert!(aes256gcm_open(&[7u8; 32], &[2u8; 12], b"ad", &sealed).is_none());
+    assert!(aes256gcm_open(&[8u8; 32], &[1u8; 12], b"ad", &sealed).is_none());
+    assert!(aes256gcm_open(&[7u8; 32], &[1u8; 12], b"ad", &sealed[..15]).is_none(), "shorter than a tag");
+    assert!(aes256gcm_seal(&[7u8; 31], &[1u8; 12], b"", b"").is_none(), "a key that is not 32 bytes");
     assert_eq!(random_bytes(32).unwrap().len(), 32);
     assert_ne!(random_bytes(32).unwrap(), random_bytes(32).unwrap());
 }
 
-fn vector(name: &str) -> Vec<u8> {
-    let text = read("native/tempus/selftest/vectors.h");
-    let a = text.find(&format!(" {}[", name)).unwrap_or_else(|| panic!("no vector {}", name));
-    let open = a + text[a..].find('{').unwrap();
-    let close = open + text[open..].find('}').unwrap();
-    text[open + 1..close].split(',').filter_map(|s| s.trim().parse().ok()).collect()
+#[test]
+fn ml_kem_1024_keys_encapsulation_and_the_key_file() {
+    let key = fixture_kem(64);
+    assert_eq!(key.public().len(), 1568);
+    assert_eq!(fixture_kem(64).public(), key.public(), "a key from a seed is the same key on every run");
+    assert_ne!(fixture_kem(65).public(), key.public());
+    assert_eq!(peer_id(key.public()), sha512(key.public()));
+    assert_eq!(peer_id(key.public()).len(), 64);
+    // encapsulation to the public key, decapsulation with the private key: the same 32 bytes
+    let (ct, secret) = kem_encapsulate(key.public()).unwrap();
+    assert_eq!((ct.len(), secret.len()), (1568, 32));
+    assert_eq!(key.decapsulate(&ct).unwrap(), secret);
+    let (ct2, secret2) = kem_encapsulate(key.public()).unwrap();
+    assert_ne!(ct2, ct, "an encapsulation is new every time");
+    assert_ne!(secret2, secret);
+    // another key gives another secret for the same ciphertext (ML-KEM refuses nothing: the session finds out)
+    assert_ne!(fixture_kem(65).decapsulate(&ct).unwrap(), secret);
+    assert!(key.decapsulate(&ct[..1567]).is_none(), "a ciphertext that is not 1568 bytes");
+    assert!(kem_encapsulate(&key.public()[..1567]).is_none(), "a key that is not 1568 bytes");
+    // a new key, written as a PKCS#8 PEM text and read back, is the same key
+    let made = KemKey::generate().unwrap();
+    assert_ne!(made.public(), KemKey::generate().unwrap().public());
+    let pem = made.to_pkcs8_pem().unwrap();
+    assert!(pem.starts_with("-----BEGIN PRIVATE KEY-----\n"));
+    let back = KemKey::from_pkcs8_pem(&pem).unwrap();
+    assert_eq!(back.public(), made.public());
+    let (ct, secret) = kem_encapsulate(made.public()).unwrap();
+    assert_eq!(back.decapsulate(&ct).unwrap(), secret);
+    // the key file of a fixture, written again, reads as the same key
+    assert_eq!(KemKey::from_pkcs8_pem(&key.to_pkcs8_pem().unwrap()).unwrap().public(), key.public());
+    // what is not such a key file
+    assert!(KemKey::from_pkcs8_pem("no key here").is_err());
+    assert!(KemKey::from_pkcs8_pem(&pem.replace("PRIVATE KEY", "CERTIFICATE")).is_err());
+    let mut seed = seed_of(64);
+    seed.pop();
+    assert!(std::panic::catch_unwind(|| kem_pem_of_seed(&seed)).is_err());
 }
 
-fn verifier(now: i64, skew: i64, kid: &str, producer: &SigningKey) -> Verifier {
+fn verifier(now: i64, skew: i64, kid: &str, producer: &Producer) -> Verifier {
     Verifier::new(producer.public().to_vec(), kid.as_bytes().to_vec(), Arc::new(move || now), skew, None)
 }
 
 #[test]
-fn the_vectors_of_the_python_extension_and_the_verifier() {
-    let (producer, node) = (fixture_key(0), fixture_key(32));
-    assert_eq!(vector("token").len(), 162);
-    assert_eq!(producer.public(), vector("producer_pub"));
-    assert_eq!(node.public(), vector("node_pub"));
-    assert_eq!(peer_id(node.public()), vector("node_id"));
+fn a_real_token_and_the_verifier() {
+    let (producer, node) = (fixture_key(0), fixture_kem(32));
+    assert_eq!(producer.public().len(), 2592);
+    assert_eq!(fixture_key(0).public(), producer.public(), "a key from a seed is the same key on every run");
+    let payload = token_payload(b"k1", node.public(), "tempus_edge", 1000, 2000).unwrap();
     let t = make_test_token(&producer, "k1", node.public(), "tempus_edge", 1000, 2000).unwrap();
-    assert_eq!(t, vector("token"), "a token with the TEST ONLY keys is the Python extension's, byte for byte");
-    let me = fixture_identity(32, "tempus_edge", 1000, 2000, Some(ADDR), "k1", None, None).unwrap();
-    assert_eq!(me.prove(&vector("nonce")).unwrap(), vector("pop_sig"), "the proof of possession signs nonce || token");
+    assert_eq!(t.len(), 4627 + payload.len());
+    assert_eq!(&t[4627..], &payload[..]);
+    assert_ne!(make_test_token(&producer, "k1", node.public(), "tempus_edge", 1000, 2000).unwrap(), t, "ML-DSA signs with fresh randomness");
+    let read = read_token(&t).unwrap();
+    assert_eq!((read.fields.sub.as_slice(), read.fields.typ.as_str(), read.fields.nbf, read.fields.exp), (node.public(), "tempus_edge", 1000, 2000));
+    // the signature is made with the context "tempus/2 token": it verifies with that context only
+    assert!(mldsa87_verify(producer.public(), &payload, &read.sig, TOKEN_CONTEXT));
+    assert!(!mldsa87_verify(producer.public(), &payload, &read.sig, b""));
+    assert!(!mldsa87_verify(producer.public(), &payload, &read.sig, b"tempus/1 token"));
+    assert!(!mldsa87_verify(producer.public(), &payload, &producer.sign(&payload, b"").unwrap(), TOKEN_CONTEXT));
+    assert!(!mldsa87_verify(fixture_key(1).public(), &payload, &read.sig, TOKEN_CONTEXT), "another producer key");
+    assert!(!mldsa87_verify(&producer.public()[..2591], &payload, &read.sig, TOKEN_CONTEXT), "a key that is not 2592 bytes");
+    assert!(!mldsa87_verify(producer.public(), &payload, &read.sig[..4626], TOKEN_CONTEXT), "a signature that is not 4627 bytes");
 
+    let me = fixture_identity(32, "tempus_edge", 1000, 2000, Some(ADDR), "k1", None).unwrap();
     let v = |now, skew| verifier(now, skew, "k1", &producer);
-    let why = |v: &Verifier, d: &Descriptor, cert: Option<&[u8]>| v.check_descriptor(d, cert).err().map(|e| e.0);
+    let why = |v: &Verifier, d: &Descriptor, key: Option<&[u8]>| v.check_descriptor(d, key).err().map(|e| e.0);
     let d = me.descriptor(None).unwrap();
     assert_eq!(why(&v(1500, 0), &d, None), None);
     for (now, skew, ok) in [(999, 0, false), (999, 1, true), (2000, 0, false), (2000, 1, true), (2001, 1, false)] {
@@ -60,15 +116,19 @@ fn the_vectors_of_the_python_extension_and_the_verifier() {
     assert_eq!(why(&v(989, 10), &d, None).unwrap(), "the token is not valid yet");
     assert_eq!(why(&v(2010, 10), &d, None).unwrap(), "the token has expired");
     assert_eq!(why(&verifier(1500, 0, "k2", &producer), &d, None).unwrap(), "key_rotated");
-    assert_eq!(why(&verifier(5000, 0, "k2", &node), &d, None).unwrap(), "key_rotated", "another kid comes before every other fault");
-    assert_eq!(why(&verifier(1500, 0, "k1", &node), &d, None).unwrap(), "the signature does not verify");
-    let mut flipped = d.clone();
-    flipped.token[70] ^= 1;
-    assert!(why(&v(1500, 0), &flipped, None).is_some(), "a changed payload");
+    let other = fixture_key(96);
+    assert_eq!(why(&verifier(5000, 0, "k2", &other), &d, None).unwrap(), "key_rotated", "another kid comes before every other fault");
+    assert_eq!(why(&verifier(1500, 0, "k1", &other), &d, None).unwrap(), "the signature does not verify");
+    for at in [70usize, 4700] {
+        // a bit of the signature, a bit of the payload
+        let mut flipped = d.clone();
+        flipped.token[at] ^= 1;
+        assert!(why(&v(1500, 0), &flipped, None).is_some(), "a token changed at byte {}", at);
+    }
     let mut other_id = d.clone();
     other_id.id = peer_id(producer.public());
     assert_eq!(why(&v(1500, 0), &other_id, None).unwrap(), "id is not the SHA-512 of pub");
-    let third = fixture_identity(128, "tempus_edge", 1000, 2000, Some(ADDR), "k1", None, None).unwrap();
+    let third = fixture_identity(128, "tempus_edge", 1000, 2000, Some(ADDR), "k1", None).unwrap();
     let mut other_sub = d.clone();
     other_sub.token = third.token.clone();
     assert_eq!(why(&v(1500, 0), &other_sub, None).unwrap(), "sub is not the peer's key");
@@ -78,67 +138,39 @@ fn the_vectors_of_the_python_extension_and_the_verifier() {
     let mut cut = d.clone();
     cut.token.pop();
     assert_eq!(why(&v(1500, 0), &cut, None).unwrap(), "truncated");
-    // the channel binding: every field of the descriptor verifies, and the certificate is another key's
-    assert_eq!(why(&v(1500, 0), &d, Some(&me.cert_der)), None);
-    assert_eq!(why(&v(1500, 0), &d, Some(&third.cert_der)).unwrap(), "the certificate's key is not the advert's pub");
-    // the whitelist rule for a peer whose token says bridge or sentinel
-    let sentinel = fixture_identity(64, "tempus_sentinel", 1000, 2000, Some(ADDR), "k1", None, None).unwrap();
+    // the channel binding: every field of the descriptor verifies, and the key of the handshake is another key
+    assert_eq!(why(&v(1500, 0), &d, Some(me.public_key())), None);
+    assert_eq!(why(&v(1500, 0), &d, Some(third.public_key())).unwrap(), "the advert's pub is not the key of the handshake");
+    // the binding is judged first: another key's handshake, and a token that has expired too
+    assert_eq!(why(&v(5000, 0), &d, Some(third.public_key())).unwrap(), "the advert's pub is not the key of the handshake");
+    // the whitelist rule for a peer whose token says bridge or sentinel: the whitelist holds peer ids
+    let sentinel = fixture_identity(64, "tempus_sentinel", 1000, 2000, Some(ADDR), "k1", None).unwrap();
     let sd = sentinel.descriptor(None).unwrap();
     let mut listed = v(1500, 0);
-    listed.whitelist = Some(vec![sha512(&third.cert_der)]);
-    assert_eq!(why(&listed, &sd, Some(&sentinel.cert_der)).unwrap(), "the certificate of a tempus_sentinel is not in the whitelist");
-    listed.whitelist = Some(vec![sha512(&sentinel.cert_der)]);
-    assert_eq!(why(&listed, &sd, Some(&sentinel.cert_der)), None);
-    assert_eq!(why(&listed, &fixture_identity(64, "tempus_edge", 1000, 2000, Some(ADDR), "k1", None, None).unwrap().descriptor(None).unwrap(), Some(&sentinel.cert_der)).unwrap(),
-               "a certificate of the whitelist with a token whose typ is tempus_edge", "the rule holds the other way too");
-    // the binding is judged first: another key's certificate, and a token that has expired too
-    assert_eq!(why(&v(5000, 0), &d, Some(&third.cert_der)).unwrap(), "the certificate's key is not the advert's pub");
+    listed.whitelist = Some(vec![third.peer_id()]);
+    assert_eq!(why(&listed, &sd, Some(sentinel.public_key())).unwrap(),
+               "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist");
+    listed.whitelist = Some(vec![vec![b'x'; 64], sentinel.peer_id()]);
+    assert_eq!(why(&listed, &sd, Some(sentinel.public_key())), None);
+    let as_edge = fixture_identity(64, "tempus_edge", 1000, 2000, Some(ADDR), "k1", None).unwrap();
+    assert_eq!(why(&listed, &as_edge.descriptor(None).unwrap(), Some(as_edge.public_key())).unwrap(),
+               "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel", "the rule holds the other way too");
     listed.whitelist = Some(vec![]);
-    assert_eq!(why(&listed, &d, Some(&me.cert_der)), None, "an edge needs no entry in the whitelist");
-    // the proof of possession
-    let nonce = vec![b'N'; 32];
-    let proof = me.prove(&nonce).unwrap();
-    assert!(v(1500, 0).check_proof(me.public_key(), &nonce, &t, &proof).is_ok());
-    assert_eq!(v(1500, 0).check_proof(me.public_key(), &[b'M'; 32], &t, &proof).unwrap_err().0, "the proof of possession does not verify");
-    let mut message = nonce.clone();
-    message.extend_from_slice(&t);
-    assert!(v(1500, 0).check_proof(me.public_key(), &nonce, &t, &third.key.sign(&message).unwrap()).is_err());
+    assert_eq!(why(&listed, &d, Some(me.public_key())), None, "an edge needs no entry in the whitelist");
+    assert!(why(&listed, &sd, Some(sentinel.public_key())).is_some(), "an empty whitelist accepts no bridge and no sentinel");
+    // a whitelist entry names a key: one key, one peer id
+    assert_eq!(sentinel.peer_id(), sha512(fixture_kem(64).public()));
     // entries
     assert!(v(1500, 0).check_entry(&me.entry(3).unwrap(), "tempus_edge").is_ok());
     assert_eq!(v(1500, 0).check_entry(&me.entry(3).unwrap(), "tempus_bridge").unwrap_err().0, "the entry's typ is not the store's");
 }
 
 #[test]
-fn the_certificates_of_the_tool_byte_for_byte() {
-    let seeds = [("bridge", 160u8), ("node", 32), ("other", 64), ("sentinel", 128), ("x1", 176), ("x2", 192), ("x3", 208), ("x4", 224)];
-    for (i, (name, first)) in seeds.iter().enumerate() {
-        let pem = read(&format!("trials/t5_tempus_tls/certs/{}.pem", name));
-        let der = certificate_der(&pem).expect("the file holds a certificate");
-        let key = fixture_key(*first);
-        let made = test_certificate(&key, &format!("bees tempus test {}", name), i as i64 + 1).unwrap();
-        assert_eq!(hex(&made), hex(&der), "the certificate of {} is the tool's, byte for byte", name);
-        assert_eq!(certificate_pem(&made), pem, "the PEM of {}", name);
-        assert_eq!(certificate_key(&der).unwrap(), key.public());
-    }
-    let p256 = certificate_der(&read("trials/t5_tempus_tls/certs/p256.pem")).unwrap();
-    assert_eq!(certificate_key(&p256).unwrap_err().0, "the certificate's key is not Ed25519");
-    assert_eq!(certificate_key(&[1, 2, 3]).unwrap_err().0, "the certificate cannot be read");
-    // a certificate whose issuer signed with another key is not self-signed: the signature is changed in its last byte
-    let mut forged = certificate_der(&read("trials/t5_tempus_tls/certs/node.pem")).unwrap();
-    let last = forged.len() - 1;
-    forged[last] ^= 1;
-    assert_eq!(certificate_key(&forged).unwrap_err().0, "the certificate is not self-signed");
-    // a fingerprint names a certificate, not a key: a new certificate over the same key is another entry
-    let key = fixture_key(32);
-    assert_ne!(sha512(&test_certificate(&key, "a", 1).unwrap()), sha512(&test_certificate(&key, "a", 2).unwrap()));
-}
-
-#[test]
 fn every_case_of_the_admission_trial_with_the_silica_reason() {
-    let (producer, other, node) = (fixture_key(0), fixture_key(96), fixture_key(32));
+    let (producer, other, node, other_node) = (fixture_key(0), fixture_key(96), fixture_kem(32), fixture_kem(96));
     let desc = |token: Vec<u8>, id: Option<Vec<u8>>| Descriptor { id: id.unwrap_or_else(|| sha512(node.public())), public_key: node.public().to_vec(),
                                                                  addr: b"127.0.0.1:1".to_vec(), token };
-    let tok = |typ: &str, nbf: i64, exp: i64, kid: &str, by: &SigningKey, sub: &[u8]| make_test_token(by, kid, sub, typ, nbf, exp).unwrap();
+    let tok = |typ: &str, nbf: i64, exp: i64, kid: &str, by: &Producer, sub: &[u8]| make_test_token(by, kid, sub, typ, nbf, exp).unwrap();
     let edge = |nbf, exp| tok("tempus_edge", nbf, exp, "k1", &producer, node.public());
     // the node's verdict in the words of the trial: "admitted" or "refused: WHY"
     let verdict = |d: &Descriptor, want: PeerType| {
@@ -156,55 +188,53 @@ fn every_case_of_the_admission_trial_with_the_silica_reason() {
         ("under another kid", verdict(&desc(tok("tempus_edge", 1000, 2000, "k0", &other, node.public()), None), e)),
         ("under another kid and expired too", verdict(&desc(tok("tempus_edge", 1000, 1400, "k0", &other, node.public()), None), e)),
         ("signed by a key that is not the producer's", verdict(&desc(tok("tempus_edge", 1000, 2000, "k1", &other, node.public()), None), e)),
-        ("sub is another key", verdict(&desc(tok("tempus_edge", 1000, 2000, "k1", &producer, other.public()), None), e)),
+        ("sub is another key", verdict(&desc(tok("tempus_edge", 1000, 2000, "k1", &producer, other_node.public()), None), e)),
         ("a bridge token where an edge is wanted", verdict(&desc(tok("tempus_bridge", 1000, 2000, "k1", &producer, node.public()), None), e)),
         ("a bridge token where a bridge is wanted", verdict(&desc(tok("tempus_bridge", 1000, 2000, "k1", &producer, node.public()), None), PeerType::Bridge)),
-        ("id is not the hash of pub", verdict(&desc(edge(1000, 2000), Some(sha512(other.public()))), e)),
+        ("id is not the hash of pub", verdict(&desc(edge(1000, 2000), Some(sha512(other_node.public()))), e)),
     ];
     // nbf 1000 becomes 1001 after the signature was made: the atom nbf, the tag 98 and four bytes
     let mut changed = edge(1000, 2000);
-    let at = changed.windows(3).position(|w| w == b"nbf").unwrap();
+    let at = 4627 + changed[4627..].windows(3).position(|w| w == b"nbf").unwrap();
     changed[at + 7] ^= 1;
     got.push(("payload changed after signing", verdict(&desc(changed, None), e)));
+    let mut changed = edge(1000, 2000);
+    changed[100] ^= 1;
+    got.push(("signature changed after signing", verdict(&desc(changed, None), e)));
+    let payload = token_payload(b"k1", node.public(), "tempus_edge", 1000, 2000).unwrap();
+    let with_context = |context: &[u8]| {
+        let mut t = producer.sign(&payload, context).unwrap();
+        t.extend_from_slice(&payload);
+        t
+    };
+    got.push(("signed by the producer without the context", verdict(&desc(with_context(b""), None), e)));
+    got.push(("signed by the producer with another context", verdict(&desc(with_context(b"tempus/2 other"), None), e)));
     let mut cut = edge(1000, 2000);
     cut.truncate(cut.len() - 3);
     got.push(("token cut short", verdict(&desc(cut, None), e)));
-    let (good, nonce) = (edge(1000, 2000), vec![7u8; 32]);
-    let sign = |k: &SigningKey, nonce: &[u8], token: &[u8]| {
-        let mut m = nonce.to_vec();
-        m.extend_from_slice(token);
-        k.sign(&m).unwrap()
-    };
-    let proof = sign(&node, &nonce, &good);
-    let pop = |ok: bool| if ok { "admitted".to_string() } else { "refused: the signature does not verify".to_string() };
-    got.push(("proof of possession", pop(admit::proof(node.public(), &nonce, &good, &proof))));
-    got.push(("proof for another nonce", pop(admit::proof(node.public(), &[8u8; 32], &good, &proof))));
-    got.push(("proof by another key", pop(admit::proof(node.public(), &nonce, &good, &sign(&other, &nonce, &good)))));
-    got.push(("proof over another token", pop(admit::proof(node.public(), &nonce, &edge(1000, 2500), &proof))));
     for (name, text) in goldens("t4_tempus_admission", "dangerous_admit") {
         let want: BTreeMap<&str, &str> = text.lines().filter_map(|l| l.split_once(": ")).collect();
-        assert_eq!(want.len(), 20, "{}: the admission trial's recorded output has 20 cases", name);
+        assert_eq!(want.len(), 18, "{}: the admission trial's recorded output has 18 cases", name);
+        assert_eq!(got.len(), 18);
         for (label, verdict) in &got {
             assert_eq!(Some(&verdict.as_str()), want.get(label), "{}: admission, {}", name, label);
         }
-        // the twentieth case compares a signature with a fixture of that trial: the same signature is the vector above
-        assert_eq!(got.len(), 19);
     }
 }
 
 #[test]
 fn the_order_of_an_adverts_checks_and_the_whitelist_rule() {
-    let (producer, other, node) = (fixture_key(0), fixture_key(96), fixture_key(32));
+    let (producer, other, node, other_node) = (fixture_key(0), fixture_key(96), fixture_kem(32), fixture_kem(96));
     // a token under another kid that is also expired, for another key, with a wrong id: key_rotated comes first
-    let t = make_test_token(&other, "k0", other.public(), "tempus_edge", 1000, 1400).unwrap();
+    let t = make_test_token(&other, "k0", other_node.public(), "tempus_edge", 1000, 1400).unwrap();
     let d = Descriptor { id: vec![0; 64], public_key: node.public().to_vec(), addr: b"127.0.0.1:1".to_vec(), token: t };
     assert_eq!(admit::pre(&d, b"k1", 1500, 10, None).why, "key_rotated");
     // expired and for another key: the time comes before sub
-    let t = make_test_token(&producer, "k1", other.public(), "tempus_edge", 1000, 1400).unwrap();
+    let t = make_test_token(&producer, "k1", other_node.public(), "tempus_edge", 1000, 1400).unwrap();
     let d = Descriptor { id: vec![0; 64], public_key: node.public().to_vec(), addr: b"127.0.0.1:1".to_vec(), token: t };
     assert_eq!(admit::pre(&d, b"k1", 1500, 10, None).why, "the token has expired");
     // for another key and a wrong id: sub comes before the id
-    let t = make_test_token(&producer, "k1", other.public(), "tempus_edge", 1000, 2000).unwrap();
+    let t = make_test_token(&producer, "k1", other_node.public(), "tempus_edge", 1000, 2000).unwrap();
     let d = Descriptor { id: vec![0; 64], public_key: node.public().to_vec(), addr: b"127.0.0.1:1".to_vec(), token: t };
     assert_eq!(admit::pre(&d, b"k1", 1500, 10, None).why, "sub is not the peer's key");
     // a wrong id and a signature that does not verify: the id comes first
@@ -213,11 +243,14 @@ fn the_order_of_an_adverts_checks_and_the_whitelist_rule() {
     let p = admit::pre(&d, b"k1", 1500, 10, None);
     assert_eq!(p.why, "");
     assert_eq!(admit::keys(&d, &p.payload, &p.sig, producer.public()), "id is not the SHA-512 of pub");
+    let right_id = Descriptor { id: sha512(node.public()), ..d.clone() };
+    assert_eq!(admit::keys(&right_id, &p.payload, &p.sig, producer.public()), "the signature does not verify");
+    assert_eq!(admit::keys(&right_id, &p.payload, &p.sig, other.public()), "");
     let short = Descriptor { id: vec![0; 63], ..d.clone() };
     assert_eq!(admit::pre(&short, b"k1", 1500, 10, None).why, "a field of the descriptor has a wrong length");
     // the whitelist rule, both sides (rulings OQ-3, NQ-4), with the connection actor's texts
     assert_eq!(admit::whitelist("tempus_edge", false), "");
     assert_eq!(admit::whitelist("tempus_sentinel", true), "");
-    assert_eq!(admit::whitelist("tempus_bridge", false), "a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist");
-    assert_eq!(admit::whitelist("tempus_edge", true), "a certificate of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel");
+    assert_eq!(admit::whitelist("tempus_bridge", false), "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist");
+    assert_eq!(admit::whitelist("tempus_edge", true), "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel");
 }

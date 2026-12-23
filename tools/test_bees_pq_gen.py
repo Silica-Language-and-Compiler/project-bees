@@ -17,7 +17,7 @@ class BeesPqGen(unittest.TestCase):
         self.assertNotIn("§", out)
         self.assertIn("(:pq, atom, atom, string, int64, int64)", out)
         self.assertIn("hs_ms: uint64, tk: int64, wl: actor_ref,", out)
-        self.assertIn("au: boolean, hheld: boolean, held: string }", out)
+        self.assertIn("held: string, ik: boolean, tok: string, txq: string, txh: int64, txl: string }", out)
         self.assertIn("key_id: int64 }", out)
 
     def test_a_longer_shorthand_is_not_read_as_a_shorter_one(self):
@@ -64,18 +64,6 @@ class BeesPqGen(unittest.TestCase):
             bees_pq_gen.expand("§ZZ")
         with self.assertRaises(ValueError):
             bees_pq_gen.expand("§ST(phase: 1")
-
-    def test_a_link_form_changes_the_links_reference_and_the_carrier_modules_name_only(self):
-        src = ("use carrier;\nfn f(c: dangerous_actor_ref, st: { c: dangerous_actor_ref, edge: dangerous_actor_ref }) -> int64 "
-               "{ carrier@mtu((:tcp)) + dangerous_tcp_carrier@x() }\n")
-        out = bees_pq_gen.link_form("\n" + src, "x.silica", True)
-        self.assertIn("fn f(c: actor_ref, st: { c: actor_ref, edge: dangerous_actor_ref })", out)
-        self.assertIn("\nuse Carrier;\n", out)
-        self.assertIn("Carrier@mtu((:tcp)) + dangerous_tcp_carrier@x()", out)
-        self.assertTrue(out.startswith("// THIS FILE IS GENERATED from x.silica"))
-        kept = bees_pq_gen.link_form("\n" + src, "x.silica", False)
-        self.assertIn("fn f(c: dangerous_actor_ref,", kept)
-        self.assertIn("\nuse Carrier;\n", kept)
 
     def test_the_committed_sources_are_in_step(self):
         r = subprocess.run([sys.executable, os.path.join(HERE, "bees_pq_gen.py"), "--check"], stdout=subprocess.PIPE)

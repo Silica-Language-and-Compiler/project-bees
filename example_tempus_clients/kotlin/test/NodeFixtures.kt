@@ -7,7 +7,6 @@ import bees.tempus.DrawSource
 import bees.tempus.NodeEnvironment
 import bees.tempus.NodeTimers
 import bees.tempus.WallClock
-import java.security.SecureRandom
 
 /** TEST ONLY: a clock whose reading the test sets. null: the clock could not be read. */
 class TestClock(@Volatile var reading: Long?) : WallClock {
@@ -76,4 +75,4 @@ class Lines {
 
 /** TEST ONLY: the environment of a test node. */
 fun testEnvironment(clock: TestClock, timers: ManualTimers, draws: List<Long>, lines: Lines): NodeEnvironment =
-    NodeEnvironment(clock, timers, LiteralDraws(draws), SecureRandom()) { lines.add(it) }
+    NodeEnvironment(clock, timers, LiteralDraws(draws)) { lines.add(it) }

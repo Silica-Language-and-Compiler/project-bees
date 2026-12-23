@@ -1,18 +1,26 @@
 # What do I need to do to write a TEMPUS client?
 
+This document describes `tempus/2` since 2026-12-22 (roadmap D60); the record of the change from `tempus/1` is
+[development-plan/semp-pqnoise.md](../development-plan/semp-pqnoise.md), section 14.12, and the facts of the
+cryptography are in [contract/cryptography.md](../contract/cryptography.md).
+
 This document is for a programmer who needs a TEMPUS client in an application, in any language. It says what the
-client has to do on the wire. It was derived from the ruled design, `development-plan/tempus-design.md`, and each
-statement was checked against the code of the BEES node that runs TEMPUS (`src/tempus/`) and of the two example clients in this
-directory. Section numbers below, such as "design section 5", refer to that design document. Where something could
-not be checked against the code, section 14 says so.
+client has to do on the wire. It was derived from the ruled design, `development-plan/tempus-design.md`, and from the
+record named above, and each statement was checked against the code of the BEES node that runs TEMPUS
+(`src/tempus/`, and the session link `src/trust/bees_pq_link.silica.in`) and of the two example clients that speak
+`tempus/2`, the Python one and the Silica one. Section numbers below, such as "design section 5", refer to the design
+document. Where something could not be checked against the code, section 14 says so.
 
 The extensions in this directory are usable examples, to be used carefully. [README.md](README.md) and the README of
-each language say what care means: the keys, certificates and tokens of the trials are test fixtures made from fixed
+each language say what care means: the keys and tokens of the trials are test fixtures made from fixed
 seeds, the test support exists to misbehave on purpose and is no part of what an application uses, and none of the
 code has had a review by anyone but its author. An application that is to be a member of the network, with stores of
 its own, is a node: see [What do I need to do to write a TEMPUS node?](writing-a-tempus-node.md).
 
-"The Python extension" and "the Python example" below both mean the modules `python/lib/bees_tempus_*.py`.
+"The Python extension" and "the Python example" below both mean the modules `python/lib/bees_tempus_*.py`. Its
+module [`python/lib/bees_tempus_pqnoise.py`](python/lib/bees_tempus_pqnoise.py) is a complete handshake and session
+in about 300 lines, written from the two documents section 3 names, and it runs against the BEES node in the trials.
+Read it beside section 3.
 
 ## 1. The terms used here
 
@@ -21,15 +29,16 @@ its own, is a node: see [What do I need to do to write a TEMPUS node?](writing-a
 - A peer is the program at the other end of a connection. To a node, your client is a peer.
 - A client is a peer that connects to a node to make a request. There is no separate client protocol. A client is an
   ordinary TEMPUS peer, and the node treats it exactly as it treats another node.
+- The dialer is the side that opened the TCP connection. The listener is the side that accepted it.
 - The producer is the party that decides who may be a member. It signs tokens. BEES does not talk to the producer;
   getting a token from it is your application's job.
-- A token is a short signed statement from the producer that a given public key may be a member, of a given type,
+- A token is a signed statement from the producer that a given public key may be a member, of a given type,
   between two times.
 - A peer type is one of `tempus_edge`, `tempus_bridge` and `tempus_sentinel`. A node of type `tempus_edge` is called
   a tempus node in this document: an ordinary member. A bridge
   is a node that is also a member of a TRUST network (TRUST is the other mode of BEES, for long-lived nodes that know
-  each other in advance) and can run functions on behalf of tempus nodes. A sentinel is a node whose address is known in
-  advance, which new nodes contact first.
+  each other in advance) and can run functions on behalf of tempus nodes. A sentinel is a node whose address and
+  public key are known in advance, which new nodes contact first.
 - A store is one of the three lists of members a node keeps, one per peer type. A request that concerns a store
   names it by the peer type.
 - A descriptor is the record that describes one peer: its identifier, its public key, its address and its token.
@@ -37,57 +46,135 @@ its own, is a node: see [What do I need to do to write a TEMPUS node?](writing-a
 - Admission is the set of checks each side makes on the other before any request is read.
 - A shuffle is the exchange in which two peers trade some entries of one store.
 - ETF is the Erlang external term format, the binary encoding of Erlang terms. Every TEMPUS message is one ETF map.
-- A frame is one message as it travels: a length followed by the message bytes.
+- ML-KEM-1024 is the key encapsulation mechanism of FIPS 203 with the parameter set 1024. With a peer's public key
+  anyone can make a ciphertext and a shared secret (to encapsulate); only the holder of the private key gets the
+  same secret from the ciphertext (to decapsulate). A public key is 1568 bytes and a ciphertext is 1568 bytes.
+- ML-DSA-87 is the signature algorithm of FIPS 204 with the parameter set 87. A signature is 4627 bytes and a public
+  key is 2592 bytes.
+- A session is the encrypted channel of one connection. It begins with a handshake of two messages, which gives both
+  sides the same keys. PQNoise is the name used here for a Noise handshake whose key exchange is done with a key
+  encapsulation mechanism.
+- A sealed message is one message of the session after the handshake: bytes encrypted and authenticated with
+  AES-256-GCM. To open a sealed message is to check and decrypt it.
+- A link frame is one unit of the session on the TCP connection: a length of 2 bytes followed by that many bytes.
+- A frame is one TEMPUS message as it travels inside the session: a length of 4 bytes followed by the message bytes.
 - An audit line is a line a node writes to its own output when it refuses something. It is never sent to the peer.
 
 ## 2. What your client must have before it connects
 
-1. An Ed25519 key pair. This is the client's TEMPUS identity. The public key is 32 bytes.
-2. Its peer identifier: the SHA-512 hash of the 32-byte public key, which is 64 bytes.
-3. A certificate for TLS that is self-signed over that same Ed25519 key. The node compares the key in the certificate
-   your client presents with the public key in your client's advert, and refuses the connection when they differ.
-4. A token from the producer for that public key (section 5 below gives its layout). Your client does not make or
-   sign tokens. It carries the token bytes exactly as the producer gave them.
-5. The producer's current public key and its key identifier, called `kid`, so that your client can check the node's
-   token.
+1. An ML-KEM-1024 key pair. This is the client's TEMPUS identity. The public key is 1568 bytes.
+2. Its peer identifier: the SHA-512 hash of the 1568-byte public key, which is 64 bytes.
+3. The public key of the node it dials. A `tempus/2` connection is dialed to a key: the handshake cannot begin
+   without the peer's public key, and it completes only with the holder of that key. An address alone reaches nobody.
+   The key of a sentinel comes from your application's configuration. The key of any other peer is the `pub` of its
+   descriptor, which a sample or a shuffle gave your client.
+4. A token from the producer for the client's public key (section 5 below gives its layout). Your client does not
+   make or sign tokens. It carries the token bytes exactly as the producer gave them.
+5. The producer's current public key, an ML-DSA-87 key of 2592 bytes, and its key identifier, called `kid`, so that
+   your client can check the node's token.
 6. A listen address, as the text `host:port`. Every TEMPUS peer advertises one. A node that learns of your client
    through gossip will dial that address, so a client that takes part in shuffles should listen there. Section 9
    says what a client that listens must do.
-7. If your client will talk to bridges or sentinels: the list of their TEMPUS certificates that your application
-   accepts. This list is called the `tempus` whitelist. The design requires a tempus node to check that a peer claiming to be
-   a bridge or a sentinel presents a certificate from that list. The list names a certificate by the SHA-512 hash of
-   the certificate's DER bytes, 64 bytes. It names a certificate, not a key: a new certificate over the same key is
-   another entry.
+7. If your client will talk to bridges or sentinels: the list of the bridges and sentinels that your application
+   accepts. This list is called the `tempus` whitelist. It is a list of peer ids, 64 bytes each. The design requires
+   a tempus node to check that a peer claiming to be a bridge or a sentinel has a peer id of that list. An entry names
+   a key: one key, one peer id.
 8. A source of the current time in whole seconds since 1970 UTC, for checking tokens, and a source of secure random
-   bytes.
+   bytes, for the handshake.
 
-## 3. Transport and TLS
+There is no certificate. `tempus/2` has none, and a peer is known by its public key.
 
-A connection is TCP with TLS on top. The node accepts a handshake only when all of the following hold. The node's code
-checks each of them after the handshake and closes the connection otherwise.
+## 3. Transport and the session
 
-- The TLS version is 1.3. No other version is offered or accepted.
-- The key exchange group is X25519MLKEM768. The node offers and accepts no other group on TEMPUS connections. Your TLS
-  library must be able to offer it. Python's `ssl` module cannot name the groups it offers before Python 3.15, and it
-  offers X25519MLKEM768 by default when it is built over OpenSSL 3.5 or later. The Python extension reads the group
-  the handshake chose and refuses a connection that chose another.
-- The cipher suite is TLS_AES_256_GCM_SHA384 or TLS_CHACHA20_POLY1305_SHA256.
-- The application protocol, negotiated by ALPN, is `tempus/1`.
-- Both sides present a certificate. This is mutual TLS: the node requires your client's certificate, and your client
-  must require the node's.
-- The key of the certificate is an Ed25519 key.
+A connection is TCP with a PQNoise session on top. The session's name is `Noise_pqIK_MLKEM1024_AESGCM_SHA512` and
+its prologue is the 8 bytes `tempus/2`. There is no TLS. Two documents define it, and your client's session is
+written from them:
 
-The node does not check the certificate against any certificate authority, and it does not check the certificate's
-validity dates. The token carries the validity period instead. Your client must do the same: it cannot verify the
-node's certificate against an authority, because the certificate is self-signed. What your client must do is read the
-public key out of the certificate the node presented and keep it for the binding check in section 6.
+- The Noise Protocol Framework, revision 34: the SymmetricState and the CipherState of its section 5, the AESGCM
+  cipher and the SHA512 hash of its section 12, and Split.
+- Post Quantum Noise (Angel, Dowling, Huelsing, Schwabe and Weber, ACM CCS 2022): the pattern pqIK and the rules for
+  the tokens `e`, `s`, `ekem` and `skem`.
+
+What your client needs from a library is ML-KEM-1024 (key generation, encapsulation and decapsulation), AES-256-GCM,
+SHA-512 and HMAC with SHA-512. Check that your library has ML-KEM-1024 before writing anything else. A client that
+cannot do it cannot connect to any node running TEMPUS, and no setting of the node changes that.
+
+### Link frames
+
+Everything on the TCP connection is a link frame: a length of 2 bytes, most significant byte first, and that many
+bytes, at most 65535.
+
+- Link frame 1, from the dialer, is message 1 of the handshake.
+- Link frame 2, from the listener, is message 2 of the handshake.
+- Every later link frame, in either direction, is one sealed message. Its plaintext is at most 65519 bytes, because
+  the 16 bytes of the authentication tag are counted in the 65535.
+
+The plaintexts of one direction, in the order they were sealed, are one stream of bytes. The TEMPUS frames of
+section 4 are cut from that stream. A frame longer than 65519 bytes is cut into several sealed messages.
+
+### The handshake
+
+The pattern, in the notation of the two documents, with the dialer as the initiator:
+
+```
+pqIK:   <- s
+        -> skem, e, s      (+ payload: the dialer's producer token)
+        <- ekem, skem      (+ payload: empty)
+```
+
+This is how the Python extension does it, step by step. `h` is the handshake hash and `ck` the chaining key of
+Noise's SymmetricState. Every hash is SHA-512, every key derivation is Noise's HKDF with HMAC-SHA-512, and a cipher
+key is the first 32 bytes of a 64-byte output.
+
+1. Both sides begin the same way. `h` is the session's name, padded with zero bytes to 64 bytes, and `ck` is `h`.
+   Then MixHash of the prologue `tempus/2`, and MixHash of the listener's public key, which is the pre-message
+   `<- s`.
+2. Message 1, written by the dialer:
+   - `skem`: the dialer encapsulates to the listener's public key. The ciphertext, 1568 bytes, goes through
+     EncryptAndHash. No key is set yet, so it travels in the clear and is hashed. Then MixKeyAndHash of the shared
+     secret.
+   - `e`: the dialer makes a new ML-KEM-1024 key pair for this handshake. Its public key, 1568 bytes, travels in the
+     clear, with MixHash.
+   - `s`: EncryptAndHash of the dialer's own public key: 1568 bytes and a 16-byte tag.
+   - the payload: EncryptAndHash of the dialer's token.
+3. Message 2, written by the listener:
+   - `ekem`: the listener encapsulates to the dialer's key of step `e`. The ciphertext travels in the clear, with
+     MixHash, and then MixKey of the shared secret.
+   - `skem`: the listener encapsulates to the dialer's own public key, the one message 1 carried. EncryptAndHash of
+     the ciphertext: 1568 bytes and a tag. Then MixKeyAndHash of the shared secret.
+   - the payload: EncryptAndHash of nothing, which is a 16-byte tag.
+4. Split gives two cipher states. The first seals what the dialer sends and the second what the listener sends.
+
+After the handshake each sealed message is AES-256-GCM with no associated data. The nonce is 4 zero bytes and then
+the direction's 64-bit counter, most significant byte first. The counter starts at 0 and rises by one with each
+message, so a message opens only in the order it was sealed.
+
+### When each side knows its peer
+
+- The dialer knows its peer when it has read message 2. Only the holder of the key it dialed can have written it.
+- The listener does not know its peer when it has read message 1. Message 1 carries the dialer's public key, but
+  anyone who knows the listener's public key can write a message 1 that carries any key. Only the holder of that key
+  can seal a message of the session. So the listener treats the key as the dialer's only when the dialer's first
+  sealed message has opened. Until then a BEES node sends nothing after message 2 and tells its own connection code
+  nothing.
+
+For your client as a dialer this has one consequence: after the handshake it must speak first. Its advert is the
+first sealed message, and the node sends nothing before it.
+
+The token in message 1 is public and short-lived. A BEES node does not look at it today: admission rests on the
+advert alone. The design keeps the payload so that a listener can later refuse a caller early, before it answers
+(`semp-pqnoise.md` section 12.5). Send your client's token there, as both examples do.
+
+The handshake has a time bound at the node, its configured `shuffle_timeout_ms`, which runs for a listening node
+until the dialer's first sealed message has opened.
 
 ## 4. Frames and encoding
 
 Every message is one frame: a length of 4 bytes, most significant byte first, followed by that many bytes of message
-body. The body is one ETF term, a map, beginning with the version byte 131.
+body. The body is one ETF term, a map, beginning with the version byte 131. Frames travel inside the session, in the
+stream of plaintext bytes of section 3. Both examples begin every frame in a sealed message of its own.
 
-The body may be at most 131072 bytes. The node refuses a longer frame from its length alone, before it reads the body.
+The body may be at most 1048576 bytes. The node refuses a longer frame from its length alone, before it reads the body.
 
 Every map has a key `t`, an atom that names the message. A map may hold only the keys listed for its message; the node
 refuses a map with an unknown key, a missing key or a key that appears twice. The body must be exactly one term with no
@@ -111,33 +198,36 @@ The messages:
 
 | Message | Form | Sent by |
 | --- | --- | --- |
-| advert | `#{t => advert, ver => 1, d => D}` | both sides, as the first frame |
-| descriptor `D` | `#{id => <<64 bytes>>, pub => <<32 bytes>>, addr => <<"host:port">>, token => <<bytes>>}` | inside other messages |
-| challenge | `#{t => pop_challenge, nonce => <<32 bytes>>}` | both sides |
-| response | `#{t => pop_response, sig => <<64 bytes>>}` | both sides |
+| advert | `#{t => advert, ver => 2, d => D}` | both sides: the dialer as its first sealed message, then the listener |
+| descriptor `D` | `#{id => <<64 bytes>>, pub => <<1568 bytes>>, addr => <<"host:port">>, token => <<bytes>>}` | inside other messages |
 | rotated | `#{t => key_rotated, kid => <<bytes>>}` | the side that checked a token under another producer key |
 | shuffle | `#{t => shuffle, store => Typ, entries => [E]}` | the side that dialed |
 | shuffle reply | `#{t => shuffle_reply, store => Typ, entries => [E]}` | the side that was dialed |
 | entry `E` | `#{age => Integer, d => D}` | inside shuffle and sample frames |
 | sample | `#{t => sample, store => Typ, n => Integer}` | the side that dialed |
 | sample reply | `#{t => sample_reply, store => Typ, entries => [E]}` | the side that was dialed |
-| call, cast | `#{t => call or cast, ver => 1, req_id => <<bytes>>, m => Module, f => Function, a => Arity, args => List, opts => #{}}` | a tempus node, to a bridge (or, by the ruling of 2026-11-30, to a tempus node: section 8) |
+| call, cast | `#{t => call or cast, ver => 1, req_id => <<bytes>>, m => Module, f => Function, a => Arity, args => List, opts => #{}}` | a tempus node, to a bridge or to a tempus node that serves calls (section 8) |
 | result | `#{t => result, ver => 1, req_id => <<bytes>>, value => Term}` | the node that served the call, in answer to it |
 | done | `#{t => done}` | a test program's node only, in answer to the two test-only frames of section 8 |
 
 `Typ` is one of the atoms `tempus_edge`, `tempus_bridge` and `tempus_sentinel`.
+
+The `ver` of an advert is 2. An advert with `ver` 1, which was `tempus/1`'s, is refused. The `ver` of a `call`, a
+`cast` and a `result` is 1: those are TRUST's frames, and D60 did not change them.
+
+`tempus/1` had two more messages, `pop_challenge` and `pop_response`, for a proof of possession. They do not exist
+in `tempus/2`, and a node does not hold their atoms, so it refuses a frame that names one before it looks at the
+frame's kind.
 
 The bounds on the fields. The node checks each one and refuses the whole frame when one is broken:
 
 | Field | Bound |
 | --- | --- |
 | `id` | exactly 64 bytes |
-| `pub` | exactly 32 bytes |
-| `sig` | exactly 64 bytes |
-| `nonce` | exactly 32 bytes |
+| `pub` | exactly 1568 bytes |
 | `kid` | 1 to 64 bytes |
 | `addr` | 3 to 261 bytes |
-| `token` | 65 to 1024 bytes |
+| `token` | 4628 to 6675 bytes |
 | `age` | 0 to 65535 |
 | `n` of a sample | 1 to the shuffle length the node is configured with for the named store |
 | entries in one frame | at most the shuffle length the node is configured with, and never more than 64 |
@@ -146,12 +236,14 @@ The bounds on the fields. The node checks each one and refuses the whole frame w
 The shuffle length is a value of the node's configuration. It has no default, and a client cannot ask a node for it.
 Your application has to know it for the network it joins.
 
+A descriptor is large: its key and its token together are 6196 to 8243 bytes. The frame ceiling was raised for that.
+
 ## 5. The token
 
-A token is 64 bytes of signature followed by a payload. The payload is an ETF term, beginning with the byte 131, that
-is a map of exactly five keys:
+A token is 4627 bytes of signature followed by a payload of 1 to 2048 bytes, so a token is 4628 to 6675 bytes. The
+payload is an ETF term, beginning with the byte 131, that is a map of exactly five keys:
 
-`#{kid => <<1 to 64 bytes>>, sub => <<32 bytes>>, typ => Typ, nbf => Seconds, exp => Seconds}`
+`#{kid => <<1 to 64 bytes>>, sub => <<1568 bytes>>, typ => Typ, nbf => Seconds, exp => Seconds}`
 
 - `kid` names the producer key that signed the token.
 - `sub` is the public key the token was issued for.
@@ -159,59 +251,70 @@ is a map of exactly five keys:
 - `nbf` and `exp` are the first second at which the token is valid and the second at which it stops being valid, in
   whole seconds since 1970 UTC. `exp` must be later than `nbf`.
 
-The signature is the producer's Ed25519 signature over the payload bytes exactly as they are. A verifier checks the
-signature over the bytes it received and never encodes the payload again.
+The signature is the producer's ML-DSA-87 signature over the payload bytes exactly as they are, made with the
+context string `tempus/2 token` (14 bytes; the context string is an input of ML-DSA's signing and verifying, defined
+in FIPS 204). A verifier checks the signature over the bytes it received, with that context, and never encodes the
+payload again. A library that cannot pass a context string to ML-DSA-87 verification cannot check a token.
 
-A token travels in gossip to other members, so it must contain nothing secret.
+Two tokens for the same payload are not the same bytes: ML-DSA signs with fresh randomness. Do not compare tokens
+byte for byte to decide whether two descriptors say the same thing.
+
+A token travels in gossip to other members, and in the first message of every handshake, so it must contain nothing
+secret.
 
 ## 6. The order of a connection, and admission
 
-One connection carries one request and its reply. The order is: the TLS handshake, the two adverts, the two
-challenges, the two responses, one request, one reply, close. Both sides do the same thing up to the request.
+One connection carries one request and its reply. The order is: the handshake, the dialer's advert, the listener's
+advert, one request, one reply, close. There is no challenge and no response: the session is the proof that each
+side holds its key.
 
 What your client does, in order:
 
-1. It completes the TLS handshake of section 3 and reads the public key from the node's certificate.
-2. It sends its advert at once. The advert must be the first frame; the node refuses any other first frame.
+1. It connects, and completes the handshake of section 3 to the public key of the node it means to reach, with its
+   own token as the payload of message 1. When message 2 has been read, the peer is the holder of that key.
+2. It sends its advert at once, as the first sealed message. The advert must be the first frame; the node refuses any
+   other first frame.
 3. It reads the node's advert and checks it:
-   - the fields have the lengths of section 4, and the token has the structure of section 5;
-   - the binding: the `pub` of the advert is the key of the certificate the node presented in the TLS handshake.
-     Without this check a party in the middle, using its own certificate, could pass on someone else's advert and
-     proof;
+   - the `ver` is 2, the fields have the lengths of section 4, and the token has the structure of section 5;
+   - the binding: the `pub` of the advert is the key of the handshake, which for a dialer is the key it dialed.
+     Without this check a peer that holds one key could present the descriptor and the token of another;
    - the token's `kid` is the producer key your client holds as current. If it is not, your client may send one
-     `key_rotated` frame naming its current `kid` and then close (step 7 says how to close after it);
+     `key_rotated` frame naming its current `kid` and then close (the end of this section says how to close after
+     it);
    - the time: `nbf - skew <= now < exp + skew`, where `skew` is the clock difference your application allows;
    - the token's `sub` is the advert's `pub`;
+   - if the token's `typ` is `tempus_bridge` or `tempus_sentinel`: the peer id, the SHA-512 of the key of the
+     handshake, is in your `tempus` whitelist;
    - the advert's `id` is the SHA-512 hash of its `pub`;
-   - the producer's signature on the token verifies under the current producer key;
-   - if the token's `typ` is `tempus_bridge` or `tempus_sentinel`: the certificate is one of your `tempus` whitelist.
-4. It sends its challenge: 32 bytes from a secure random source, fresh for this connection.
-5. It reads the node's challenge and answers it with a response whose `sig` is the Ed25519 signature, made with the
-   client's own private key, over the node's nonce followed by the client's own token bytes.
-6. It reads the node's response and verifies that `sig` is a signature, under the `pub` of the node's advert, over
-   the nonce the client sent followed by the node's token bytes. This exchange is called proof of possession: each
-   side proves that it holds the private key its token was issued for.
-7. Where the node's challenge was due, the node may send `key_rotated` instead. That means your client's token is
+   - the producer's signature on the token verifies under the current producer key, with the context string of
+     section 5.
+4. It sends its one request and reads the one reply.
+5. Where the reply was due, the node may send `key_rotated` instead. That means your client's token is
    signed under a producer key the node no longer takes as current. The frame names the `kid` the node does take. The
    node then closes. Your application must get a new token; trying again with the same token will get the same answer.
-8. If the caller named the peer it means to reach, it compares that peer id with the `id` of the node's advert, now
-   proven by admission. When they differ it closes without sending the request: the request goes to the peer the
-   caller named or to no one. Every library reports this as `refused` at `advert` with the reason `not the expected
-   peer` (the line `refused at=advert ... reason="not the expected peer"`), and still reports the advert, so the caller
-   knows who answered. An expected id that is not 64 bytes is a caller's error, refused before anything is dialed:
-   `unreachable` at `tls`, `the expected peer id is not 64 bytes`. The libraries take the id as `dial`'s `expect`.
-9. It sends its one request and reads the one reply. Then the connection is closed.
+6. Then the connection is closed.
+
+Your client sends its request before it can know whether the node admitted it. The node's advert arrives whether or
+not the node goes on to admit your client, because the node sends it as soon as your client's first sealed message
+has opened. A node that refuses your client closes, and your client sees that where the reply was due.
+
+Your client needs no check that the peer it reached is the peer it meant. The handshake is that check: a request
+reaches the holder of the key dialed or nobody. When another program listens at the address, the handshake fails. The
+Python extension reports that as `handshake_failed` at `handshake`, and a key that is not 1568 bytes as `unreachable`
+at `handshake` with the reason `the peer's key is not 1568 bytes`, before anything is dialed.
 
 The node makes the same checks on your client, in this order: the advert's bounds, the binding, the `kid` (answered
-with `key_rotated`), the time, `sub`, the whitelist rule, the `id` hash, the producer's signature, and then the proof
-of possession. The whitelist rule at the node has two sides: a peer whose token says `tempus_bridge` or
-`tempus_sentinel` must present a certificate of the node's `tempus` whitelist, and a peer whose certificate is in that
+with `key_rotated`), the time, `sub`, the whitelist rule, the `id` hash and the producer's signature. For the node,
+which listened, the key of the handshake is the key that message 1 carried. The whitelist rule at the node has two
+sides: a peer whose token says `tempus_bridge` or
+`tempus_sentinel` must have a peer id of the node's `tempus` whitelist, and a peer whose peer id is in that
 whitelist must present such a token. A client with a `tempus_edge` token needs no entry in any whitelist.
 
 A side that sends `key_rotated` should not close at once. Closing a connection while bytes from the peer are still
 unread can make the operating system reset the connection, and a reset can destroy the `key_rotated` frame before the
 peer has read it. The node reads and drops what the peer still sends until the peer closes or the connection's time
-bound passes. The Python example closes its sending direction and then reads for a short time before it closes.
+bound passes. The Python example does the same, and when it closes any connection it first closes its sending
+direction and reads for a short time.
 
 ## 7. What a refusal looks like
 
@@ -220,25 +323,39 @@ in an audit line in its own output, which your client cannot see. All your clien
 nothing until its own timer ends. Do not expect an error message, and do not try to work out the reason from the
 moment of the close.
 
-For the person who runs the node, these are the events the node's code writes, with what each means:
+The audit line names your client by the key its handshake proved (`peer=`, the first 16 hex digits of the SHA-512 of
+that key), whatever id its advert states. An advert with another peer's id is refused, and the line about it names
+the caller, not the peer whose id was claimed.
+
+For the person who runs the node, these are the events the node's code writes, with what each means. The texts are
+those of the recorded outputs of `trials/t3_tempus_nodes`, `trials/t5_tempus_link` and
+`trials/c7_tempus_node_python`.
 
 | Event in the node's audit line | Cause |
 | --- | --- |
-| `tls_handshake_failed`, `tls_verify_failed`, `alpn_mismatch`, `tls_group_refused`, `tempus_cert_key` | the handshake did not meet section 3: the version, suite or signature; the certificate, or none; the ALPN name; the key exchange group; a certificate key that is not Ed25519 |
-| `protocol_error` | a frame that is too long, is not well-formed ETF, breaks a bound, has an unknown key, is not the frame due at that point, or is not a request |
-| `binding_refused` | the advert's `pub` is not the key of the TLS certificate |
-| `key_rotated` | the token is under another `kid`; the peer was sent the `key_rotated` frame |
+| `pq_refused` | the session did not come about or broke: a handshake message or a sealed message was not accepted. Examples: the node's address dialed with another node's key, another prologue, bytes that are no handshake message, a first sealed message that was changed on the way |
+| `pq_handshake_timeout` | the handshake was not finished in time. For a listening node that includes the wait for the dialer's first sealed message |
+| `protocol_error` | a frame that is too long, is not well-formed ETF, breaks a bound, has an unknown key, is not the frame due at that point (`the first frame is not an advert`), has another `ver` (`ver is not 2`), or is not a request |
+| `binding_refused` | the advert's `pub` is not the key of the handshake |
+| `key_rotated` | the token is under another `kid`; the peer was sent the `key_rotated` frame. The same event, with other words, when the peer sent that frame to the node |
 | `admission_refused` | the token is not valid yet, has expired, has a `sub` that is not the advert's `pub`, has an `id` that is not the hash of `pub`, or has a signature that does not verify |
 | `whitelist_reject` | the whitelist rule of section 6 |
-| `pop_failed` | no response where one was due, or a proof of possession that does not verify |
 | `entry_refused` | an entry of a shuffle or sample reply does not verify |
 | `shuffle_refused` | the store refused a shuffle frame |
-| `request_refused` | a `call` or `cast` sent to a node that is not a bridge (as built today: section 8) |
+| `permission_denied` | a `call` or `cast` sent to a node that serves no call, or a function the serving node does not permit (section 8) |
 | `timeout` | the connection's time bound passed while the node waited for the peer |
 | `closed_by_peer` | the peer closed while the node waited for a frame |
 | `inflight_refused` | the node already serves as many accepted connections as it is configured for |
 | `clock_refused` | the node cannot read its system clock and is configured to wait until it can |
 | `clock_stopped` | the node stopped because its system clock went back by more than its configured limit |
+
+A connection that ends before its first sealed message has opened leaves no audit line at a listening node, unless
+it ends as `pq_refused` or `pq_handshake_timeout`. Until then nothing says who the peer is, and anyone can open and
+close a connection.
+
+When a session is made the node writes `pq_established`, with the session's name, the prologue, and `as initiator`
+or `as responder: the initiator's first message opened`. When it admits a peer it writes `admitted`, with the peer's
+type and either `token and handshake` or the peer's entry in the `tempus` whitelist.
 
 ## 8. The requests a client can make
 
@@ -282,7 +399,7 @@ makes these checks, and so must a client:
 
 A reply that fails any of these is treated as no reply: nothing of it is used.
 
-### call and cast, to a bridge (and, by the design, to a tempus node)
+### call and cast, to a bridge or to a tempus node that serves calls
 
 A client with a `tempus_edge` token may ask a bridge to run a function. The frames are TRUST's request frames,
 unchanged: the module and function as atoms, the number of arguments in `a`, the arguments as a list in `args`, an
@@ -292,11 +409,10 @@ closes when the outcome of the cast is known.
 
 Since the owner's rulings of 2026-11-30 a tempus node may serve `call` and `cast` from tempus nodes too, a function
 its own application exported, with the same frames and the same checks as a bridge (design section 7 and 17.8, OQ-26).
-The Silica node is written to do this (design milestone T9: `tempus_node_serve`; written 2026-11-30, not yet run); no
-extension's node does. A node that serves no call, which is every sentinel and every tempus node whose application
+The Silica node does this (`trials/c20_tempus_calls`), and so does the Python extension's node (its own tests). A node
+that serves no call, which is every sentinel and every tempus node whose application
 exported nothing, closes both with no reply; its audit line is `permission_denied` with the `m:f/arity` text, as for a
-function a serving node does not permit (design NQ-25). The Silica node wrote `request_refused`, "call and cast are
-served by a bridge only", until that day, and the extensions' nodes still do until each follows. A call's and a cast's
+function a serving node does not permit (design NQ-25). A call's and a cast's
 arguments may be nested as deep as the serving node's `term_depth_max` allows (1 to 128; 6 on a node that does not
 state it; design NQ-28). A bridge, like a tempus node that serves calls, runs only functions its application has exported, and only when
 its configuration permits the caller's peer type to call them; with no permission configured, nothing is permitted.
@@ -305,13 +421,17 @@ progress at once. Refusals, failures and timeouts raise the score, and above the
 The limits are chosen by the bridge's application; BEES has no defaults for them. Every refusal, a function that fails
 and a call that times out look the same to your client: the connection closes with no reply and no error text.
 
+To call a peer your client needs that peer's descriptor, from a sample of the bridge store or of the tempus store:
+the descriptor gives the address and the key to dial.
+
 ### No other request exists
 
 A production node accepts no other request. In particular there is no request that returns a node's whole store, and
 there is no leave message: a member that stops is forgotten as its entries grow old and its token expires.
 
-The trials in this repository also send two frames named `tick` and `clock`, and the examples contain code that
-builds them. They are for testing only. The code that reads them is in a separate test unit, `src/tempus_test/`, that
+The trials in this repository also send two frames named `tick` and `clock`, and the test support of the examples
+contains code that builds them. They are for testing only. The code that reads them is in a separate test unit,
+`src/tempus_test/`, that
 only a test program includes in its build. A production node has no such code and refuses both frames as it refuses
 any frame that is not a request. Do not build them into a client. A test program's node answers them with the frame
 `#{t => done}`. A `done` frame is never the reply to a `sample`, a `shuffle` or a `call`, and a client that receives
@@ -319,12 +439,21 @@ one in their place must refuse it.
 
 ## 9. A client that listens
 
-When a node dials your client, the same admission runs with the roles unchanged: both sides send an advert at once,
-challenge each other and answer. After admission your client reads one request and answers it:
+When a node dials your client, your client is the listener of section 3, and the order differs from a dialer's in
+one way. Your client answers message 1 with message 2 and then waits: it must read the node's first sealed message,
+which carries the node's advert, before it treats the key of message 1 as the node's and before it sends anything.
+Then it sends its own advert and checks the node's, as in section 6, with the key that message 1 carried as the key
+of the handshake. Any holder of an ML-KEM-1024 key can complete a handshake with a listener; admission decides who is
+served.
+
+After admission your client reads one request and answers it:
 
 - a `shuffle` with a `shuffle_reply` for the same store;
 - a `sample` with a `sample_reply` for the same store;
 - anything else with a close and no reply.
+
+Where the request was due, the node may send `key_rotated` instead: your client's token is under a producer key the
+node no longer takes as current.
 
 Your client must make the checks of sections 4 and 6 on what it receives, and must close with no reply on any
 violation, as the node does.
@@ -335,11 +464,14 @@ peers. Section 16 says what a member has to keep and do.
 ## 10. Limits and timeouts the node enforces
 
 - One time bound covers a whole connection, from the moment the node dialed or accepted it to the close. It is not a
-  bound per step. The value is the node's configured `shuffle_timeout_ms`; it has no default. While a node itself is
+  bound per step: the handshake's bound and the bound of what follows are the same number, counted from the same
+  moment. The value is the node's configured `shuffle_timeout_ms`; it has no default. While a node itself is
   working on a request it has admitted, such as a bridge's call, the wait is governed by the node's own bounds instead.
 - The node serves at most its configured `inflight_max` accepted connections at once and closes any further one as
-  soon as it is accepted.
-- The frame and field bounds of section 4.
+  soon as its session is established.
+- The node holds at most 80 sessions at one time, accepted and dialed together (`tempus_keeper_size()` in
+  `src/tempus/bees_tempus_link.part.in`). A connection beyond that is closed before any handshake work.
+- The frame and field bounds of section 4, and the bounds of a link frame and of a sealed message of section 3.
 - The token's time window, judged by the node's clock and its configured `clock_skew_ms`.
 
 Give your client a time bound of its own for a whole connection. A node may stay silent until its bound passes.
@@ -348,7 +480,9 @@ Give your client a time bound of its own for a whole connection. A node may stay
 
 - After the reply, the node closes. This is the normal end. A connection is never reused for a second request.
 - With no reply, at any step, when the node refuses something (section 7).
-- At once after the TLS handshake, before the node sends its advert, in three cases. Your client sees only the close.
+- With no session, when the handshake fails (section 3).
+- At once after the session is established, without the node sending its advert, in three cases. Your client has
+  completed the handshake and sent its advert, and sees only the close.
   - The node already serves `inflight_max` accepted connections.
   - The node's audit line says `clock_refused`. The node could not read its system clock, and it is configured to
     wait rather than go on with its last reading. It closes every connection it accepts until the clock can be read
@@ -359,12 +493,18 @@ Give your client a time bound of its own for a whole connection. A node may stay
 - When the node's own token has expired, the node still listens and answers, but its advert carries the expired
   token, and your client's own check of that advert must refuse it.
 
+A session has no closing message of its own. A frame carries its length, so a stream that was cut short is seen as
+one.
+
 ## 12. What a client must never assume
 
 - That a refusal comes with a reason. Only `key_rotated` is ever said.
 - That a close means the request was refused for good. An early close can be the connection limit or the node's clock.
-- That a node's certificate proves anything by itself. Only the binding check, the token checks and the proof of
-  possession together admit a peer.
+- That an address names a peer. An address is only where a peer was last seen to listen. The key names the peer.
+- That a completed handshake admits anyone. It proves that the peer holds a key. Only the binding check and the
+  token checks together admit a peer.
+- That the node admitted your client because the node's advert arrived. The node sends its advert before it has
+  judged yours.
 - That an entry received in a reply is good. Each one must be verified before it is used or passed on.
 - That a peer in a store is still alive. Entries are hearsay with an age.
 - That a connection can carry a second request.
@@ -378,32 +518,46 @@ Give your client a time bound of its own for a whole connection. A node may stay
 
 ## 13. Checklist
 
-1. Hold an Ed25519 key pair, the SHA-512 of the public key, and a certificate self-signed over that key.
+1. Hold an ML-KEM-1024 key pair and the SHA-512 of its public key.
 2. Hold a current token from the producer, and replace it before it expires. The source material for the design says
    to refresh at half of the token's lifetime.
-3. Hold the producer's current public key and `kid`, and take a new one from your application when it changes.
-4. Offer TLS 1.3 only, the group X25519MLKEM768, ALPN `tempus/1`, and your certificate. Require the peer's
-   certificate and read its Ed25519 key.
-5. Frame every message with a 4-byte length. Refuse a frame above 131072 bytes from its length.
-6. Write maps with their keys in name order and with only the listed keys. Refuse unknown, missing and repeated keys.
-7. Send your advert first. Check the peer's advert completely, including the binding to the TLS certificate.
-8. Send a fresh 32-byte random challenge. Sign the peer's nonce followed by your own token. Verify the peer's
-   signature over your nonce followed by its token.
-9. Handle `key_rotated` where a challenge was due, and report it to your application.
-10. Send one request. Read one reply. Verify every entry in it. Close.
-11. On any violation by the peer, close and say nothing.
-12. Bound the whole connection with one timer of your own.
-13. Never log or send your private key, and send nothing but what this document lists.
+3. Hold the producer's current public key (ML-DSA-87) and `kid`, and take a new one from your application when it
+   changes.
+4. Know the public key of every peer you dial: a sentinel's from your configuration, any other peer's from its
+   descriptor.
+5. Make the session of section 3: `Noise_pqIK_MLKEM1024_AESGCM_SHA512`, prologue `tempus/2`, link frames of a 2-byte
+   length, your token as the payload of message 1.
+6. Frame every message with a 4-byte length inside the session. Refuse a frame above 1048576 bytes from its length.
+7. Write maps with their keys in name order and with only the listed keys. Refuse unknown, missing and repeated keys.
+8. As a dialer, send your advert first, as the first sealed message. As a listener, read the dialer's first sealed
+   message before you believe its key and before you send anything.
+9. Check the peer's advert completely, including the binding to the key of the handshake and the context string of
+   the token's signature.
+10. Handle `key_rotated` where the reply was due, or the request when you listen, and report it to your application.
+11. Send one request. Read one reply. Verify every entry in it. Close.
+12. On any violation by the peer, close and say nothing.
+13. Bound the whole connection with one timer of your own.
+14. Never log or send your private key, and send nothing but what this document lists.
 
 ## 14. What is open, and what could not be checked against the code
 
-- One question of the design is still open: NQ-21. It concerns how a configuration file spells the mode of a node
+- One question of the design was open when this document was first written: NQ-21. It concerns how a configuration
+  file spells the mode of a node
   that is both TEMPUS and TRUST, and which tool reads that spelling. It does not concern the wire format, so nothing in
-  this document depends on it. This document does not say how it will be decided.
-- The design says a TEMPUS certificate is self-signed over the identity key. The node's code checks that the
-  certificate's key is Ed25519 and that it equals the advert's `pub`; it verifies no chain, and no separate check of
-  the self-signature was found in it. The Python example does check, for a peer it dials, that the issuer equals the
-  subject and that the certificate's signature verifies under its own key.
+  this document depends on it. Whether it has been decided since was not checked for the rewrite of 2026-12-22.
+- The steps of the handshake in section 3 were read from the Python extension's `lib/bees_tempus_pqnoise.py`, which
+  interoperates with the BEES node in the trials in both positions. They were not read from the source of
+  PQC_encrypt, the Silica extension whose session the node uses.
+- The paper Post Quantum Noise describes a hardening, SEEC, that mixes a long-term secret into the randomness of an
+  encapsulation. It changes nothing on the wire. PQC_encrypt does it and the Python extension does not. Whether your
+  client should is your decision; this document does not rule on it.
+- The payload of message 1. Both examples send the dialer's token there, and the node's session link drops it. What a
+  node does with a message 1 whose payload is empty or is not the advert's token was not tested. The design intends
+  an early filter on it (`semp-pqnoise.md` section 12.5), which is not built.
+- How frames are cut into sealed messages. Both examples begin each frame in a sealed message of its own. Whether a
+  node accepts two frames in one sealed message, or an empty sealed message between frames, was not tested.
+- The audit line a node writes when it closes a connection beyond its 80 sessions is `pq_slots_full` in the code of
+  the session link. No recorded output of a TEMPUS trial shows it.
 - The nesting depth: the design's table says 4. The node's structure check, made on every frame before its kind is
   looked at, allows 6, and the decoder of each message then allows what that message needs (an advert 3, a frame of
   entries 5, the others 2). A client that sends only the messages of section 4 stays inside all of them.
@@ -418,86 +572,93 @@ Give your client a time bound of its own for a whole connection. A node may stay
   through; a node whose own token has expired goes on listening and answering.
 - The bridge's behaviour in section 8 was checked against the header of `src/tempus/bees_tempus_bridge.silica` and
   the design's section 17, not against every line of that unit.
+- What was run for `tempus/2`: the Python extension's unit tests on a Mac with Apple Silicon, and the trials `t3`,
+  `t6`, `c2`, `c3`, `c19`, `c20` and `c7_tempus_node_python` on that Mac, on Linux x86-64 and on Linux AArch64, with
+  the same recorded outputs on the three. The Swift, Kotlin, C# and Rust examples: their unit tests and their three
+  trials each, on that Mac only.
+- The Swift, Kotlin, C# and Rust examples were converted to `tempus/2` on 2026-12-22. Their trials run each of them
+  against BEES nodes and against the Python test support. The statements of this document were not checked again
+  against their code: where this document says "both examples", it means the Python one and the Silica one.
 
 ## 15. What to install for a Swift, a Kotlin, a C# or a Rust client on a Mac
 
-This section lists what a Mac with Apple Silicon needs before a client written in Swift, in Kotlin, in C# or in Rust can be compiled
-and run. The versions are the ones on the machine where the examples in this directory were written, on 2026-11-20.
-They are what was used, not a stated minimum. Other languages need the same three kinds of thing: a compiler, a TLS
-library that can meet section 3, and Ed25519 signatures.
+What a `tempus/2` client needs, whatever the language:
 
-Whatever the language, check the TLS library against section 3 before writing anything else. The two requirements a
-library most often lacks are the key exchange group X25519MLKEM768 and certificates whose key is Ed25519. A library
-that cannot offer both cannot connect to any node running TEMPUS, and no setting of the node changes that.
+- a compiler or an interpreter for the language;
+- ML-KEM-1024 (FIPS 203): key generation, encapsulation and decapsulation;
+- ML-DSA-87 verification (FIPS 204) that takes a context string;
+- AES-256-GCM, SHA-512 and HMAC with SHA-512;
+- the two documents of section 3.
+
+It needs no TLS library, no certificate and no Ed25519. The Python example takes all of the cryptography from the
+`cryptography` package, 50.0.2 or later, the first release with ML-KEM-1024 and ML-DSA-87. Check your library for
+both algorithms, and for the context string, before writing anything else: the JDK and .NET each have types for
+one or both and still could not be used alone on a Mac.
+
+The Swift, Kotlin, C# and Rust examples speak `tempus/2`. The lists below are what each was built and run with on
+2026-12-22, on macOS on Apple Silicon. None of the four was run on Linux, and nothing was fetched for any of them:
+no Swift package, no jar, no NuGet package, no crate. All four call the `libcrypto` of an installed OpenSSL (version
+used: 4.1.0, `brew install openssl@4`; that needs Homebrew, https://brew.sh). None loads `libssl`.
 
 ### Swift
 
 - Apple's Command Line Tools. Install them with `xcode-select --install`. They supply the Swift compiler (`swiftc`),
-  the Swift Package Manager (`swift build`), the linker and the macOS SDK with its frameworks. Version used: Command
-  Line Tools 26.6, Swift 6.3.3.
+  the Swift Package Manager (`swift build`), the linker and the macOS SDK. Version used: Swift 6.4.2 on macOS 27.2.1.
 - Xcode is not needed. The application called Xcode is a separate, much larger install, and nothing in a
   command-line Swift client depends on it.
 - One thing the Command Line Tools alone do not reliably supply is the XCTest test framework. Plan to write tests as
   an ordinary program with a `main` function, or confirm that your test framework is present before relying on it.
-- OpenSSL 4.1.0 or later. Install it with `brew install openssl@4`; that needs Homebrew (https://brew.sh). Swift
-  calls it as a C library through a module map, with no C code of your own. Apple's own frameworks were tried first
-  on macOS 26 and could not be used, for these reasons:
-  - The Network framework offers the group X25519MLKEM768 but does not offer Ed25519 as a signature algorithm in its
-    handshake, and has no public call to change that. A node's certificate has an Ed25519 key, so the handshake
-    fails.
-  - The Security framework did not load an Ed25519 identity from a PKCS12 file (`SecPKCS12Import` returned -26275).
-    One other way of loading the key was tried and also failed; that does not prove no way exists.
-  - CryptoKit's Ed25519 signatures differ from one call to the next for the same message. They verify correctly, but
-    they cannot be compared byte for byte with the signatures another library makes, which is how the examples are
-    tested.
+- OpenSSL 3.5 or later, for its `libcrypto`. Swift calls it as a C library through a module map, with no C code of
+  your own. The example takes all of its cryptography from it: ML-KEM-1024, ML-DSA-87 verification with the context
+  string, SHA-512, HMAC with SHA-512 and AES-256-GCM. Apple's CryptoKit was not used, and nothing was tested with
+  it.
+- Three things to know about OpenSSL from Swift: a C function with a variable number of arguments is not visible
+  (`EVP_PKEY_Q_keygen` is one; use `EVP_PKEY_CTX_new_from_name`, `EVP_PKEY_keygen_init` and `EVP_PKEY_generate`); an
+  `OSSL_PARAM` keeps a pointer to its name, so build and use it inside `withCString`; and a macro that is not a plain
+  constant is not visible.
 - The file `swift/README.md` gives the details and the build commands.
 
 ### Kotlin
 
-- A Java Development Kit of feature release 27 or later. Install one with `brew install openjdk`. Version used:
-  OpenJDK 27.0.1.1. The JDK supplies the TLS library (JSSE), Ed25519 signatures (the algorithm named `Ed25519`) and
-  SHA-512, so no other library is needed. JDK 25 was tried and cannot connect: its TLS library does not have the
-  group X25519MLKEM768.
-- The Kotlin compiler. Install it with `brew install kotlin`. Version used: Kotlin 2.4.21 (about 97 MB). It supplies
-  `kotlinc`. Homebrew installs or updates its `openjdk` package as part of this.
-- Homebrew's JDK is not registered with macOS: `/usr/libexec/java_home` does not find it. Put
-  `/opt/homebrew/opt/openjdk/bin` on the `PATH`, or call `java` by that full path.
+- A Java Development Kit of release 27. Install one with `brew install openjdk`. Version used: OpenJDK 27.0.1.1. The
+  JDK supplies ML-KEM-1024 (`KEM.getInstance("ML-KEM-1024")`), AES-256-GCM, SHA-512 and HMAC with SHA-512. No earlier
+  release was tried with `tempus/2`.
+- The Kotlin compiler. Install it with `brew install kotlin`. Version used: Kotlin 2.4.21. It supplies `kotlinc`.
+  Homebrew installs or updates its `openjdk` package as part of this.
+- Homebrew's JDK is not registered with macOS. Put `/opt/homebrew/opt/openjdk/bin` on the `PATH`, or call `java` by
+  that full path.
+- OpenSSL 3.5 or later, for its `libcrypto`, at run time. It is needed for two things the JDK does not do:
+  - The JDK has ML-DSA-87, but its `Signature` takes no context string, so it cannot verify a token, which is signed
+    with the context string `tempus/2 token`. OpenSSL verifies it.
+  - The JDK does not give the public key of an ML-KEM-1024 private key it has read from a key file. OpenSSL derives
+    it.
+  The example calls OpenSSL through `java.lang.foreign`, with no C code and no jar. The JVM must be told that native
+  access is allowed (`--enable-native-access=ALL-UNNAMED`, or the manifest line `Enable-Native-Access`).
 - A build tool such as Gradle or Maven is not needed for a client of this size. `kotlinc` can compile the sources into
   one jar file, and `java -jar` runs it.
-- Three things to know about the JDK's TLS library before you start:
-  - The group must be chosen with `SSLParameters.setNamedGroups`. The library cannot report which group a
-    connection negotiated, so offer only X25519MLKEM768.
-  - The default trust manager checks a certificate against authorities and must be replaced. The replacement is
-    where the checks of section 3 belong: the key is Ed25519, the issuer equals the subject, and the certificate's
-    own signature verifies.
-  - The JDK has no supported call that makes an X.509 certificate. Make the client's certificate with another tool
-    and give the client the certificate and key files.
 - The file `kotlin/README.md` gives the details and the build commands.
 
 ### C#
 
-- The .NET SDK, release 11. Install it with `brew install dotnet`. Version used: 11.0.100.
-- OpenSSL 4.1.0 or later. Install it with `brew install openssl@4`. C# calls it as a C library through P/Invoke, with
-  no C code of your own. .NET's own TLS and cryptography were tried first on macOS 26 and could not be used:
-  - `X509Certificate2.CreateFromPemFile` does not load an Ed25519 key (`'1.3.101.112' is not a known key algorithm`),
-    so a client cannot present its certificate.
-  - `SslStream` asked for TLS 1.3 alone fails with `The requested security protocol is not supported`; with Apple's
-    Network framework as its engine the handshake fails with error -9824, as the Swift attempt did.
-  - .NET 11 has no Ed25519 signature type.
+- The .NET SDK, release 11. Version used: 11.0.101, installed in a directory of its own and not with Homebrew. When
+  `dotnet` is not on the `PATH`, the example's Makefiles take `DOTNET=/path/to/dotnet`, or the directory the
+  environment variable `DOTNET_ROOT` names.
+- OpenSSL 4.1.0 or later, for its `libcrypto`. C# calls it as a C library through P/Invoke, with no C code of your
+  own, for ML-KEM-1024 and for ML-DSA-87 verification. .NET 11 has the types `MLKem` and `MLDsa`, but on macOS they
+  cannot be used: with .NET 11.0.101 both report that they are not supported. Whether they are supported on Linux or
+  Windows was not tried.
+- AES-256-GCM, SHA-512, HMAC with SHA-512 and random bytes are .NET's own.
 - No NuGet package and no test framework are needed. A project with no package reference builds with no network when
   its `nuget.config` clears the package sources.
-- Three things to know about OpenSSL from C#: several settings are C macros and must be called as `SSL_CTX_ctrl` with
-  the macro's number; the two callbacks are static methods marked `UnmanagedCallersOnly`; and memory BIOs with a .NET
-  `Socket` keep every wait under one deadline.
+- A .NET `Socket` keeps every wait under the one deadline of a connection; OpenSSL never touches the connection.
 - The file `csharp/README.md` gives the details and the build commands.
 
 ### Rust
 
-- A Rust toolchain: cargo and rustc. Version used: 1.91.1.
-- OpenSSL 4.1.0 or later. Install it with `brew install openssl@4`. Rust's standard library has neither TLS nor
-  Ed25519. Without fetching any crate, a client calls OpenSSL through `extern "C"` declarations and a build script
-  that names the library directory. No C code and no `libc` crate are needed.
-- The settings that are C macros go through `SSL_CTX_ctrl` with the macro's number, as in C#.
+- A Rust toolchain: cargo and rustc. Version used: 1.92.0.
+- OpenSSL 3.5 or later, for its `libcrypto`. Rust's standard library has none of the cryptography. Without fetching
+  any crate, a client calls OpenSSL through `extern "C"` declarations and a build script that names the library
+  directory. No C code and no `libc` crate are needed.
 - A blocking `TcpStream` with read and write timeouts keeps the one deadline of a connection without any operating
   system call of your own.
 - Tests can be ordinary `cargo test`, since the test harness ships with the toolchain. `cargo build --offline` makes
@@ -508,19 +669,18 @@ that cannot offer both cannot connect to any node running TEMPUS, and no setting
 
 - The Silica compiler and the BEES sources are needed only to run a BEES node to test against. A client needs
   neither to be compiled.
-- Python and its `cryptography` package are needed only for the Python example and for the tools that make the test
-  certificates and tokens.
+- Python and its `cryptography` package are needed only for the Python example and for the tools of the trials.
 
 ## 16. A client that takes part in gossip
 
-Sections 1 to 13 are enough for a client that sends one request to an address it was given. A client that has to
-find other peers by itself must also be a member of the network. A member keeps stores, shuffles them on a timer,
+Sections 1 to 13 are enough for a client that sends one request to an address and a key it was given. A client that
+has to find other peers by itself must also be a member of the network. A member keeps stores, shuffles them on a timer,
 joins through a sentinel and answers from its stores. The rules below are the node's own, from the design's sections
 3, 6 and 10 and from `src/tempus/bees_tempus_view.silica`, `bees_tempus_store.silica` and `bees_tempus_node.part`.
 A member is a node, and this section is the short form of [What do I need to do to write a TEMPUS
 node?](writing-a-tempus-node.md), which also gives the clock's rules, the limits, the configuration, the audit lines
-and what the application is told. Each extension in this directory has one implementation of these rules, its node,
-and `gossip/` runs them.
+and what the application is told. The Python extension has one implementation of these rules, its node; in Silica
+they are BEES's own library. `gossip/` runs both.
 
 ### What a member is configured with
 
@@ -529,8 +689,9 @@ None of these has a default. They are values of the network your client joins.
 - For each of the three stores (`tempus_edge`, `tempus_bridge`, `tempus_sentinel`): a capacity (1 to 256), a shuffle
   length (1 to 64, and at most the capacity) and a tick in milliseconds (100 to 3600000).
 - The time bound of a whole connection (section 10).
-- The sentinels' addresses, and the certificates of the sentinels and bridges your client accepts (item 7 of
-  section 2). A first sentinel has no sentinel.
+- The sentinels: for each its address and its public key. A first sentinel has no sentinel.
+- The public keys of the sentinels and bridges your client accepts, whose peer ids are its `tempus` whitelist
+  (item 7 of section 2).
 - The first and the greatest delay between two attempts to join.
 
 ### The stores
@@ -554,7 +715,8 @@ None of these has a default. They are values of the network your client joins.
    send the shuffle length minus one of them, after your own entry at age 0. In the other two stores send the shuffle
    length of them and do not send your own entry. If the store holds fewer, send all it holds.
 7. Take the partner and the chosen entries out of the store and remember them.
-8. Dial the partner's address, send the `shuffle` and read the `shuffle_reply`.
+8. Dial the partner's address, to the key in the partner's descriptor, send the `shuffle` and read the
+   `shuffle_reply`.
 
 Use a secure random source for every choice.
 
@@ -595,8 +757,8 @@ again within the same tick.
 
 ### The join
 
-1. For each store in turn (tempus, bridge, sentinel), dial a sentinel and ask for a `sample` of that store, with `n`
-   equal to the store's shuffle length.
+1. For each store in turn (tempus, bridge, sentinel), dial a sentinel, at its address and to its public key, and ask
+   for a `sample` of that store, with `n` equal to the store's shuffle length.
 2. Verify every entry of the reply and put each into the store with the age it came with, by merge rules 2 to 5.
 3. If the peer that answered was admitted with a `tempus_sentinel` token, put its descriptor into your sentinel store
    at age 0.
@@ -607,5 +769,5 @@ Your client's listener and its tick timers start with the join. They do not wait
 
 ### What the examples show
 
-`gossip/` runs four instances of each example's driver as one network on one machine, and networks that mix the
-languages. Its README says what the check of such a run shows and what it does not.
+`gossip/` runs four instances of the Python driver as one network on one machine, four of the Silica driver, and a
+network that mixes the two. Its README says what the check of such a run shows and what it does not.

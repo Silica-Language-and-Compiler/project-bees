@@ -1,32 +1,31 @@
 // The driver application of the Silica example TEMPUS client. EXAMPLE ONLY, not for production.
 // A thin program over the library in ../lib: it passes values to tempus_peer_start (bees_tempus_peer.part: the member
 // of the network, with its stores, timers and join) and to tempus_client_start (bees_tempus_client.part: single
-// connections), and prints what they report. Silica programs read no command line here: the values of one instance are
-// compiled in, from the instance's own role file (gs.role, g1.role, ...), which gives me_id() (the identity of
-// lib/tempus_ids.silica), typ() (1 edge, 3 sentinel), port(), sents() (the sentinels, "" for a first sentinel), token(),
-// the tick of each store in ms (t_edge(), t_bridge(), t_sentinel()) and inflight() (inflight_max). The keys,
-// certificates and tokens are TEST ONLY fixtures.
+// connections), and prints what they report. ONE program, dangerous_gossip, for every instance: an instance is a
+// directory (its key store is there: PQC_encrypt keeps the instance's identity in it) and the values the program is
+// told when it starts (src/tempus_test/tempus_args.role reads them; main alone may read the arguments):
+//   new        a provisioning run: tempus_new_identity makes the instance's identity, prints its handle, public key
+//              and peer id, and ends
+//   HANDLE PUB ID TOKEN PRODUCER_PUB WHITELIST SENTINELS SENTINEL_KEYS PORT TYP
+//              the identity (its handle in the key store, public key and peer id), its token from the producer, the
+//              producer's public key, the tempus whitelist (peer ids as hex, one after another, or "-"), the
+//              sentinels' addresses (separated by commas, or "-" for a first sentinel) and their public keys (one
+//              after another, or "-"), the port the instance listens on, and its type (1 edge, 3 sentinel)
+// A value that is bytes is written as hex digits. The keys and tokens of the example's runner are TEST ONLY.
 //
-// How the application learns who its peer knows. A store is reached over tempus/1 only, so the application asks as any
-// admitted peer may: every ask_ms() it dials its own peer's listen address, over loopback, with a `sample` of one store
-// (edge, sentinel, bridge in turn), and prints `learned STORE ID16 HOST:PORT` for each peer it had not seen in that
-// store. The peer's own lines (the join, each tick) are printed by the library.
+// How the application learns who its peer knows. A store is reached over tempus/2 only, so the application asks as any
+// admitted peer may: every ask_ms() it dials its own peer's listen address, over loopback, to its own key, with a
+// `sample` of one store (edge, sentinel, bridge in turn), and prints `learned STORE ID16 HOST:PORT` for each peer it
+// had not seen in that store. The peer's own lines (the join, each tick) are printed by the library.
 //
-// Stores: capacity 8, shuffle length 4. In the four instances of this directory the edge store ticks every 500 ms,
-// the sentinel store every 1000 ms and the bridge store every 5000 ms, and inflight_max is 16. shuffle_timeout_ms
-// 3000, the join's retry 500 ms to 2000 ms. A reading of the system clock that fails after a good one: the peer goes on
-// with its last reading; a clock that goes back is followed. The peer reads the system clock. The single-connection
-// part takes the time as a value, and the application passes 1500, which is inside every token of the example (1000
-// to 4000000000).
-//$ GA = { cl: actor_ref, known: string, turn: int64 }
-fn say(s: string) -> atom {
-    sequence proc[device_io]
-        _: atom <- println(s)
-    produces pure :ok end
-}
-fn hx(s: string) -> string { tempus_ids@unhex(s) }
-fn num(n: int64) -> string { bees_trust_frame@int_text(n) }
-fn at(p: int64) -> string { concat("127.0.0.1:", num(p)) }
+// Stores: capacity 8, shuffle length 4; the edge store ticks every 500 ms, the sentinel store every 1000 ms and the
+// bridge store every 5000 ms, and inflight_max is 16 (durations are written here: Silica has no conversion from the
+// number an argument spells to a duration). shuffle_timeout_ms 3000, the join's retry 500 ms to 2000 ms. A reading of
+// the system clock that fails after a good one: the peer goes on with its last reading; a clock that goes back is
+// followed. The peer reads the system clock. The single-connection part takes the time as a value, and the
+// application passes 1500, which is inside every token of the example (1000 to 4000000000).
+//$ GA = { cl: actor_ref, known: string, turn: int64, port: string, pub: string }
+fn adr(port: string) -> string { concat("127.0.0.1:", port) }
 fn ask_ms() -> uint64 { 700 }
 fn count() -> int64 { 4 }
 // whether `known` (keys of 17 bytes, one after another: the store's number and 16 hex digits) holds the key
@@ -60,7 +59,7 @@ fn sampled(a: $GA$, body: string) -> $GA$ {
     r: { ok: boolean, why: string, store: int64, entries: $L$ } <- bees_tempus_frame@dec_entries(body, count());
     case r.ok and bees_tempus_frame@kind(body) == 8 of {
         false -> a;
-        true -> { cl: a.cl, known: learn(a.known, r.store, r.entries), turn: a.turn }
+        true -> { cl: a.cl, known: learn(a.known, r.store, r.entries), turn: a.turn, port: a.port, pub: a.pub }
     }
 }
 fn arm(me: actor_ref) -> boolean {
@@ -72,9 +71,9 @@ fn arm(me: actor_ref) -> boolean {
 fn after(turn: int64) -> int64 { case turn of { 1 -> 3; 3 -> 2; _: int64 -> 1 } }
 fn ask(a: $GA$, me: actor_ref) -> $GA$ {
     sequence
-        _: boolean <- tempus_client_dial(a.cl, at(port()), bees_tempus_client@sample(a.turn, count()), a.turn, 0);
+        _: boolean <- tempus_client_dial(a.cl, adr(a.port), a.pub, bees_tempus_client@sample(a.turn, count()), a.turn);
         _: boolean <- arm(me)
-    produces pure { cl: a.cl, known: a.known, turn: after(a.turn) } end
+    produces pure { cl: a.cl, known: a.known, turn: after(a.turn), port: a.port, pub: a.pub } end
 }
 fn app_line(op: int64, s1: string) -> atom {
     case op of {
@@ -88,7 +87,7 @@ fn app_line(op: int64, s1: string) -> atom {
 }
 fn g_bees(a: $GA$, me: actor_ref, b: $NB$) -> $GA$ {
     case b.op of {
-        0 -> { sequence _: boolean <- arm(me) produces pure { cl: b.who, known: a.known, turn: a.turn } end };
+        0 -> { sequence _: boolean <- arm(me) produces pure { cl: b.who, known: a.known, turn: a.turn, port: a.port, pub: a.pub } end };
         60 -> sampled(a, b.s1);
         91 -> ask(a, me);
         _: int64 -> { sequence _: atom <- app_line(b.op, b.s1) produces pure a end }
@@ -98,7 +97,7 @@ fn gapp(msg: $NM$, a: $GA$) -> (:no_reply, $GA$) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         a2: $GA$ <- case msg of {
-            (:accepted, _l: dangerous_actor_ref, _i: string) -> a;
+            (:accepted, _l: actor_ref, _i: string) -> a;
             (:link_up, _info: string) -> a;
             (:rx, _s: string) -> a;
             (:tx_credit, _n: int64) -> a;
@@ -108,17 +107,24 @@ fn gapp(msg: $NM$, a: $GA$) -> (:no_reply, $GA$) {
         }
     produces pure (:no_reply, a2) end
 }
+fn peer_main(args: List[string, mem(normal)]) -> atom {
+    sequence proc[concurrency]
+        port: string <- arg(args, 8);
+        a: actor_ref <- spawn({ cl: actor_ref_of_word(0), known: "", turn: 1, port: port, pub: hx(arg(args, 1)) }, gapp, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        idn: $NI$ <- { id: hx(arg(args, 2)), pub: hx(arg(args, 1)), hid: arg_num(arg(args, 0), 0, 0), addr: adr(port), token: hx(arg(args, 3)), typ: arg_num(arg(args, 9), 0, 0) };
+        net: $NN$ <- { listen: concat("listen:", port), skeys: hx(opt(arg(args, 7))), sents: opt(arg(args, 6)), wl: opt(arg(args, 5)), kid: "k1", ppub: hx(arg(args, 4)), ms: 3000, mst: "3000", max: 16, skew: 10, j0: 500, j1: 2000, back: 1, blim: 0, fail: 1, every: 1000, depth: 6 };
+        sz: $NZ$ <- { k1: 8, c1: count(), t1: 500, k2: 8, c2: count(), t2: 5000, k3: 8, c3: count(), t3: 1000 };
+        n: actor_ref <- tempus_peer_start(a, idn, net, sz);
+        ci: $CI$ <- { id: idn.id, pub: idn.pub, hid: idn.hid, addr: idn.addr, token: idn.token, listen: "", wl: net.wl, kid: net.kid, ppub: net.ppub, now: 1500, skew: net.skew, count: count(), ms: 3000, mst: "3000" };
+        cl: actor_ref <- tempus_client_start(a, ci);
+        _: boolean <- cast(a, (:bees, 0, "", "", 0, 0, cl) impl ActorMessage {})
+    produces pure :ok end
+}
 fn main() -> int64 {
     sequence proc[concurrency, device_io]
+        args: List[string, mem(normal)] <- program_args();
         _: atom <- bees_reporter@start();
-        a: actor_ref <- spawn({ cl: actor_ref_of_word(0), known: "", turn: 1 }, gapp, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        idn: $NI$ <- { id: hx(tempus_ids@id_hex(me_id())), pub: hx(tempus_ids@pub_hex(me_id())), seed: hx(tempus_ids@seed_hex(me_id())), addr: at(port()), token: hx(token()), typ: typ() };
-        net: $NN$ <- { listen: concat("listen:", num(port())), spec: tempus_spec(tempus_ids@certfile(me_id()), tempus_ids@keyfile(me_id())), sents: sents(), wl: tempus_ids@fp_hex(2), kid: tempus_ids@kid(), ppub: hx(tempus_ids@producer_pub_hex()), ms: 3000, mst: "3000", max: inflight(), skew: tempus_ids@skew(), j0: 500, j1: 2000, back: 1, blim: 0, fail: 1, every: 1000, depth: 6 };
-        sz: $NZ$ <- { k1: 8, c1: count(), t1: t_edge(), k2: 8, c2: count(), t2: t_bridge(), k3: 8, c3: count(), t3: t_sentinel() };
-        n: actor_ref <- tempus_peer_start(a, idn, net, sz);
-        ci: $CI$ <- { id: idn.id, pub: idn.pub, seed: idn.seed, seed2: "", addr: idn.addr, token: idn.token, listen: "", spec: net.spec, wl: net.wl, kid: net.kid, ppub: net.ppub, now: 1500, skew: net.skew, count: count(), ms: 3000, mst: "3000" };
-        cl: actor_ref <- tempus_client_start(a, ci);
-        _: boolean <- cast(a, (:bees, 0, "", "", 0, 0, cl) impl ActorMessage {});
+        _: atom <- case is_new(args) of { true -> tempus_new_identity(); false -> peer_main(args) };
         _: int64 <- wait_for_exit()
     produces pure 0 end
 }

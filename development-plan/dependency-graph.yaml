@@ -126,7 +126,7 @@ nodes:
     soft: []
     note: "S-5 is filed with S8's shapes before M0 closes; the S-5 node below is the item landing in Silica."
   - id: "S-5"
-    title: "Re-creation (the derived decode((:etf), ...) replaced recreate; callable on silica-999935 since 2026-11-06, taint use with carrier bytes untested by BEES: N0.1) \u2014 THE CRITICAL PATH"
+    title: "Re-creation (the derived decode((:etf), ...) replaced recreate; callable on silica-999935 since 2026-11-06; used by BEES's receive path and accepted by the checker with carrier bytes on silica-999926, 2026-11-10, N0.1, with SD-25's caveat) \u2014 THE CRITICAL PATH"
     owner: "Silica"
     area: "silica"
     start: ["S8"]
@@ -217,6 +217,7 @@ nodes:
     start: ["S4"]
     close: []
     soft: []
+    note: "Not a condition of a first release since D59 (2026-12-19): support for the boards is a future enhancement."
   - id: "S-8"
     title: "Mailbox introspection and a dispatch tracing hook"
     owner: "Silica"
@@ -388,19 +389,27 @@ nodes:
     start: ["N4"]
     close: ["A5"]
     soft: []
+  - id: "D60"
+    title: "SEMP on PQC_encrypt alone (D58, D60): TRUST over PQNoise pqKK (prologue trust/2) and TEMPUS over PQNoise pqIK (tempus/2), all cryptography from the Silica extension PQC_encrypt; the TLS links of TRUST and TEMPUS, their certificates and their native edges removed; BEAM mode keeps TCP or TLS 1.3 and uses nothing of PQC_encrypt. Built 2026-12-22 on the three hosted targets"
+    owner: "BEES"
+    area: "inter_nodal"
+    start: ["N5"]
+    close: []
+    soft: []
+    note: "Replaces the link N4 built. Decision ND and the engine of S12 serve BEAM mode alone from here (B3). No board runs a SEMP node (D59)."
   - id: "B1"
-    title: "TRUST 1.0 single request (SEMP wire: ETF map frames, FSM, whitelist, tokens, suspicion, pins, audit; built as N3 and N4)"
+    title: "TRUST 1.0 single request (SEMP wire: ETF map frames, FSM, whitelist, tokens, suspicion, pins, audit; built as N3 and N4; its link is PQNoise pqKK since D60)"
     owner: "BEES"
     area: "inter_nodal"
     start: ["M1"]
-    close: ["A2", "S-5", "S12", "N3", "N4"]
+    close: ["A2", "S-5", "S12", "N3", "N4", "D60"]
     soft: [["S-17", "FSM as a plain behaviour with a phase field"]]
   - id: "B2"
     title: "TRUST windowed multiplexing"
     owner: "BEES"
     area: "inter_nodal"
     start: ["B1"]
-    close: ["B1", "A5", "N5"]
+    close: ["B1", "A5", "N5", "D60"]
     soft: []
   - id: "B3"
     title: "BEAM mode L1\u2013L2 (EPMD, handshake with cookie digest, ETF, links, bees_gen, tls transport, node-down by send; first part built as N2)"
@@ -469,6 +478,6 @@ nodes:
     title: "Release 1.0"
     owner: "BEES"
     area: "plan"
-    start: ["X1", "X2", "B2", "B3", "SEC", "T2", "S-24", "S-32"]
+    start: ["X1", "X2", "B2", "B3", "SEC", "T2", "S-32"]
     close: []
     soft: []

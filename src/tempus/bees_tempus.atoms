@@ -3,8 +3,6 @@
 # language's rejection atoms, TRUST's call, cast and result frames).
 # message kinds (the value of t)
 advert
-pop_challenge
-pop_response
 key_rotated
 shuffle
 shuffle_reply

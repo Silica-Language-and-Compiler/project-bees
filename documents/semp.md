@@ -8,16 +8,16 @@ In standard Erlang distribution every node connects to every other node, finds t
 
 SEMP is built for that world. Its rules are the same for every node:
 
-- Every connection is TLS 1.3 with certificates on both sides.
+- Every connection is a post-quantum PQNoise session that proves both sides. There is no TLS and there are no certificates.
 - Nothing is allowed unless it was granted, and the grant is per peer and per function.
-- Each call is its own short connection, so there is no fully connected mesh to attack or to slow down.
+- Each call is one request on its own short connection, or one of many requests on a multiplexed TRUST session, so there is no fully connected mesh to attack or to slow down.
 - A refused peer learns nothing. Errors go to the local log, never back over the wire.
 - Nodes that misbehave are scored and, if needed, quarantined.
 - There is no EPMD, and a caller connects to an explicit host and port found through DNS.
 
 ## How SEMP uses TRUST
 
-TRUST is SEMP's layer for nodes that stay up. Servers and services whose certificates are known ahead of time are listed in each other's whitelists. They call each other with single requests, with tokens making repeated calls quick. This is where the actual remote function calls happen, and it is where the whitelist, permissions and suspicion rules are enforced.
+TRUST is SEMP's layer for nodes that stay up. Servers and services whose public keys are known ahead of time are listed in each other's whitelists. They call each other with single requests, with tokens making repeated calls quick. This is where the actual remote function calls happen, and it is where the whitelist, permissions and suspicion rules are enforced.
 
 ## How SEMP uses TEMPUS
 
@@ -25,12 +25,12 @@ TEMPUS is SEMP's layer for nodes that come and go. Such nodes cannot be listed a
 
 ## How the two fit together
 
-A transient node joins through TEMPUS: it is admitted by a sentinel, it finds other transient nodes by sampling, and when it needs a stable service it goes through a bridge peer. The bridge peer is part of a TRUST network, and from that point TRUST's rules apply: certificate identity, whitelist, permissions and suspicion. Neither layer weakens the other. TEMPUS decides who may be a member. TRUST decides what a member may do.
+A transient node joins through TEMPUS: it is admitted by a sentinel, it finds other transient nodes by sampling, and when it needs a stable service it goes through a bridge peer. The bridge peer is part of a TRUST network, and from that point TRUST's rules apply: public-key identity, whitelist, permissions and suspicion. Neither layer weakens the other. TEMPUS decides who may be a member. TRUST decides what a member may do.
 
 ## Status in BEES
 
-BEES is an implementation of SEMP. TRUST is built in BEES and TEMPUS is planned for after the first release. The README says what that means for programs written for BEES.
+BEES is an implementation of SEMP. TRUST is built in BEES, and so is most of TEMPUS. The README says what that means for programs written for BEES.
 
-Planned (D58): TRUST and TEMPUS will replace TLS with post-quantum PQNoise handshakes, pqKK and pqIK, explained in pqnoise.md.
+TRUST and TEMPUS take all of their cryptography from the Silica extension PQC_encrypt and use no TLS (decisions D58 and D60). TRUST runs over the PQNoise pqKK handshake and TEMPUS over pqIK, explained in pqnoise.md. They run on macOS on Apple Silicon, Linux x86-64 and Linux AArch64. A board too small for PQC_encrypt runs neither, and reaches the network through a bridge node on a larger board or a host.
 
 See also: trust.md, tempus.md and pqnoise.md.

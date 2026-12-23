@@ -1,5 +1,7 @@
 # BEES and Silica's transport design
 
+> **Note, 2026-12-22.** A dated record, kept as written. Where it says TRUST's security is mutual TLS 1.3 with a TLS engine between the carrier and TRUST's framing: since roadmap D60 that place is held by the PQNoise session link through PQC_encrypt, and TRUST uses no TLS. Current source: [contract/bees-specification.md](../contract/bees-specification.md) section 8.3.
+
 Source: `../silica`, branch `binary-transport-support`, `compiler/design_documents/transport_serialization_design.md`
 (first read at commit 23c198f565, 2026-11-05; re-read in full 2026-11-09 at `bf2e18a4a2`, whose section 14 records phases 0 to 2
 implemented on Apple Silicon). This note says what BEES leaves to the language, what BEES keeps, and how BEES's code calls into the

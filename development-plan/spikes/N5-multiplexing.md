@@ -1,5 +1,7 @@
 # N5: windowed multiplexing for TRUST (B2)
 
+> **Note, 2026-12-22.** A dated record, kept as written. Sessions now run over TRUST's only link, a PQNoise pqKK session through PQC_encrypt (roadmap D60). The plaintext and TLS links and the trials `n5_trust_mux` and `n5_trust_mux_tls` are removed; the session trials are `n7_trust_mux_pq` and `n5_trust_mesh`. Current source: [contract/bees-specification.md](../../contract/bees-specification.md) sections 5.4 and 8.2.4.
+
 **Status: design written 2026-11-18 before any code; built and run the same day on macOS on Apple Silicon with
 `silica-999909` (section 11): plaintext and mutual TLS 1.3, 17 scenarios, five runs in a row each. Not run on Linux (the
 goldens there are still to be recorded). The choices made where SEMP is silent or contradicts itself are the questions of

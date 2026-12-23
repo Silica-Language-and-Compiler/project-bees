@@ -1,40 +1,44 @@
 // The check of a trust-mode configuration the application passes in (development-plan/config-passed-in.md, step 1). A PLAIN
-// unit: no actor, no foreign call. The application read bees.config, its whitelist and pin files and its certificates itself,
-// and passes the EFFECTIVE values (defaults applied: bees-config-file.md section 5). BEES takes every value as unchecked:
-// check/1 makes the checks tools/bees_conf.py makes on the text (trust_section, node_section, parse_spec), restated over
-// values, and the bounds of bees_cfg_trust. TRUST is always TLS (the user, 2026-12-02): there is no plaintext_test_only.
+// unit: no actor, no foreign call. The application read bees.config, its whitelist and pin files and its peers' public key
+// files itself, and passes the EFFECTIVE values (defaults applied: bees-config-file.md section 5). BEES takes every value as
+// unchecked: check/1 makes the checks tools/bees_conf.py makes on the text (trust_section, node_section, parse_spec), restated
+// over values, and the bounds of bees_cfg_trust. TRUST's only link is the PQNoise session link (PQC_encrypt; roadmap D60):
+// the record names no certificate and no TLS option.
 //
 //   check(cfg)   (:ok, cfg) | (:error, { field, text }): the first problem, in the order below; nothing is clamped,
 //                rounded or defaulted around a bad value
 //
 // The record (Silica has no type alias, so an application spells it):
-// { limits: { frame_size_max: int64, suspicion_limit: int64 },
+// { identity: { fp: string, id: int64 },
+//   limits: { frame_size_max: int64, suspicion_limit: int64 },
 //   net: { listen_address: string, port: int64 },
 //   node: { creation: int64, name: string },
-//   peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)],
-//   pins: List[{ addr: string, cert: string, fp: string }, mem(normal)],
+//   peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)],
+//   pins: List[{ addr: string, fp: string, key: string }, mem(normal)],
 //   session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } },
 //   time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } },
-//   tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string },
 //   token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }
 //
-//   peers    the whitelist: one entry per peer certificate, its path, its SHA-512 fingerprint (128 lowercase hex digits of
-//            the certificate's DER), the D44 classical marker, and its spec: all "none" | "any" | "list", and under "list"
-//            the permitted { m, f, a } (f "" and a -1: every function of module m), the form tools/bees_pack.py writes
-//   pins     one per pinned server: "host:port", the server certificate's path and its fingerprint
+//   identity this node's own identity: id, its handle in PQC_encrypt's key store (1 or more; the identity was made by a
+//            provisioning run of the node's program, trust_new_identity, and its secret never leaves PQC_encrypt), and
+//            fp, its fingerprint: the SHA-512 of its ML-KEM-1024 public key as 128 lowercase hex digits. It goes first
+//            in every connection this node opens
+//   peers    the whitelist: one entry per peer. key: the peer's ML-KEM-1024 public key (its encapsulation key, exactly
+//            1568 bytes); fp: its fingerprint, the SHA-512 of key; name: a label for the lines this node writes (1 to
+//            255 bytes); spec: all "none" | "any" | "list", and under "list" the permitted { m, f, a } (f "" and a -1:
+//            every function of module m), the form tools/bees_pack.py writes
+//   pins     one per pinned server: "host:port", the server's public key and its fingerprint
 //   session  the multiplexing values (bees-config-file.md 5.3; slots_max 0: no limit on open connections); whether a node multiplexes is the application's choice at
 //            start, not a configuration value
-//   tls      the node's certificate and key paths (required) and CA path ("" for none: peer trust is then the pin and the
-//            whitelist alone, D43); client the paths a dialing node presents instead, all "" for the same as the server's
-//   token    the token's size and lifetime, whether unknown certificates are whitelisted on sight, and the spec they get
+//   token    the token's size and lifetime, whether unknown peers are whitelisted on sight, and the spec they get
 //
-// Checks that need the file system or OpenSSL (a path names a readable file; a key file's mode & 077 is 0; a peer's or a pin's
-// fp is the SHA-512 of its certificate's DER) are not made here: step 1b of the plan, files_why below.
+// Two checks need PQC_encrypt and are made when the node starts, not here (src/shim/bees_trust_link.part, "the check of
+// the keys"): each fingerprint is the SHA-512 of the key beside it, and each key is one ML-KEM-1024 may use (FIPS 203,
+// section 7.2).
 use bees_check;
 module bees_check_trust;
 
 export check/1;
-export check_pq/1;
 
 fn ok() -> { field: string, text: string } { bees_check@ok() }
 fn bad(f: string, t: string) -> { field: string, text: string } { bees_check@bad(f, t) }
@@ -120,24 +124,6 @@ fn session_why(s: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, mo
                         }))))))
 }
 
-// the node's own paths: certificate and key required, CA optional (D43); the client's all "" or certificate and key
-fn opt_path(f: string, s: string) -> { field: string, text: string } {
-    case length_bytes(s) == 0 of { true -> ok(); false -> bees_check@path_why(f, s) }
-}
-fn tls_why(t: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }) -> { field: string, text: string } {
-    c: { ca_file: string, cert_file: string, key_file: string } <- t.client;
-    client_none: boolean <- length_bytes(c.ca_file) == 0 and length_bytes(c.cert_file) == 0 and length_bytes(c.key_file) == 0;
-    either(bees_check@path_why("trust.tls_opts.certfile", t.cert_file),
-        either(bees_check@path_why("trust.tls_opts.keyfile", t.key_file),
-            either(opt_path("trust.tls_opts.cacertfile", t.ca_file),
-                case client_none of {
-                    true -> ok();
-                    false -> either(bees_check@path_why("trust.client_tls_opts.certfile", c.cert_file),
-                        either(bees_check@path_why("trust.client_tls_opts.keyfile", c.key_file),
-                            opt_path("trust.client_tls_opts.cacertfile", c.ca_file)))
-                })))
-}
-
 // a fingerprint as tools/bees_conf.py writes it: hashlib's sha512 hexdigest, 128 lowercase hex digits
 fn hex_from(s: string, i: int64) -> boolean {
     case i >= length_bytes(s) of {
@@ -151,7 +137,7 @@ fn hex_from(s: string, i: int64) -> boolean {
 fn fp_why(f: string, s: string) -> { field: string, text: string } {
     case length_bytes(s) == 128 and hex_from(s, 0) of {
         true -> ok();
-        false -> bad(f, "a fingerprint is the SHA-512 of the certificate's DER as 128 lowercase hex digits")
+        false -> bad(f, "a fingerprint is the SHA-512 of the public key as 128 lowercase hex digits")
     }
 }
 
@@ -208,18 +194,28 @@ fn spec_why(f: string, s: { all: string, perms: List[{ a: int64, f: string, m: s
     }
 }
 
-// the whitelist: each certificate path, fingerprint and spec; one entry per fingerprint (one certificate per node, 3.3)
-fn peers_why(xs: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], seen: List[string, mem(normal)], n: int64) -> { field: string, text: string } {
+// a public key: an ML-KEM-1024 encapsulation key, exactly 1568 bytes
+fn key_why(f: string, k: string) -> { field: string, text: string } {
+    case length_bytes(k) == 1568 of { true -> ok(); false -> bad(f, "a public key is an ML-KEM-1024 encapsulation key of 1568 bytes") }
+}
+// this node's own identity
+fn identity_why(i: { fp: string, id: int64 }) -> { field: string, text: string } {
+    either(fp_why("trust.identity.fp", i.fp),
+        case i.id < 1 of { true -> bad("trust.identity.id", "the handle of this node's identity in PQC_encrypt's key store is 1 or more"); false -> ok() })
+}
+// the whitelist: each label, fingerprint, key and spec; one entry per fingerprint (one key per node, 3.3)
+fn peers_why(xs: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], seen: List[string, mem(normal)], n: int64) -> { field: string, text: string } {
     case xs of {
-        []: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> ok();
-        [h: { cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> case n >= 4096 of {
+        []: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] -> ok();
+        [h: { fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, t: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)]] -> case n >= 4096 of {
             true -> bad("trust.peers", "more than 4096 whitelist entries");
             false -> {
                 f: string <- concat("trust.peers.", bees_check@num(n));
-                r: { field: string, text: string } <- either(bees_check@path_why(concat(f, ".cert"), h.cert),
+                r: { field: string, text: string } <- either(bees_check@len_why(concat(f, ".name"), h.name, 1, 255),
                     either(fp_why(concat(f, ".fp"), h.fp),
-                        either(case listed(seen, h.fp) of { true -> bad(concat(f, ".fp"), "the same fingerprint as an earlier entry (one certificate per node, 3.3)"); false -> ok() },
-                            spec_why(concat(f, ".spec"), h.spec))));
+                        either(case listed(seen, h.fp) of { true -> bad(concat(f, ".fp"), "the same fingerprint as an earlier entry (one key per node, 3.3)"); false -> ok() },
+                            either(key_why(concat(f, ".key"), h.key),
+                                spec_why(concat(f, ".spec"), h.spec)))));
                 case bees_check@is_ok(r) of {
                     true -> peers_why(t, push(h.fp, seen), n + 1);
                     false -> r
@@ -250,17 +246,17 @@ fn addr_why(f: string, a: string) -> { field: string, text: string } {
         false -> bees_check@dial_why(f, host)
     }
 }
-fn pins_why(xs: List[{ addr: string, cert: string, fp: string }, mem(normal)], seen: List[string, mem(normal)], n: int64) -> { field: string, text: string } {
+fn pins_why(xs: List[{ addr: string, fp: string, key: string }, mem(normal)], seen: List[string, mem(normal)], n: int64) -> { field: string, text: string } {
     case xs of {
-        []: List[{ addr: string, cert: string, fp: string }, mem(normal)] -> ok();
-        [h: { addr: string, cert: string, fp: string }, t: List[{ addr: string, cert: string, fp: string }, mem(normal)]] -> case n >= 1024 of {
+        []: List[{ addr: string, fp: string, key: string }, mem(normal)] -> ok();
+        [h: { addr: string, fp: string, key: string }, t: List[{ addr: string, fp: string, key: string }, mem(normal)]] -> case n >= 1024 of {
             true -> bad("trust.pins", "more than 1024 pinned servers");
             false -> {
                 f: string <- concat("trust.pins.", bees_check@num(n));
                 r: { field: string, text: string } <- either(addr_why(concat(f, ".addr"), h.addr),
                     either(case listed(seen, h.addr) of { true -> bad(concat(f, ".addr"), "pinned twice"); false -> ok() },
-                        either(bees_check@path_why(concat(f, ".cert"), h.cert),
-                            fp_why(concat(f, ".fp"), h.fp))));
+                        either(fp_why(concat(f, ".fp"), h.fp),
+                            key_why(concat(f, ".key"), h.key))));
                 case bees_check@is_ok(r) of {
                     true -> pins_why(t, push(h.addr, seen), n + 1);
                     false -> r
@@ -270,50 +266,20 @@ fn pins_why(xs: List[{ addr: string, cert: string, fp: string }, mem(normal)], s
     }
 }
 
-// step 1b (needs C and OpenSSL): each path names a readable regular file, a key file's mode & 077 is 0, and each peer's and
-// pin's fp is the SHA-512 of its certificate's DER. Until then nothing is checked here; OpenSSL refuses what it cannot load.
-fn files_why(_c: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }) -> { field: string, text: string } {
-    ok()
-}
-
-fn why(c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> { field: string, text: string } {
+fn why(c: { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> { field: string, text: string } {
     either(node_why(c.node),
         either(net_why(c.net),
             either(limits_why(c.limits),
                 either(time_why(c.time),
                     either(token_why(c.token),
                         either(session_why(c.session),
-                            either(tls_why(c.tls),
+                            either(identity_why(c.identity),
                                 either(peers_why(c.peers, no_strs(), 0),
-                                    either(pins_why(c.pins, no_strs(), 0),
-                                        files_why(c.tls))))))))))
+                                    pins_why(c.pins, no_strs(), 0)))))))))
 }
 
-fn check(c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> (:ok, { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) {
+fn check(c: { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> (:ok, { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) {
     r: { field: string, text: string } <- why(c);
-    case bees_check@is_ok(r) of {
-        true -> (:ok, c);
-        false -> (:error, r)
-    }
-}
-
-// The same record for a node whose links are PQNoise sessions (src/shim/bees_trust_link_pq.part; development-plan/
-// semp-pqnoise.md 14.7). Such a node has no certificate: `tls` is not read and not checked; a peer's and a pin's `cert`
-// is its label (any text that passes as a path) and `fp` the SHA-512 of its ML-KEM-1024 public key, 128 lowercase hex
-// digits. The keys themselves are passed beside the record and checked by the link part. This form lasts until TLS
-// leaves TRUST, when the record loses `tls`, `cert` and `classical` (14.5, step 4).
-fn why_pq(c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> { field: string, text: string } {
-    either(node_why(c.node),
-        either(net_why(c.net),
-            either(limits_why(c.limits),
-                either(time_why(c.time),
-                    either(token_why(c.token),
-                        either(session_why(c.session),
-                            either(peers_why(c.peers, no_strs(), 0),
-                                pins_why(c.pins, no_strs(), 0))))))))
-}
-fn check_pq(c: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) -> (:ok, { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } }) | (:error, { field: string, text: string }) {
-    r: { field: string, text: string } <- why_pq(c);
     case bees_check@is_ok(r) of {
         true -> (:ok, c);
         false -> (:error, r)

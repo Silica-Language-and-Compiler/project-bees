@@ -1,255 +1,239 @@
 TEST ONLY: this node's clock, timers and draws are set by the trial
 clock: the system clock is read
-tempus_edge node 9200d299 listening on 127.0.0.1:25703
+tempus_edge node 1cf14264 listening on 127.0.0.1:25703
 store tempus_edge: capacity 4, shuffle length 3
 store tempus_bridge: capacity 4, shuffle length 2
 store tempus_sentinel: capacity 4, shuffle length 2
 join: asking the sentinel at 127.0.0.1:25700 for tempus_edge d1
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d1
-[tempus audit] admitted peer=9e1113ab416dc197 tempus_sentinel, tempus whitelist entry 0 d1
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d1
+[tempus audit] admitted peer=<s> tempus_sentinel, tempus whitelist entry 0 d1
 join: the sentinel answered for tempus_edge d1
-view tempus_edge: b19edad2@0
-view tempus_sentinel: 9e1113ab@0
+view tempus_edge: <e>@0
+view tempus_sentinel: <s>@0
 join: asking the sentinel at 127.0.0.1:25700 for tempus_bridge d2
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d2
-[tempus audit] admitted peer=9e1113ab416dc197 tempus_sentinel, tempus whitelist entry 0 d2
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d2
+[tempus audit] admitted peer=<s> tempus_sentinel, tempus whitelist entry 0 d2
 join: the sentinel answered for tempus_bridge d2
 view tempus_bridge: (empty)
-view tempus_sentinel: 9e1113ab@0
+view tempus_sentinel: <s>@0
 join: asking the sentinel at 127.0.0.1:25700 for tempus_sentinel d3
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d3
-[tempus audit] admitted peer=9e1113ab416dc197 tempus_sentinel, tempus whitelist entry 0 d3
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d3
+[tempus audit] admitted peer=<s> tempus_sentinel, tempus whitelist entry 0 d3
 join: the sentinel answered for tempus_sentinel d3
-view tempus_sentinel: 9e1113ab@0
-view tempus_sentinel: 9e1113ab@0
+view tempus_sentinel: <s>@0
+view tempus_sentinel: <s>@0
 join: done
 view tempus_edge: (empty)
-tick tempus_edge: shuffle with b19edad2 at 127.0.0.1:25701 d4
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d4
-[tempus audit] admitted peer=b19edad2958934e1 tempus_edge, token and proof of possession d4
+tick tempus_edge: shuffle with <e> at 127.0.0.1:25701 d4
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d4
+[tempus audit] admitted peer=<e> tempus_edge, token and handshake d4
 view tempus_edge: (empty)
 tick tempus_edge: shuffle merged
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a1
-[tempus audit] admitted peer=b19edad2958934e1 tempus_edge, token and proof of possession a1
-view tempus_edge: b19edad2@0
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a2
-[tempus audit] admitted peer=9e1113ab416dc197 tempus_sentinel, tempus whitelist entry 0 a2
-view tempus_edge: b19edad2@0
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a1
+[tempus audit] admitted peer=<e> tempus_edge, token and handshake a1
+view tempus_edge: <e>@0
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a2
+[tempus audit] admitted peer=<s> tempus_sentinel, tempus whitelist entry 0 a2
+view tempus_edge: <e>@0
 view tempus_sentinel: (empty)
-tick tempus_sentinel: shuffle with 9e1113ab at 127.0.0.1:25700 d5
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d5
-[tempus audit] admitted peer=9e1113ab416dc197 tempus_sentinel, tempus whitelist entry 0 d5
-view tempus_sentinel: 9e1113ab@0
+tick tempus_sentinel: shuffle with <s> at 127.0.0.1:25700 d5
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d5
+[tempus audit] admitted peer=<s> tempus_sentinel, tempus whitelist entry 0 d5
+view tempus_sentinel: <s>@0
 tick tempus_sentinel: shuffle merged
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a3
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a3
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a4
-[tempus audit] admission_refused peer=958cff49930885d2 the token has expired a4
-application: told that a peer was refused: admission_refused 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a5
-[tempus audit] admission_refused peer=958cff49930885d2 the token is not valid yet a5
-application: told that a peer was refused: admission_refused 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a6
-[tempus audit] admission_refused peer=958cff49930885d2 the signature does not verify a6
-application: told that a peer was refused: admission_refused 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a7
-[tempus audit] key_rotated peer=958cff49930885d2 the peer's token is under another kid; it was told the current one a7
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a8
-[tempus audit] admission_refused peer=958cff49930885d2 sub is not the peer's key a8
-application: told that a peer was refused: admission_refused 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a9
-[tempus audit] binding_refused peer=cb133950f3232872 the advert's pub is not the key of the peer's TLS certificate a9
-application: told that a peer was refused: binding_refused 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a10
-[tempus audit] admission_refused peer=cb133950f3232872 id is not the SHA-512 of pub a10
-application: told that a peer was refused: admission_refused 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a11
-[tempus audit] whitelist_reject peer=958cff49930885d2 a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist a11
-application: told that a peer was refused: whitelist_reject 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a12
-[tempus audit] whitelist_reject peer=9e1113ab416dc197 a certificate of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel a12
-application: told that a peer was refused: whitelist_reject 9e1113ab416dc197 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a13
-[tempus audit] pop_failed peer=958cff49930885d2 the proof of possession does not verify a13
-application: told that a peer was refused: pop_failed 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a14
-[tempus audit] pop_failed peer=958cff49930885d2 the proof of possession does not verify a14
-application: told that a peer was refused: pop_failed 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a15
-[tempus audit] pop_failed peer=958cff49930885d2 sig is not 64 bytes a15
-application: told that a peer was refused: pop_failed 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a16
-[tempus audit] pop_failed peer=958cff49930885d2 a response was expected a16
-application: told that a peer was refused: pop_failed 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a17
-[tempus audit] protocol_error peer=- the first frame is not an advert a17
-application: told that a peer was refused: protocol_error 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a18
-[tempus audit] protocol_error peer=958cff49930885d2 a challenge was expected a18
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a19
-[tempus audit] protocol_error peer=- frame refused before decoding: too_large a19
-application: told that a peer was refused: protocol_error 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a20
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a20
-[tempus audit] protocol_error peer=958cff49930885d2 frame refused before decoding: too_large a20
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a21
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a21
-[tempus audit] protocol_error peer=958cff49930885d2 n is not 1 to the shuffle length a21
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a22
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a22
-[tempus audit] protocol_error peer=958cff49930885d2 n is not 1 to the shuffle length a22
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a23
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a23
-[tempus audit] protocol_error peer=958cff49930885d2 unknown_field a23
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a24
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a24
-[tempus audit] protocol_error peer=958cff49930885d2 store is not a peer type a24
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a25
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a25
-[tempus audit] protocol_error peer=958cff49930885d2 more entries than the shuffle length a25
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a26
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a26
-[tempus audit] protocol_error peer=958cff49930885d2 age is not 0 to 65535 a26
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a27
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a27
-[tempus audit] entry_refused peer=958cff49930885d2 entry 1: the signature does not verify a27
-application: told that a peer was refused: entry_refused 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a28
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a28
-[tempus audit] entry_refused peer=958cff49930885d2 entry 0: typ is not the store's type a28
-application: told that a peer was refused: entry_refused 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a29
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a29
-[tempus audit] shuffle_refused peer=- the store refused the frame a29
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a30
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a30
-[tempus audit] protocol_error peer=958cff49930885d2 not a request: bad_version a30
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a31
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a31
-[tempus audit] protocol_error peer=958cff49930885d2 not a request: unknown kind a31
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a32
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a32
-[tempus audit] permission_denied peer=958cff49930885d2 m:f/2 a32
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a33
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a33
-[tempus audit] permission_denied peer=958cff49930885d2 m:f/0 a33
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a34
-[tempus audit] key_rotated peer=958cff49930885d2 the peer's token is under another kid; it was told the current one a34
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a35
-[tempus audit] admission_refused peer=958cff49930885d2 truncated a35
-application: told that a peer was refused: admission_refused 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a36
-[tempus audit] protocol_error peer=- id is not 64 bytes a36
-application: told that a peer was refused: protocol_error 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a37
-[tempus audit] protocol_error peer=- ver is not 1 a37
-application: told that a peer was refused: protocol_error 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a38
-[tempus audit] whitelist_reject peer=958cff49930885d2 a tempus_bridge or tempus_sentinel token under a certificate that is not in the tempus whitelist a38
-application: told that a peer was refused: whitelist_reject 958cff49930885d2 token not verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a39
-[tempus audit] protocol_error peer=958cff49930885d2 a challenge was expected a39
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a40
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a40
-[tempus audit] protocol_error peer=958cff49930885d2 n is not 1 to the shuffle length a40
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a41
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a41
-[tempus audit] entry_refused peer=958cff49930885d2 entry 0: the token has expired a41
-application: told that a peer was refused: entry_refused 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a42
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a42
-[tempus audit] entry_refused peer=958cff49930885d2 entry 0: typ is not the store's type a42
-application: told that a peer was refused: entry_refused 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a43
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a43
-[tempus audit] protocol_error peer=958cff49930885d2 not a request: unknown kind a43
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a44
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a44
-[tempus audit] protocol_error peer=958cff49930885d2 not a request: unknown kind a44
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a45
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a45
-[tempus audit] protocol_error peer=958cff49930885d2 not a request: unknown_atom a45
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a46
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a46
-[tempus audit] protocol_error peer=958cff49930885d2 store is not a peer type a46
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a47
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a47
-[tempus audit] protocol_error peer=958cff49930885d2 not a request: trailing_bytes a47
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a48
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a48
-[tempus audit] protocol_error peer=958cff49930885d2 not a request: bad_tag a48
-application: told that a peer was refused: protocol_error 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a49
-[tempus audit] timeout peer=958cff49930885d2 stage challenge a49
-application: told that a peer was refused: timeout 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a50
-[tempus audit] closed_by_peer peer=(any) stage (any) a50
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a51
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a51
-[tempus audit] timeout peer=958cff49930885d2 stage request a51
-application: told that a peer was refused: timeout 958cff49930885d2 token verified
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a52
-[tempus audit] timeout peer=958cff49930885d2 stage response a52
-application: told that a peer was refused: timeout 958cff49930885d2 token verified
-[tempus audit] alpn_mismatch peer=- the peer did not agree on ALPN tempus/1, as server a53
-[tempus audit] tls_verify_failed peer=- the peer presented no certificate, as server a54
-[tempus audit] tempus_cert_key peer=- the peer certificate's key is not Ed25519, as server a55
-[tempus audit] tls_handshake_failed peer=- the TLS 1.3 handshake failed (alert, version, group, suite or signature outside the tempus/1 profile), as server a56
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a57
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a57
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a58
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a58
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a59
-[tempus audit] inflight_refused peer=- more accepted connections than inflight_max: closed at once a59
-[tempus audit] closed_by_peer peer=(any) stage (any) a57
-[tempus audit] closed_by_peer peer=(any) stage (any) a58
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a60
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a60
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a3
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a3
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a4
+[tempus audit] admission_refused peer=c2ec717f78cf6594 the token has expired a4
+application: told that a peer was refused: admission_refused c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a5
+[tempus audit] admission_refused peer=c2ec717f78cf6594 the token is not valid yet a5
+application: told that a peer was refused: admission_refused c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a6
+[tempus audit] key_rotated peer=c2ec717f78cf6594 the peer's token is under another kid; it was told the current one a6
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a7
+[tempus audit] key_rotated peer=c2ec717f78cf6594 the peer's token is under another kid; it was told the current one a7
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a8
+[tempus audit] admission_refused peer=c2ec717f78cf6594 the signature does not verify a8
+application: told that a peer was refused: admission_refused c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a9
+[tempus audit] admission_refused peer=c2ec717f78cf6594 sub is not the peer's key a9
+application: told that a peer was refused: admission_refused c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a10
+[tempus audit] admission_refused peer=c2ec717f78cf6594 truncated a10
+application: told that a peer was refused: admission_refused c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a11
+[tempus audit] binding_refused peer=c2ec717f78cf6594 the advert's pub is not the key of the handshake a11
+application: told that a peer was refused: binding_refused c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a12
+[tempus audit] admission_refused peer=c2ec717f78cf6594 id is not the SHA-512 of pub a12
+application: told that a peer was refused: admission_refused c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a13
+[tempus audit] protocol_error peer=c2ec717f78cf6594 id is not 64 bytes a13
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a14
+[tempus audit] protocol_error peer=c2ec717f78cf6594 ver is not 2 a14
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a15
+[tempus audit] protocol_error peer=c2ec717f78cf6594 the first frame is not an advert a15
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a16
+[tempus audit] protocol_error peer=c2ec717f78cf6594 frame refused before decoding: too_large a16
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a17
+[tempus audit] whitelist_reject peer=c2ec717f78cf6594 a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist a17
+application: told that a peer was refused: whitelist_reject c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a18
+[tempus audit] whitelist_reject peer=c2ec717f78cf6594 a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist a18
+application: told that a peer was refused: whitelist_reject c2ec717f78cf6594 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a19
+[tempus audit] whitelist_reject peer=0636bae2d759df3f a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel a19
+application: told that a peer was refused: whitelist_reject 0636bae2d759df3f token not verified
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a20
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a21
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a22
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a23
+[tempus audit] pq_refused peer=- the session engine refused a handshake message or a transport message; the connection is closed a24
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a25
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a25
+[tempus audit] protocol_error peer=c2ec717f78cf6594 n is not 1 to the shuffle length a25
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a26
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a26
+[tempus audit] protocol_error peer=c2ec717f78cf6594 n is not 1 to the shuffle length a26
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a27
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a27
+[tempus audit] protocol_error peer=c2ec717f78cf6594 n is not 1 to the shuffle length a27
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a28
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a28
+[tempus audit] protocol_error peer=c2ec717f78cf6594 unknown_field a28
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a29
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a29
+[tempus audit] protocol_error peer=c2ec717f78cf6594 store is not a peer type a29
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a30
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a30
+[tempus audit] protocol_error peer=c2ec717f78cf6594 store is not a peer type a30
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a31
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a31
+[tempus audit] protocol_error peer=c2ec717f78cf6594 more entries than the shuffle length a31
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a32
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a32
+[tempus audit] shuffle_refused peer=c2ec717f78cf6594 the store refused the frame a32
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a33
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a33
+[tempus audit] protocol_error peer=c2ec717f78cf6594 age is not 0 to 65535 a33
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a34
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a34
+[tempus audit] entry_refused peer=c2ec717f78cf6594 entry 1: the signature does not verify a34
+application: told that a peer was refused: entry_refused c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a35
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a35
+[tempus audit] entry_refused peer=c2ec717f78cf6594 entry 0: the token has expired a35
+application: told that a peer was refused: entry_refused c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a36
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a36
+[tempus audit] entry_refused peer=c2ec717f78cf6594 entry 0: typ is not the store's type a36
+application: told that a peer was refused: entry_refused c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a37
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a37
+[tempus audit] entry_refused peer=c2ec717f78cf6594 entry 0: typ is not the store's type a37
+application: told that a peer was refused: entry_refused c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a38
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a38
+[tempus audit] permission_denied peer=c2ec717f78cf6594 m:f/2 a38
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a39
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a39
+[tempus audit] permission_denied peer=c2ec717f78cf6594 m:f/0 a39
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a40
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a40
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: unknown_atom a40
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a41
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a41
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: unknown kind a41
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a42
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a42
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: unknown kind a42
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a43
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a43
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: unknown kind a43
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a44
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a44
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: unknown_atom a44
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a45
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a45
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: bad_version a45
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a46
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a46
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: trailing_bytes a46
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a47
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a47
+[tempus audit] protocol_error peer=c2ec717f78cf6594 not a request: bad_tag a47
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a48
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a48
+[tempus audit] protocol_error peer=c2ec717f78cf6594 frame refused before decoding: too_large a48
+application: told that a peer was refused: protocol_error c2ec717f78cf6594 token verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a49
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a49
+[tempus audit] closed_by_peer peer=(any) stage (any) a49
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a50
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a50
+[tempus audit] timeout peer=c2ec717f78cf6594 stage request a50
+application: told that a peer was refused: timeout c2ec717f78cf6594 token verified
+[tempus audit] pq_handshake_timeout peer=- the handshake was not finished in time; the connection is closed a51
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a52
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a52
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a53
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a53
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a54
+[tempus audit] inflight_refused peer=- more accepted connections than inflight_max: closed at once a54
+[tempus audit] closed_by_peer peer=(any) stage (any) a52
+[tempus audit] closed_by_peer peer=(any) stage (any) a53
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a55
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a55
 clock: the system clock went back by 20 s; the node holds its time until the system clock has reached it
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a61
-[tempus audit] admission_refused peer=958cff49930885d2 the token has expired a61
-application: told that a peer was refused: admission_refused 958cff49930885d2 token not verified
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a56
+[tempus audit] admission_refused peer=c2ec717f78cf6594 the token has expired a56
+application: told that a peer was refused: admission_refused c2ec717f78cf6594 token not verified
 clock: the system clock could not be read: the node goes on with its last reading
 application: told that the system clock could not be read: the node goes on with its last reading
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a62
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a62
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a57
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a57
 clock: the system clock went back by 15 s; the node holds its time until the system clock has reached it
 clock: the system clock has reached the held time; the node follows it again
-expired in tempus_edge: b19edad2
+expired in tempus_edge: <e>
 view tempus_edge: (empty)
 tick tempus_edge: the view is empty
 join: asking the sentinel at 127.0.0.1:25700 for tempus_edge d6
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d6
-[tempus audit] admission_refused peer=9e1113ab416dc197 the token has expired d6
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d6
+[tempus audit] admission_refused peer=<s> the token has expired d6
 join: the sentinel did not answer for tempus_edge, admission_refused d6
 join: no sentinel answered for tempus_edge
 own token: the token has expired; ticking has stopped
 application: told that the node's own token is not valid any more: the token has expired
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a63
-[tempus audit] closed_by_peer peer=(any) stage (any) a63
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a58
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a58
+[tempus audit] closed_by_peer peer=(any) stage (any) a58
 own token replaced
 view tempus_edge: (empty)
 tick tempus_edge: the view is empty
 join: asking the sentinel at 127.0.0.1:25700 for tempus_edge d7
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as client d7
-[tempus audit] admission_refused peer=9e1113ab416dc197 the token has expired d7
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as initiator d7
+[tempus audit] admission_refused peer=<s> the token has expired d7
 join: the sentinel did not answer for tempus_edge, admission_refused d7
 join: no sentinel answered for tempus_edge
-[tempus audit] tls_established peer=- TLSv1.3 X25519MLKEM768 TLS_AES_256_GCM_SHA384 alpn tempus/1, mutual, as server a64
-[tempus audit] admitted peer=958cff49930885d2 tempus_edge, token and proof of possession a64
+[tempus audit] pq_established peer=- Noise_pqIK_MLKEM1024_AESGCM_SHA512, prologue tempus/2, mutual, as responder: the initiator's first message opened a59
+[tempus audit] admitted peer=c2ec717f78cf6594 tempus_edge, token and handshake a59
 exit=0

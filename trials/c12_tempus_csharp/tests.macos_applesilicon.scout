@@ -1,14 +1,14 @@
-ok    the OpenSSL found is 4.1.0 or later, and can offer the TLS key exchange group X25519MLKEM768 with an Ed25519 certificate
+ok    the OpenSSL found is 4.1.0 or later, and has ML-KEM-1024 and ML-DSA-87
 ok    frames golden: there is a recorded output to compare with
-ok    frames golden frames.linux_aarch64.scout: the same bytes from the same inputs (27 frames and tokens)
+ok    frames golden frames.linux_aarch64.scout: the same bytes from the same inputs (23 frames and tokens)
 ok    frames golden frames.linux_aarch64.scout: the same verdict on every frame the library reads
 ok    frames golden frames.linux_aarch64.scout: the test unit's frames (tick, clock) and their answer (done) are frames of no kind to this extension
 ok    frames golden frames.linux_aarch64.scout: the same fields read
-ok    frames golden frames.linux_x86_64.scout: the same bytes from the same inputs (27 frames and tokens)
+ok    frames golden frames.linux_x86_64.scout: the same bytes from the same inputs (23 frames and tokens)
 ok    frames golden frames.linux_x86_64.scout: the same verdict on every frame the library reads
 ok    frames golden frames.linux_x86_64.scout: the test unit's frames (tick, clock) and their answer (done) are frames of no kind to this extension
 ok    frames golden frames.linux_x86_64.scout: the same fields read
-ok    frames golden frames.macos_applesilicon.scout: the same bytes from the same inputs (27 frames and tokens)
+ok    frames golden frames.macos_applesilicon.scout: the same bytes from the same inputs (23 frames and tokens)
 ok    frames golden frames.macos_applesilicon.scout: the same verdict on every frame the library reads
 ok    frames golden frames.macos_applesilicon.scout: the test unit's frames (tick, clock) and their answer (done) are frames of no kind to this extension
 ok    frames golden frames.macos_applesilicon.scout: the same fields read
@@ -18,41 +18,38 @@ ok    codec: integers 0 to 255 as tag 97, larger ones that fit 32 bits as tag 98
 ok    codec: a frame is its body after a 4-byte length, most significant byte first
 ok    codec: the reader's refusals
 ok    codec: TRUST's call and cast frames are the bytes the Python example writes, and its result is read
-ok    codec: the identifier of a key is its SHA-512, and OpenSSL's SHA-512 is .NET's
+ok    codec: the identifier of a key is its SHA-512
 ok    term profile: each of 16 terms is the bytes term_to_binary/1 writes, and those bytes are read as the term
 ok    term profile: the other encodings of a value are read as that value
 ok    term profile: a pid, a reference and a fun are carried as their own bytes
 ok    term profile: the reader's refusals, with bees_term_wire's reasons; a value with no form is not written
-ok    term profile: the Tempus profile, the default, neither writes nor reads the terms outside tempus/1, with its own reasons
-ok    term profile: TRUST's call and cast frames carry arguments of any shape; tempus/1's call frame is unchanged
-ok    term profile: TRUST's result frame with a value of any shape is read as a result; a tempus/1 frame is still read only in tempus/1's subset
+ok    term profile: the Tempus profile, the default, neither writes nor reads the terms outside tempus/2, with its own reasons
+ok    term profile: TRUST's call and cast frames carry arguments of any shape; tempus/2's call frame is unchanged
+ok    term profile: TRUST's result frame with a value of any shape is read as a result; a tempus/2 frame is still read only in tempus/2's subset
 ok    trust profile: the reader refuses what a Silica bridge refuses (bees_trust_frame's skip_tag), with its reasons
 ok    trust profile: the writer and TRUST's frames refuse a pid, a bit string, an improper list and an integer beyond 255 bytes
 ok    trust profile: a tuple and a float still go through TRUST's call and result frames
 ok    trust profile: a call and a result nested 100 deep are written and read back (ruling NQ-28: a frame to 128); the Term profile still refuses 65
-ok    identities: the eight TEST ONLY certificates are Ed25519 and self-signed, and their keys, identifiers and fingerprints are those of tools/bees_tempus_ids.py
-ok    identities: each key file is the key of its seed and of its certificate, and the producer's key is the key of seed 0
-ok    identities: a certificate made here from a seed, with the dates and serial of tools/bees_tempus_certs.py, is the recorded certificate byte for byte
-ok    identities: the 112 tokens of tools/bees_tempus_ids.py, made here from the same seeds, are the same bytes
-ok    identities: a real token is verified, and refused outside its time, under another kid, under another key and when changed
+ok    identities: a key from a seed is the same key on every run, and the key the Python test support makes from that seed
+ok    identities: a new key is written as a PEM file only its owner may read, and read again; a file that is no key is refused
+ok    identities: a real token is verified, and refused outside its time, under another kid, under another key, when changed and without the context string
 ok    identities: the channel binding and the whitelist rule
-ok    admission cases: there is a recorded output to compare with
-ok    admission cases dangerous_admit.linux_aarch64.scout: the 20 cases get the verdict, and the reason, the Silica node gave
-ok    admission cases dangerous_admit.linux_x86_64.scout: the 20 cases get the verdict, and the reason, the Silica node gave
-ok    admission cases dangerous_admit.macos_applesilicon.scout: the 20 cases get the verdict, and the reason, the Silica node gave
-ok    loopback: admission both ways, a sample and its reply
+ok    loopback: admission both ways, a sample and its reply, and the same lines on every run
 ok    loopback: a shuffle and its reply, entry for entry
+ok    loopback: a frame larger than one sealed message is cut into several and put together again
 ok    loopback: a handler that answers nothing closes with no reply
 ok    loopback: a call and a cast are not sent to a sentinel; a tempus node and a peer with a bridge token get them, and this extension's listener answers neither
 ok    loopback: each cause of refusing a dialer's token, seen by the listener; the dialer sees only the close
 ok    loopback: the dialer refuses a listener whose token has expired or was signed by another key
 ok    loopback: key_rotated, in both directions, and before every other fault of the token
-ok    loopback: a sentinel is admitted only with its certificate in the whitelist
+ok    loopback: a sentinel is admitted only with its peer id in the whitelist
+ok    loopback: the channel binding: an advert that is another peer's, or whose id is not the hash of its key, is refused, and the handler is not asked
 ok    loopback: a reply is refused whole when one entry does not verify, is of another store's type, or the reply is not what was asked for
 ok    loopback: a listener refuses a shuffle whose entry does not verify, and its handler is not asked
 ok    loopback: a listener serves several connections in order
-ok    loopback: dial with expect sends only to the expected peer; another id is refused at advert with no request; a 63-byte id dials nothing
+ok    loopback: a connection is dialed to a key: the listener's address with another peer's key completes no handshake, and a key of 1567 bytes dials nothing
+ok    loopback: bytes that are no handshake message are refused by a listener, and by a dialer
 ok    loopback: nobody listens: unreachable; a peer that never answers: timeout at the one bound of the connection
 ok    loopback: a request this extension cannot make is refused before anything is sent
-[csharp client tests] 56 passed, 0 failed
+[csharp client tests] 53 passed, 0 failed
 exit=0

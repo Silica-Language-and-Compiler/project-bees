@@ -209,7 +209,8 @@ class Generated(unittest.TestCase):
         for mode in ("beam", "trust"):
             text = G.Unit(mode).plain()
             secrets = [f[0] for g in P.GROUPS[mode] for f in g[3] if f[1] == "secret"]
-            self.assertTrue(secrets)
+            # a trust-mode store holds no secret: the node's identity is a handle in PQC_encrypt's key store (roadmap D60)
+            self.assertEqual(bool(secrets), mode == "beam")
             for s in secrets:
                 self.assertNotRegex(text, rf'say_(s|len|n)\("[a-z.\[\]]*\.{s} = "')
 

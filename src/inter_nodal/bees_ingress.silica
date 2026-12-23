@@ -97,6 +97,6 @@ fn audit(kind: string, who: string, n: int64) -> atom {
 // Printed once by every node at start (mvp.md 3.5): the MVP link has no authentication and no encryption.
 fn banner() -> atom {
     sequence proc[device_io]
-        _: atom <- println("[bees] TEST ONLY: no authentication, no encryption on this transport (127.0.0.1); TRUST's TLS is not built yet")
+        _: atom <- println("[bees] TEST ONLY: no authentication, no encryption on this transport (127.0.0.1)")
     produces pure :ok end
 }

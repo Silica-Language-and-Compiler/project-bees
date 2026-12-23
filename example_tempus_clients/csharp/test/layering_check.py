@@ -19,8 +19,9 @@ TEST_ONLY = "BeesTempusTesting"
 TEST_NAMESPACE = "Bees.Tempus.Testing"
 CLEAN = ("lib/BeesTempus.csproj", "driver/BeesTempusDriver.csproj")
 CLEAN_DIRS = ("lib", "driver")
-# what only test code writes: making a token, a key from a fixed seed, and the two test-only frames as kinds to send or serve
-FORBIDDEN = (r"\bMakeToken\b", r"\bTokenPayload\b", r"\bFixtures\b", r'TAtom\("tick"\)', r'TAtom\("clock"\)', r'case "tick"', r'case "clock"')
+# what only test code writes: making a token (signing), a key from a fixed seed, and the two test-only frames as kinds to send or serve
+FORBIDDEN = (r"\bMakeToken\b", r"\bTokenPayload\b", r"\bFixtures\b", r'TAtom\("tick"\)', r'TAtom\("clock"\)', r'case "tick"', r'case "clock"',
+             r"\bEVP_DigestSign", r"\bEVP_PKEY_fromdata\b", r"\bFromSeed\b")
 
 
 def references(path):

@@ -1,48 +1,50 @@
 // C3 bridges trial, the thin application of a Silica TEMPUS client (design 16.4, OQ-21), adapted from C2's
-// (trials/c2_tempus_clients/client.role): it only wires the client library (example_tempus_clients/silica) to the TEST-ONLY values of
-// lib/tempus_ids.silica and to the scenario compiled into c.role, and prints one line per event. Changes from C2's: the
-// addresses are the bridges' (to 0 bridge B1, 1 bridge B2, 2 nobody, 9 the bridge the last sample's pick_bridge chose);
+// (trials/c2_tempus_clients/client.role): it only wires the client library (example_tempus_clients/silica) to the values
+// it is told when it starts and to the scenario compiled into c.role, and prints one line per event.
+//   arguments: HANDLE PUB ID (this client's identity in PQC_encrypt's key store), then pairs NAME VALUE
+//              (src/tempus_test/tempus_args.role): ppub, wl (the client's tempus whitelist: the peer ids of B1 and B2),
+//              b1.pub and b2.pub (the bridges' public keys), id.5, pub.5 and tok.5.6 (its own id, key and token)
+// Changes from C2's: the addresses are the bridges' (to 0 bridge B1, 1 bridge B2, 2 nobody, 9 the bridge the last
+// sample's pick_bridge chose: a pick is a descriptor, which holds the address and the key a dial takes);
 // a step with flags 2 is not waited for (a held call: its outcome is printed when it comes, as `held call K outcome`), and
 // after a step with flags 3 the next step waits until every held call has its outcome;
-// a sample's reply is kept for pick_bridge (bees_tempus_client@pick_bridge with the literal draw draw()); the client's
-// tempus whitelist holds the TEMPUS certificates of B1 and B2.
+// a sample's reply is kept for pick_bridge (bees_tempus_client@pick_bridge with the literal draw draw()).
 // A step is one dialed connection with one request: { tok, idv, kid, lkid, now, flags, to, req, what } as in C2.
 //$ CST = { tok: int64, idv: int64, kid: string, lkid: string, now: int64, flags: int64, to: int64, req: string, what: string }
 //$ CRA = { act: int64, body: string, what: string }
 //$ CA = { cl: actor_ref, step: int64, rq: int64, closed: int64, pick: string, held: int64, after: int64 }
-fn say(s: string) -> atom {
-    sequence proc[device_io]
-        _: atom <- println(s)
-    produces pure :ok end
-}
-fn hx(s: string) -> string { tempus_ids@unhex(s) }
-fn num(n: int64) -> string { bees_trust_frame@int_text(n) }
-fn at(p: int64) -> string { concat("127.0.0.1:", num(p)) }
+fn adr(p: int64) -> string { concat("127.0.0.1:", num(p)) }
+// the values of identity i by name (the head of this file)
+fn id_of(i: int64) -> string { vhx(concat("id.", num(i))) }
+fn pub_of(i: int64) -> string { vhx(concat("pub.", num(i))) }
+fn tok_of(i: int64, v: int64) -> string { vhx(concat(concat("tok.", num(i)), concat(".", num(v)))) }
 // the entry of identity i with token variant v, reachable at port p, at an age
 fn ent(i: int64, v: int64, p: int64, age: int64) -> $E$ {
-    bees_tempus_client@entry(hx(tempus_ids@id_hex(i)), hx(tempus_ids@pub_hex(i)), at(p), hx(tempus_ids@tok_hex(i, v)), age)
+    bees_tempus_client@entry(id_of(i), pub_of(i), adr(p), tok_of(i, v), age)
 }
 fn l0() -> $L$ { bees_tempus_view@none() }
 fn l1(a: $E$) -> $L$ { bees_tempus_view@cons(a, l0()) }
 fn l2(a: $E$, b: $E$) -> $L$ { bees_tempus_view@cons(a, l1(b)) }
 fn l3(a: $E$, b: $E$, c: $E$) -> $L$ { bees_tempus_view@cons(a, l2(b, c)) }
 fn l4(a: $E$, b: $E$, c: $E$, d: $E$) -> $L$ { bees_tempus_view@cons(a, l3(b, c, d)) }
-fn kid1() -> string { tempus_ids@kid() }
+fn kid1() -> string { "k1" }
 // an ordinary step: the client's usual advert, the trial's clock
-fn s(what: string, req: string) -> $CST$ { { tok: 0, idv: me_id(), kid: kid1(), lkid: "", now: tempus_ids@now(), flags: 0, to: 0, req: req, what: what } }
+fn s(what: string, req: string) -> $CST$ { { tok: 0, idv: me_id(), kid: kid1(), lkid: "", now: 1500, flags: 0, to: 0, req: req, what: what } }
 // a step with another token, claimed identity or proof
-fn sa(what: string, req: string, tok: int64, idv: int64, flags: int64) -> $CST$ { { tok: tok, idv: idv, kid: kid1(), lkid: "", now: tempus_ids@now(), flags: flags, to: 0, req: req, what: what } }
+fn sa(what: string, req: string, tok: int64, idv: int64, flags: int64) -> $CST$ { { tok: tok, idv: idv, kid: kid1(), lkid: "", now: 1500, flags: flags, to: 0, req: req, what: what } }
 // a step at another time of the client's clock
 fn sn(what: string, req: string, now: int64) -> $CST$ { { tok: 0, idv: me_id(), kid: kid1(), lkid: "", now: now, flags: 0, to: 0, req: req, what: what } }
 // a step to another address
-fn st(what: string, req: string, to: int64) -> $CST$ { { tok: 0, idv: me_id(), kid: kid1(), lkid: "", now: tempus_ids@now(), flags: 0, to: to, req: req, what: what } }
+fn st(what: string, req: string, to: int64) -> $CST$ { { tok: 0, idv: me_id(), kid: kid1(), lkid: "", now: 1500, flags: 0, to: to, req: req, what: what } }
 fn answer(what: string, body: string) -> $CRA$ { { act: 20, body: body, what: what } }
 fn act(k: int64, what: string) -> $CRA$ { { act: k, body: "", what: what } }
 // a body of n bytes that is no frame (zeros)
 fn zeros(acc: string, n: int64) -> string {
     case length_bytes(acc) >= n of { true -> bees_trust_frame@cut(acc, 0, n); false -> zeros(bees_trust_frame@cat2(acc, acc), n) }
 }
-fn addr_of(to: int64, pick: string) -> string { case to of { 0 -> at(24201); 1 -> at(24202); 9 -> pick; _: int64 -> at(24205) } }
+fn addr_of(to: int64, pick: string) -> string { case to of { 0 -> adr(24201); 1 -> adr(24202); 9 -> bees_tempus_client@addr_of(pick); _: int64 -> adr(24205) } }
+// the key of the peer at that address (nobody listens at 2: B1's key stands there)
+fn key_of(to: int64, pick: string) -> string { case to of { 1 -> vhx("b2.pub"); 9 -> bees_tempus_client@pub_of(pick); _: int64 -> vhx("b1.pub") } }
 fn pause(me: actor_ref, next: int64) -> boolean {
     sequence proc[concurrency]
         t: timer_ref <- send_after(700, me, (:bees, 91, "", "", next, 0, me) impl ActorMessage {})
@@ -60,11 +62,11 @@ fn run_step(a: $CA$, me: actor_ref, k: int64) -> $CA$ {
             p: $CST$ <- step_of(k);
             sequence
                 _: atom <- say(concat(concat("step ", num(k)), concat(": ", p.what)));
-                _: boolean <- tempus_client_set(a.cl, 3, hx(tempus_ids@tok_hex(me_id(), case p.tok == 0 of { true -> deftok(); false -> p.tok })), 0);
-                _: boolean <- tempus_client_set(a.cl, 4, hx(tempus_ids@id_hex(p.idv)), 0);
+                _: boolean <- tempus_client_set(a.cl, 3, tok_of(me_id(), case p.tok == 0 of { true -> deftok(); false -> p.tok }), 0);
+                _: boolean <- tempus_client_set(a.cl, 4, id_of(p.idv), 0);
                 _: boolean <- tempus_client_set(a.cl, 6, p.kid, 0);
                 _: boolean <- tempus_client_set(a.cl, 5, "", p.now);
-                _: boolean <- tempus_client_dial(a.cl, addr_of(p.to, a.pick), p.req, case p.flags of { 2 -> 800 + k; 3 -> 700 + k; _: int64 -> k }, case p.flags >= 2 of { true -> 0; false -> p.flags });
+                _: boolean <- tempus_client_dial(a.cl, addr_of(p.to, a.pick), key_of(p.to, a.pick), p.req, case p.flags of { 2 -> 800 + k; 3 -> 700 + k; _: int64 -> k });
                 _: boolean <- case p.flags == 2 of { true -> pause(me, k + 1); false -> true };
                 _: boolean <- case length_bytes(p.lkid) > 0 of { true -> tempus_client_set(a.cl, 6, p.lkid, 0); false -> true }
             produces pure { cl: a.cl, step: k, rq: a.rq, closed: a.closed, pick: a.pick, held: a.held + case p.flags == 2 of { true -> 1; false -> 0 }, after: a.after } end
@@ -86,7 +88,7 @@ fn picked(a: $CA$, op: int64, s1: string) -> $CA$ {
         true -> {
             p: string <- bees_tempus_client@pick_bridge(s1, 8, draw());
             sequence
-                _: atom <- say(concat("  pick_bridge with draw ", concat(num(draw()), concat(": ", p))))
+                _: atom <- say(concat("  pick_bridge with draw ", concat(num(draw()), concat(": ", bees_tempus_client@addr_of(p)))))
             produces pure { cl: a.cl, step: a.step, rq: a.rq, closed: a.closed, pick: p, held: a.held, after: a.after } end
         }
     }
@@ -135,7 +137,7 @@ fn request(a: $CA$, me: actor_ref, body: string, pd: string, who: actor_ref) -> 
         _: boolean <- case r.act of {
             20 -> tempus_client_answer(who, r.body);
             21 -> tempus_client_close(who);
-            31 -> { sequence _: boolean <- tempus_client_dial(a.cl, addr_of(0, a.pick), r.body, 900 + n, 0) produces pure hold(me, who) end };
+            31 -> { sequence _: boolean <- tempus_client_dial(a.cl, addr_of(0, a.pick), key_of(0, a.pick), r.body, 900 + n) produces pure hold(me, who) end };
             _: int64 -> hold(me, who)
         }
     produces pure { cl: a.cl, step: a.step, rq: n, closed: a.closed, pick: a.pick, held: a.held, after: a.after } end
@@ -165,7 +167,7 @@ fn cdrv(msg: $NM$, a: $CA$) -> (:no_reply, $CA$) {
     sequence proc[concurrency]
         me: actor_ref <- self();
         a2: $CA$ <- case msg of {
-            (:accepted, _l: dangerous_actor_ref, _i: string) -> a;
+            (:accepted, _l: actor_ref, _i: string) -> a;
             (:link_up, _info: string) -> a;
             (:rx, _s: string) -> a;
             (:tx_credit, _n: int64) -> a;
@@ -175,13 +177,20 @@ fn cdrv(msg: $NM$, a: $CA$) -> (:no_reply, $CA$) {
         }
     produces pure (:no_reply, a2) end
 }
+fn client_main(args: List[string, mem(normal)]) -> atom {
+    sequence proc[concurrency]
+        _: atom <- vals_start(args);
+        d: actor_ref <- spawn({ cl: actor_ref_of_word(0), step: 0, rq: 0, closed: 0, pick: "", held: 0, after: 0 }, cdrv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        ci: $CI$ <- { id: hx(arg(args, 2)), pub: hx(arg(args, 1)), hid: arg_num(arg(args, 0), 0, 0), addr: adr(port()), token: tok_of(me_id(), deftok()), listen: concat("listen:", num(port())), wl: val("wl"), kid: kid1(), ppub: vhx("ppub"), now: 1500, skew: 10, count: 8, ms: 6000, mst: "6000" };
+        cl: actor_ref <- tempus_client_start(d, ci);
+        _: boolean <- cast(d, (:bees, 0, "", "", 0, 0, cl) impl ActorMessage {})
+    produces pure :ok end
+}
 fn main() -> int64 {
     sequence proc[concurrency, device_io]
+        args: List[string, mem(normal)] <- program_args();
         _: atom <- bees_reporter@start();
-        d: actor_ref <- spawn({ cl: actor_ref_of_word(0), step: 0, rq: 0, closed: 0, pick: "", held: 0, after: 0 }, cdrv, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        ci: $CI$ <- { id: hx(tempus_ids@id_hex(me_id())), pub: hx(tempus_ids@pub_hex(me_id())), seed: hx(tempus_ids@seed_hex(me_id())), seed2: hx(tempus_ids@seed_hex(7)), addr: at(port()), token: hx(tempus_ids@tok_hex(me_id(), deftok())), listen: concat("listen:", num(port())), spec: tempus_spec(tempus_ids@certfile(me_id()), tempus_ids@keyfile(me_id())), wl: concat(tempus_ids@fp_hex(3), tempus_ids@fp_hex(4)), kid: kid1(), ppub: hx(tempus_ids@producer_pub_hex()), now: tempus_ids@now(), skew: tempus_ids@skew(), count: 8, ms: 6000, mst: "6000" };
-        cl: actor_ref <- tempus_client_start(d, ci);
-        _: boolean <- cast(d, (:bees, 0, "", "", 0, 0, cl) impl ActorMessage {});
+        _: atom <- case is_new(args) of { true -> tempus_new_identity(); false -> client_main(args) };
         _: int64 <- wait_for_exit()
     produces pure 0 end
 }

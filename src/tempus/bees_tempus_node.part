@@ -12,11 +12,12 @@
 //         (s1: the line): it does not tick, closes every accepted connection at once, and stays so whatever is read
 //         later, until the application starts a node again; 88 and 89 the outcome of a call the application asked
 //         for (tempus_node_call, below)
-//   idn   { id, pub, seed, addr, token, typ }: the TEMPUS identity (peer id, public key, private seed), the address other
+//   idn   { id, pub, hid, addr, token, typ }: the TEMPUS identity (peer id, the ML-KEM-1024 public key, and hid, the
+//         handle of the identity in PQC_encrypt's key store: its secret never leaves PQC_encrypt), the address other
 //         nodes dial, the producer's token, the node's own type (1 edge, 2 bridge, 3 sentinel)
-//   net   { listen, spec, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every, depth }: the carrier's listen text; the engine's
-//         credential text (tempus_spec); the sentinels as "a.b.c.d:port,..." ("" for a first sentinel); the tempus
-//         whitelist (128 hex characters per certificate); the current producer key; shuffle_timeout_ms as a number and
+//   net   { listen, skeys, sents, wl, kid, ppub, ms, mst, max, skew, j0, j1, back, blim, fail, every, depth }: the carrier's listen text; the sentinels'
+//         public keys (1568 bytes for each sentinel, in the sentinels' order); the sentinels as "a.b.c.d:port,..." ("" for a first sentinel); the tempus
+//         whitelist (128 hex characters per peer id); the current producer key; shuffle_timeout_ms as a number and
 //         as text; inflight_max; clock_skew in seconds; join_retry_initial_ms and join_retry_max_ms; clock_back (what a
 //         reading earlier than the node's time does: 1 follow, 2 hold, 3 stop); clock_back_limit_s (under stop, the
 //         greatest step back in seconds still followed; not read under follow and hold); clock_fail (what a reading
@@ -24,14 +25,14 @@
 //         None of the four has a default: tempus_node_boot refuses a choice outside its set. An externally driven
 //         node is given its readings by its driver and judges each by the same choices; clock_read_ms is not used by it.
 //         depth: term_depth_max, the nesting limit of a whole call, cast or result frame (ruling NQ-28 of 2026-11-30),
-//         1 to 128; the frames of tempus/1 keep the literal 6. A program whose configuration has no term_depth_max
+//         1 to 128; the frames of tempus/2 keep the literal 6. A program whose configuration has no term_depth_max
 //         passes 6: the node then takes a call frame exactly as it takes every other frame.
 //   sz    { k1, c1, t1, k2, c2, t2, k3, c3, t3 }: capacity, shuffle length and tick_ms of the edge, bridge and sentinel store
 //   drv   { driven, ext, draws }: a production application passes { driven: false, ext: its own actor, draws: "" }:
 //         ext and draws are then never read. driven true makes the node EXTERNALLY DRIVEN (design 16.3; owner's ruling
 //         of 2026-11-20): it starts no clock actor and no store timers and waits for the messages those would send,
 //         from whoever holds its actor reference; its draws are the literal list `draws` ("3,0,7") and it prints one
-//         line per view change; and a well-formed frame of no tempus/1 kind from an admitted peer is handed to the
+//         line per view change; and a well-formed frame of no tempus/2 kind from an admitted peer is handed to the
 //         actor `ext` (below). Nothing drives such a node by itself: until somebody casts it a first clock reading it
 //         does not listen, join or tick. tempus_node_boot refuses driven on a listen address that is not loopback.
 //         THIS FILE HOLDS NO TEST FRAME: nothing here, and nothing in src/tempus, decodes or answers a tick or a clock
@@ -46,11 +47,11 @@
 //         ended (merged, failed or timed out), or at once when it started none
 // What `ext` is told by a driven node, besides 131 and 132: once, at the node's start, (:bees, 133, the listen text, "",
 // 0, 0, the node), so that it knows the node it drives; and (:bees, 68, body, the peer's descriptor, cid, m, conn),
-// an admitted peer's frame of no tempus/1 kind, as 63 below; it must answer `conn` exactly once: (:bees, 20, reply
+// an admitted peer's frame of no tempus/2 kind, as 63 below; it must answer `conn` exactly once: (:bees, 20, reply
 // body, "", 0), or (:bees, 21, "", "", 0) to close with no reply, or (:bees, 22, why, "", 0) to have the connection
 // actor refuse the frame as it does on a node that is not driven (audit line protocol_error, a bridge scores it).
 // What the application may cast to the node, as (:bees, op, s1, s2, 0, 0, app):
-//   70 a new token (s1)       71 a new producer key (s1: kid, s2: the 32-byte key; ruling NQ-5)
+//   70 a new token (s1)       71 a new producer key (s1: kid, s2: the 2592-byte ML-DSA-87 key; ruling NQ-5)
 //
 // Calls (T9; rulings OQ-26 and NQ-24 to NQ-28 of 2026-11-30; design sections 7, 9 and 17.8).
 // Serving. A node serves call and cast only when it was started to: a bridge by tempus_bridge_start
@@ -62,7 +63,7 @@
 // On every node a call or cast is first walked with net.depth (bees_tempus_frame@kind_at).
 // Calling. tempus_node_call(node, app, st, pd, req, tag): one call or cast to a peer of this node's tempus store (st 1)
 // or bridge store (st 2). pd is the callee's descriptor as an entry of a sample reply carries it (the application
-// asks its node for a sample over tempus/1, as any admitted peer does, and picks: bees_tempus_client@pick_peer); req
+// asks its node for a sample over tempus/2, as any admitted peer does, and picks: bees_tempus_client@pick_peer); req
 // is the frame body (TRUST's call or cast frame); tag is the application's number for it. The node dials the callee
 // under its own identity and tells `app` once:
 //   (:bees, 88, the result frame's body, "", tag, 0, node)       the callee answered
@@ -76,7 +77,7 @@
 // seen to listen: another node may hold it now (the callee moved, the descriptor is stale, or a peer of the network
 // took the address). So the node's dialed connection is given the callee's id (tempus_dial_to) and, after admission
 // and before the request frame, compares it with the admitted peer's id: the one admission checked against the SHA-512
-// of the key of the peer's TLS certificate, never one a frame claims. When they differ the connection closes with
+// of the key the pqIK handshake proved the peer holds, never one a frame claims. When they differ the connection closes with
 // NOTHING sent, and `app` is told
 //   (:bees, 89, "closed", "not the expected peer", tag, 1, node)
 // The callee's entry is removed from that store, as for a callee that could not be reached: the descriptor no longer
@@ -93,8 +94,8 @@
 // it above the callee's call timeout.
 //
 // The clock (ruling NQ-11). An externally driven node's clock is the readings its driver casts. Any other node reads the
-// system clock through the TEMPUS native edge (bees_tempus_wall_clock: whole seconds since 1970; an error of the
-// operating system is refused, never replaced by a made-up time). The reading is asked for by the node's clock actor
+// system clock with the language's current_time (taken as whole seconds since 1970; a reading below zero is no
+// time, never replaced by a made-up time). The reading is asked for by the node's clock actor
 // (dangerous_bees_tempus_draws@tck) at start and once a second after each answer, and the node's clock is the last
 // reading. Such a node does not listen, join or tick before its first reading: with no clock it can check no token.
 // What a later reading that fails does, and what a reading EARLIER than the node's time does, are the application's
@@ -139,7 +140,7 @@ fn tn_adp(v: $NV$, st: int64) -> actor_ref { case st of { 1 -> v.a1; 2 -> v.a2; 
 fn tn_desc(c: $NC$, v: $NV$) -> $D$ { bees_tempus_frame@desc(c.id, c.pub, c.addr, v.mtok) }
 fn tn_cfg(c: $NC$, v: $NV$, me: actor_ref, count: int64) -> $CFG$ {
     mine: string <- bees_tempus_frame@enc_advert(tn_desc(c, v));
-    { node: me, sig: c.sig, edge: c.edge, rnd: c.rnd, mine: mine, mtok: v.mtok, kid: v.kid, ppub: v.ppub, wl: c.wl, now: tn_now(c, v), skew: c.skew, count: count, ms: c.ms, ext: c.driven }
+    { node: me, mine: mine, mtok: v.mtok, kid: v.kid, ppub: v.ppub, wl: c.wl, now: tn_now(c, v), skew: c.skew, count: count, ms: c.ms, ext: c.driven }
 }
 fn tn_to(v: $NV$, st: int64, op: int64, id: string, d: string, n: int64) -> boolean {
     bees_tempus_node@to_adp(tn_adp(v, st), op, id, d, n)
@@ -174,7 +175,9 @@ fn tn_wait(v: $NV$, k: int64, cid: int64, st: int64, who: actor_ref) -> $NV$ {
     p: $P$ <- { k: k, cid: cid, st: st, x: 0, who: who, s: "" };
     tn_vq(v, bees_tempus_node@p_push(v.q, p))
 }
-// one audit line of the node about an accepted connection's request, in the form of the connection's own lines
+// one audit line of the node about an accepted connection's request, in the form of the connection's own lines. The
+// peer it names is the proven one: r.pd is the descriptor of an ADMITTED peer, whose id the connection found equal to
+// the SHA-512 of the key of the handshake (dangerous_bees_tempus_conn, "THE PEER AN AUDIT LINE NAMES")
 fn tn_audit(r: $RQ$, event: string, what: string) -> atom {
     pd: { ok: boolean, d: $D$ } <- bees_tempus_frame@desc_of(r.pd);
     d: $D$ <- pd.d;
@@ -208,7 +211,7 @@ fn tn_join_dial(c: $NC$, v: $NV$, me: actor_ref, st: int64, x: int64) -> $NV$ {
     p: $P$ <- { k: 6, cid: cid, st: st, x: x, who: tn_null(), s: "" };
     sequence
         _: atom <- tn_say(concat(concat(concat("join: asking the sentinel at ", addr), concat(" for ", tn_typ(st))), concat(" d", tn_num(cid))));
-        _: boolean <- tempus_dial(cfg, addr, bees_tempus_frame@enc_sample(st, tn_count(c, st)), cid, c.spec, c.mst, c.ms);
+        _: boolean <- tempus_dial(cfg, addr, bees_tempus_node@key_nth(c.skeys, x / 2), bees_tempus_frame@enc_sample(st, tn_count(c, st)), cid, { keeper: c.keeper, hid: c.hid }, c.ms);
         v1: $NV$ <- tn_vc(v, v.live, v.na, cid)
     produces pure tn_vq(v1, bees_tempus_node@p_push(v.q, p)) end
 }
@@ -298,7 +301,7 @@ fn tn_out(c: $NC$, v: $NV$, me: actor_ref, st: int64, pdesc: string, body: strin
             cfg: $CFG$ <- tn_cfg(c, v, me, tn_count(c, st));
             sequence
                 _: atom <- tn_say(concat(concat(concat(head, " at "), d.addr), concat(" d", tn_num(cid))));
-                _: boolean <- tempus_dial(cfg, d.addr, body, cid, c.spec, c.mst, c.ms);
+                _: boolean <- tempus_dial(cfg, d.addr, d.pub, body, cid, { keeper: c.keeper, hid: c.hid }, c.ms);
                 v2: $NV$ <- tn_wait(v1, 5, cid, st, tn_null())
             produces pure tn_vc(v2, v2.live, v2.na, cid) end
         }
@@ -331,7 +334,7 @@ fn tn_dialed_shuffle(v: $NV$, p: $P$, op: int64, s1: string, what: string) -> $N
         }
     }
 }
-// sd: the descriptor of the peer that answered when its token says tempus_sentinel (its certificate is then one of the
+// sd: the descriptor of the peer that answered when its token says tempus_sentinel (its peer id is then one of the
 // whitelist: the connection actor's rule), else "": it goes into the node's sentinel store after the sample's entries
 fn tn_dialed_join(c: $NC$, v: $NV$, me: actor_ref, p: $P$, s1: string, what: string, sd: string) -> $NV$ {
     case bees_tempus_frame@kind(s1) == 8 of {
@@ -384,7 +387,7 @@ fn tn_call(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
                 _: atom <- tn_say(concat(concat(concat("call: to ", bees_tempus_node@peer8(d.id)), concat(" at ", d.addr)), concat(" d", tn_num(cid))));
                 // the connection is told whom the call means: it closes after admission, the request not sent, when the
                 // admitted peer has another id (61 "unexpected_peer": tn_call_wrong)
-                _: boolean <- tempus_dial_to(cfg, d.addr, b.s2, cid, c.spec, c.mst, c.ms, d.id);
+                _: boolean <- tempus_dial_to(cfg, d.addr, d.pub, b.s2, cid, { keeper: c.keeper, hid: c.hid }, c.ms, d.id);
                 v1: $NV$ <- tn_vq(v, bees_tempus_node@p_push(v.q, p))
             produces pure tn_vc(v1, v1.live, v1.na, cid) end
         }
@@ -484,7 +487,8 @@ fn tn_rq_shuffle(c: $NC$, v: $NV$, r: $RQ$) -> $NV$ {
         true -> {
             sequence
                 _: boolean <- tn_to(v, e.store, 40, d.id, r.body, r.cid)
-            produces pure tn_wait(v, 1, r.cid, e.store, r.who) end
+            // p.s: the admitted peer's id (the proven one), for the line of a frame the store refuses (tn_answer)
+            produces pure tn_vq(v, bees_tempus_node@p_push(v.q, { k: 1, cid: r.cid, st: e.store, x: 0, who: r.who, s: d.id })) end
         }
     }
 }
@@ -516,7 +520,7 @@ fn tn_request(c: $NC$, v: $NV$, me: actor_ref, r: $RQ$) -> $NV$ {
         _: int64 -> tn_refuse(v, r, "protocol_error", concat("not a request: ", bees_tempus_frame@why_refused(r.body)))
     }
 }
-// A frame of no tempus/1 kind (68). The connection actor sends it on an externally driven node only (cfg.ext), after its
+// A frame of no tempus/2 kind (68). The connection actor sends it on an externally driven node only (cfg.ext), after its
 // structure check; a node that is not driven refuses it here as well, so nothing depends on that one check. The driven
 // node hands it to its extension actor unread, which answers the connection actor itself, exactly once.
 fn tn_rq_ext(c: $NC$, v: $NV$, b: $NB$) -> $NV$ {
@@ -587,7 +591,7 @@ fn tn_refused_peer(c: $NC$, v: $NV$, b: $NB$) -> $NV$ {
 fn tn_answer(v: $NV$, tag: int64, k: int64, body: string) -> $NV$ {
     p: $P$ <- bees_tempus_node@p_cid(v.q, tag, 1, 1);
     sequence
-        _: atom <- case k == 21 of { true -> tn_say(concat("[tempus audit] shuffle_refused peer=- the store refused the frame a", tn_num(tag))); false -> :ok };
+        _: atom <- case k == 21 of { true -> tn_say(concat(concat("[tempus audit] shuffle_refused peer=", case length_bytes(p.s) == 64 of { true -> bees_trust_frame@cut(bees_trust_frame@hex(p.s), 0, 16); false -> "-" }), concat(" the store refused the frame a", tn_num(tag)))); false -> :ok };
         _: boolean <- case p.k == 0 of { true -> true; false -> tn_ans(p.who, k, body) }
     produces pure tn_vq(v, bees_tempus_node@p_drop(v.q, p)) end
 }
@@ -687,7 +691,7 @@ fn tn_up(c: $NC$, v: $NV$, me: actor_ref) -> $NV$ {
         _: atom <- tn_store_line(3, c.k3, c.c3)
     produces pure tn_join_start(c, v, me) end
 }
-fn tn_accepted(c: $NC$, v: $NV$, me: actor_ref, l: dangerous_actor_ref) -> $NV$ {
+fn tn_accepted(c: $NC$, v: $NV$, me: actor_ref, l: actor_ref) -> $NV$ {
     // role 4 (ruling NQ-22): the system clock cannot be read and the node waits for it (clock_fail pause), so no token
     // can be judged; role 5: the node stopped after a step back above its limit (clock_back stop). Closed at once like role 3
     cl: int64 <- bees_tempus_node@clock_closes(v.ck);
@@ -762,7 +766,7 @@ fn tn_stop_why(c: $NC$, v: $NV$, n: int64) -> string {
 }
 fn tn_clock_told(c: $NC$, v: $NV$, me: actor_ref, say: int64, n: int64) -> boolean {
     case say of {
-        1 -> tempus_listen(me, c.listen, c.spec, c.ms);
+        1 -> tempus_listen(me, c.listen, c.keeper, c.hid, c.ms);
         2 -> tn_app(c, me, 86, "the system clock could not be read: the node has not started");
         3 -> tn_app(c, me, 86, "the system clock could not be read: the node admits no connection and does not tick until it is read again");
         4 -> tn_app(c, me, 86, "the system clock could not be read: the node goes on with its last reading");
@@ -830,7 +834,7 @@ fn tn_bees(c: $NC$, v: $NV$, me: actor_ref, b: $NB$) -> $NV$ {
 }
 fn tn_handle(c: $NC$, v: $NV$, me: actor_ref, msg: $NM$) -> $NV$ {
     case msg of {
-        (:accepted, l: dangerous_actor_ref, _i: string) -> tn_accepted(c, v, me, l);
+        (:accepted, l: actor_ref, _i: string) -> tn_accepted(c, v, me, l);
         (:link_up, _info: string) -> tn_up(c, v, me);
         (:rx, _s: string) -> v;
         (:tx_credit, _n: int64) -> v;
@@ -848,7 +852,8 @@ fn tnode(msg: $NM$, st: $NS$) -> (:no_reply, $NS$) {
 }
 // T7: tempus_node_boot(idn, net, sz, drv) -> 0 to go on, 1 refused: the refusal is one line, "tempus: boot refused: WHY"
 // (bees_tempus_node@boot_why: the bounds of section 8, the identity and its token, an externally driven node only on a
-// loopback listen address). FIRST in main, as trust_boot. tempus_node_start refuses the same values (a line, the application told
+// loopback listen address). FIRST in main, as trust_boot. tempus_node_start refuses the same values, and an identity
+// that is not the one PQC_encrypt's key store holds under the handle (a line, the application told
 // (:bees, 85, why, ...), the application itself returned, nothing started).
 fn tempus_node_boot(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> int64 {
     why: string <- bees_tempus_node@boot_why(idn, net, sz, drv);
@@ -857,8 +862,18 @@ fn tempus_node_boot(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> int64 {
         false -> 0
     }
 }
+// The values are judged first (boot_why); then the identity is asked of PQC_encrypt's key store (tempus_identity_why,
+// bees_tempus_link.part): the handle must name an identity whose public key is idn.pub, and idn.id must be that key's
+// SHA-512. tempus_node_boot does not ask the key store: it judges values only and starts nothing.
+fn tn_start_why(idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$) -> string {
+    w: string <- bees_tempus_node@boot_why(idn, net, sz, drv);
+    case length_bytes(w) > 0 of {
+        true -> w;
+        false -> tempus_identity_why(idn.hid, idn.pub, idn.id)
+    }
+}
 fn tn_start_checked(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$, serve: boolean) -> actor_ref {
-    why: string <- bees_tempus_node@boot_why(idn, net, sz, drv);
+    why: string <- tn_start_why(idn, net, sz, drv);
     case length_bytes(why) > 0 of {
         true -> {
             sequence proc[concurrency]
@@ -883,11 +898,13 @@ fn tempus_node_call(node: actor_ref, app: actor_ref, st: int64, pd: string, req:
 }
 fn tn_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$, serve: boolean) -> actor_ref {
     sequence proc[concurrency]
-        e: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_tempus_edge@ted, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+        // PQC_encrypt's actors (unless the program has started them: a bridge's TRUST side does), and the keeper of this
+        // node's PQNoise connections, accepted and dialed: at most tempus_keeper_size() at one time
+        _: atom <- tempus_engine();
+        kp: actor_ref <- spawn({ size: tempus_keeper_size(), live: 0 }, bees_pq_link@keeper, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         r: dangerous_actor_ref <- spawn_dangerous(0, dangerous_bees_trust_edge@trnd, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        sg: actor_ref <- tempus_signer(e, idn.seed);
         q: $PL$ <- bees_tempus_node@p_none();
-        c: $NC$ <- { app: app, sig: sg, edge: e, rnd: r, wl: net.wl, sents: net.sents, listen: net.listen, spec: net.spec, mst: net.mst, id: idn.id, pub: idn.pub, addr: idn.addr, draws: drv.draws, typ: idn.typ, skew: net.skew, max: net.max, back: net.back, blim: net.blim, fail: net.fail, k1: sz.k1, c1: sz.c1, k2: sz.k2, c2: sz.c2, k3: sz.k3, c3: sz.c3, ms: net.ms, t1: sz.t1, t2: sz.t2, t3: sz.t3, j0: net.j0, j1: net.j1, driven: drv.driven, ext: drv.ext, depth: net.depth, serve: serve };
+        c: $NC$ <- { app: app, keeper: kp, hid: idn.hid, rnd: r, wl: net.wl, sents: net.sents, listen: net.listen, skeys: net.skeys, mst: net.mst, id: idn.id, pub: idn.pub, addr: idn.addr, draws: drv.draws, typ: idn.typ, skew: net.skew, max: net.max, back: net.back, blim: net.blim, fail: net.fail, k1: sz.k1, c1: sz.c1, k2: sz.k2, c2: sz.c2, k3: sz.k3, c3: sz.c3, ms: net.ms, t1: sz.t1, t2: sz.t2, t3: sz.t3, j0: net.j0, j1: net.j1, driven: drv.driven, ext: drv.ext, depth: net.depth, serve: serve };
         v: $NV$ <- { up: false, rc: app, a1: app, a2: app, a3: app, now: 0, ck: 0, mtok: idn.token, kid: net.kid, ppub: net.ppub, live: 0, na: 0, nd: 0, stop: false, jst: 0, jd: net.j0, q: q };
         n: actor_ref <- spawn({ c: c, v: v }, tnode, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
         // the node listens when the first reading has come (tn_clock): from its clock actor, started here, or, when it
@@ -896,7 +913,7 @@ fn tn_start(app: actor_ref, idn: $NI$, net: $NN$, sz: $NZ$, drv: $NT$, serve: bo
             true -> cast(drv.ext, (:bees, 133, net.listen, "", 0, 0, n) impl ActorMessage {});
             false -> {
                 sequence proc[concurrency]
-                    k: actor_ref <- spawn({ node: n, edge: e, every: net.every }, dangerous_bees_tempus_draws@tck, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                    k: actor_ref <- spawn({ node: n, every: net.every }, dangerous_bees_tempus_draws@tck, stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
                     ok: boolean <- cast(k, (:bees, 1, "", "", 0) impl ActorMessage {})
                 produces pure ok end
             }

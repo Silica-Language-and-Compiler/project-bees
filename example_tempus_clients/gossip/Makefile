@@ -1,33 +1,39 @@
 # The gossip examples of the example TEMPUS clients: several instances of the driver applications on this machine, as
 # one TEMPUS network, discovering each other. EXAMPLE ONLY, not for production (README.md beside this file).
 #
-#   make python | kotlin | swift | silica | csharp | rust
+#   make python | silica | swift | kotlin | csharp | rust
 #                                            build that language's driver, then run one sentinel and three edges of it
-#   make mixed                               build all six, then run a Silica sentinel and one edge of each language
-#   make trio                                the mixed network without the Silica driver: a Swift sentinel and one edge
-#                                            each of Python, Kotlin, Swift, C# and Rust
-#   make start                               all eight networks, one after the other
+#   make duo                                 build both, then run a Silica sentinel, a Silica edge and two Python edges
+#   make mixed                               build the six, then run a Silica sentinel and six edges: Silica, Python,
+#                                            Kotlin, Swift, C# and Rust
+#   make trio                                the five drivers other than Silica's: a Swift sentinel and five edges
+#                                            (Python, Kotlin, Swift, C#, Rust)
+#   make start                               the nine networks, one after the other
 #   make build                               the six drivers, nothing run
-#   make integrate                           all eight, each check compared with its recorded one (NAME.check.PLATFORM.scout)
-#   make record-golden                       all eight, the checks recorded for this platform; ONLY=name records one
+#   make integrate                           the nine, each check compared with its recorded one (NAME.check.PLATFORM.scout)
+#   make record-golden                       the nine, the checks recorded for this platform; ONLY=name records one
 #   make clean                               what the runs wrote (.run/); the drivers are cleaned in their own directories
 #
-# What must be installed is what each driver needs (the READMEs of ../python, ../kotlin, ../swift, ../silica,
-# ../csharp, ../rust): python3 with the `cryptography` package; kotlinc and a JDK 27; Apple's Command Line Tools and
-# OpenSSL 4.1.0 or later; the Silica compiler BEES is pinned to; the .NET SDK 11; cargo and rustc. A network whose
-# driver cannot be built FAILS and says what is missing; nothing is skipped. KOTLINC, JAVA, DOTNET and SILICA_COMPILER
-# may be given on the command line.
+# What must be installed is what each driver needs (the README of each driver's directory): python3 with the
+# `cryptography` package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87; the runner also makes every key file and token
+# with it); the Silica compiler and PQC_encrypt (`make ext` at the top of the repository); Apple's Command Line Tools
+# (Swift); kotlinc and a JDK of release 27; the .NET SDK 11; cargo and rustc; and the installed OpenSSL's libcrypto,
+# which the Swift, Kotlin, C# and Rust drivers use. A network whose driver cannot be built FAILS and says what is missing; nothing is skipped.
+# SILICA_COMPILER, KOTLINC, JAVA and DOTNET may be given on the command line. DOTNET is found as ../csharp/Makefile
+# finds it: the `dotnet` on PATH, else `dotnet` in the directory DOTNET_ROOT names.
 #
-# One network runs at a time: all eight use the same ports (tools/trial_ports.py c7_tempus_gossip).
+# One network runs at a time: all use the same ports (tools/trial_ports.py c7_tempus_gossip).
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 BEES_ROOT := $(abspath $(HERE)/../..)
 include $(BEES_ROOT)/tools/silica.mk
+include $(BEES_ROOT)/tools/pqc_run.mk
 CLIENTS := $(BEES_ROOT)/example_tempus_clients
 KOTLINC ?= kotlinc
 JAVA ?= java
-DOTNET ?= dotnet
-RUNNER := python3 "$(HERE)/gossip_run.py"
-NETWORKS := python kotlin swift silica csharp rust mixed trio
+DOTNET ?= $(or $(shell command -v dotnet 2> /dev/null),$(if $(DOTNET_ROOT),$(DOTNET_ROOT)/dotnet),dotnet)
+RUNNER := $(PQC_TPM_RUN) python3 "$(HERE)/gossip_run.py"
+# The networks: every driver speaks tempus/2 (TEMPUS over PQNoise: development-plan/semp-pqnoise.md 14.12).
+NETWORKS := python silica duo swift kotlin csharp rust mixed trio
 # record-golden records these (all of them unless ONLY names some)
 ONLY ?= $(NETWORKS)
 OUT := $(HERE)/.run
@@ -35,10 +41,12 @@ OUT := $(HERE)/.run
 .DEFAULT_GOAL := build
 .PHONY: build build-python build-kotlin build-swift build-silica build-csharp build-rust $(NETWORKS) start run integrate record-golden clean
 # what record-golden must build: every driver, unless ONLY leaves the Silica networks out
-RECORD_BUILD := build-python build-kotlin build-swift build-csharp build-rust $(if $(filter silica mixed,$(ONLY)),build-silica)
+RECORD_BUILD := build-python $(if $(filter silica duo mixed,$(ONLY)),build-silica) $(if $(filter swift mixed trio,$(ONLY)),build-swift) \
+	$(if $(filter kotlin mixed trio,$(ONLY)),build-kotlin) $(if $(filter csharp mixed trio,$(ONLY)),build-csharp) \
+	$(if $(filter rust mixed trio,$(ONLY)),build-rust)
 
 build-python:
-	@python3 -c "import cryptography" 2> /dev/null || { echo "FAIL: [gossip] the Python driver needs python3 with the cryptography package"; exit 1; }
+	@python3 -c "from cryptography.hazmat.primitives.asymmetric import mlkem, mldsa" 2> /dev/null || { echo "FAIL: [gossip] the Python driver needs python3 with the cryptography package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87)"; exit 1; }
 build-kotlin:
 	@$(MAKE) --no-print-directory -C "$(CLIENTS)/kotlin" build KOTLINC="$(KOTLINC)" JAVA="$(JAVA)" > /dev/null || { echo "FAIL: [gossip] the Kotlin driver did not build (make -C example_tempus_clients/kotlin build; its README says what to install)"; exit 1; }
 build-swift:
@@ -49,8 +57,8 @@ build-csharp:
 	@out=$$($(MAKE) --no-print-directory -C "$(CLIENTS)/csharp" build DOTNET="$(DOTNET)" 2>&1) || { printf '%s\n' "$$out" | tail -30; echo "FAIL: [gossip] the C# driver did not build (make -C example_tempus_clients/csharp build; its README says what to install)"; exit 1; }
 build-rust:
 	@$(MAKE) --no-print-directory -C "$(CLIENTS)/rust" build || { echo "FAIL: [gossip] the Rust driver did not build (make -C example_tempus_clients/rust build; its README says what to install)"; exit 1; }
-build: build-python build-kotlin build-swift build-silica build-csharp build-rust
-	@echo "[gossip] built: the six drivers"
+build: build-python build-silica build-swift build-kotlin build-csharp build-rust
+	@echo "[gossip] built: the Python, Silica, Swift, Kotlin, C# and Rust drivers"
 
 python: build-python
 	@$(RUNNER) run python --out "$(OUT)"
@@ -60,6 +68,8 @@ swift: build-python build-swift
 	@$(RUNNER) run swift --out "$(OUT)"
 silica: build-python build-silica
 	@$(RUNNER) run silica --out "$(OUT)"
+duo: build-python build-silica
+	@$(RUNNER) run duo --out "$(OUT)"
 csharp: build-python build-csharp
 	@DOTNET="$(DOTNET)" $(RUNNER) run csharp --out "$(OUT)"
 rust: build-python build-rust

@@ -36,9 +36,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "src")
 D = "{ addr: string, id: string, pub: string, token: string }"
 L = "List[{ id: string, d: string, age: int64 }, mem(normal)]"
-CFG = ("{ node: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, mine: string, mtok: string, "
+CFG = ("{ node: actor_ref, mine: string, mtok: string, "
        "kid: string, ppub: string, wl: string, now: int64, skew: int64, count: int64, ms: uint64, ext: boolean }")
-NM = ("(:link_up, string) | (:accepted, dangerous_actor_ref, string) | (:rx, string) | (:tx_credit, int64) | "
+NM = ("(:link_up, string) | (:accepted, actor_ref, string) | (:rx, string) | (:tx_credit, int64) | "
       "(:tx_failed, atom) | (:link_down, atom) | (:bees, int64, string, string, int64, int64, actor_ref)")
 # the node (T3): src/tempus/bees_tempus_node.silica.in and src/tempus/bees_tempus_node.part say what each is
 E = "{ id: string, d: string, age: int64 }"
@@ -52,8 +52,8 @@ AZ = ("{ typ: int64, id: string, d: string, own: boolean, cap: int64, count: int
 P = "{ k: int64, cid: int64, st: int64, x: int64, who: actor_ref, s: string }"
 PL = "List[$P$, mem(normal)]"
 T5 = "(:bees, int64, string, string, int64)"
-NC = ("{ app: actor_ref, sig: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, wl: string, sents: string, "
-      "listen: string, spec: string, mst: string, id: string, pub: string, addr: string, draws: string, typ: int64, skew: int64, max: int64, "
+NC = ("{ app: actor_ref, keeper: actor_ref, hid: int64, rnd: dangerous_actor_ref, wl: string, sents: string, "
+      "listen: string, skeys: string, mst: string, id: string, pub: string, addr: string, draws: string, typ: int64, skew: int64, max: int64, "
       "back: int64, blim: int64, fail: int64, "
       "k1: int64, c1: int64, k2: int64, c2: int64, k3: int64, c3: int64, ms: uint64, t1: uint64, t2: uint64, t3: uint64, "
       "j0: uint64, j1: uint64, driven: boolean, ext: actor_ref, depth: int64, serve: boolean }")
@@ -62,25 +62,25 @@ NV = ("{ up: boolean, rc: actor_ref, a1: actor_ref, a2: actor_ref, a3: actor_ref
 NS = "{ c: $NC$, v: $NV$ }"
 NB = "{ op: int64, s1: string, s2: string, n: int64, m: int64, who: actor_ref }"
 RQ = "{ body: string, pd: string, cid: int64, m: int64, who: actor_ref }"
-NI = "{ id: string, pub: string, seed: string, addr: string, token: string, typ: int64 }"
-NN = ("{ listen: string, spec: string, sents: string, wl: string, kid: string, ppub: string, ms: uint64, mst: string, "
+NI = "{ id: string, pub: string, hid: int64, addr: string, token: string, typ: int64 }"
+NN = ("{ listen: string, skeys: string, sents: string, wl: string, kid: string, ppub: string, ms: uint64, mst: string, "
       "max: int64, skew: int64, j0: uint64, j1: uint64, back: int64, blim: int64, fail: int64, every: uint64, depth: int64 }")
 NZ = "{ k1: int64, c1: int64, t1: uint64, k2: int64, c2: int64, t2: uint64, k3: int64, c3: int64, t3: uint64 }"
 NT = "{ driven: boolean, ext: actor_ref, draws: string }"
 # the client (C2): example_tempus_clients/silica/lib/bees_tempus_client.part says what each is
-CI = ("{ id: string, pub: string, seed: string, seed2: string, addr: string, token: string, listen: string, spec: string, "
+CI = ("{ id: string, pub: string, hid: int64, addr: string, token: string, listen: string, "
       "wl: string, kid: string, ppub: string, now: int64, skew: int64, count: int64, ms: uint64, mst: string }")
-CS = "{ app: actor_ref, sig: actor_ref, sig2: actor_ref, edge: dangerous_actor_ref, rnd: dangerous_actor_ref, na: int64, c: $CI$ }"
+CS = "{ app: actor_ref, keeper: actor_ref, na: int64, c: $CI$ }"
 # the bridge (T6): src/tempus/bees_tempus_bridge.silica says what each is
 BL = "{ slim: int64, size: int64, rate: int64, ivl: int64, pin: int64, tin: int64, cms: uint64 }"
 BTL = "List[{ id: string, exp: int64, sc: int64, w0: int64, wn: int64, inf: int64 }, mem(normal)]"
 TYPES = {"$BL$": BL, "$BTL$": BTL, "$CI$": CI, "$CS$": CS, "$D$": D, "$L$": L, "$CFG$": CFG, "$NM$": NM, "$E$": E, "$DL$": DL, "$M$": M, "$ML$": ML, "$A$": A, "$AZ$": AZ,
          "$P$": P, "$PL$": PL, "$T5$": T5, "$NC$": NC, "$NV$": NV, "$NS$": NS, "$NB$": NB, "$RQ$": RQ,
          "$NI$": NI, "$NN$": NN, "$NZ$": NZ, "$NT$": NT}
-USES = ["bees_reporter", "bees_atoms", "carrier", "wireframe", "wire_etf", "dangerous_sockets", "dangerous_tcp_carrier",
-        "bees_trust_frame", "bees_tempus_view", "bees_tempus_frame", "bees_tempus_admit", "dangerous_bees_tempus_native",
-        "dangerous_bees_tempus_edge", "dangerous_bees_trust_native", "dangerous_bees_trust_edge",
-        "dangerous_bees_tls_native", "dangerous_bees_tempus_tls", "dangerous_bees_tempus_conn"]
+USES = ["bees_reporter", "bees_atoms", "Carrier", "wireframe", "wire_etf", "dangerous_sockets", "dangerous_tcp_carrier",
+        "bees_trust_frame", "bees_tempus_view", "bees_tempus_frame", "bees_tempus_admit", "bees_tempus_pq",
+        "dangerous_bees_trust_native", "dangerous_bees_trust_edge",
+        "Supervisor", "dangerous_PqcEncrypt", "PqcReady", "bees_pq_link", "dangerous_bees_pq_net", "dangerous_bees_tempus_conn"]
 
 
 def local_types(text):
@@ -137,9 +137,31 @@ def edge(argv):
         more.update(local_types(open(f).read()))
     for f in files + roles:
         text += expand(open(f).read(), f, more) + "\n"
-    with open(out, "w") as f:
-        f.write(text)
+    write_if_changed(out, text)
+    # a test program's argument role (src/tempus_test/tempus_args.role) registers its holder of values by name
+    write_atoms(out, ["tempus_values"] if any(os.path.basename(f) == "tempus_args.role" for f in roles) else [])
     return 0
+
+
+def write_if_changed(path, text):
+    """A file that is already what would be written is left alone, so that a build does not compile it again."""
+    if not os.path.exists(path) or open(path).read() != text:
+        with open(path, "w") as f:
+            f.write(text)
+
+
+# The atoms the TEMPUS link part (src/tempus/bees_tempus_link.part) writes in a root unit: the registered names and the
+# words of PQC_encrypt's requests. They go in a manifest beside the root unit, NAME.atoms, which the build's atom check
+# reads (D30), as tools/bees_trust_gen.py writes one for a TRUST root.
+LINK_ATOMS = ["pqc_session", "pqc_encrypt", "pqc_hasher", "pqc_sha512", "pqc_session_new_identity", "pqc_request", "pqc_done",
+              "pqc_key_store_not_ready", "pqc_key_store_unavailable", "pqc_session_identity", "ck", "none", "found", "lookup",
+              "bees_tempus_pq_new"]
+
+
+def write_atoms(out, more=()):
+    write_if_changed(os.path.splitext(out)[0] + ".atoms",
+                     "# generated by tools/bees_tempus_gen.py: the atoms the TEMPUS link part writes in this root unit\n"
+                     + "".join(a + "\n" for a in LINK_ATOMS + list(more)))
 
 
 def bridge(argv):
@@ -178,9 +200,16 @@ def bridge(argv):
         more.update(local_types(open(f).read()))
     for f in files + roles:
         text += expand(open(f).read(), f, more) + "\n"
-    if not os.path.exists(out) or open(out).read() != text:
-        with open(out, "w") as f:
-            f.write(text)
+    write_if_changed(out, text)
+    # the atoms the root unit writes: those of the TRUST root (tools/bees_trust_gen.py wrote them beside it) and those
+    # of the TEMPUS link part, in one manifest beside the bridge's root unit
+    trust_atoms = os.path.splitext(troot)[0] + ".atoms"
+    have_atoms = [l.strip() for l in open(trust_atoms)] if os.path.exists(trust_atoms) else []
+    have_atoms = [a for a in have_atoms if a and not a.startswith("#")]
+    more_atoms = ["tempus_values"] if any(os.path.basename(f) == "tempus_args.role" for f in roles) else []
+    write_if_changed(os.path.splitext(out)[0] + ".atoms",
+                     "# generated by tools/bees_tempus_gen.py (bridge): the atoms the TRUST link and the TEMPUS link part write in this root unit\n"
+                     + "".join(a + "\n" for a in dict.fromkeys(have_atoms + LINK_ATOMS + more_atoms)))
     return 0
 
 

@@ -19,6 +19,9 @@
 # (the command line tempus-client), which after node A has stopped is run against S and E for the rows of the behaviour
 # list that trials/c5_tempus_swift does not show (trials/c10_tempus_bridge_swift/COVERAGE.md).
 # What a peer cannot see (a node's view, the reason of a refusal) is in the nodes' own outputs (ruling NQ-1).
+# tempus/2 (development-plan/semp-pqnoise.md 14.12): a Silica node's identity is made by a provisioning run in its own
+# directory (nodes/NAME: its key store is there) and its values are arguments (src/tempus_test/tempus_args.role); its
+# peer id is written <s>, <e> or <p> in every output. Files this trial writes while it runs: keys/ and r.token.
 # Swift exists on the Mac only. This trial never skips: without a Swift toolchain or OpenSSL it fails and says so. The
 # runner does not run it on a platform it is not declared for (the file `platforms` of this directory: N/A there), and
 # its goldens are Mac goldens with no Linux twin.
@@ -27,28 +30,25 @@
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(BEES_ROOT)/tools/silica.mk
+include $(BEES_ROOT)/tools/pqc_run.mk
 SWIFT_DIR := $(BEES_ROOT)/example_tempus_clients/swift
 NODES := s e p
 OUTS := s e p a t u r walk client
 .DEFAULT_GOAL := build
-.PHONY: build run integrate record-golden clean tools natives swift-node
+.PHONY: build run integrate record-golden clean tools swift-node
 # this trial never skips: a machine without Swift or without OpenSSL fails here and says what is missing
 tools:
 	@command -v swift > /dev/null 2>&1 || { echo "FAIL: [c8_tempus_node_swift] no Swift toolchain (swift) is installed or on PATH; this trial needs one (example_tempus_clients/swift/README.md says what to install)"; exit 1; }
-	@[ -n "$(firstword $(foreach p,$(PLATFORM_OPENSSL_DIRS),$(wildcard $(p)/include/openssl/ssl.h)))$(OPENSSL_PREFIX)" ] || { echo "FAIL: [c8_tempus_node_swift] no OpenSSL found; this trial needs OpenSSL 4.1.0 or later (example_tempus_clients/swift/README.md says what to install)"; exit 1; }
-natives:
-	@out=$$($(MAKE) --no-print-directory -C "$(BEES_ROOT)/native" tempus tls 2>&1); rc=$$?; \
-	[ -z "$$out" ] || printf '%s\n' "$$out" | grep -v '^ar \|^cc \|^mkdir ' ; \
-	if [ "$$rc" != 0 ]; then echo "FAIL: [c8_tempus_node_swift] needs the TEMPUS native edge and the TLS engine (make -C native tempus tls; OpenSSL 4.1.0 or later)"; exit 1; fi
+	@[ -n "$(firstword $(foreach p,$(PLATFORM_OPENSSL_DIRS),$(wildcard $(p)/include/openssl/evp.h)))$(OPENSSL_PREFIX)" ] || { echo "FAIL: [c8_tempus_node_swift] no OpenSSL found; this trial needs OpenSSL with ML-KEM-1024 and ML-DSA-87 (3.5 or later; example_tempus_clients/swift/README.md says what to install)"; exit 1; }
+	@python3 -c "from cryptography.hazmat.primitives.asymmetric import mlkem, mldsa" 2> /dev/null || { echo "FAIL: [c8_tempus_node_swift] the trial's own peers need Python 3 with the cryptography package, 50.0.2 or later (ML-KEM-1024 and ML-DSA-87)"; exit 1; }
 # the Swift extension, its unit tests (the frames against trials/t2_tempus_frames; the clock, the configuration and
 # admission against the recorded outputs of the BEES trials) and the comparison of its stores with the Python models
 swift-node: tools
 	@$(MAKE) --no-print-directory -C "$(SWIFT_DIR)" test
-build: tools natives swift-node
-	@python3 "$(BEES_ROOT)/tools/bees_tempus_certs.py" check > /dev/null || { echo "FAIL: [c8_tempus_node_swift] the TEMPUS certificates are not what tools/bees_tempus_certs.py writes"; exit 1; }
+build: tools swift-node
 	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" build SILICA_COMPILER="$(SILICA_COMPILER)" || exit 1; done
 run: build
-	@cd "$(HERE)" && python3 walk.py . "$(SWIFT_DIR)/.build/debug" || exit 1; \
+	@cd "$(HERE)" && $(PQC_TPM_RUN) python3 walk.py . "$(SWIFT_DIR)/.build/debug" || exit 1; \
 	for n in $(NODES); do cp "nodes/$$n/dangerous_$$n.sout" "$$n.sout"; done; \
 	python3 "$(BEES_ROOT)/tools/bees_tempus_reports.py" s.sout e.sout p.sout a.sout t.sout u.sout r.sout
 integrate: run
@@ -60,4 +60,4 @@ integrate: run
 record-golden: run
 	@cd "$(HERE)" && for o in $(OUTS); do cp "$$o.sout" "$$o$(GOLD_SUFFIX).scout"; done; echo "[c8_tempus_node_swift] goldens recorded"
 clean:
-	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" clean; done; cd "$(HERE)" && rm -f s.sout e.sout p.sout a.sout t.sout u.sout r.sout walk.sout client.sout r.seed r.token .integrate_counts
+	@for n in $(NODES); do $(MAKE) --no-print-directory -C "$(HERE)/nodes/$$n" clean; done; cd "$(HERE)" && rm -rf keys && rm -f s.sout e.sout p.sout a.sout t.sout u.sout r.sout walk.sout client.sout r.seed r.token .integrate_counts

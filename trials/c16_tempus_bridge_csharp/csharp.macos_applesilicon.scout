@@ -23,25 +23,27 @@
 21 twenty calls of one edge, R, within the hour: each answered
 22 the twenty-first: the rate bound: closed, no reply
 23 another edge is served: result 5, req_id n3
-== C. the whitelist rule for a bridge's certificate, both ways (rows 11, 12, 26)
-24 a client whose whitelist is empty refuses B1 before any request: refused at=advert reason="a tempus_bridge whose certificate is not in the tempus whitelist"
-25 the same when it lists only B2's certificate: refused at=advert reason="a tempus_bridge whose certificate is not in the tempus whitelist"
-26 a client that lists B1's certificate is answered: a sample of B1's bridge store: (empty)
-27 this client with a bridge token, under a certificate B1 does not list: closed, no reply
-28 with an edge token, under a certificate B1 lists (x4): closed, no reply
-29 with a bridge token under that certificate, admitted: a call, which the bridge permits to edges only: closed, no reply
+== C. the whitelist rule for a bridge's peer id, both ways, and a bridge dialed with a key that is not its own (rows 11, 12, 26)
+24 a client whose whitelist is empty refuses B1 before any request: refused at=advert reason="a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist"
+25 the same when it lists only B2's peer id: refused at=advert reason="a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist"
+26 a client that lists B1's peer id is answered: a sample of B1's bridge store: (empty)
+27 this client with a bridge token, under a key whose peer id B1 does not list: closed, no reply
+28 with an edge token, under a key whose peer id B1 lists (x4): closed, no reply
+29 with a bridge token under that key, admitted: a call, which the bridge permits to edges only: closed, no reply
+30 B1's address dialed with B2's key: no session, and nothing of the request is sent: handshake_failed at=handshake
+31 B1 dialed with its own key again: result 5, req_id w4
 == D. an application finds a bridge in a store and calls it (rows 29, 30)
-30 a bridge peer shuffles B2's entry into B1's bridge store; an edge samples that store (every entry of the reply verified): 9200d299@1
-31 the edge dials the address of the entry it was given and calls demo:add/2 there: result 42, req_id d1
-32 B2's bridge store holds B1: e4188f0a@1
+32 a bridge peer shuffles B2's entry into B1's bridge store; an edge samples that store (every entry of the reply verified): <b2>@1
+33 the edge dials the address of the entry it was given, with the key of that entry, and calls demo:add/2 there: result 42, req_id d1
+34 B2's bridge store holds B1: <b1>@1
 == E. what a client sees when the TRUST side refuses or cannot be reached (design 17.7, row 33)
-33 three calls of demo:bad/0 on B1, which sends on a call T does not permit: T quarantines B1: each closed, no reply
-34 then demo:onward/2 on B1: T refuses the quarantined bridge: closed, no reply
-35 B1 itself still answers what needs no TRUST node: result 5, req_id t5
-36 and B2 still reaches T: result 42, req_id t6
-37 T is stopped: demo:onward/2 on B2: closed, no reply
-38 B2 itself still answers: result 5, req_id t8
-39 B1 is stopped: a call to it: unreachable at=tls
-40 a tick of B2's bridge store, whose only entry is B1: the shuffle fails and B1 is forgotten; the store: (empty)
-[c16_tempus_bridge_csharp] every step passed (40 steps)
+35 three calls of demo:bad/0 on B1, which sends on a call T does not permit: T quarantines B1: each closed, no reply
+36 then demo:onward/2 on B1: T refuses the quarantined bridge: closed, no reply
+37 B1 itself still answers what needs no TRUST node: result 5, req_id t5
+38 and B2 still reaches T: result 42, req_id t6
+39 T is stopped: demo:onward/2 on B2: closed, no reply
+40 B2 itself still answers: result 5, req_id t8
+41 B1 is stopped: a call to it: unreachable at=handshake
+42 a tick of B2's bridge store, whose only entry is B1: the shuffle fails and B1 is forgotten; the store: (empty)
+[c16_tempus_bridge_csharp] every step passed (42 steps)
 exit=0

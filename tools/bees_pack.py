@@ -76,7 +76,7 @@ BEAM = [
 ]
 
 TRUST = [
-    ("net", 20, "once", [S("listen_address", 0, 255), S("listener", 0, 280), B("plaintext_test_only"), I("port", 0, PORT)]),
+    ("net", 20, "once", [S("listen_address", 0, 255), S("listener", 0, 280), I("port", 0, PORT)]),
     ("limits", 21, "once", [I("args_len_max", 1, CEILING), I("frame_size_max", 1, CEILING), I("suspicion_limit", 0, MS),
                             I("term_depth_max", 1, 65535)]),
     ("time", 22, "once", [M("call_timeout_ms", MS), M("connect_stagger_ms", MS), M("connect_timeout_ms", MS),
@@ -86,10 +86,12 @@ TRUST = [
                            S("whitelist_default_spec", 1, 16)]),
     ("session", 24, "once", [M("idle_ms", MS), M("max_age_ms", MS), I("max_inflight", 0, MS),
                              ("more", "rec", 0, 0, [M("drain_ms", MS), I("max_calls", 0, MS)])]),
-    ("tls", 25, "once", [S("ca_pem", 0, 65536), S("cert_pem", 0, 65536), ("key_pem", "secret", 0, 65536), S("self_fp", 0, 128)]),
-    ("peer", 26, "many", [S("cert", 0, 255), B("classical"), S("fp", 128, 128),
+    # the node's own identity: its handle in PQC_encrypt's key store and its fingerprint. No secret is in a store: the
+    # identity's secret never leaves PQC_encrypt (roadmap D60; TRUST has no certificate and no TLS)
+    ("identity", 25, "once", [S("fp", 128, 128), I("id", 1, CEILING)]),
+    ("peer", 26, "many", [S("fp", 128, 128), S("key", 1568, 1568), S("name", 1, 255),
                           ("spec", "rec", 0, 0, [S("all", 1, 8), ("perms", "list", 0, 4096, [I("a", -1, 255), S("f", 0, 255), S("m", 1, 255)])])]),
-    ("pin", 27, "many", [S("addr", 3, 280), S("fp", 0, 128)]),
+    ("pin", 27, "many", [S("addr", 3, 280), S("fp", 128, 128), S("key", 1568, 1568)]),
 ]
 
 # cross-field rules the Silica reader repeats (bees-config-file.md section 4 rule 6): (mode, group, lower field, upper field)
@@ -188,18 +190,26 @@ def beam_records(conf):
 def trust_records(conf):
     t, node = conf["trust"], conf["node"]
     s = t["session"]
-    tls = {"cert_pem": b"", "key_pem": b"", "ca_pem": b"", "self_fp": t.get("self_fp") or ""}
-    if t["tls"]:
-        for (opt, key), path in t["tls_paths"].items():
-            if opt != "tls_opts":
-                continue
-            field = {"certfile": "cert_pem", "keyfile": "key_pem", "cacertfile": "ca_pem"}.get(key)
-            if field:
-                tls[field] = _read(path, f"trust.tls_opts.{key}")
+    recs = [(2, {"name": node["name"], "creation": node["creation"]}),
+            (10, {"listen_address": b["listen_address"] or "", "listen_port": b["link_port"] if b["listens"] else 0,
+                  "listener": b["listener_address"] if b["listens"] else "",
+                  "epmd": {"mode": b["epmd"], "port": b["epmd_port"]}}),
+            (11, {"frame_max": b["frame_max"], "io_ms": b["io_ms"], "open_ms": b["open_ms"], "tick_ms": b["tick_ms"]}),
+            (12, {"auth": b["auth"], "transport": b["transport"], "cookie": cookie,
+                  "redial": {"on": bool(b["redial"]), "initial_ms": b["redial_initial_ms"], "max_ms": b["redial_max_ms"]}})]
+    for link in b["links"]:
+        recs.append((13, {"name": link["name"], "host": link["host"] or "", "address": link["address"] or "",
+                          "how": {"dials": bool(link["dials"]), "by_epmd": bool(link["by_epmd"]), "port": link["port"] or 0,
+                                  "resolve": bool(link["resolve"])}}))
+    return recs
+
+
+def trust_records(conf):
+    t, node = conf["trust"], conf["node"]
+    s = t["session"]
     recs = [(2, {"name": node["name"], "creation": node["creation"]}),
             (20, {"listen_address": t["listen_address"] or "", "port": t["port"],
-                  "listener": f'{t["listen_prefix"]}{t["port"]}' if t["listen_address"] else "",
-                  "plaintext_test_only": bool(t["plaintext_test_only"])}),
+                  "listener": f'{t["listen_prefix"]}{t["port"]}' if t["listen_address"] else ""}),
             (21, {"frame_size_max": t["frame_eff"], "args_len_max": t["args_eff"], "term_depth_max": t["term_depth_max"],
                   "suspicion_limit": t["suspicion_limit"]}),
             (22, {"call_timeout_ms": t["call_timeout_ms"], "connect_timeout_ms": t["connect_timeout_ms"],
@@ -210,12 +220,13 @@ def trust_records(conf):
                   "whitelist_default_spec": t["whitelist_default_spec"], "whitelist_autoload": bool(t["whitelist_autoload"])}),
             (24, {"max_inflight": s["max_inflight"], "max_age_ms": s["max_age_ms"], "idle_ms": s["idle_ms"],
                   "more": {"max_calls": s["max_calls"], "drain_ms": s["drain_ms"]}}),
-            (25, tls)]
-    classical = t.get("peer_classical") or []
-    for i, (cert, fp, spec) in enumerate(t.get("peers") or []):
-        recs.append((26, {"cert": cert, "fp": fp, "classical": bool(classical[i]) if i < len(classical) else False, "spec": _spec(spec)}))
-    for addr, fp in t.get("servers") or []:
-        recs.append((27, {"addr": addr, "fp": fp}))
+            (25, {"fp": t["identity_fingerprint"], "id": t["identity_handle"]})]
+    keys = t.get("peer_keys") or []
+    for i, (name, fp, spec) in enumerate(t.get("peers") or []):
+        recs.append((26, {"fp": fp, "key": keys[i], "name": name, "spec": _spec(spec)}))
+    skeys = t.get("server_keys") or []
+    for i, (addr, fp) in enumerate(t.get("servers") or []):
+        recs.append((27, {"addr": addr, "fp": fp, "key": skeys[i]}))
     return recs
 
 

@@ -17,13 +17,13 @@ fn rep(ch: u8, n: usize) -> Vec<u8> {
 }
 
 fn tok(kid: &str, sub: &[u8], typ: &str, nbf: i64, exp: i64) -> Vec<u8> {
-    let mut t = rep(b'S', 64);
+    let mut t = rep(b'S', 4627);
     t.extend(token_payload(kid.as_bytes(), sub, typ, nbf, exp).unwrap());
     t
 }
 
 fn token() -> Vec<u8> {
-    tok("k1", &rep(b'p', 32), "tempus_edge", 1000, 2000)
+    tok("k1", &rep(b'p', 1568), "tempus_edge", 1000, 2000)
 }
 
 fn desc(id: Vec<u8>, public_key: Vec<u8>, addr: &str, token: Vec<u8>) -> Descriptor {
@@ -31,7 +31,7 @@ fn desc(id: Vec<u8>, public_key: Vec<u8>, addr: &str, token: Vec<u8>) -> Descrip
 }
 
 fn plain(id: Vec<u8>) -> Descriptor {
-    desc(id, rep(b'p', 32), ADDR, token())
+    desc(id, rep(b'p', 1568), ADDR, token())
 }
 
 fn peer(ch: u8, age: i64) -> Entry {
@@ -43,11 +43,9 @@ fn built() -> BTreeMap<&'static str, Vec<u8>> {
     let mut four = vec![peer(b'D', 1)];
     four.extend(three.clone());
     let one = |d: Descriptor| shuffle("tempus_edge", &[Entry { age: 0, d }]).unwrap();
-    let p = rep(b'p', 32);
+    let p = rep(b'p', 1568);
     let mut m = BTreeMap::new();
     m.insert("advert", advert(&plain(rep(b'A', 64))).unwrap());
-    m.insert("pop_challenge", challenge(&rep(b'N', 32)).unwrap());
-    m.insert("pop_response", response(&rep(b'G', 64)).unwrap());
     m.insert("key_rotated", key_rotated(b"k2").unwrap());
     m.insert("shuffle", shuffle("tempus_edge", &three).unwrap());
     m.insert("shuffle_reply", shuffle_reply("tempus_bridge", &[]).unwrap());
@@ -55,25 +53,40 @@ fn built() -> BTreeMap<&'static str, Vec<u8>> {
     m.insert("sample_reply", sample_reply("tempus_sentinel", &[peer(b'B', 7)]).unwrap());
     m.insert("done", done().unwrap());
     m.insert("token", token());
-    m.insert("token of a bridge", tok("producer-key-2026", &rep(b'q', 32), "tempus_bridge", 0, 1763424300));
+    m.insert("token of a bridge", tok("producer-key-2026", &rep(b'q', 1568), "tempus_bridge", 0, 1763424300));
     m.insert("token whose exp is not after nbf", tok("k1", &p, "tempus_edge", 2000, 2000));
-    m.insert("token with a 31-byte sub", tok("k1", &rep(b'p', 31), "tempus_edge", 1000, 2000));
+    m.insert("token with a 1567-byte sub", tok("k1", &rep(b'p', 1567), "tempus_edge", 1000, 2000));
     m.insert("token with an empty kid", tok("", &p, "tempus_edge", 1000, 2000));
     m.insert("token with a 65-byte kid", tok(&"k".repeat(65), &p, "tempus_edge", 1000, 2000));
     m.insert("shuffle of four entries, shuffle length three", shuffle("tempus_edge", &four).unwrap());
     m.insert("entry of age 65536", shuffle("tempus_edge", &[peer(b'A', 65536)]).unwrap());
     m.insert("entry with a 63-byte id", one(plain(rep(b'A', 63))));
-    m.insert("entry with a 31-byte pub", one(desc(rep(b'A', 64), rep(b'p', 31), ADDR, token())));
+    m.insert("entry with a 1567-byte pub", one(desc(rep(b'A', 64), rep(b'p', 1567), ADDR, token())));
     m.insert("entry with a 2-byte addr", one(desc(rep(b'A', 64), p.clone(), "a:", token())));
     m.insert("entry with a 262-byte addr", one(desc(rep(b'A', 64), p.clone(), &"a".repeat(262), token())));
-    m.insert("entry with a 64-byte token", one(desc(rep(b'A', 64), p.clone(), ADDR, rep(b'S', 64))));
+    m.insert("entry with a 4627-byte token", one(desc(rep(b'A', 64), p.clone(), ADDR, rep(b'S', 4627))));
     m.insert("advert with a 65-byte id", advert(&plain(rep(b'A', 65))).unwrap());
     m.insert("sample of 0", sample("tempus_edge", 0).unwrap());
     m.insert("sample of 4, shuffle length three", sample("tempus_edge", 4).unwrap());
-    m.insert("nonce of 31 bytes", challenge(&rep(b'N', 31)).unwrap());
-    m.insert("sig of 65 bytes", response(&rep(b'G', 65)).unwrap());
     m.insert("kid of no bytes", key_rotated(b"").unwrap());
     m
+}
+
+/// The bytes of a `hex` line of the trial: hex digits, with a run of 8 or more equal bytes written [N*HH]
+/// (trials/t2_tempus_frames/frames.silica).
+fn unrun(h: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = h;
+    while let Some(open) = rest.find('[') {
+        out.extend(unhex(&rest[..open]).expect("hex digits before a run"));
+        let close = open + rest[open..].find(']').expect("a run ends");
+        let (n, byte) = rest[open + 1..close].split_once('*').expect("a run is N*HH");
+        let byte = unhex(byte).expect("the byte of a run");
+        out.extend(std::iter::repeat(byte[0]).take(n.parse().expect("the length of a run")));
+        rest = &rest[close + 1..];
+    }
+    out.extend(unhex(rest).expect("hex digits"));
+    out
 }
 
 /// name -> (the bytes, the Silica reader's text) from one output of the trial
@@ -81,7 +94,7 @@ fn parse(text: &str) -> BTreeMap<String, (Vec<u8>, String)> {
     let (mut hexes, mut reads) = (BTreeMap::new(), BTreeMap::new());
     for line in text.lines() {
         if let Some((name, h)) = line.split_once(" hex ") {
-            hexes.insert(name.to_string(), unhex(h).unwrap_or_default());
+            hexes.insert(name.to_string(), unrun(h));
         } else if let Some(name) = line.strip_suffix(" hex") {
             hexes.insert(name.to_string(), Vec::new());
         } else if let Some((name, r)) = line.split_once(" read: ") {
@@ -103,7 +116,7 @@ fn the_frames_of_the_silica_frame_unit() {
     let test_only = "the library refuses it (unknown kind)";
     for (name, text) in goldens("t2_tempus_frames", "frames") {
         let seen = parse(&text);
-        assert!(seen.len() >= 44, "{}: {} frames and tokens", name, seen.len());
+        assert!(seen.len() >= 42, "{}: {} frames and tokens", name, seen.len());
         // the same bytes from the same inputs
         for (what, data) in built() {
             let theirs = seen.get(what).unwrap_or_else(|| panic!("{}: no line for {}", name, what));
@@ -134,8 +147,15 @@ fn the_frames_of_the_silica_frame_unit() {
             other => panic!("{}: the shuffle is read: {:?}", name, other),
         }
         let t = read_token(&seen["token"].0).expect("the token is read");
-        assert_eq!((t.fields.kid.as_slice(), t.fields.typ.as_str(), t.fields.nbf, t.fields.exp, t.payload.len()), (&b"k1"[..], "tempus_edge", 1000, 2000, 98));
-        assert!(seen["token"].1.contains("kid k1 sub pppp/32 typ 1 nbf 1000 exp 2000 payload of 98 bytes"), "{}: Silica read the same token", name);
+        assert_eq!((t.fields.kid.as_slice(), t.fields.typ.as_str(), t.fields.nbf, t.fields.exp, t.payload.len()), (&b"k1"[..], "tempus_edge", 1000, 2000, 1634));
+        assert_eq!(t.sig.len(), 4627);
+        assert!(seen["token"].1.contains("kid k1 sub pppp/1568 typ 1 nbf 1000 exp 2000 payload of 1634 bytes"), "{}: Silica read the same token", name);
+        // the two frames tempus/1 had for a proof of possession are refused by both readers, and a node holds no atom of them
+        for gone in ["a pop_challenge of tempus/1", "a pop_response of tempus/1"] {
+            assert!(seen[gone].1.contains("refused"), "{}: {}", name, gone);
+            assert!(read_body(&seen[gone].0, 3).is_err(), "{}: {}", name, gone);
+            assert_eq!(body_kind(&seen[gone].0), Err("unknown_atom".to_string()), "{}: {}", name, gone);
+        }
     }
 }
 
@@ -172,7 +192,7 @@ fn trusts_frames_are_the_bytes_the_python_extension_writes() {
     assert_eq!(result_value(&f, b"1"), Ok(&Term::Int(42)));
     assert_eq!(result_value(&f, b"2").unwrap_err().0, "the result is not for this call's req_id");
     assert_eq!(result_value(&Frame::Done, b"1").unwrap_err().0, "done where result was due");
-    assert_eq!(read_body(&result, 3).unwrap_err().0, "unknown kind", "a result is no tempus/1 kind for the strict reader");
+    assert_eq!(read_body(&result, 3).unwrap_err().0, "unknown kind", "a result is no tempus/2 kind for the strict reader");
     assert!(call_frame("call", &rep(b'r', 17), "m", "f", &[]).is_err(), "a request id above 16 bytes is not written");
     assert!(call_frame("call", b"", "m", "f", &[]).is_err());
     assert!(call_frame("tick", b"1", "m", "f", &[]).is_err());
@@ -243,7 +263,7 @@ fn the_nodes_walk_frame_by_frame() {
     assert_eq!(kind("8374000000017701746c000000016c000000016c000000016c000000016c000000016c0000000161016a6a6a6a6a6a"), refused("too_deep"), "nesting 7");
     assert_eq!(kind("837400000001770174770474696d65"), refused("unknown_atom"), "a t that names an atom no node holds");
     assert_eq!(kind("837400000001770174770a7a7a7a7a7a7a7a7a7a"), refused("truncated"), "an atom that runs past the body");
-    // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/1's
+    // #{t => sample, store => tempus_edge, n => 2.0}: it passes the walk and is a sample; its decoder reads tempus/2's
     // subset only and refuses the float as bad_tag, the word the node then writes (as the Python node does)
     let sample_float = unhex("837400000003770174770673616d706c65770573746f7265770b74656d7075735f6564676577016e464000000000000000").unwrap();
     assert_eq!(tempus::node::admit::structure_reason(&sample_float), "", "a sample whose n is a float passes the walk");

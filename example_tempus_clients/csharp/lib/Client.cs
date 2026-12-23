@@ -1,14 +1,18 @@
 // A usable example, to be used carefully. See README.md in the directory above.
 //
-// The client half: an ordinary TEMPUS peer over TCP and mutual TLS 1.3, in both positions. Client.Dial connects, is
-// admitted, sends ONE request and reads its reply. Listener accepts, is admitted, reads one request and answers it.
-// What happened on a connection is an Outcome, a plain value; nothing a peer does throws.
+// The client half: an ordinary TEMPUS peer over TCP and a PQNoise session (PqNoise.cs), in both positions.
+// Client.Dial connects to a peer whose public key the caller knows, is admitted, sends ONE request and reads and
+// checks its one reply. Listener accepts, is admitted, reads one request and answers it. What happened on a
+// connection is an Outcome, a plain value; nothing a peer does throws.
 //
-// Each connection offers and accepts exactly: TLS 1.3; the key exchange group X25519MLKEM768; the cipher suites
-// TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256; the signature algorithm ed25519; the application protocol
-// tempus/1; a certificate from both sides. No authority is consulted: after the handshake the peer's certificate must
-// have an Ed25519 key and be self-signed, and admission then binds the certificate's key to the peer's advert, token
-// and proof of possession.
+// WHAT A DIALER MUST KNOW. A tempus/2 connection is dialed to a KEY: the handshake cannot begin without the 1568-byte
+// public key of the peer, and it succeeds only with the holder of that key. An address alone reaches nobody. A
+// sentinel's key comes from the application's configuration; every other peer's from its descriptor (Pub).
+//
+// WHAT A LISTENER LEARNS. The dialer's key, inside the handshake's first message. It is a claim until the dialer's
+// first sealed message opens: the listener reads that message before it treats the key as the peer's, and before it
+// sends anything. Any holder of an ML-KEM-1024 key can complete a handshake with a listener; admission then binds the
+// key of the handshake to the peer's advert and token, and decides who is served.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -26,14 +30,16 @@ namespace Bees.Tempus
     ///
     /// What    "reply"        dialing: the reply arrived and passed every check (Body, Bytes)
     ///         "served"       listening: the peer was admitted and its request read; Sent says what went back: "reply" or "close"
-    ///         "key_rotated"  the peer answered this side's advert with key_rotated; Kid is the kid it named
+    ///         "key_rotated"  the peer answered this side's advert with key_rotated, where its reply (dialing) or its
+    ///                        request (listening) was due; Kid is the kid it named
     ///         "refused"      THIS side refused the peer or a frame of it; Reason says why ("key_rotated": this side sent that frame)
     ///         "closed"       the connection closed before the exchange was complete. This is all a refusal by the peer
     ///                        shows. It is also the ordinary end of a cast, which has no reply.
     ///         "timeout"      nothing came within the time allowed for the whole connection
-    ///         "tls_failed"   no tempus/1 TLS connection: the handshake failed, or a TLS alert came before any frame
-    ///         "unreachable"  dialing: no TCP connection
-    /// Stage   where it ended: "tls", "advert", "challenge", "response", "request", "reply", "done"
+    ///         "handshake_failed"  no tempus/2 session: the PQNoise handshake failed (dialing: the peer is not the
+    ///                        holder of the key dialed), or a sealed message did not open before any frame
+    ///         "unreachable"  dialing: no TCP connection, or a key that is not 1568 bytes (nothing is dialed then)
+    /// Stage   where it ended: "handshake", "advert", "request", "reply", "done"
     /// Advert  the peer's descriptor, once its advert was read (also when the peer was then refused)
     /// Typ     the type in the peer's token, once the advert verified
     /// </summary>
@@ -117,7 +123,7 @@ namespace Bees.Tempus
         }
         /// <summary>
         /// Asks a bridge to run a function and return its value. With the profile Tempus (the default) the arguments
-        /// are terms of tempus/1's subset, written as the Python example writes them; with Trust (or Term, which here
+        /// are terms of tempus/2's subset, written as the Python example writes them; with Trust (or Term, which here
         /// means the same: a TRUST frame is never written in the full Term profile) they may be any term of TRUST's
         /// subset (tuples, floats, integers of up to 255 bytes, maps with any keys, ...), written as term_to_binary
         /// writes them (Frames.TermRequestFrame). The result's value is read in the Trust profile either way.
@@ -183,7 +189,7 @@ namespace Bees.Tempus
                 {
                     case Stop.Oversize: return End("refused", stage, "a frame above the ceiling");
                     case Stop.Timeout: return End("timeout", stage);
-                    case Stop.TlsFailed: return End("tls_failed", stage, Conn.Why);
+                    case Stop.Failed: return End("handshake_failed", stage, Conn.Why);
                     default: return End("closed", stage);
                 }
             }
@@ -202,50 +208,44 @@ namespace Bees.Tempus
             return body;
         }
 
-        /// After the handshake: what was negotiated, and the peer's certificate. Refused(reason) otherwise.
-        static Certificate TlsChecks(Conn conn)
-        {
-            if (conn.TlsVersion != Tls.Version) throw new Refused("the TLS version is not 1.3");
-            if (!Tls.Suites.Split(':').Contains(conn.SuiteName)) throw new Refused("the cipher suite is not one of tempus/1");
-            if (!string.Equals(conn.GroupName, Tls.Group, StringComparison.OrdinalIgnoreCase)) throw new Refused("the key exchange group is not X25519MLKEM768");
-            if (conn.SelectedAlpn != Tls.Alpn) throw new Refused("the ALPN protocol is not tempus/1");
-            var cert = conn.PeerCertificate();
-            if (cert == null) throw new Refused("the peer presented no certificate");
-            cert.TempusKey();
-            return cert;
-        }
-
-        // Admission, the same at both ends (design sections 4 and 5): this side's advert at once; the peer's advert,
-        // checked; this side's challenge; the peer's challenge, answered; the peer's response, verified. null when both
-        // directions passed, else the Outcome.
+        // Admission, the same at both ends (writing-a-tempus-client.md section 6): this side's advert at once (a
+        // dialer's is the first sealed message of the session; a listener has read that message by now, see
+        // Conn.Respond); the peer's advert, checked against the key of the handshake. There is no challenge and no
+        // response: the session is the proof of possession. null when the peer is admitted, else the Outcome.
+        // A peer that refuses THIS side's token under another kid says so with a key_rotated frame where its next
+        // frame is read: a dialer reads it in place of the reply, a listener in place of the request.
         // claim: the advert to send in place of this side's own (DialWithAdvert, TEST ONLY); null sends its own.
-        static Outcome Admit(Link link, Identity me, Verifier verifier, Certificate certificate, int shuffleLength, Descriptor claim = null)
+        static Outcome Admit(Link link, Identity me, Verifier verifier, int shuffleLength, Descriptor claim = null)
         {
             var conn = link.Conn;
-            var nonce = Crypto.RandomBytes(32);
-            if (nonce == null) return link.End("closed", "advert", "internal error: no random bytes");
             conn.Send(Frames.Frame(Frames.Advert(claim ?? me.Descriptor())));
             var first = Next(link, "advert", shuffleLength, out Outcome ended, "advert");
             if (first == null) return ended;
             var theirs = ((Body.Advert)first).D;
             link.Advert = theirs;
-            try { link.Typ = verifier.CheckPeer(theirs, certificate).Typ; }
+            try { link.Typ = verifier.CheckPeer(theirs, conn.PeerKey).Typ; }
             catch (Refused e)
             {
-                // the one exception to silence: a token under another kid is answered with one key_rotated frame, then the close
-                if (e.Why == "key_rotated") conn.Send(Frames.Frame(Frames.KeyRotated(verifier.Kid)));
+                // the one exception to silence: a token under another kid is answered with one key_rotated frame; what the
+                // peer still sends is then read and dropped until it closes, so that a reset cannot destroy the frame
+                if (e.Why == "key_rotated")
+                {
+                    conn.Send(Frames.Frame(Frames.KeyRotated(verifier.Kid)));
+                    conn.Drain();
+                }
                 return link.End("refused", "advert", e.Why);
             }
-            conn.Send(Frames.Frame(Frames.Challenge(nonce)));
-            var second = Next(link, "challenge", shuffleLength, out ended, "pop_challenge", "key_rotated");
-            if (second == null) return ended;
-            if (second is Body.KeyRotated kr) return link.End("key_rotated", "challenge", kid: kr.Kid);
-            conn.Send(Frames.Frame(Frames.Response(me.Prove(((Body.Challenge)second).Nonce))));
-            var third = Next(link, "response", shuffleLength, out ended, "pop_response");
-            if (third == null) return ended;
-            try { verifier.CheckProof(theirs.Pub, nonce, theirs.Token, ((Body.Response)third).Sig); }
-            catch (Refused e) { return link.End("refused", "response", e.Why); }
             return null;
+        }
+
+        // The handshake's end as an Outcome; null when the session exists and the peer's key is proved.
+        static Outcome Opened(Conn conn, Stop stop)
+        {
+            if (stop == Stop.None) return null;
+            string why = conn.Why;
+            conn.Close();
+            if (stop == Stop.Timeout) return new Outcome("timeout", "handshake");
+            return new Outcome("handshake_failed", "handshake", stop == Stop.Failed ? why : "closed during the handshake");
         }
 
         static void CheckEntries(Body b, string kind, string store, int most, Verifier verifier)
@@ -284,7 +284,7 @@ namespace Bees.Tempus
             try
             {
                 var task = socket.ConnectAsync(ep);
-                long left = deadline - Tls.NowMs();
+                long left = deadline - Wire.NowMs();
                 bool done;
                 try { done = left > 0 && task.Wait(TimeSpan.FromMilliseconds(left)); }
                 catch (AggregateException) { socket.Close(); return null; }
@@ -295,67 +295,58 @@ namespace Bees.Tempus
         }
 
         /// <summary>
-        /// Connect to the TEMPUS peer at "host:port", be admitted, send ONE request and read its reply. The reply must
-        /// be the one the request calls for: a sample_reply or shuffle_reply for the same store, whose every entry
-        /// verifies for that store, or a result with the request's req_id. A cast has no reply: its ordinary end is
-        /// "closed" at stage "reply". ArgumentException for a request this client cannot make; nothing is sent then.
-        /// expect is the peer id (64 bytes) the caller means to reach. When the admitted peer's id differs, the
-        /// connection closes after admission and before the request is sent: "refused" at "advert", "not the expected
-        /// peer" (the outcome's Advert still says who answered). An id that is not 64 bytes is refused before anything
-        /// is dialed: "unreachable" at "tls". null checks nothing.
+        /// Connect to the TEMPUS peer at "host:port" whose public key is key (1568 bytes: a sentinel's from the
+        /// configuration, any other peer's from its descriptor), be admitted, send ONE request and read its reply. The
+        /// reply must be the one the request calls for: a sample_reply or shuffle_reply for the same store, whose every
+        /// entry verifies for that store, or a result with the request's req_id. A cast has no reply: its ordinary end
+        /// is "closed" at stage "reply". ArgumentException for a request this client cannot make; nothing is sent then.
+        /// Only the holder of key can complete the handshake, so the peer reached is the peer meant: its id is the
+        /// SHA-512 of key. A key that is not 1568 bytes is refused before anything is dialed: "unreachable" at
+        /// "handshake".
         /// </summary>
-        public static Outcome Dial(string addr, Identity me, Verifier verifier, Request request, Settings settings, byte[] expect = null) =>
-            DialAs(addr, me, null, verifier, request, settings, expect);
+        public static Outcome Dial(string addr, byte[] key, Identity me, Verifier verifier, Request request, Settings settings) =>
+            DialAs(addr, key, me, null, verifier, request, settings);
 
         /// <summary>
-        /// TEST ONLY: Dial under me's key and certificate, sending advert in place of me's own advert: a peer that claims
-        /// an id, a key or a token that is not its own. A node refuses such a peer at admission (an id that is not the
-        /// SHA-512 of pub, a pub that is not the key of the peer's TLS certificate); this exists so that a test can show
-        /// it. A client never sends an advert that is not its own.
+        /// TEST ONLY: Dial under me's key, sending advert in place of me's own advert: a peer that claims an id, a key
+        /// or a token that is not its own. A node refuses such a peer at admission (an id that is not the SHA-512 of
+        /// pub, a pub that is not the key of the handshake); this exists so that a test can show it. A client never
+        /// sends an advert that is not its own.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        public static Outcome DialWithAdvert(string addr, Identity me, Descriptor advert, Verifier verifier, Request request, Settings settings) =>
-            DialAs(addr, me, advert ?? throw new ArgumentNullException(nameof(advert)), verifier, request, settings);
+        public static Outcome DialWithAdvert(string addr, byte[] key, Identity me, Descriptor advert, Verifier verifier, Request request, Settings settings) =>
+            DialAs(addr, key, me, advert ?? throw new ArgumentNullException(nameof(advert)), verifier, request, settings);
 
-        static Outcome DialAs(string addr, Identity me, Descriptor claim, Verifier verifier, Request request, Settings settings, byte[] expect = null)
+        static Outcome DialAs(string addr, byte[] key, Identity me, Descriptor claim, Verifier verifier, Request request, Settings settings)
         {
-            if (expect != null && expect.Length != 64) return new Outcome("unreachable", "tls", "the expected peer id is not 64 bytes");
+            if (key == null || key.Length != Crypto.PubBytes) return new Outcome("unreachable", "handshake", "the peer's key is not 1568 bytes");
             // built before anything is sent: a request this client cannot make is the caller's fault
             if (request is Request.Sample rs && (rs.N < 1 || rs.N > settings.ShuffleLength)) throw new ArgumentException("n is 1 to the shuffle length");
             if (request is Request.Shuffle rsh && rsh.Entries.Count > settings.ShuffleLength) throw new ArgumentException("more entries than the shuffle length");
             var requestBody = request.Body();
-            var context = new TlsContext(false, me, "ed25519", false);
-            long deadline = Tls.NowMs() + settings.TimeoutMs;
-            var socket = Connect(Tls.EndPoint(addr), deadline, out string what);
-            if (socket == null) return new Outcome(what, "tls");
-            var link = new Link { Conn = new Conn(socket, context, true, deadline) };
+            OpenSsl.Require();
+            long deadline = Wire.NowMs() + settings.TimeoutMs;
+            var socket = Connect(Wire.EndPoint(addr), deadline, out string what);
+            if (socket == null) return new Outcome(what, "handshake");
+            var link = new Link { Conn = new Conn(socket, deadline) };
             var conn = link.Conn;
-            var stop = conn.Handshake();
-            if (stop != Stop.None)
-            {
-                string why = conn.Why;
-                conn.Close();
-                if (stop == Stop.Timeout) return new Outcome("timeout", "tls");
-                return new Outcome("tls_failed", "tls", stop == Stop.TlsFailed ? why : "closed during the handshake");
-            }
-            Certificate certificate;
-            try { certificate = TlsChecks(conn); }
-            catch (Refused e) { return link.End("refused", "tls", e.Why); }
-            // In TLS 1.3 a dialer's handshake ends before the listener has judged the dialer's certificate: a listener's
-            // TLS refusal shows as an alert on the first read, reported as tls_failed at "advert".
-            var ended = Admit(link, me, verifier, certificate, settings.ShuffleLength, claim);
+            // this client's token is the payload of message 1: public, and a node does not look at it today
+            var ended = Opened(conn, conn.Initiate(me.Key, key, me.Token));
             if (ended != null) return ended;
-            if (expect != null && (link.Advert == null || !link.Advert.Id.AsSpan().SequenceEqual(expect))) return link.End("refused", "advert", "not the expected peer");
+            ended = Admit(link, me, verifier, settings.ShuffleLength, claim);
+            if (ended != null) return ended;
             // a call or a cast goes to a bridge or a tempus node, never to a sentinel (design sections 7 and 17.8,
             // NQ-27): a sentinel serves no call. A tempus node that serves no call closes (permission_denied, NQ-25).
             if ((request is Request.Call || request is Request.Cast) && link.Typ == "tempus_sentinel") return link.End("refused", "request", "a sentinel serves no call");
             conn.Send(Frames.Frame(requestBody));
-            var bytes = conn.Read(out stop);
+            var bytes = conn.Read(out Stop stop);
             if (bytes == null) return link.End(stop, "reply");
             Body body;
             try
             {
                 body = Frames.ReadBody(bytes, settings.ShuffleLength);
+                // where the reply was due the peer may say that this client's token is under another kid than its current one
+                if (body is Body.KeyRotated kr) return link.End("key_rotated", "reply", kid: kr.Kid);
                 CheckReply(request, body, verifier);
             }
             catch (Refused e) { return link.End("refused", "reply", e.Why, bytes: bytes); }
@@ -363,32 +354,24 @@ namespace Bees.Tempus
         }
 
         // One accepted connection of a Listener.
-        internal static Outcome Serve(Socket socket, TlsContext context, Identity identity, Verifier verifier, Settings settings,
+        internal static Outcome Serve(Socket socket, Identity identity, Verifier verifier, Settings settings,
                                       Func<Incoming, IReadOnlyList<Entry>> handler, int index)
         {
-            long deadline = Tls.NowMs() + settings.TimeoutMs;
-            var link = new Link { Conn = new Conn(socket, context, false, deadline) };
+            long deadline = Wire.NowMs() + settings.TimeoutMs;
+            var link = new Link { Conn = new Conn(socket, deadline) };
             var conn = link.Conn;
-            var stop = conn.Handshake();
-            if (stop != Stop.None)
-            {
-                string why = conn.Why;
-                conn.Close();
-                if (stop == Stop.Timeout) return new Outcome("timeout", "tls");
-                if (stop == Stop.TlsFailed && why.Contains("peer did not return a certificate")) return new Outcome("refused", "tls", "the peer presented no certificate");
-                return new Outcome("tls_failed", "tls", stop == Stop.TlsFailed ? why : "closed during the handshake");
-            }
-            Certificate certificate;
-            try { certificate = TlsChecks(conn); }
-            catch (Refused e) { return link.End("refused", "tls", e.Why); }
-            var ended = Admit(link, identity, verifier, certificate, settings.ShuffleLength);
+            var ended = Opened(conn, conn.Respond(identity.Key));
             if (ended != null) return ended;
-            var bytes = conn.Read(out stop);
+            ended = Admit(link, identity, verifier, settings.ShuffleLength);
+            if (ended != null) return ended;
+            var bytes = conn.Read(out Stop stop);
             if (bytes == null) return link.End(stop, "request");
             Body body;
             try
             {
                 body = Frames.ReadBody(bytes, settings.ShuffleLength);
+                // where the request was due the peer may say that this side's token is under another kid than its current one
+                if (body is Body.KeyRotated kr) return link.End("key_rotated", "request", kid: kr.Kid);
                 if (body is Body.Entries b)
                 {
                     if (b.Name != "shuffle") throw new Refused(b.Name + " where a request was due");
@@ -430,7 +413,6 @@ namespace Bees.Tempus
         readonly Identity identity; readonly Verifier verifier; readonly Settings settings;
         readonly Func<Incoming, IReadOnlyList<Entry>> handler;
         readonly Socket server;
-        readonly TlsContext context;
         readonly Dictionary<int, Outcome> done = new Dictionary<int, Outcome>();
         readonly List<Thread> threads = new List<Thread>();
         readonly Thread acceptor;
@@ -441,8 +423,8 @@ namespace Bees.Tempus
         public Listener(Identity identity, Verifier verifier, Settings settings, string host, int port, Func<Incoming, IReadOnlyList<Entry>> handler)
         {
             this.identity = identity; this.verifier = verifier; this.settings = settings; this.handler = handler;
-            context = new TlsContext(true, identity, "ed25519", false);
-            var ep = Tls.EndPoint(host + ":" + port) ?? throw new ArgumentException("the listen address cannot be used");
+            OpenSsl.Require();
+            var ep = Wire.EndPoint(host + ":" + port) ?? throw new ArgumentException("the listen address cannot be used");
             server = new Socket(ep.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
             server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             server.Bind(ep);
@@ -468,11 +450,11 @@ namespace Bees.Tempus
                 var t = new Thread(() =>
                 {
                     Outcome o;
-                    try { o = Client.Serve(raw, context, identity, verifier, settings, handler, i); }
+                    try { o = Client.Serve(raw, identity, verifier, settings, handler, i); }
                     catch (Exception e)       // a fault of this program or of the handler, never the peer's doing: say so
                     {
                         try { raw.Close(); } catch (Exception) { }
-                        o = new Outcome("closed", "tls", "internal error: " + e.GetType().Name + ": " + e.Message);
+                        o = new Outcome("closed", "handshake", "internal error: " + e.GetType().Name + ": " + e.Message);
                     }
                     lock (done) { done[i] = o; Monitor.PulseAll(done); }
                 }) { IsBackground = true, Name = "tempus-listener-" + i };
@@ -487,12 +469,12 @@ namespace Bees.Tempus
         /// </summary>
         public IReadOnlyList<Outcome> Outcomes(int count, long waitMs)
         {
-            long until = Tls.NowMs() + waitMs;
+            long until = Wire.NowMs() + waitMs;
             lock (done)
             {
                 while (!Enumerable.Range(0, count).All(done.ContainsKey))
                 {
-                    long left = until - Tls.NowMs();
+                    long left = until - Wire.NowMs();
                     if (left <= 0) break;
                     Monitor.Wait(done, (int)left);
                 }

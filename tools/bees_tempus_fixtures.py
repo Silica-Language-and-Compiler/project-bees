@@ -1,52 +1,45 @@
 #!/usr/bin/env python3
-"""TEST-ONLY fixtures for the TEMPUS admission trial (T4): keys, tokens, descriptors and proofs, as a Silica unit.
+"""TEST-ONLY fixtures for the TEMPUS admission trial (T4): keys, tokens and descriptors, and the trial's runner.
 
-    bees_tempus_fixtures.py write   writes trials/t4_tempus_admission/lib/tempus_fixtures.silica
-    bees_tempus_fixtures.py check   fails when that file is not what this tool writes now
+    bees_tempus_fixtures.py run PROGRAM   from the leaf's directory: runs PROGRAM (trials/t4_tempus_admission's
+                                          dangerous_admit) with the cases as its arguments, in nodes/admit (PQC_encrypt
+                                          makes its key store where a program runs), and writes dangerous_admit.sout
 
-Everything is made with example_tempus_clients/python/bees_tempus_client.py and the `cryptography` package from fixed seeds (00..1f the producer,
-20..3f the node, 40..5f another key, 60..7f the producer's old key): keys that belong to nobody. Ed25519 is deterministic,
-so the file is the same on every run. cases() also says what a correct verifier must answer for each case, computed here
-with the Python client's own checks: tools/test_bees_tempus_admission.py compares that with what the Silica node answered.
+Everything is made with example_tempus_clients/python/bees_tempus_client.py and the `cryptography` package from fixed
+seeds (00..1f the producer, 60..7f the producer's old key, 40..5f another producer; identities 20.. the node and 40..
+another key): keys that belong to nobody. A token is NOT the same bytes on every run: ML-DSA-87 signs with fresh
+randomness. So no fixture is kept in the tree; the cases are made when the trial runs and are given to the program as
+arguments, and what the trial records is one verdict for each case. cases() also says what a correct verifier must
+answer for each case, computed here with the Python client's own checks: tools/test_bees_tempus_admission.py compares
+that with what the Silica node answered.
 """
 import os
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "example_tempus_clients", "python"))  # the example Python client
+import bees_pqc  # noqa: E402
 import bees_tempus_client as c  # noqa: E402
-from cryptography.hazmat.primitives import serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
-OUT = os.path.join(ROOT, "trials", "t4_tempus_admission", "lib", "tempus_fixtures.silica")
-RAW = serialization.Encoding.Raw, serialization.PublicFormat.Raw
 KID, NOW, SKEW = "k1", 1500, 10
 ADDR = "127.0.0.1:22801"
 STORE = {"tempus_edge": 1, "tempus_bridge": 2, "tempus_sentinel": 3}
-
-
-def key(first):
-    seed = bytes(range(first, first + 32))
-    k = Ed25519PrivateKey.from_private_bytes(seed)
-    return seed, k, k.public_key().public_bytes(*RAW)
-
-
-PRODUCER_SEED, PRODUCER, PRODUCER_PUB = key(0)
-NODE_SEED, NODE, NODE_PUB = key(32)
-OTHER_SEED, OTHER, OTHER_PUB = key(64)
-OLD_SEED, OLD, OLD_PUB = key(96)
-NONCE = bytes(range(128, 160))
+PRODUCER, OLD, OTHER_PRODUCER = c.fixture_key(0), c.fixture_key(96), c.fixture_key(64)
+PRODUCER_PUB = c.producer_pub(PRODUCER)
+NODE_PUB = c.Identity(c.seed_of(32), b"").pub
+OTHER_PUB = c.Identity(c.seed_of(64), b"").pub
 
 
 def cases():
-    """A list of dicts: name, kind (1 descriptor, 2 proof, 3 sign), the bytes, want, and `expect` ("" admitted, else why)."""
+    """A list of dicts: name, the bytes (id, pub, token), want, and `expect` ("" admitted, else why)."""
     out = []
 
     def desc(name, token, want="tempus_edge", pub=NODE_PUB, pid=None):
         pid = c.peer_id(pub) if pid is None else pid
-        out.append({"name": name, "kind": 1, "id": pid, "pub": pub, "token": token, "want": STORE[want], "nonce": b"", "sig": b"",
+        out.append({"name": name, "id": pid, "pub": pub, "token": token, "want": STORE[want],
                     "expect": expect_descriptor(pid, pub, token, want)})
 
     def tok(signer=PRODUCER, kid=KID, sub=NODE_PUB, typ="tempus_edge", nbf=1000, exp=2000):
@@ -61,7 +54,7 @@ def cases():
     desc("expired at exactly exp plus skew", tok(exp=1490))
     desc("under another kid", tok(signer=OLD, kid="k0"))
     desc("under another kid and expired too", tok(signer=OLD, kid="k0", exp=1400))
-    desc("signed by a key that is not the producer's", tok(signer=OTHER))
+    desc("signed by a key that is not the producer's", tok(signer=OTHER_PRODUCER))
     desc("sub is another key", tok(sub=OTHER_PUB))
     desc("a bridge token where an edge is wanted", tok(typ="tempus_bridge"))
     desc("a bridge token where a bridge is wanted", tok(typ="tempus_bridge"), want="tempus_bridge")
@@ -69,19 +62,13 @@ def cases():
     # the payload changed after signing: sub (and the descriptor's pub and id with it) is another key, the signature is the old one
     changed = good.replace(NODE_PUB, OTHER_PUB)
     desc("payload changed after signing", changed, pub=OTHER_PUB)
+    # one bit of the signature changed
+    desc("signature changed after signing", bytes([good[0] ^ 1]) + good[1:])
+    # the producer's own key, but the signature is made without the context every token is signed with, or with another
+    payload = c.token_payload(KID, NODE_PUB, "tempus_edge", 1000, 2000)
+    desc("signed by the producer without the context", PRODUCER.sign(payload) + payload)
+    desc("signed by the producer with another context", PRODUCER.sign(payload, b"tempus/1 token") + payload)
     desc("token cut short", good[:-1])
-
-    def proof(name, pub, sig, nonce, token, ok):
-        out.append({"name": name, "kind": 2, "id": b"", "pub": pub, "token": token, "want": 0, "nonce": nonce, "sig": sig,
-                    "expect": "" if ok else "the signature does not verify"})
-
-    pop = NODE.sign(NONCE + good)
-    proof("proof of possession", NODE_PUB, pop, NONCE, good, True)
-    proof("proof for another nonce", NODE_PUB, pop, bytes(32), good, False)
-    proof("proof by another key", NODE_PUB, OTHER.sign(NONCE + good), NONCE, good, False)
-    proof("proof over another token", NODE_PUB, pop, NONCE, tok(exp=1400), False)
-    out.append({"name": "the node signs nonce and token", "kind": 3, "id": b"", "pub": NODE_SEED, "token": good, "want": 0,
-                "nonce": NONCE, "sig": pop, "expect": ""})
     return out
 
 
@@ -106,98 +93,57 @@ def expect_descriptor(pid, pub, token, want):
     if c.peer_id(pub) != pid:
         return "id is not the SHA-512 of pub"
     try:
-        PRODUCER.public_key().verify(sig, payload)
+        PRODUCER.public_key().verify(sig, payload, c.TOKEN_CONTEXT)
     except Exception:
         return "the signature does not verify"
     return ""
 
 
-def silica():
-    cs = cases()
+def arguments(cs=None):
+    """the trial program's arguments: PRODUCER_PUB NOW, then for each case NAME WANT ID PUB TOKEN (bytes as hex)"""
+    out = [PRODUCER_PUB.hex(), str(NOW)]
+    for case in cases() if cs is None else cs:
+        out += [case["name"], str(case["want"]), case["id"].hex(), case["pub"].hex(), case["token"].hex()]
+    return out
 
-    def table(fn, field, kind):
-        lines = ["fn %s(k: int64) -> %s {" % (fn, kind), "    case k of {"]
-        for i, case in enumerate(cs):
-            v = case[field]
-            text = str(v) if kind == "int64" else '"%s"' % (v.hex() if isinstance(v, bytes) else v)
-            lines.append("        %d -> %s;" % (i, text))
-        lines.append("        _: int64 -> %s" % ("0" if kind == "int64" else '""'))
-        lines += ["    }", "}"]
-        return "\n".join(lines)
 
-    head = '''// GENERATED by tools/bees_tempus_fixtures.py (`write`); do not edit. TEST ONLY: keys, tokens and proofs for
-// trials/t4_tempus_admission, made from fixed seeds (keys that belong to nobody). Byte strings are written as hex and
-// read with unhex/1. Case kinds: 1 a descriptor to admit (id, pub, token, the store type wanted), 2 a proof of possession
-// (pub, sig, nonce, token), 3 a signature the node makes itself (pub holds the node's private seed; sig is what it must equal).
-module tempus_fixtures;
-
-export count/0;
-export name/1;
-export kind/1;
-export id_hex/1;
-export pub_hex/1;
-export token_hex/1;
-export nonce_hex/1;
-export sig_hex/1;
-export want/1;
-export producer_pub_hex/0;
-export kid/0;
-export now/0;
-export skew/0;
-export addr/0;
-export unhex/1;
-
-fn count() -> int64 { %d }
-fn producer_pub_hex() -> string { "%s" }
-fn kid() -> string { "%s" }
-fn now() -> int64 { %d }
-fn skew() -> int64 { %d }
-fn addr() -> string { "%s" }
-
-fn at(s: string, i: int64) -> int64 {
-    sequence proc[transport]
-        b: int64 <- byte_at(s, i)
-    produces pure b end
-}
-fn nibble(b: int64) -> int64 { case b >= 97 of { true -> b - 87; false -> b - 48 } }
-fn pairs(s: string, i: int64, acc: List[int64, mem(normal)]) -> List[int64, mem(normal)] {
-    case i < 0 of {
-        true -> acc;
-        false -> {
-            v: int64 <- nibble(at(s, i)) * 16 + nibble(at(s, i + 1));
-            j: int64 <- i - 2;
-            sequence proc[mem(normal)]
-                nxt: List[int64, mem(normal)] <- prepend[int64, mem(normal)](v, acc)
-            produces pure pairs(s, j, nxt) end
-        }
-    }
-}
-// the bytes a string of lower-case hex digits spells
-fn unhex(s: string) -> string {
-    sequence proc[mem(normal), transport]
-        e: List[int64, mem(normal)] <- empty[int64, mem(normal)]();
-        xs: List[int64, mem(normal)] <- pairs(s, length_bytes(s) - 2, e);
-        out: string <- bytes_of(xs)
-    produces pure out end
-}
-''' % (len(cs), PRODUCER_PUB.hex(), KID, NOW, SKEW, ADDR)
-    parts = [head, table("name", "name", "string"), table("kind", "kind", "int64"), table("id_hex", "id", "string"),
-             table("pub_hex", "pub", "string"), table("token_hex", "token", "string"), table("nonce_hex", "nonce", "string"),
-             table("sig_hex", "sig", "string"), table("want", "want", "int64")]
-    return "\n".join(parts) + "\n"
+def run(program):
+    here = os.path.join("nodes", "admit")
+    os.makedirs(here, exist_ok=True)
+    store = os.path.join(here, "pqc_keys.sildat")
+    if os.path.exists(store):
+        bees_pqc.forget([store])
+    name = os.path.basename(program)
+    try:
+        p = subprocess.Popen([os.path.abspath(program)] + arguments(), cwd=here, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        lines = []
+        for raw in p.stdout:
+            lines.append(raw.decode("utf-8", "replace"))
+            if raw.strip() == b"done":
+                break
+        try:
+            p.stdin.write(b"exit\n")
+            p.stdin.flush()
+        except OSError:
+            pass
+        try:
+            lines.append(p.stdout.read().decode("utf-8", "replace"))
+            rc = p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            rc = p.wait()
+    finally:
+        if os.path.exists(store):
+            bees_pqc.forget([store])
+    with open(name + ".sout", "w") as f:
+        f.write("".join(lines) + "exit=%d\n" % rc)
+    return 0
 
 
 def main(argv):
-    if len(argv) == 2 and argv[1] == "write":
-        os.makedirs(os.path.dirname(OUT), exist_ok=True)
-        with open(OUT, "w") as f:
-            f.write(silica())
-        return 0
-    if len(argv) == 2 and argv[1] == "check":
-        with open(OUT) as f:
-            same = f.read() == silica()
-        print("fixtures are current" if same else "fixtures differ from what the tool writes: run `write`")
-        return 0 if same else 1
+    if len(argv) == 3 and argv[1] == "run":
+        return run(argv[2])
     print(__doc__)
     return 2
 

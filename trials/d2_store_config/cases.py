@@ -30,10 +30,10 @@ TRUST_CONFIG = """[
   {trust, [
     {port, 23412},
     {listen_address, "127.0.0.1"},
-    {plaintext_test_only, true},
-    {tls_opts, [{certfile, "certs/a.cert"}]},
+    {identity_handle, 1},
+    {identity_fingerprint, "525a2aa1ca934abd0832f88dbaf5e422b7884cbae2a43ff2d9d7b100dc5f4d955c919cacfdba747f5d89643d4bc1c454888f2858f64d862f3dccc0d5c97eef1b"},
     {whitelist_file, "trust_whitelist.config"},
-    {whitelist_cert_dir, "certs"},
+    {whitelist_key_dir, "keys"},
     {call_timeout_ms, 400},
     {first_frame_timeout_ms, 500},
     {suspicion_limit, 8},
@@ -44,8 +44,8 @@ TRUST_CONFIG = """[
 ].
 """
 WHITELIST = """#{
-  "b.cert" => [{demo, [{add, 2}, {echo, 1}]}, {math, any}],
-  "n.cert" => none
+  "b.pub" => [{demo, [{add, 2}, {echo, 1}]}, {math, any}],
+  "n.pub" => none
 }.
 """
 COOKIE = "d2-test-cookie-not-a-secret-of-anyone"      # a fixture; the trial checks that no output line shows it
@@ -70,7 +70,7 @@ def beam_records(d):
 def trust_records(d):
     write(d, "bees.config", TRUST_CONFIG)
     write(d, "trust_whitelist.config", WHITELIST)
-    shutil.copytree(os.path.join(HERE, "certs"), os.path.join(d, "certs"))
+    shutil.copytree(os.path.join(HERE, "keys"), os.path.join(d, "keys"))
     return P.records(bees_conf.validate(os.path.join(d, "bees.config")))
 
 
@@ -112,11 +112,11 @@ def flipped(at):
 
 
 def long_flipped(at):
-    """A TRUST store of several blocks (40 more whitelist entries) with one byte wrong in its FIRST block: the carrier checks only
+    """A TRUST store of several blocks (20 more whitelist entries; an entry holds a 1568-byte public key) with one byte wrong in its FIRST block: the carrier checks only
     the tail block when it opens, so the damage is met by the replay (a record) or drops the block (its header)."""
     def prepare(d):
         recs = trust_records(d)
-        data = bytearray(P.image(reindex(recs + [recs[-1]] * 40), "trust", CAPACITY).bytes())
+        data = bytearray(P.image(reindex(recs + [recs[-1]] * 20), "trust", CAPACITY).bytes())
         assert len(S.records(bytes(data))) > 20 and data[4096:4096 + 16] != bytes(16)
         data[at] ^= 1
         with open(os.path.join(d, "node_trust.sildat"), "wb") as f:
@@ -175,5 +175,5 @@ CASES = [
     case("trust_flipped_record", "trust", long_flipped(16 + 16 + 60 + 16 + 20)),
     case("trust_flipped_header", "trust", long_flipped(3)),
     case("trust_cross_rule", "trust", edited("trust", set_in(21, "args_len_max", 9000))),
-    case("trust_long_list_ok", "trust", edited("trust", lambda r: reindex(r + [r[-1]] * 40)), no_secret),
+    case("trust_long_list_ok", "trust", edited("trust", lambda r: reindex(r + [r[-1]] * 20)), no_secret),
 ]

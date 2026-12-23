@@ -47,7 +47,7 @@ public enum NodeEvent: Sendable {
     case clockNotRead(String)
     /// The clock went back by more than clock_back_limit_s under clock_back stop: the node has stopped for good.
     case stopped(String)
-    /// An accepted peer was refused. `peerId` is the SHA-512 of the key of its TLS certificate, never the id an advert
+    /// An accepted peer was refused. `peerId` is the SHA-512 of the key of the handshake, never the id an advert
     /// claims; `tokenVerified` says whether the producer's signature on its token had verified. A node that is not a
     /// bridge keeps no score: this is for the application's own records.
     case peerRefused(event: String, peerId: Bytes, tokenVerified: Bool)
@@ -63,12 +63,9 @@ public final class TempusNode: @unchecked Sendable {
 
     let queue = DispatchQueue(label: "tempus.node")
     let sources: NodeSources
-    let key: SigningKey
-    let certDER: Bytes
+    let key: IdentityKey
     let address: String
-    let serverContext: TLSContext
-    let clientContext: TLSContext
-    let whitelist: [Bytes]                  // the SHA-512 of each whitelisted certificate's DER, in the order given
+    let whitelist: [Bytes]                  // the peer id (SHA-512) of each whitelisted public key, in the order given
     let skew: Int64
     /// The atoms this node holds: BEES's own and the application's (TempusConfig.programAtoms).
     let atoms: Set<Bytes>
@@ -156,25 +153,16 @@ public final class TempusNode: @unchecked Sendable {
             throw refuse("a node with a clock, timers or random numbers of its caller's on a listen address that is not loopback")
         }
         if let why = config.refusal() { throw refuse(why) }
-        guard identity.seed.count == 32, let key = try? SigningKey(seed: identity.seed) else {
-            throw refuse("the identity is not a 32-byte seed")
-        }
+        let key = identity.key
         if let why = identityRefusal(role: config.role, pub: key.pub, token: identity.token) { throw refuse(why) }
-        guard let certKey = try? certificateKey(der: identity.certificateDER), certKey == key.pub else {
-            throw refuse("the identity certificate is not a certificate self-signed over the identity key")
-        }
         guard dialable(Array(identity.address.utf8)) else {
             throw refuse("the node's address is not a dotted quad, a colon and a port")
-        }
-        for der in config.whitelist where (try? certificateKey(der: der)) == nil {
-            throw refuse("a certificate of the tempus whitelist is not a certificate self-signed over an Ed25519 key")
         }
         self.config = config
         self.sources = given ?? .system
         self.key = key
         publicKey = key.pub
         peerId = sha512(key.pub)
-        certDER = identity.certificateDER
         address = identity.address
         token = identity.token
         kid = config.producerKid
@@ -188,14 +176,6 @@ public final class TempusNode: @unchecked Sendable {
         joinDelay = config.joinRetryInitialMs
         linesSink = lines
         eventsSink = events
-        let me = Identity(key: key, token: identity.token, addr: identity.address, certDER: identity.certificateDER)
-        do {
-            let both = "ed25519:ecdsa_secp256r1_sha256"
-            serverContext = try TLSContext(server: true, identity: me, peerSignatures: both, strictALPN: true)
-            clientContext = try TLSContext(server: false, identity: me, peerSignatures: both)
-        } catch {
-            throw refuse("this node's TEMPUS certificate or key could not be loaded")
-        }
         let d = Descriptor(id: peerId, pub: publicKey, addr: identity.address, token: identity.token)
         for t in PeerType.allCases {
             let s = config.store(t)
@@ -238,7 +218,7 @@ public final class TempusNode: @unchecked Sendable {
         }
     }
 
-    /// A new current producer key (ruling NQ-5).
+    /// A new current producer key (ruling NQ-5): its kid, 1 to 64 bytes, and the ML-DSA-87 public key, 2592 bytes.
     public func replaceProducerKey(kid newKid: Bytes, publicKey newKey: Bytes) {
         queue.async { [self] in
             kid = newKid
@@ -288,7 +268,7 @@ public final class TempusNode: @unchecked Sendable {
             let cid = dialedCount, addr = String(decoding: callee.addr, as: UTF8.self)
             say("call: to \(id8(callee.id)) at \(addr) d\(cid)")
             dials[cid] = .call(store, callee.id, addr, done)
-            dial(cid, addr, request, count(store), expect: callee.id)
+            dial(cid, addr, callee.pub, request, count(store), expect: callee.id)
         }
     }
 
@@ -443,7 +423,7 @@ public final class TempusNode: @unchecked Sendable {
         say("join: asking the sentinel at \(addr) for \(st.rawValue) d\(cid)")
         dials[cid] = .join(st, x)
         joinPending.insert(st)
-        dial(cid, addr, (try? sample(store: st.rawValue, n: Int64(count(st)))) ?? [], count(st))
+        dial(cid, addr, s.key, (try? sample(store: st.rawValue, n: Int64(count(st)))) ?? [], count(st))
     }
 
     private func joinGoesOn(_ st: PeerType, _ x: Int) {
@@ -519,7 +499,7 @@ public final class TempusNode: @unchecked Sendable {
             let addr = String(decoding: partner.d.addr, as: UTF8.self)
             say(with + " at \(addr) d\(dialedCount)")
             dials[dialedCount] = .shuffle(st)
-            dial(dialedCount, addr, body, count(st))
+            dial(dialedCount, addr, partner.d.pub, body, count(st))
         }
     }
 
@@ -530,11 +510,13 @@ public final class TempusNode: @unchecked Sendable {
     }
 
     // ---------------------------------------------------------------- dialed connections
-    /// `expect`: the callee's id for a call; nil for gossip's own dials (a shuffle or a join takes any admitted peer).
-    private func dial(_ cid: Int, _ addr: String, _ request: Bytes, _ count: Int, expect: Bytes? = nil) {
+    /// `key`: the public key of the peer dialed (a tempus/2 connection is dialed to a key: a sentinel's is in the
+    /// configuration, any other peer's in its descriptor). `expect`: the callee's id for a call; nil for gossip's own
+    /// dials (a shuffle or a join takes any admitted peer, which is the holder of the key dialed).
+    private func dial(_ cid: Int, _ addr: String, _ key: Bytes, _ request: Bytes, _ count: Int, expect: Bytes? = nil) {
         let v = snapshot(cid: cid, dialed: true, count: count)
         Thread.detachNewThread { [self] in
-            let out = NodeConnection(node: self, v: v).dial(addr, request: request, expect: expect)
+            let out = NodeConnection(node: self, v: v).dial(addr, key: key, request: request, expect: expect)
             queue.async { self.dialed(cid, out) }
         }
     }
@@ -631,6 +613,8 @@ public final class TempusNode: @unchecked Sendable {
     /// serving node admitted, the reply (or the close) when the request's outcome is known.
     enum Answer { case reply(Bytes), close, wait(Waiter) }
 
+    /// A line about an admitted peer's request. Admission has shown that the descriptor's id is the SHA-512 of the
+    /// handshake's key, so the id named is the proven one.
     private func audit(_ event: String, _ peer: Descriptor, _ what: String, _ cid: Int) {
         say("[tempus audit] \(event) peer=\(hex(Array(peer.id.prefix(8)))) \(what) a\(cid)")
     }
@@ -645,7 +629,7 @@ public final class TempusNode: @unchecked Sendable {
                 guard entries.count <= count(st),
                       let out = stores[st]!.request(asker: peer.id, received: received, draws: sources.random.draws(count(st) + 1)),
                       let body = try? shuffleReply(store: store, entries: out.map { Entry(age: Int64($0.age), d: $0.d) }) else {
-                    say("[tempus audit] shuffle_refused peer=- the store refused the frame a\(cid)")
+                    audit("shuffle_refused", peer, "the store refused the frame", cid)
                     return .close
                 }
                 showView(st)

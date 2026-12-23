@@ -1,12 +1,23 @@
-// ---- examples/trust_mesh: a node of the five-node TRUST mesh. Every node runs this same program; only its bees.config,
-// its whitelist and its pin file differ. A node is a TRUST server (trust_start listens, because a whitelist is configured)
-// and a TRUST client of the other four (trpc_call), in one program.
+// ---- examples/trust_mesh: a node of the five-node TRUST mesh. Every node runs this same program; what differs is what
+// the program is told when it starts (its arguments). A node is a TRUST server (trust_start listens, because the record has
+// a whitelist) and a TRUST client of the other four (trpc_call), in one program. Its links are PQNoise sessions through
+// PQC_encrypt (TRUST's only link): a node is known by its ML-KEM-1024 public key, and its fingerprint is the SHA-512 of it.
 //
-// A baton goes round the mesh. The node that holds it calls mesh:relay([Hop, Caller]) on the next server of its pin file;
+//   new                                    a provisioning run: trust_new_identity makes the node's identity, which
+//                                          PQC_encrypt keeps (its secret never leaves it), prints its handle, public key
+//                                          and fingerprint, and ends the program
+//   K HANDLE FP [PEER_FP PEER_KEY] x 4     a node run: this node's number (1 to 5), the handle of its identity and its
+//                                          fingerprint, then the fingerprint and the public key (hex) of the next node
+//                                          round the mesh, of the one two on, three on and four on
+//
+// main reads the arguments (only main may) and builds the record BEES takes: this is the application's side. A real
+// application reads the same values from wherever it keeps its configuration (docs: the configuration record).
+//
+// A baton goes round the mesh. The node that holds it calls mesh:relay([Hop, Caller]) on the next of its pinned servers;
 // the node that answers now holds the baton (mesh_demo@relay tells its driver) and makes the next call. A node calls its
-// pinned servers in the order of the pin file, and the pin files are written so that the baton uses each of the 20
-// directed pairs once per lap. Node 1 starts. There are two laps: the first opens the 20 TLS connections (one session
-// each), the second sends 20 more calls over the sessions that are open.
+// pinned servers in the order next, two on, three on, four on, so that the baton uses each of the 20 directed pairs once
+// per lap. Node 1 starts. There are two laps: the first opens the 20 connections (one session each), the second sends
+// 20 more calls over the sessions that are open.
 //
 // One call at a time, and a short wait before each: two actors of one program that print at the same moment can mix
 // their lines (Silica defect SD-49), and the example's output is compared with a recorded one.
@@ -28,17 +39,99 @@ fn say(s: string) -> atom {
         _: atom <- println(s)
     produces pure :ok end
 }
-// this node's number: the last two digits of the port it listens on (24403 is node 3), from its bees.config
-fn number() -> int64 { bees_trust_conf@port() % 100 }
+// ---- the arguments
+fn arg(xs: List[string, mem(normal)], i: int64) -> string {
+    case xs of {
+        []: List[string, mem(normal)] -> "";
+        [h: string, rest: List[string, mem(normal)]] -> case i == 0 of { true -> h; false -> arg(rest, i - 1) }
+    }
+}
+fn arg_num(s: string, i: int64, acc: int64) -> int64 {
+    case i < length_bytes(s) of {
+        false -> acc;
+        true -> case trust_pq_byte(s, i) >= 48 and trust_pq_byte(s, i) <= 57 of {
+            true -> arg_num(s, i + 1, acc * 10 + trust_pq_byte(s, i) - 48);
+            false -> 0 - 1
+        }
+    }
+}
+// a public key as it is printed: 3136 hex digits; anything else becomes "", which trust_boot refuses
+fn arg_key(hex: string) -> string {
+    case length_bytes(hex) == 3136 and trust_pq_all_hex(hex, 0) of {
+        true -> trust_pq_unhex(hex);
+        false -> ""
+    }
+}
+fn is_new(args: List[string, mem(normal)]) -> boolean { arg(args, 0) == "new" }
+// ---- the mesh: five nodes, node k listens on the port below; a node's i-th peer (0 to 3) is the node i + 1 on
+fn nodes() -> int64 { 5 }
+fn port_of(k: int64) -> int64 { 24400 + k }
+fn peer_of(n: int64, i: int64) -> int64 { (n - 1 + i + 1) % nodes() + 1 }
+fn text(n: int64) -> string { bees_trust_frame@int_text(n) }
+fn addr_of(k: int64) -> string { concat("127.0.0.1:", text(port_of(k))) }
 fn laps() -> int64 { 2 }
-fn calls_to_make() -> int64 { laps() * bees_trust_conf@server_count() }
+fn calls_to_make() -> int64 { laps() * (nodes() - 1) }
 fn wait_ms() -> uint64 { 200 }
+// ---- the record: what this node passes to BEES
+fn relay_only() -> List[{ a: int64, f: string, m: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ a: int64, f: string, m: string }, mem(normal)] <- [{ a: 2, f: "relay", m: "mesh" }]
+    produces pure xs end
+}
+// the whitelist: the other four nodes, each may call mesh:relay/2 and nothing else
+fn peer(args: List[string, mem(normal)], n: int64, i: int64) -> { fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } } {
+    { fp: arg(args, 3 + 2 * i), key: arg_key(arg(args, 4 + 2 * i)), name: concat("n", text(peer_of(n, i))), spec: { all: "list", perms: relay_only() } }
+}
+fn peers(args: List[string, mem(normal)], n: int64) -> List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- [peer(args, n, 0), peer(args, n, 1), peer(args, n, 2), peer(args, n, 3)]
+    produces pure xs end
+}
+// the pins: the servers this node may call, the same four, each at its address
+fn pin(args: List[string, mem(normal)], n: int64, i: int64) -> { addr: string, fp: string, key: string } {
+    { addr: addr_of(peer_of(n, i)), fp: arg(args, 3 + 2 * i), key: arg_key(arg(args, 4 + 2 * i)) }
+}
+fn pins(args: List[string, mem(normal)], n: int64) -> List[{ addr: string, fp: string, key: string }, mem(normal)] {
+    sequence proc[mem(normal)]
+        xs: List[{ addr: string, fp: string, key: string }, mem(normal)] <- [pin(args, n, 0), pin(args, n, 1), pin(args, n, 2), pin(args, n, 3)]
+    produces pure xs end
+}
+// sessions: one connection to a peer carries every call to it. idle_ms is longer than the example runs, so the 20
+// connections of the mesh all stay open until the nodes are told to exit.
+fn cfg(args: List[string, mem(normal)]) -> { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } {
+    n: int64 <- arg_num(arg(args, 0), 0, 0);
+    ps: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)] <- peers(args, n);
+    pn: List[{ addr: string, fp: string, key: string }, mem(normal)] <- pins(args, n);
+    { identity: { fp: arg(args, 2), id: arg_num(arg(args, 1), 0, 0) }, limits: { frame_size_max: 4096, suspicion_limit: 3 }, net: { listen_address: "127.0.0.1", port: port_of(n) }, node: { creation: 1, name: concat(concat("n", text(n)), "@127.0.0.1") }, peers: ps, pins: pn, session: { idle_ms: 30000, max_age_ms: 60000, max_inflight: 8, more: { drain_ms: 1000, max_calls: 100, slots_max: 0 } }, time: { call_timeout_ms: 5000, connect_stagger_ms: 250, connect_timeout_ms: 3000, more: { client_handshake_timeout: 5000, dns_ns_timeout_ms: 2000, dns_total_timeout_ms: 5000, first_frame_timeout_ms: 2000 } }, token: { token_bytes: 48, token_ttl_sec: 300, whitelist_autoload: false, whitelist_default_spec: "none" } }
+}
+// the registered names this application gives BEES's actors: one per whitelist entry, per pinned server and per pinned
+// server's session manager (roles/mesh.atoms declares them)
+fn names() -> { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } {
+    sequence proc[mem(normal)]
+        p0: atom <- bees_atoms@a_bees_trust_peer_0();
+        p1: atom <- bees_atoms@a_bees_trust_peer_1();
+        p2: atom <- bees_atoms@a_bees_trust_peer_2();
+        p3: atom <- bees_atoms@a_bees_trust_peer_3();
+        s0: atom <- bees_atoms@a_bees_trust_srv_0();
+        s1: atom <- bees_atoms@a_bees_trust_srv_1();
+        s2: atom <- bees_atoms@a_bees_trust_srv_2();
+        s3: atom <- bees_atoms@a_bees_trust_srv_3();
+        m0: atom <- bees_atoms@a_bees_trust_mgr_0();
+        m1: atom <- bees_atoms@a_bees_trust_mgr_1();
+        m2: atom <- bees_atoms@a_bees_trust_mgr_2();
+        m3: atom <- bees_atoms@a_bees_trust_mgr_3();
+        ps: List[atom, mem(normal)] <- [p0, p1, p2, p3];
+        ss: List[atom, mem(normal)] <- [s0, s1, s2, s3];
+        ms: List[atom, mem(normal)] <- [m0, m1, m2, m3];
+        r: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- { mgrs: ms, peers: ps, servers: ss }
+    produces pure r end
+}
+// ---- the baton
 fn ints2(a: int64, b: int64) -> string {
     sequence proc[mem(normal)]
         xs: List[int64, mem(normal)] <- [a, b]
     produces pure bees_trust_frame@enc_args_ints(xs) end
 }
-fn text(n: int64) -> string { bees_trust_frame@int_text(n) }
 // the answer of a call as text: {ok, int N} or {error, Reason}
 fn outcome(r: { req: int64, what: atom, value: string }) -> string {
     case r.what == bees_atoms@a_ok() of {
@@ -56,78 +149,91 @@ fn wake(d: actor_ref, hop: int64) -> atom {
         t: timer_ref <- send_after(wait_ms(), d, m impl ActorMessage {})
     produces pure :ok end
 }
-// the server of this node's call number i (0 first): the pin file's order, round again in the second lap
-fn server_of(i: int64) -> string { bees_trust_conf@server_addr(i % bees_trust_conf@server_count()) }
-fn call_line(hop: int64, addr: string) -> string {
+// the server of node n's call number i (0 first): next, two on, three on, four on, and round again in the second lap
+fn server_of(n: int64, i: int64) -> string { addr_of(peer_of(n, i % (nodes() - 1))) }
+fn call_line(n: int64, hop: int64, addr: string) -> string {
     sequence
         h: string <- text(hop);
-        n: string <- text(number());
-        head: string <- concat(concat("hop ", h), concat(": n", n));
-        call: string <- concat(concat(" called ", addr), concat(concat(" mesh:relay([", h), concat(concat(", ", n), "])")))
+        k: string <- text(n);
+        head: string <- concat(concat("hop ", h), concat(": n", k));
+        call: string <- concat(concat(" called ", addr), concat(concat(" mesh:relay([", h), concat(concat(", ", k), "])")))
     produces pure concat(head, call) end
 }
-fn done_line() -> string {
-    concat(concat("n", text(number())), concat(": done, calls made and answered: ", text(calls_to_make())))
+fn done_line(n: int64) -> string {
+    concat(concat("n", text(n)), concat(": done, calls made and answered: ", text(calls_to_make())))
 }
-fn make_call(hop: int64, i: int64, me: actor_ref) -> atom {
+fn make_call(n: int64, hop: int64, i: int64, me: actor_ref) -> atom {
     sequence
-        addr: string <- server_of(i);
-        args: string <- ints2(hop, number());
+        addr: string <- server_of(n, i);
+        args: string <- ints2(hop, n);
         ok: atom <- trpc_call(addr, bees_atoms@a_mesh(), bees_atoms@a_relay(), 2, args, me, hop)
     produces pure ok end
 }
-// the driver. Its messages are the answers of its calls ({ req: Hop, what, value }), the baton from mesh_demo@relay
-// (value "baton": this node has just answered hop req) and its own timer (value "go": make the call of hop req).
-fn on_baton(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64 }, me: actor_ref) -> { made: int64, answered: int64, served: int64 } {
+// the driver. Its state holds this node's number. Its messages are the answers of its calls ({ req: Hop, what, value }),
+// the baton from mesh_demo@relay (value "baton": this node has just answered hop req) and its own timer (value "go":
+// make the call of hop req).
+fn on_baton(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64, n: int64 }, me: actor_ref) -> { made: int64, answered: int64, served: int64, n: int64 } {
     sequence
         _: atom <- wake(me, r.req + 1)
-    produces pure { made: st.made, answered: st.answered, served: st.served + 1 } end
+    produces pure { made: st.made, answered: st.answered, served: st.served + 1, n: st.n } end
 }
-fn on_go(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64 }, me: actor_ref) -> { made: int64, answered: int64, served: int64 } {
+fn on_go(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64, n: int64 }, me: actor_ref) -> { made: int64, answered: int64, served: int64, n: int64 } {
     case st.made >= calls_to_make() of {
-        true -> { sequence _: atom <- say(done_line()) produces pure st end };
-        false -> { sequence _: atom <- make_call(r.req, st.made, me) produces pure { made: st.made + 1, answered: st.answered, served: st.served } end }
+        true -> { sequence _: atom <- say(done_line(st.n)) produces pure st end };
+        false -> { sequence _: atom <- make_call(st.n, r.req, st.made, me) produces pure { made: st.made + 1, answered: st.answered, served: st.served, n: st.n } end }
     }
 }
-fn on_answer(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64 }) -> { made: int64, answered: int64, served: int64 } {
+fn on_answer(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64, n: int64 }) -> { made: int64, answered: int64, served: int64, n: int64 } {
     sequence
-        addr: string <- server_of(st.answered);
-        head: string <- call_line(r.req, addr);
+        addr: string <- server_of(st.n, st.answered);
+        head: string <- call_line(st.n, r.req, addr);
         res: string <- outcome(r);
         _: atom <- say(concat(head, concat(": ", res)));
         all: boolean <- (st.answered + 1 >= calls_to_make()) and (st.served >= calls_to_make());
-        _: atom <- case all of { true -> say(done_line()); false -> :ok }
-    produces pure { made: st.made, answered: st.answered + 1, served: st.served } end
+        _: atom <- case all of { true -> say(done_line(st.n)); false -> :ok }
+    produces pure { made: st.made, answered: st.answered + 1, served: st.served, n: st.n } end
 }
-fn driver(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64 }) -> (:no_reply, { made: int64, answered: int64, served: int64 }) {
+fn driver(r: { req: int64, what: atom, value: string }, st: { made: int64, answered: int64, served: int64, n: int64 }) -> (:no_reply, { made: int64, answered: int64, served: int64, n: int64 }) {
     sequence proc[concurrency]
         me: actor_ref <- self();
-        nx: { made: int64, answered: int64, served: int64 } <- case r.value == "baton" of {
+        nx: { made: int64, answered: int64, served: int64, n: int64 } <- case r.value == "baton" of {
             true -> on_baton(r, st, me);
             false -> case r.value == "go" of { true -> on_go(r, st, me); false -> on_answer(r, st) }
         }
     produces pure (:no_reply, nx) end
 }
-fn start() -> atom {
-    sequence proc[concurrency]
+// after the failure reporter: the node, or with `new` the making of its identity
+fn start(args: List[string, mem(normal)]) -> atom {
+    sequence
         _: atom <- start_reporter();
-        d: actor_ref <- spawn_registered({ made: 0, answered: 0, served: 0 }, driver, bees_atoms@a_mesh_driver(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
-        scfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
-        snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
-        smux: boolean <- bees_trust_conf@mux();
-        _: atom <- trust_start(scfg, snames, smux);
-        _: atom <- case number() == 1 of { true -> wake(d, 1); false -> :ok }
-    produces pure :ok end
+        s: atom <- case is_new(args) of {
+            true -> trust_new_identity();
+            false -> {
+                sequence proc[concurrency]
+                    n: int64 <- arg_num(arg(args, 0), 0, 0);
+                    _: actor_ref <- spawn_registered(n, mesh_demo@number_holder, bees_atoms@a_mesh_number(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                    d: actor_ref <- spawn_registered({ made: 0, answered: 0, served: 0, n: n }, driver, bees_atoms@a_mesh_driver(), stack_policy(0, :keep_last_message), state_policy(:keep_state_area));
+                    scfg: { identity: { fp: string, id: int64 }, limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ fp: string, key: string, name: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, fp: string, key: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- cfg(args);
+                    snames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- names();
+                    r: atom <- trust_start(scfg, snames, true);
+                    _: atom <- case r == :ok and n == 1 of { true -> wake(d, 1); false -> :ok }
+                produces pure r end
+            }
+        }
+    produces pure s end
 }
 // the boot check comes first: on a boot error the line is printed and nothing is started
+fn boot(args: List[string, mem(normal)]) -> int64 {
+    case is_new(args) of {
+        true -> 0;
+        false -> trust_boot(cfg(args), names(), true)
+    }
+}
 fn main() -> int64 {
     sequence proc[concurrency, device_io]
-        // the application's side: what it read of its configuration (lib/bees_trust_conf, written by the trial's build), passed to BEES
-        tcfg: { limits: { frame_size_max: int64, suspicion_limit: int64 }, net: { listen_address: string, port: int64 }, node: { creation: int64, name: string }, peers: List[{ cert: string, classical: boolean, fp: string, spec: { all: string, perms: List[{ a: int64, f: string, m: string }, mem(normal)] } }, mem(normal)], pins: List[{ addr: string, cert: string, fp: string }, mem(normal)], session: { idle_ms: uint64, max_age_ms: uint64, max_inflight: int64, more: { drain_ms: uint64, max_calls: int64, slots_max: int64 } }, time: { call_timeout_ms: uint64, connect_stagger_ms: uint64, connect_timeout_ms: uint64, more: { client_handshake_timeout: uint64, dns_ns_timeout_ms: uint64, dns_total_timeout_ms: uint64, first_frame_timeout_ms: uint64 } }, tls: { ca_file: string, cert_file: string, client: { ca_file: string, cert_file: string, key_file: string }, key_file: string }, token: { token_bytes: int64, token_ttl_sec: int64, whitelist_autoload: boolean, whitelist_default_spec: string } } <- bees_trust_conf@cfg();
-        tnames: { mgrs: List[atom, mem(normal)], peers: List[atom, mem(normal)], servers: List[atom, mem(normal)] } <- bees_trust_conf@names();
-        tmux: boolean <- bees_trust_conf@mux();
-        b: int64 <- case bees_trust_conf@refused() == 1 of { true -> 1; false -> bees_trust_conf@noted(trust_boot(tcfg, tnames, tmux)) };
-        _: atom <- case b == 0 of { true -> start(); false -> :ok };
-        rc: int64 <- case b == 0 of { true -> wait_for_exit(); false -> 1 }
+        args: List[string, mem(normal)] <- program_args();
+        b: int64 <- boot(args);
+        s: atom <- case b == 0 of { true -> start(args); false -> :error };
+        rc: int64 <- case s == :error of { true -> 1; false -> wait_for_exit() }
     produces pure rc end
 }

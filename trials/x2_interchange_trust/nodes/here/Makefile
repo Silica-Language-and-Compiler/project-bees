@@ -1,33 +1,41 @@
-# x2_interchange_trust node here (the TRUST node of THIS machine: serves on 127.0.0.1 and calls node there). Built and run by tools/bees_interchange.py on the machine that runs the node; never
-# by `make integrate` (the trial has no leaf Makefile). Written at parse time: bees.config and trust_servers.config from their .in files, the common client role of
-# trials/n4_trust_tls with the address of the server THIS machine calls (X_SERVER) in place of n4's, then as for n4's nodes:
-# bees_trust_conf (tools/bees_config_trust.py), the MFA table and the entries' root units (tools/bees_trust_gen.py).
-# @THERE_IP@ / X_THERE_IP is the remote machine's IPv4 address (TRUST dials IPv4 literals), from .bees_build_hosts through the
-# driver, so no tracked file names a machine.
+# x2_interchange_trust node here: the TRUST node of THIS machine (the machine the driver runs on). Built and run by tools/bees_interchange.py on the
+# machine that runs the node; never by `make integrate` (the trial has no leaf Makefile). Its link is the PQNoise session
+# link (pqKK, prologue trust/2) through PQC_encrypt, as every TRUST node's is (roadmap D60).
+#
+# TWO PROGRAMS, those of trials/n6_trust_pq with this trial's addresses (../../x2_roles.py writes the roles into roles/):
+#   dangerous_here_serve   the server of n6 (node a): it listens on X_LISTEN:X_PORT
+#   dangerous_here_call    the client of n6 with its scenario set: it calls the server at X_SERVER, node there's
+# A node is a working directory, which holds its key store; what a program is told at run time are its arguments (n6's
+# roles/keys.role). The driver makes each identity on the machine that holds it and carries the public keys across.
+# X_SERVER, X_HERE_LISTEN and X_HERE_HOST come from the driver, so no tracked file names a machine.
 BEES_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../../../..)
 LEAF_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-N4ROLES := $(BEES_ROOT)/trials/n4_trust_tls/roles
-XROLES := $(BEES_ROOT)/trials/x2_interchange_trust/roles
 GEN := $(BEES_ROOT)/tools/bees_trust_gen.py
-CONF := $(BEES_ROOT)/tools/bees_config_trust.py
-X_THERE_IP ?= 192.0.2.1
-# the address n4's common client role names, from the one table of ports (replaced by X_SERVER)
-N4_PORT := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port n4_trust_tls 0)
-X_SERVER ?= 192.0.2.1:22900
-# this machine as the remote dials it, and what node here binds: 127.0.0.1 (an ssh -R forward, the default), or this machine's
-# reachable IPv4 address and 0.0.0.0 (the driver's --here-address: the remote dials this machine directly)
-X_HERE_HOST ?= 127.0.0.1
+EDGE := python3 "$(GEN)" edge
+X_PORT := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port x2_interchange_trust 1)
+X_CLIENT_PORT := $(shell python3 "$(BEES_ROOT)/tools/trial_ports.py" port x2_interchange_trust 2)
+# what node here binds: 127.0.0.1 (the remote reaches it through an ssh -R forward, the default), or 0.0.0.0 (the
+# driver's --here-address: the remote dials this machine directly)
 X_HERE_LISTEN ?= 127.0.0.1
-_ := $(shell cd "$(LEAF_DIR)" && chmod 600 ../../certs/*-key.pem && \
-	sed -e "s/@HERE_LISTEN@/$(X_HERE_LISTEN)/g" bees.config.in > bees.config && \
-	sed -e "s/@THERE_IP@/$(X_THERE_IP)/g" -e "s/@HERE_HOST@/$(X_HERE_HOST)/g" trust_servers.config.in > trust_servers.config && \
-	sed "s/127\.0\.0\.1:$(N4_PORT)/$(X_SERVER)/" $(N4ROLES)/client_common.role > client_common.gen.role && grep -q '"$(X_SERVER)"' client_common.gen.role && \
-	python3 "$(CONF)" conf -o lib bees.config && python3 "$(GEN)" mfa -o lib demo.trust && \
-	python3 "$(GEN)" edge --use bees_trust_conf dangerous_here_serve dangerous_here_serve.silica $(BEES_ROOT)/trials/n4_trust_tls/roles/server.role $(BEES_ROOT)/trials/n4_trust_tls/roles/operator_none.role && \
-	python3 "$(GEN)" edge --use bees_trust_conf dangerous_here_call dangerous_here_call.silica client_common.gen.role $(BEES_ROOT)/trials/n4_trust_tls/roles/client_scenario.role)
+X_LISTEN := $(X_HERE_LISTEN)
+# the server this machine's client calls (192.0.2.1 is a documentation address: a build without the driver names nobody)
+X_SERVER ?= 192.0.2.1:22900
+GENERATED := dangerous_here_serve dangerous_here_call
+TRIAL_GENERATED_UNITS := $(GENERATED:=.silica)
+_ := $(shell cd "$(LEAF_DIR)" && python3 ../../x2_roles.py roles "$(X_LISTEN)" "$(X_PORT)" "$(X_SERVER)" "$(X_CLIENT_PORT)" && \
+	python3 "$(GEN)" mfa -o lib demo.trust && \
+	$(EDGE) dangerous_here_serve dangerous_here_serve.silica roles/keys.role roles/server.role roles/operator_none.role && \
+	$(EDGE) dangerous_here_call dangerous_here_call.silica roles/keys.role roles/client_common.role roles/client_scenario.role)
+# PQC_encrypt's hosted package is one unit of 567 KB, and its key store another large one: more than the 300 s a unit is
+# given by default.
+SILICA_COMPILE_TIMEOUT := 5400
+PQC_STDLIB_MODULES := dangerous_tcp_carrier.silica dangerous_sockets.silica wireframe.silica wire_etf.silica
+# TRUST's own foreign functions (random bytes for tokens, the constant-time comparison): native/trust
+PQC_BEES_NATIVE := trust
 include $(BEES_ROOT)/tools/trial.mk
+include $(BEES_ROOT)/tools/pqc_trial.mk
 
 clean: clean-generated
 .PHONY: clean-generated
 clean-generated:
-	@cd "$(LEAF_DIR)" && rm -f dangerous_*.silica client_common.gen.role bees.config trust_servers.config lib/bees_trust_conf.silica lib/bees_trust_conf.atoms lib/bees_trust_mfa.silica .interchange_stamp
+	@cd "$(LEAF_DIR)" && $(RM) -r $(GENERATED:=.silica) $(GENERATED:=.atoms) lib/bees_trust_mfa.silica roles ids .interchange_stamp

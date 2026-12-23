@@ -12,7 +12,7 @@ sys.path.insert(0, HERE)
 import bees_conf as C  # noqa: E402
 import bees_tempus_conf as T  # noqa: E402
 
-KEY = "00" * 32
+KEY = "producer.pub"         # the producer's key file (ML-DSA-87, 2592 bytes as hex), written by setUp
 TEMPUS = """{tempus, [
     {role, %(role)s},
     {listen_address, "%(addr)s"},
@@ -22,8 +22,9 @@ TEMPUS = """{tempus, [
     {bridge, [{capacity, 4}, {shuffle_length, 2}, {tick_ms, 1000}]},
     {sentinel, [{capacity, 4}, {shuffle_length, 2}, {tick_ms, 1000}]},
     {producer_key, {"k1", "%(key)s"}},
-    {identity_keyfile, "id-key.pem"},
-    {identity_certfile, "id.pem"},
+    {identity_handle, 1},
+    {identity_public_key, "id.pub"},
+    {whitelist_key_dir, "keys"},
     {shuffle_timeout_ms, 2000},
     {inflight_max, 4},
     {clock_skew_ms, 10000},
@@ -34,13 +35,14 @@ TEMPUS = """{tempus, [
 TRUST = """{trust, [
     {port, 24301},
     {listen_address, "127.0.0.1"},
-    {tls_opts, [{certfile, "../../trials/n4_trust_tls/certs/b.pem"}, {keyfile, "../../trials/n4_trust_tls/certs/b-key.pem"}]},
-    {whitelist_cert_dir, "../../trials/n4_trust_tls/certs"},
+    {identity_handle, 2},
+    {identity_fingerprint, "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"},
+    {whitelist_key_dir, "keys"},
     {call_timeout_ms, 2000}
   ]}"""
 
 
-def tempus(role="edge", addr="127.0.0.1", sentinels='{sentinels, [{"127.0.0.1", 24310, "s.pem"}]},', cap=4, length=3,
+def tempus(role="edge", addr="127.0.0.1", sentinels='{sentinels, [{"127.0.0.1", 24310, "s.pub"}]},', cap=4, length=3,
            key=KEY, jmax=800, test="", clock=None):
     if clock is None:
         clock = CLOCK
@@ -67,8 +69,14 @@ def clock(back="follow", fail="pause", read="1000", limit=None):
 
 class TempusConf(unittest.TestCase):
     def setUp(self):
-        # inside the tree (tools/), because the trust part's certificate paths are checked relative to the file
-        self.dir = tempfile.mkdtemp(dir=HERE, prefix=".tempus_conf_test_")
+        # the key files a configuration names are read relative to the file. TEST ONLY bytes: no key is made here,
+        # the reader checks a file's form and takes the SHA-512 of its bytes
+        self.dir = tempfile.mkdtemp(prefix="bees_tempus_conf_test_")
+        os.mkdir(os.path.join(self.dir, "keys"))
+        for name, size, byte in (("id.pub", 1568, 0x11), ("keys/s.pub", 1568, 0x22), ("keys/b.pub", 1568, 0x33),
+                                 ("producer.pub", 2592, 0x44), ("short.pub", 2591, 0x44)):
+            with open(os.path.join(self.dir, name), "w") as f:
+                f.write((bytes([byte]) * size).hex() + "\n")
 
     def tearDown(self):
         shutil.rmtree(self.dir)
@@ -92,6 +100,31 @@ class TempusConf(unittest.TestCase):
         self.assertEqual(v["tempus"]["edge"], {"capacity": 4, "shuffle_length": 3, "tick_ms": 1000})
         self.assertEqual(v["tempus"]["edge_spec"], "none")
         self.assertIsNone(v["trust"])
+        # tempus/2: the identity is a handle and a public key; the peer id is the SHA-512 of the key
+        import hashlib
+        t = v["tempus"]
+        self.assertEqual((t["identity_handle"], t["identity_pub"]), (1, b"\x11" * 1568))
+        self.assertEqual(t["identity_id"], hashlib.sha512(b"\x11" * 1568).hexdigest())
+        self.assertEqual(t["producer_key"], {"kid": "k1", "key": b"\x44" * 2592, "file": "producer.pub"})
+        # the whitelist is the directory's .pub files in the order of their names; a sentinel is an address and a key
+        self.assertEqual([n for n, _id in t["whitelist"]], ["b.pub", "s.pub"])
+        self.assertEqual(t["whitelist"][1][1], hashlib.sha512(b"\x22" * 1568).hexdigest())
+        self.assertEqual(t["sentinels"], [("127.0.0.1", 24310, "s.pub")])
+        self.assertEqual(t["sentinel_keys"], [b"\x22" * 1568])
+
+    def test_the_tls_keys_are_no_keys_any_more(self):
+        for key, value in (("identity_keyfile", '"id-key.pem"'), ("identity_certfile", '"id.pem"'), ("whitelist_cert_dir", '"certs"')):
+            self.refused("[{mode, tempus}, %s]." % tempus(test=",\n    {%s, %s}" % (key, value)),
+                         "tempus.%s: no such key any more" % key)
+
+    def test_key_files(self):
+        self.refused("[{mode, tempus}, %s]." % tempus().replace('"id.pub"', '"nothing.pub"'), "a public key file holds an ML-KEM-1024")
+        self.refused("[{mode, tempus}, %s]." % tempus().replace('"id.pub"', '"producer.pub"'), "a public key file holds an ML-KEM-1024")
+        self.refused("[{mode, tempus}, %s]." % tempus().replace("{identity_handle, 1}", "{identity_handle, 0}"), "tempus.identity_handle")
+        self.refused("[{mode, tempus}, %s]." % tempus().replace('"keys"', '"nokeys"'), "is not a directory")
+        with open(os.path.join(self.dir, "keys", "bad.pub"), "w") as f:
+            f.write("zz")
+        self.refused("[{mode, tempus}, %s]." % tempus(), '"bad.pub": a public key file holds')
 
     def test_mode_tempus_trust_bare_and_quoted(self):
         for spelling in ("tempus-trust", "'tempus-trust'"):
@@ -112,13 +145,16 @@ class TempusConf(unittest.TestCase):
     def test_bounds(self):
         self.refused("[{mode, tempus}, %s]." % tempus(cap=257), "257 is above 256")
         self.refused("[{mode, tempus}, %s]." % tempus(length=5), "above the capacity 4")
-        self.refused("[{mode, tempus}, %s]." % tempus(key="00" * 31), "32 bytes")
+        self.refused("[{mode, tempus}, %s]." % tempus(key="short.pub"), "2592 bytes")
+        self.refused("[{mode, tempus}, %s]." % tempus(key="id.pub"), "2592 bytes")
         self.refused("[{mode, tempus}, %s]." % tempus(jmax=150), "below join_retry_initial_ms")
 
     def test_sentinels(self):
         self.refused("[{mode, tempus}, %s]." % tempus(sentinels=""), "required unless the node is the first sentinel")
         v = T.validate(self.write("[{mode, tempus}, %s]." % tempus(role="sentinel", sentinels="")))
         self.assertEqual(v["tempus"]["sentinels"], [])
+        self.refused("[{mode, tempus}, %s]." % tempus(sentinels='{sentinels, [{"127.0.0.1", 24310, "x.pub"}]},'),
+                     "names no public key file of the tempus whitelist")
 
     def test_control_test_only_is_no_key_any_more(self):
         # owner's ruling of 2026-11-20 on OQ-20: the test frames are in a unit only a test program lists in its build;

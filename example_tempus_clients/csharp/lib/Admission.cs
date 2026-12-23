@@ -1,62 +1,66 @@
 // A usable example, to be used carefully. See README.md in the directory above.
 //
-// What a peer holds (its identity) and what the client half checks of another peer (the verifier): the token, the
-// channel binding, the tempus whitelist and the proof of possession. Design section 4; the order of the checks is the
-// node's (writing-a-tempus-client.md section 6).
+// What a peer holds (its identity) and what the client half checks of another peer (the verifier): the channel
+// binding, the token and the tempus whitelist. writing-a-tempus-client.md section 6; the order of the checks is the
+// node's. There is no proof of possession of its own in tempus/2: the handshake is the proof. A peer that sealed a
+// message of the session holds the key the handshake carried.
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 
 namespace Bees.Tempus
 {
     /// <summary>
-    /// One peer: its Ed25519 private key, its certificate self-signed over that key, its token exactly as the producer
-    /// gave it, and the listen address it advertises, as the text host:port. The private key stays inside the
-    /// SigningKey object, which hands it to OpenSSL only; nothing here prints it.
+    /// One peer: its ML-KEM-1024 identity key, its token exactly as the producer gave it, and the listen address it
+    /// advertises, as the text host:port. The private key stays inside the IdentityKey object, which hands it to
+    /// OpenSSL only; nothing here prints it.
     /// </summary>
     public sealed class Identity
     {
-        public Certificate Certificate { get; }
-        public SigningKey Key { get; }
+        public IdentityKey Key { get; }
         public byte[] Token { get; }
         public string Addr { get; }
+        /// <summary>The 1568 bytes of the public key.</summary>
         public byte[] Pub { get; }
+        /// <summary>The SHA-512 of the public key: 64 bytes.</summary>
         public byte[] PeerId { get; }
 
-        public Identity(Certificate certificate, SigningKey key, byte[] token, string addr)
+        public Identity(IdentityKey key, byte[] token, string addr)
         {
-            Certificate = certificate; Key = key; Token = token; Addr = addr;
-            try { Pub = certificate.TempusKey(); } catch (Refused e) { throw new ArgumentException(e.Why); }
+            Key = key ?? throw new ArgumentException("an identity key is required");
+            Token = token; Addr = addr;
+            Pub = key.Pub;
             PeerId = Crypto.PeerId(Pub);
-            if (token == null || token.Length < 65 || token.Length > 1024) throw new ArgumentException("a token is 65 to 1024 bytes");
+            if (token == null || token.Length < Frames.TokenMin || token.Length > Frames.TokenMax) throw new ArgumentException("a token is 4628 to 6675 bytes");
             int n = Encoding.UTF8.GetByteCount(addr);
             if (n < 3 || n > 261) throw new ArgumentException("a listen address is 3 to 261 bytes");
-            if (!key.Pub.AsSpan().SequenceEqual(Pub)) throw new ArgumentException("the private key is not the certificate's key");
         }
 
         public Descriptor Descriptor() => new Descriptor(PeerId, Pub, Encoding.UTF8.GetBytes(Addr), Token);
 
         public Entry Entry(int age = 0) => new Entry(age, Descriptor());
 
-        /// <summary>The proof of possession: this key's signature over the peer's nonce followed by this peer's own token.</summary>
-        public byte[] Prove(byte[] nonce) => Key.Sign(Crypto.Concat(nonce, Token));
+        public Identity WithToken(byte[] other) => new Identity(Key, other, Addr);
 
-        public Identity WithToken(byte[] other) => new Identity(Certificate, Key, other, Addr);
+        public Identity WithAddr(string other) => new Identity(Key, Token, other);
 
-        public Identity WithAddr(string other) => new Identity(Certificate, Key, Token, other);
-
-        /// <summary>From a PEM certificate file and an unencrypted PKCS#8 PEM key file.</summary>
-        public static Identity Load(string certPemPath, string keyPemPath, byte[] token, string addr) =>
-            new Identity(Certificate.FromPem(File.ReadAllText(certPemPath)), SigningKey.FromPem(File.ReadAllText(keyPemPath)), token, addr);
+        /// <summary>From a key file: PEM, PKCS#8, not encrypted, an ML-KEM-1024 key.</summary>
+        public static Identity Load(string keyPemPath, byte[] token, string addr) => new Identity(IdentityKey.FromPemFile(keyPemPath), token, addr);
     }
 
     /// <summary>
-    /// What the client half needs to check another peer: the producer's current public key (32 raw bytes) and its kid,
-    /// a clock in whole seconds since 1970 UTC, the clock difference it allows in seconds, and its tempus whitelist:
-    /// the fingerprints (Certificate.Fingerprint) of the certificates of the bridges and sentinels it accepts. The
-    /// whitelist may be empty; the client then accepts no bridge and no sentinel on a connection.
+    /// What the client half needs to check another peer. Every value is required; none has a default.
+    ///
+    ///   producerPub  the producer's current public key: ML-DSA-87, 2592 raw bytes
+    ///   kid          its key identifier, 1 to 64 bytes
+    ///   now          a clock in whole seconds since 1970 UTC
+    ///   skew         the clock difference allowed, in seconds
+    ///   whitelist    the tempus whitelist: the peer ids (64 bytes each: the SHA-512 of a public key) of the bridges
+    ///                and sentinels this client accepts, in the order they are counted in. An empty one accepts no
+    ///                bridge and no sentinel. null means that the rule is not applied at all: only for a program that
+    ///                never treats a peer as a bridge or a sentinel, because without the rule any holder of such a
+    ///                token is believed.
     /// </summary>
     public sealed class Verifier
     {
@@ -64,20 +68,45 @@ namespace Bees.Tempus
         public byte[] Kid { get; }
         public Func<long> Now { get; }
         public long Skew { get; }
-        public IReadOnlySet<string> Whitelist { get; }
+        /// <summary>The peer ids of the whitelist as lower-case hex, in order; null when the rule is not applied.</summary>
+        public IReadOnlyList<string> Whitelist { get; }
 
-        public Verifier(byte[] producerPub, byte[] kid, Func<long> now, long skew, IEnumerable<string> whitelist)
+        public Verifier(byte[] producerPub, byte[] kid, Func<long> now, long skew, IEnumerable<byte[]> whitelist)
         {
-            if (producerPub == null || producerPub.Length != 32) throw new ArgumentException("the producer's public key is 32 bytes");
+            if (producerPub == null || producerPub.Length != Crypto.ProducerPubBytes) throw new ArgumentException("the producer's public key is 2592 bytes");
             if (kid == null || kid.Length < 1 || kid.Length > 64) throw new ArgumentException("a kid is 1 to 64 bytes");
             if (skew < 0) throw new ArgumentException("the skew is not negative");
             if (now == null) throw new ArgumentException("a clock is required");
             ProducerPub = producerPub; Kid = kid; Now = now; Skew = skew;
-            Whitelist = new HashSet<string>(whitelist ?? Array.Empty<string>());
+            if (whitelist != null)
+            {
+                var ids = whitelist.ToList();
+                if (ids.Any(id => id == null || id.Length != 64)) throw new ArgumentException("a whitelist entry is a peer id of 64 bytes");
+                Whitelist = ids.Select(id => Hex.Of(id)).ToList();
+            }
         }
 
         /// <summary>The machine's clock, in whole seconds since 1970 UTC.</summary>
         public static long SystemSeconds() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        /// <summary>Where a peer id is in the whitelist; -1 when it is not there or the rule is not applied.</summary>
+        public int WhitelistIndex(byte[] peerId)
+        {
+            if (Whitelist == null || peerId == null) return -1;
+            string hex = Hex.Of(peerId);
+            for (int i = 0; i < Whitelist.Count; i++) if (Whitelist[i] == hex) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// The tempus whitelist rule (rulings OQ-3 and NQ-4), in the node's words: null, or why the peer is refused.
+        /// index: where the peer's id is in the whitelist, -1 when it is not there.
+        /// </summary>
+        public static string WhitelistWhy(string typ, int index)
+        {
+            if (typ == "tempus_edge") return index >= 0 ? "a peer id of the tempus whitelist with a token whose typ is not tempus_bridge or tempus_sentinel" : null;
+            return index < 0 ? "a tempus_bridge or tempus_sentinel token with a peer id that is not in the tempus whitelist" : null;
+        }
 
         // The checks of a descriptor that need no connection, in the node's order: the token's structure, its kid
         // (Refused("key_rotated")), the time, sub, then `between`, the id hash, the producer's signature.
@@ -91,36 +120,29 @@ namespace Bees.Tempus
             if (!t.Sub.AsSpan().SequenceEqual(d.Pub)) throw new Refused("sub is not the peer's key");
             between(t);
             if (!Crypto.PeerId(d.Pub).AsSpan().SequenceEqual(d.Id)) throw new Refused("id is not the SHA-512 of pub");
-            if (!Crypto.Ed25519Verify(ProducerPub, t.Payload, t.Sig)) throw new Refused("the signature does not verify");
+            if (!Crypto.MlDsa87Verify(ProducerPub, t.Payload, t.Sig, Crypto.TokenContext())) throw new Refused("the signature does not verify");
             return t;
         }
 
         /// <summary>
-        /// The peer of a connection: its advert's descriptor and the certificate it presented in the TLS handshake.
-        /// First the channel binding: the advert's pub must be the certificate's key. Then the checks above, with the
-        /// whitelist rule between sub and the id hash: a token that says bridge or sentinel needs a certificate of the
-        /// whitelist, and a certificate of the whitelist needs such a token.
+        /// The peer of a connection: its advert's descriptor and the key of the handshake, the 1568 bytes the peer
+        /// proved it holds. First the channel binding: the advert's pub must be that key. Then the checks above, with
+        /// the whitelist rule between sub and the id hash: a token that says bridge or sentinel needs a peer id of
+        /// the whitelist, and a peer id of the whitelist needs such a token.
         /// </summary>
-        public Token CheckPeer(Descriptor d, Certificate certificate)
+        public Token CheckPeer(Descriptor d, byte[] peerKey)
         {
-            if (!certificate.TempusKey().AsSpan().SequenceEqual(d.Pub)) throw new Refused("the certificate's key is not the advert's pub");
+            if (peerKey == null || !peerKey.AsSpan().SequenceEqual(d.Pub)) throw new Refused("the advert's pub is not the key of the handshake");
             return Check(d, t =>
             {
-                bool listed = Whitelist.Contains(certificate.Fingerprint);
-                bool special = t.Typ == "tempus_bridge" || t.Typ == "tempus_sentinel";
-                if (special && !listed) throw new Refused("a " + t.Typ + " whose certificate is not in the tempus whitelist");
-                if (listed && !special) throw new Refused("a certificate of the tempus whitelist with a " + t.Typ + " token");
+                if (Whitelist == null) return;
+                string why = WhitelistWhy(t.Typ, WhitelistIndex(Crypto.PeerId(peerKey)));
+                if (why != null) throw new Refused(why);
             });
         }
 
         /// <summary>An entry received in a shuffle or sample frame of the named store: verified without contact.</summary>
         public Token CheckEntry(Descriptor d, string store) =>
             Check(d, t => { if (t.Typ != store) throw new Refused("typ is not the store's type"); });
-
-        /// <summary>The proof of possession: sig must be the signature, under pub, over the nonce this side sent and the peer's token.</summary>
-        public void CheckProof(byte[] pub, byte[] nonce, byte[] token, byte[] sig)
-        {
-            if (!Crypto.Ed25519Verify(pub, Crypto.Concat(nonce, token), sig)) throw new Refused("the proof of possession does not verify");
-        }
     }
 }

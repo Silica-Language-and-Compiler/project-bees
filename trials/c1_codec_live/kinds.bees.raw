@@ -6,12 +6,12 @@
 [silica] root actor exited (no supervisor)
 [bees audit] handshake complete with stock@localhost 0
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 [bees audit] net_kernel is_auth answered yes to stock@localhost 0
+[silica] root actor exited (no supervisor)
 [bees audit] frame dropped, not a name this node serves rex -1
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 [bees audit] frame dropped, not a name this node serves global_name_server -1
+[silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 bees: sending
@@ -22,11 +22,11 @@ bees: echo val 0: (i, 7)
 [silica] root actor exited (no supervisor)
 bees: echo val 1: (s, "hi")
 [silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
 bees: echo val 2: (f, 1.5)
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 bees: echo val 3: (pt, 3, -4)
+[silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 bees: echo val 4: { x: 1, y: rec }
@@ -34,8 +34,8 @@ bees: echo val 4: { x: 1, y: rec }
 bees: echo val 5: none
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 bees: echo chain 0: ok, cells=3 sum=6 values: 3 2 1
+[silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 bees: echo im 0: #{1=>a, 2=>b, 3=>c}
@@ -44,8 +44,8 @@ bees: a map with the key 1 twice (the encoder refuses it: not sent), then #{9=>a
 [silica] root actor exited (no supervisor)
 bees: echo im 1: #{9=>after}
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 bees: echo ints 0: set [1,2,3]
+[silica] root actor exited (no supervisor)
 bees: a set with the element 5 twice (not sent), then the set [4]
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
@@ -65,23 +65,23 @@ bees: echo wide 0: { a: 1, b: two, c: true, d: 4.5, e: wide, f: [1000,2000] }
 bees: echo any 0: t14 i7 i-1234567890123 I0:0000000000000000000001 f:2.5 a:hello a:zzqx_not_held b:62696e bits3:a0 t2 a:a i1 s:010203 l2 a:x a:y nil l1 a:a a:b m1 i1 a:one nil
 bees: a token list that is a tuple of 2 with one element, and an empty one (not sent), then {after,1}
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 bees: echo any 1: t2 a:after i1
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 bees: echo val 6: (s, "bye")
+[silica] root actor exited (no supervisor)
 bees: every kind was sent and came back
 [silica] root actor exited (no supervisor)
 [bees audit] payload refused bad_variant 11
-[silica] root actor exited (no supervisor)
-[bees audit] payload refused bad_tag 4
 [bees audit] payload refused bad_tag 4
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
+[bees audit] payload refused bad_tag 4
 [bees audit] payload refused bad_variant 11
 [silica] root actor exited (no supervisor)
-bees: from erl, val: (i, 42)
 [silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
+bees: from erl, val: (i, 42)
 [silica] root actor exited (no supervisor)
 [bees audit] payload refused too_deep 6
 [bees audit] payload refused bad_variant 11
@@ -93,8 +93,8 @@ bees: from erl, chain: ok, cells=65 sum=2145 values: 65 64 63 62 61 60 59 58 57 
 [bees audit] payload refused bad_tag 4
 [silica] root actor exited (no supervisor)
 [bees audit] payload refused bad_tag 4
-[bees audit] payload refused bad_tag 4
 [silica] root actor exited (no supervisor)
+[bees audit] payload refused bad_tag 4
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 bees: from erl, im: #{5=>five, 6=>six}
@@ -104,11 +104,11 @@ bees: from erl, im: #{5=>five, 6=>six}
 [bees audit] payload refused bad_tag 4
 [bees audit] payload refused bad_tag 4
 [silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
 [bees audit] payload refused bad_tag 4
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 bees: from erl, ints: set [7,8,9]
+[silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 [bees audit] payload refused too_long 7
 [silica] root actor exited (no supervisor)
@@ -118,8 +118,8 @@ bees: from erl, ints: set [7,8,9]
 bees: from erl, pkt: { id: 2, data: <<0102030405060708090a0b0c0d0e0f10>> n=16, note: full }
 [silica] root actor exited (no supervisor)
 [bees audit] payload refused missing_field 12
-[silica] root actor exited (no supervisor)
 [bees audit] payload refused unknown_field 14
+[silica] root actor exited (no supervisor)
 [bees audit] payload refused unknown_atom 10
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
@@ -135,12 +135,11 @@ bees: from erl, term 1: l9 i1 i-1 f:2.5 I0:d20a3f4eeee073c3f60fe98e01 t2 b:62696
 [silica] root actor exited (no supervisor)
 bees: from erl, term 2: k12
 [silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 bees: from erl, term 3: k13
 [silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
 bees: from erl, term 4: m2 k15 k14 k12 l2 k13 k13 nil
-[silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
 [bees audit] link down, proxies ended; reason closed 29
 [bees audit] frames delivered - 29
 [bees audit] frames dropped - 20
@@ -155,6 +154,12 @@ bees: from erl, term 4: m2 k15 k14 k12 l2 k13 k13 nil
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
 [silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
+proxy ended (killed)
+[silica] root actor exited (no supervisor)
+[silica] root actor exited (no supervisor)
+proxy ended (killed)
 proxy ended (killed)
 [silica] root actor exited (no supervisor)
 proxy ended (killed)
@@ -163,8 +168,3 @@ proxy ended (killed)
 proxy ended (killed)
 proxy ended (killed)
 proxy ended (killed)
-proxy ended (killed)
-proxy ended (killed)
-[silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)
-[silica] root actor exited (no supervisor)

@@ -29,10 +29,10 @@ class BeesBom(unittest.TestCase):
         for p in INPUTS:
             os.makedirs(os.path.dirname(os.path.join(self.tmp, p)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, p), os.path.join(self.tmp, p))
-        os.makedirs(os.path.join(self.tmp, "src", "trust"))
-        shutil.copy(os.path.join(ROOT, LINK), os.path.join(self.tmp, LINK))
-        os.makedirs(os.path.join(self.tmp, "src", "shim"))
-        shutil.copy(os.path.join(ROOT, PART), os.path.join(self.tmp, PART))
+        # every source that uses PQC_encrypt (TRUST's link and link part, TEMPUS's link part and its questions)
+        for u in bees_bom.pqc_users(ROOT):
+            os.makedirs(os.path.dirname(os.path.join(self.tmp, u)), exist_ok=True)
+            shutil.copy(os.path.join(ROOT, u), os.path.join(self.tmp, u))
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
@@ -109,8 +109,8 @@ class BeesBom(unittest.TestCase):
         self.assertEqual(c["scope"], "required")
         self.assertIn(LINK, next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
         self.assertIn(PART, next(p["value"] for p in c["properties"] if p["name"] == "bees:status"))
-        os.remove(os.path.join(self.tmp, LINK))
-        os.remove(os.path.join(self.tmp, PART))
+        for u in bees_bom.pqc_users(self.tmp):
+            os.remove(os.path.join(self.tmp, u))
         self.assertTrue(any("lib/pqc-encrypt" in p for p in bees_bom.check(self.tmp)))
         bees_bom.generate(self.tmp)
         c = self.component("lib/pqc-encrypt")

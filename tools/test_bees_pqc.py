@@ -296,9 +296,10 @@ class Prepare(unittest.TestCase):
 class WhereBeesUsesIt(unittest.TestCase):
     """PQC_encrypt is for TRUST and TEMPUS. BEAM mode keeps OpenSSL TLS and uses none of it (the owner, 2026-12-10 and
     2026-12-20), so no source and no trial of BEAM mode may name it. Read from the files git tracks."""
-    # where it may be named: the TRUST and TEMPUS sources, the TRUST link part, and trials of the link, TRUST and TEMPUS
+    # where it may be named: the TRUST and TEMPUS sources, the TRUST link part, the trials of the link, TRUST and TEMPUS, and
+    # the TRUST example
     ALLOWED = re.compile(r"^(src/trust/|src/tempus/|src/shim/bees_trust_|src/shim/bees_tempus_|"
-                         r"trials/(p\d+_pq_|n\d+_trust_|c\d+_tempus_))")
+                         r"trials/(p\d+_pq_|n\d+_trust_|c\d+_tempus_|t\d+_tempus_|x2_interchange_trust/)|examples/trust_mesh/)")
     BEAM = re.compile(r"(^src/inter_nodal/|^src/shim/beam_|/dangerous_beam_|^trials/(n2|n2t)_|^trials/x1_interchange_beam/|beam|epmd)")
 
     def tracked(self):
