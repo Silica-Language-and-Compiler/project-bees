@@ -2,7 +2,8 @@
 // the manifest is { b: buf(L, normal, uint8, N), n: int64 } here, n the bytes in use, which cross as BINARY_EXT; a message
 // that holds one is { r: region(L, normal), v: T }. Printed: buffers filled in a region, encoded by bees_msgs@enc_<name>,
 // their bytes compared HERE with the bytes stock Erlang (OTP 28, term_to_binary) writes (fixtures printed by
-// tools/bees_codec_fixtures2.erl), each decoded into a fresh region (bees_msgs@dec_<name>(frame, r)) and the buffer read
+// tools/bees_codec_fixtures2.erl), each decoded into a fresh region (bees_msgs@dec_<name>(frame, r), which answers the
+// message { r, v }: the value with the region its buffers are in) and the buffer read
 // there; a buffer in a record with other fields, two buffers of different sizes in a tuple, one in a tagged tuple; the
 // refusals in both directions; many refused and accepted decodes in a row, each into a scratch region
 // (bees_msgs@validate_named); and last the deliverer path: bees_peers@start_deliverer decodes a payload into a fresh region
@@ -47,19 +48,19 @@ fn cap_named(frame: string, name: atom) -> atom {
     w: atom <- cap_why(frame);
     case w == :ok of { true -> bees_msgs@validate_named(frame, name); false -> w }
 }
-fn in_blob(frame: string, r: region(L, normal)) -> (:ok, { b: buf(L, normal, uint8, 8), n: int64 }) | (:rejected, atom) {
+fn in_blob(frame: string, r: region(L, normal)) -> (:ok, { r: region(L, normal), v: { b: buf(L, normal, uint8, 8), n: int64 } }) | (:rejected, atom) {
     w: atom <- cap_why(frame);
     case w == :ok of { true -> bees_msgs@dec_blob(frame, r); false -> (:rejected, w) }
 }
-fn in_pair(frame: string, r: region(L, normal)) -> (:ok, ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) {
+fn in_pair(frame: string, r: region(L, normal)) -> (:ok, { r: region(L, normal), v: ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 }) }) | (:rejected, atom) {
     w: atom <- cap_why(frame);
     case w == :ok of { true -> bees_msgs@dec_pair(frame, r); false -> (:rejected, w) }
 }
-fn in_pkt(frame: string, r: region(L, normal)) -> (:ok, { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string }) | (:rejected, atom) {
+fn in_pkt(frame: string, r: region(L, normal)) -> (:ok, { r: region(L, normal), v: { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string } }) | (:rejected, atom) {
     w: atom <- cap_why(frame);
     case w == :ok of { true -> bees_msgs@dec_pkt(frame, r); false -> (:rejected, w) }
 }
-fn in_tb(frame: string, r: region(L, normal)) -> (:ok, (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) {
+fn in_tb(frame: string, r: region(L, normal)) -> (:ok, { r: region(L, normal), v: (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 }) }) | (:rejected, atom) {
     w: atom <- cap_why(frame);
     case w == :ok of { true -> bees_msgs@dec_tb(frame, r); false -> (:rejected, w) }
 }
@@ -158,119 +159,125 @@ fn ints_bytes(xs: List[int64, mem(normal)]) -> string {
     produces pure out end
 }
 // buf(L, normal, uint8, 4): build one from a list of bytes, and its bytes in use as text
-fn fill4(b: buf(L, normal, uint8, 4), r: region(L, normal), xs: List[int64, mem(normal)], i: int64) -> int64 {
+fn fill4(b_p: (region(L, normal), buf(L, normal, uint8, 4)), xs: List[int64, mem(normal)], i: int64) -> int64 {
     case xs of {
         []: List[int64, mem(normal)] -> i;
         [h: int64, t: List[int64, mem(normal)]] -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 4)) <- b_p;
                 y: uint8 <- bees_codec_kinds@int_byte(h);
                 _: atom <- write_buf(b, i, y)
-            produces pure fill4(b, r, t, i + 1) end
+            produces pure fill4(b_p, t, i + 1) end
         }
     }
 }
-fn mk4(r: region(L, normal), xs: List[int64, mem(normal)]) -> { b: buf(L, normal, uint8, 4), n: int64 } {
+fn mk4(r: region(L, normal), xs: List[int64, mem(normal)]) -> { r: region(L, normal), v: { b: buf(L, normal, uint8, 4), n: int64 } } {
     sequence proc[mem(normal)]
         b: buf(L, normal, uint8, 4) <- alloc_buf(r, 4);
-        n: int64 <- fill4(b, r, xs, 0)
-    produces pure { b: b, n: n } end
+        n: int64 <- fill4((r, b), xs, 0)
+    produces pure { r: r, v: { b: b, n: n } } end
 }
-fn hx4(b: buf(L, normal, uint8, 4), r: region(L, normal), i: int64, n: int64) -> string {
+fn hx4(b_p: (region(L, normal), buf(L, normal, uint8, 4)), i: int64, n: int64) -> string {
     case i >= n of {
         true -> "";
         false -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 4)) <- b_p;
                 x: uint8 <- read_buf(b, i);
                 y: int64 <- bees_codec_kinds@byte_int(x)
-            produces pure cat3(hexd(y / 16), hexd(y % 16), hx4(b, r, i + 1, n)) end
+            produces pure cat3(hexd(y / 16), hexd(y % 16), hx4(b_p, i + 1, n)) end
         }
     }
 }
 fn t_b4(v: { b: buf(L, normal, uint8, 4), n: int64 }, r: region(L, normal)) -> string {
-    cat4("<<", hx4(v.b, r, 0, v.n), ">> n=", int_text(v.n))
+    cat4("<<", hx4((r, v.b), 0, v.n), ">> n=", int_text(v.n))
 }
 // buf(L, normal, uint8, 8): build one from a list of bytes, and its bytes in use as text
-fn fill8(b: buf(L, normal, uint8, 8), r: region(L, normal), xs: List[int64, mem(normal)], i: int64) -> int64 {
+fn fill8(b_p: (region(L, normal), buf(L, normal, uint8, 8)), xs: List[int64, mem(normal)], i: int64) -> int64 {
     case xs of {
         []: List[int64, mem(normal)] -> i;
         [h: int64, t: List[int64, mem(normal)]] -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 8)) <- b_p;
                 y: uint8 <- bees_codec_kinds@int_byte(h);
                 _: atom <- write_buf(b, i, y)
-            produces pure fill8(b, r, t, i + 1) end
+            produces pure fill8(b_p, t, i + 1) end
         }
     }
 }
-fn mk8(r: region(L, normal), xs: List[int64, mem(normal)]) -> { b: buf(L, normal, uint8, 8), n: int64 } {
+fn mk8(r: region(L, normal), xs: List[int64, mem(normal)]) -> { r: region(L, normal), v: { b: buf(L, normal, uint8, 8), n: int64 } } {
     sequence proc[mem(normal)]
         b: buf(L, normal, uint8, 8) <- alloc_buf(r, 8);
-        n: int64 <- fill8(b, r, xs, 0)
-    produces pure { b: b, n: n } end
+        n: int64 <- fill8((r, b), xs, 0)
+    produces pure { r: r, v: { b: b, n: n } } end
 }
-fn hx8(b: buf(L, normal, uint8, 8), r: region(L, normal), i: int64, n: int64) -> string {
+fn hx8(b_p: (region(L, normal), buf(L, normal, uint8, 8)), i: int64, n: int64) -> string {
     case i >= n of {
         true -> "";
         false -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 8)) <- b_p;
                 x: uint8 <- read_buf(b, i);
                 y: int64 <- bees_codec_kinds@byte_int(x)
-            produces pure cat3(hexd(y / 16), hexd(y % 16), hx8(b, r, i + 1, n)) end
+            produces pure cat3(hexd(y / 16), hexd(y % 16), hx8(b_p, i + 1, n)) end
         }
     }
 }
 fn t_b8(v: { b: buf(L, normal, uint8, 8), n: int64 }, r: region(L, normal)) -> string {
-    cat4("<<", hx8(v.b, r, 0, v.n), ">> n=", int_text(v.n))
+    cat4("<<", hx8((r, v.b), 0, v.n), ">> n=", int_text(v.n))
 }
 // buf(L, normal, uint8, 16): build one from a list of bytes, and its bytes in use as text
-fn fill16(b: buf(L, normal, uint8, 16), r: region(L, normal), xs: List[int64, mem(normal)], i: int64) -> int64 {
+fn fill16(b_p: (region(L, normal), buf(L, normal, uint8, 16)), xs: List[int64, mem(normal)], i: int64) -> int64 {
     case xs of {
         []: List[int64, mem(normal)] -> i;
         [h: int64, t: List[int64, mem(normal)]] -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 16)) <- b_p;
                 y: uint8 <- bees_codec_kinds@int_byte(h);
                 _: atom <- write_buf(b, i, y)
-            produces pure fill16(b, r, t, i + 1) end
+            produces pure fill16(b_p, t, i + 1) end
         }
     }
 }
-fn mk16(r: region(L, normal), xs: List[int64, mem(normal)]) -> { b: buf(L, normal, uint8, 16), n: int64 } {
+fn mk16(r: region(L, normal), xs: List[int64, mem(normal)]) -> { r: region(L, normal), v: { b: buf(L, normal, uint8, 16), n: int64 } } {
     sequence proc[mem(normal)]
         b: buf(L, normal, uint8, 16) <- alloc_buf(r, 16);
-        n: int64 <- fill16(b, r, xs, 0)
-    produces pure { b: b, n: n } end
+        n: int64 <- fill16((r, b), xs, 0)
+    produces pure { r: r, v: { b: b, n: n } } end
 }
-fn hx16(b: buf(L, normal, uint8, 16), r: region(L, normal), i: int64, n: int64) -> string {
+fn hx16(b_p: (region(L, normal), buf(L, normal, uint8, 16)), i: int64, n: int64) -> string {
     case i >= n of {
         true -> "";
         false -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 16)) <- b_p;
                 x: uint8 <- read_buf(b, i);
                 y: int64 <- bees_codec_kinds@byte_int(x)
-            produces pure cat3(hexd(y / 16), hexd(y % 16), hx16(b, r, i + 1, n)) end
+            produces pure cat3(hexd(y / 16), hexd(y % 16), hx16(b_p, i + 1, n)) end
         }
     }
 }
 fn t_b16(v: { b: buf(L, normal, uint8, 16), n: int64 }, r: region(L, normal)) -> string {
-    cat4("<<", hx16(v.b, r, 0, v.n), ">> n=", int_text(v.n))
+    cat4("<<", hx16((r, v.b), 0, v.n), ">> n=", int_text(v.n))
 }
 
 // ---- buf(L, normal, uint8, 8) as the whole message
-fn r_blob(x: (:ok, { b: buf(L, normal, uint8, 8), n: int64 }) | (:rejected, atom), r: region(L, normal)) -> string {
-    case x of { (:ok, v: { b: buf(L, normal, uint8, 8), n: int64 }) -> concat("ok ", t_b8(v, r)); (:rejected, w: atom) -> why(w) }
+fn r_blob(x: (:ok, { r: region(L, normal), v: { b: buf(L, normal, uint8, 8), n: int64 } }) | (:rejected, atom), r: region(L, normal)) -> string {
+    case x of { (:ok, m: { r: region(L, normal), v: { b: buf(L, normal, uint8, 8), n: int64 } }) -> concat("ok ", t_b8(m.v, r)); (:rejected, w: atom) -> why(w) }
 }
 // decode into a fresh region (this function's own) and read the buffer there
 fn fresh_blob(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, { b: buf(L, normal, uint8, 8), n: int64 }) | (:rejected, atom) <- in_blob(frame, r)
+        x: (:ok, { r: region(L, normal), v: { b: buf(L, normal, uint8, 8), n: int64 } }) | (:rejected, atom) <- in_blob(frame, r)
     produces pure r_blob(x, r) end
 }
 fn c_blob(label: string, xs: List[int64, mem(normal)], erl: string) -> atom {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        v: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, xs);
+        v: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, xs).v;
         f: string <- bees_msgs@enc_blob({ r: r, v: v });
         own: string <- fresh_blob(f);
         fe: string <- unhex(erl);
@@ -288,7 +295,7 @@ fn bad_n(n: int64) -> atom {
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
         xs: List[int64, mem(normal)] <- [1, 2, 3];
-        v: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, xs);
+        v: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, xs).v;
         f: string <- bees_msgs@enc_blob({ r: r, v: { b: v.b, n: n } })
     produces pure say(cat4("encode, n = ", int_text(n), " in a buffer of 8: ", sent(f))) end
 }
@@ -311,9 +318,9 @@ fn blob_values() -> atom {
 }
 
 // ---- { id: int64, data: buf(L, normal, uint8, 16), note: string }
-fn r_pkt(x: (:ok, { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string }) | (:rejected, atom), r: region(L, normal)) -> string {
+fn r_pkt(x: (:ok, { r: region(L, normal), v: { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string } }) | (:rejected, atom), r: region(L, normal)) -> string {
     case x of {
-        (:ok, v: { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string }) -> concat(cat4("ok { id: ", int_text(v.id), ", data: ", t_b16(v.data, r)), cat3(", note: ", v.note, " }"));
+        (:ok, m: { r: region(L, normal), v: { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string } }) -> concat(cat4("ok { id: ", int_text(m.v.id), ", data: ", t_b16(m.v.data, r)), cat3(", note: ", m.v.note, " }"));
         (:rejected, w: atom) -> why(w)
     }
 }
@@ -321,7 +328,7 @@ fn fresh_pkt(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string }) | (:rejected, atom) <- in_pkt(frame, r)
+        x: (:ok, { r: region(L, normal), v: { id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string } }) | (:rejected, atom) <- in_pkt(frame, r)
     produces pure r_pkt(x, r) end
 }
 fn x_pkt(label: string, h: string) -> atom {
@@ -334,14 +341,14 @@ fn pkt_frame(n: int64) -> string {
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
         xs: List[int64, mem(normal)] <- [222, 173, 190, 239];
-        d: { b: buf(L, normal, uint8, 16), n: int64 } <- mk16(r, xs);
+        d: { b: buf(L, normal, uint8, 16), n: int64 } <- mk16(r, xs).v;
         f: string <- bees_msgs@enc_pkt({ r: r, v: { id: 7, data: { b: d.b, n: n }, note: "n" } })
     produces pure f end
 }
 // ---- (buf(L, normal, uint8, 4), string, buf(L, normal, uint8, 8)) and (:blob, int64, buf(L, normal, uint8, 8))
-fn r_pair(x: (:ok, ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom), r: region(L, normal)) -> string {
+fn r_pair(x: (:ok, { r: region(L, normal), v: ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 }) }) | (:rejected, atom), r: region(L, normal)) -> string {
     case x of {
-        (:ok, v: ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 })) -> case v of {
+        (:ok, m: { r: region(L, normal), v: ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 }) }) -> case m.v of {
             (a: { b: buf(L, normal, uint8, 4), n: int64 }, s: string, c: { b: buf(L, normal, uint8, 8), n: int64 }) -> concat(cat4("ok (", t_b4(a, r), ", ", s), cat3(", ", t_b8(c, r), ")"))
         };
         (:rejected, w: atom) -> why(w)
@@ -351,7 +358,7 @@ fn fresh_pair(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) <- in_pair(frame, r)
+        x: (:ok, { r: region(L, normal), v: ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 }) }) | (:rejected, atom) <- in_pair(frame, r)
     produces pure r_pair(x, r) end
 }
 fn x_pair(label: string, h: string) -> atom {
@@ -359,9 +366,9 @@ fn x_pair(label: string, h: string) -> atom {
         f: string <- unhex(h)
     produces pure say(cat3(label, ": ", fresh_pair(f))) end
 }
-fn r_tb(x: (:ok, (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom), r: region(L, normal)) -> string {
+fn r_tb(x: (:ok, { r: region(L, normal), v: (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 }) }) | (:rejected, atom), r: region(L, normal)) -> string {
     case x of {
-        (:ok, v: (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 })) -> case v of {
+        (:ok, m: { r: region(L, normal), v: (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 }) }) -> case m.v of {
             (:blob, k: int64, c: { b: buf(L, normal, uint8, 8), n: int64 }) -> concat(cat4("ok (blob, ", int_text(k), ", ", t_b8(c, r)), ")")
         };
         (:rejected, w: atom) -> why(w)
@@ -371,7 +378,7 @@ fn fresh_tb(frame: string) -> string {
     sequence proc[mem(normal)]
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
-        x: (:ok, (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 })) | (:rejected, atom) <- in_tb(frame, r)
+        x: (:ok, { r: region(L, normal), v: (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 }) }) | (:rejected, atom) <- in_tb(frame, r)
     produces pure r_tb(x, r) end
 }
 fn x_tb(label: string, h: string) -> atom {
@@ -394,8 +401,8 @@ fn inside_values() -> atom {
         r: region(L, normal) <- alloc_region(normal);
         x12: List[int64, mem(normal)] <- [1, 2];
         x345: List[int64, mem(normal)] <- [3, 4, 5];
-        a: { b: buf(L, normal, uint8, 4), n: int64 } <- mk4(r, x12);
-        c: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, x345);
+        a: { b: buf(L, normal, uint8, 4), n: int64 } <- mk4(r, x12).v;
+        c: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, x345).v;
         pv: ({ b: buf(L, normal, uint8, 4), n: int64 }, string, { b: buf(L, normal, uint8, 8), n: int64 }) <- (a, "mid", c);
         fp: string <- bees_msgs@enc_pair({ r: r, v: pv });
         ep: string <- "8368036d0000000201026d000000036d69646d00000003030405";
@@ -405,7 +412,7 @@ fn inside_values() -> atom {
         _: atom <- report("{<<1,2>>,<<mid>>,<<3,4,5>>}", fp, ep, 1, op, tp);
         _: atom <- say("-- a buffer in a tagged tuple: (:blob, int64, buf(L, normal, uint8, 8))");
         x987: List[int64, mem(normal)] <- [9, 8, 7];
-        d: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, x987);
+        d: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, x987).v;
         tv: (:blob, int64, { b: buf(L, normal, uint8, 8), n: int64 }) <- (:blob, 5, d);
         ft: string <- bees_msgs@enc_tb({ r: r, v: tv });
         et: string <- "8368037704626c6f6261056d00000003090807";
@@ -538,7 +545,7 @@ fn built() -> { r: region(L, normal), v: { b: buf(L, normal, uint8, 8), n: int64
         L: lifetime <- fresh_lifetime();
         r: region(L, normal) <- alloc_region(normal);
         xs: List[int64, mem(normal)] <- [170, 187];
-        v: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, xs)
+        v: { b: buf(L, normal, uint8, 8), n: int64 } <- mk8(r, xs).v
     produces pure { r: r, v: v } end
 }
 

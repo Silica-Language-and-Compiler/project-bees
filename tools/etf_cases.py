@@ -546,32 +546,32 @@ fn hexd(n: int64) -> string {
         10 -> "a"; 11 -> "b"; 12 -> "c"; 13 -> "d"; 14 -> "e"; _: int64 -> "f"
     }
 }
-fn show_hex(rg: region(L, normal), b: buf(L, normal, uint8, 4096), i: int64, n: int64) -> int64 {
+fn show_hex(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), i: int64, n: int64) -> int64 {
     case i >= n of {
         true -> 0;
         false -> {
             sequence proc[device_io]
-                print_string(hexd(bees_wire@rb_i(rg, b, i) / 16));
-                print_string(hexd(bees_wire@rb_i(rg, b, i) % 16));
-                r: int64 <- show_hex(rg, b, i + 1, n)
+                print_string(hexd(bees_wire@rb_i(b_p, i) / 16));
+                print_string(hexd(bees_wire@rb_i(b_p, i) % 16));
+                r: int64 <- show_hex(b_p, i + 1, n)
             produces pure r end
         }
     }
 }
-fn same_bytes(rg: region(L, normal), a: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), i: int64, n: int64) -> boolean {
+fn same_bytes(a_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), i: int64, n: int64) -> boolean {
     case i >= n of {
         true -> true;
-        false -> case bees_wire@rb_i(rg, a, i) == bees_wire@rb_i(rg, c, i) of { true -> same_bytes(rg, a, c, i + 1, n); false -> false }
+        false -> case bees_wire@rb_i(a_p, i) == bees_wire@rb_i(c_p, i) of { true -> same_bytes(a_p, c_p, i + 1, n); false -> false }
     }
 }
 // `<id> n=<frame bytes> hex=<every byte> `
-fn show(rg: region(L, normal), id: string, b: buf(L, normal, uint8, 4096), n: int64) -> int64 {
+fn show(id: string, b_p: (region(L, normal), buf(L, normal, uint8, 4096)), n: int64) -> int64 {
     sequence proc[device_io]
         print_string(id);
         print_string(" n=");
         _: atom <- print_int64(n);
         print_string(" hex=");
-        _: int64 <- show_hex(rg, b, 0, n);
+        _: int64 <- show_hex(b_p, 0, n);
         print_string(" ")
     produces pure 0 end
 }
@@ -603,9 +603,9 @@ fn dverdict(id: string, code: int64, same: int64) -> int64 {
 
 def load_fn(name, bs):
     ws = words_of(bs)
-    out = [f"fn {name}(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {{", "    sequence"]
+    out = [f"fn {name}(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {{", "    sequence"]
     for i, w in enumerate(ws):
-        out.append(f"        _: int64 <- bees_wire@put_word(rg, b, {i}, {w});")
+        out.append(f"        _: int64 <- bees_wire@put_word(b_p, {i}, {w});")
     out[-1] = out[-1].rstrip(";")
     out += [f"    produces pure {len(bs)} end", "}"]
     return out
@@ -630,17 +630,17 @@ def leaf_source(name, lf, idxs, vec, atoms):
         st = W.silica(tys[msg])
         if c[0] == "enc":
             L += sil_val_fn(f"val_{k}", tys[msg], c[2], atoms)
-            L += [f"fn e_{k}(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {{",
+            L += [f"fn e_{k}(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {{",
                   "    sequence",
-                  f"        n: int64 <- bees_wire_msgs@enc_{msg}(rg, b, val_{k}());",
+                  f"        n: int64 <- bees_wire_msgs@enc_{msg}(b_p, val_{k}());",
                   "        r: int64 <- case n < 0 of {",
                   f"            true -> rejected(\"{ident}\", n);",
                   "            false -> {",
                   "                sequence",
-                  f"                    _: int64 <- show(rg, \"{ident}\", b, n);",
-                  f"                    d: {{ code: int64, v: {st} }} <- bees_wire_msgs@dec_{msg}(rg, b, n);",
-                  f"                    m2: int64 <- bees_wire_msgs@enc_{msg}(rg, c, d.v);",
-                  "                    same: boolean <- case d.code == 0 of { true -> m2 == n and same_bytes(rg, b, c, 0, n); false -> false };",
+                  f"                    _: int64 <- show(\"{ident}\", b_p, n);",
+                  f"                    d: {{ code: int64, v: {st} }} <- bees_wire_msgs@dec_{msg}(b_p, n);",
+                  f"                    m2: int64 <- bees_wire_msgs@enc_{msg}(c_p, d.v);",
+                  "                    same: boolean <- case d.code == 0 of { true -> m2 == n and same_bytes(b_p, c_p, 0, n); false -> false };",
                   "                    _: int64 <- verdict(d.code, same)",
                   "                produces pure 0 end",
                   "            }",
@@ -650,26 +650,26 @@ def leaf_source(name, lf, idxs, vec, atoms):
             _, _, src, expect, ref = c
             frame = unhex(vec[ident])
             L += load_fn(f"load_{k}", frame)
-            body = [f"fn e_{k}(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {{",
+            body = [f"fn e_{k}(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {{",
                     "    sequence",
-                    f"        na: int64 <- load_{k}(rg, a);",
-                    f"        d: {{ code: int64, v: {st} }} <- bees_wire_msgs@dec_{msg}(rg, a, na);"]
+                    f"        na: int64 <- load_{k}(a_p);",
+                    f"        d: {{ code: int64, v: {st} }} <- bees_wire_msgs@dec_{msg}(a_p, na);"]
             if ref is not None:
                 rk = find_enc(lf, ref)
                 L += load_fn(f"canon_{k}", unhex(vec[f"{name}.{rk}"]))
-                body += [f"        nc: int64 <- canon_{k}(rg, c);",
-                         f"        m2: int64 <- bees_wire_msgs@enc_{msg}(rg, b, d.v);",
-                         "        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };"]
+                body += [f"        nc: int64 <- canon_{k}(c_p);",
+                         f"        m2: int64 <- bees_wire_msgs@enc_{msg}(b_p, d.v);",
+                         "        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };"]
             else:
                 body += ["        same: int64 <- 2;"]
             body += [f"        r: int64 <- dverdict(\"{ident}\", d.code, same)",
                      "    produces pure r end", "}"]
             L += body
         runs.append(k)
-    L += ["fn run_all(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {",
+    L += ["fn run_all(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {",
           "    sequence"]
     for k in runs:
-        L.append(f"        _: int64 <- e_{k}(rg, b, c, a);")
+        L.append(f"        _: int64 <- e_{k}(b_p, c_p, a_p);")
     L[-1] = L[-1].rstrip(";")
     L += ["    produces pure 0 end", "}",
           "fn main() -> int64 {",
@@ -679,7 +679,7 @@ def leaf_source(name, lf, idxs, vec, atoms):
           "        b: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);",
           "        c: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);",
           "        a: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);",
-          "        _: int64 <- run_all(rg, b, c, a);",
+          "        _: int64 <- run_all((rg, b), (rg, c), (rg, a));",
           f"        println(\"{name} done\")",
           "    produces pure 0 end", "}", ""]
     return "\n".join(L)

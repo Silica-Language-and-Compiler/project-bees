@@ -404,21 +404,22 @@ class SplitKinds(unittest.TestCase):
             self.assertNotIn("pair_end", msgs)
 
     def test_a_buf_message_carries_its_region(self):
-        rt = f"(:ok, {self.BLOB}) | (:rejected, atom)"
+        # Silica v0.1.10: a result that holds a buffer holds its region too, so the decoder hands back the message form.
+        rt = f"(:ok, {{ r: region(L, normal), v: {self.BLOB} }}) | (:rejected, atom)"
         with tempfile.TemporaryDirectory() as d:
             out = self.gen(d, NODE + "local blob cast buf(L, normal, uint8, 8)\n")
             msgs = self.read(out, "bees_msgs.silica")
             self.assertIn("export enc_blob/1;\nexport dec_blob/2;", msgs)
             self.assertIn(f"fn enc_blob(msg: {{ r: region(L, normal), v: {self.BLOB} }}) -> string {{ ke_0(msg.v, msg.r) }}", msgs)
             self.assertIn(f"fn dec_blob(frame: string, r: region(L, normal)) -> {rt} {{", msgs)
-            self.assertIn('    case v.n < 0 or v.n > 8 of { true -> ""; false -> ke_0_b(v.b, r, v.n) }', msgs)
+            self.assertIn('    case v.n < 0 or v.n > 8 of { true -> ""; false -> ke_0_b((r, v.b), v.n) }', msgs)
             self.assertIn("decode((:etf), frame, { max_bytes: 4294967295, max_depth: 1, max_length: 8 })", msgs)
             self.assertIn("        b: buf(L, normal, uint8, 8) <- alloc_buf(r, 8);", msgs)
-            self.assertIn("                y: uint8 <- bees_codec_kinds@int_byte(c);\n                _: atom <- write_buf(b, i, y)", msgs)
+            self.assertIn("                y: uint8 <- bees_codec_kinds@int_byte(c);\n                (_: region(L, normal), b: buf(L, normal, uint8, 8)) <- b_p;\n                _: atom <- write_buf(b, i, y)", msgs)
             self.assertIn(f"        x: {rt} <- dec_blob(frame, r);", msgs)      # check_blob: a scratch region of its own
             peers = self.read(out, "bees_peers.silica")
             self.assertIn(f"        x: {rt} <- bees_msgs@dec_blob(msg, r);", peers)
-            self.assertIn("cast_registered(bees_atoms@a_blob(), { r: r, v: v } impl ActorMessage {})", peers)
+            self.assertIn("cast_registered(bees_atoms@a_blob(), m impl ActorMessage {})", peers)
 
     def test_a_term_message_is_bees_term_wire(self):
         rt = f"(:ok, {self.TOKS}) | (:rejected, atom)"

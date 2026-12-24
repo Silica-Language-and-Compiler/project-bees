@@ -9,7 +9,7 @@ use Supervisor;
 
 impl S1Sup for Supervisor;
 
-fn some_term(c: ref(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) { c }
+fn some_term(c: ref?(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) { c }
 
 fn chain_len(root: ref?(L, normal, (atom, int64, ref?(L, normal, rec)))) -> int64 {
     sequence proc[mem(normal)]

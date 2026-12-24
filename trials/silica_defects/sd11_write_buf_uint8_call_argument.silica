@@ -262,8 +262,9 @@ fn low_byte(n: int64) -> uint8 {
         _: int64 -> 255
     }
 }
-fn poke_byte(rg: region(L, normal), b: buf(L, normal, uint8, 8), n: int64) -> atom {
+fn poke_byte(b_p: (region(L, normal), buf(L, normal, uint8, 8)), n: int64) -> atom {
     sequence proc[mem(normal)]
+        (_: region(L, normal), b: buf(L, normal, uint8, 8)) <- b_p;
         _: atom <- write_buf(b, 1, low_byte(n))
     produces pure :ok end
 }
@@ -273,7 +274,7 @@ fn main() -> int64 {
         L: lifetime <- fresh_lifetime();
         rg: region(L, normal) <- alloc_region(normal);
         b: buf(L, normal, uint8, 8) <- alloc_buf(rg, 8);
-        _: atom <- poke_byte(rg, b, 1234567890123);
+        _: atom <- poke_byte((rg, b), 1234567890123);
         v: uint8 <- read_buf(b, 1);
         _: atom <- print_uint8(v);
         println("")
