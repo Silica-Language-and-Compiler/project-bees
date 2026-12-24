@@ -4,7 +4,7 @@ use bees_reporter;
 // (~5.5 KB per message), against 17 MB for 100,000 int64 casts and 9 MB for 100,000 regions
 // allocated and dropped at function scope exit (which ARE reclaimed). Measure with
 // /usr/bin/time -l; the output itself only proves the messages were all delivered.
-fn some_term(c: ref(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) {
+fn some_term(c: ref?(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) {
     c
 }
 

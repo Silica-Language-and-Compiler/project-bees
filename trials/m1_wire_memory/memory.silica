@@ -14,22 +14,22 @@ fn small_value() -> { a: uint16, s: string, l: List[uint8, mem(normal)], at: ato
         r: { a: uint16, s: string, l: List[uint8, mem(normal)], at: atom, ok: boolean } <- { a: 513, s: "hello hello hello hello hello hello", l: l1, at: bees_atoms@a_known(), ok: true }
     produces pure r end
 }
-fn p(rg: region(L, normal), b: buf(L, normal, uint8, 4096), pos: int64, x: int64) -> int64 { bees_wire@put_i(rg, b, pos, x) }
-fn elems(rg: region(L, normal), b: buf(L, normal, uint8, 4096), pos: int64, n: int64) -> int64 {
-    case n <= 0 of { true -> pos; false -> elems(rg, b, p(rg, b, p(rg, b, pos, 97), 7), n - 1) }
+fn p(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), pos: int64, x: int64) -> int64 { bees_wire@put_i(b_p, pos, x) }
+fn elems(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), pos: int64, n: int64) -> int64 {
+    case n <= 0 of { true -> pos; false -> elems(b_p, p(b_p, p(b_p, pos, 97), 7), n - 1) }
 }
 fn hit(b: boolean) -> int64 { case b of { true -> 1; false -> 0 } }
-fn v(rg: region(L, normal), b: buf(L, normal, uint8, 4096), n: int64, name: atom) -> int64 { bees_wire_msgs@validate_named(rg, b, n, name) }
-fn reject_loop(rg: region(L, normal), i: int64, n: int64, ok: int64, b: buf(L, normal, uint8, 4096), len: int64, name: atom) -> int64 {
+fn v(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), n: int64, name: atom) -> int64 { bees_wire_msgs@validate_named(b_p, n, name) }
+fn reject_loop(i: int64, n: int64, ok: int64, b_p: (region(L, normal), buf(L, normal, uint8, 4096)), len: int64, name: atom) -> int64 {
     case i >= n of {
         true -> ok;
-        false -> reject_loop(rg, i + 1, n, ok + hit(v(rg, b, len, name) > 0), b, len, name)
+        false -> reject_loop(i + 1, n, ok + hit(v(b_p, len, name) > 0), b_p, len, name)
     }
 }
-fn accept_loop(rg: region(L, normal), i: int64, n: int64, ok: int64, b: buf(L, normal, uint8, 4096), len: int64) -> int64 {
+fn accept_loop(i: int64, n: int64, ok: int64, b_p: (region(L, normal), buf(L, normal, uint8, 4096)), len: int64) -> int64 {
     case i >= n of {
         true -> ok;
-        false -> accept_loop(rg, i + 1, n, ok + hit(bees_wire_msgs@dec_small(rg, b, len).code == 0), b, len)
+        false -> accept_loop(i + 1, n, ok + hit(bees_wire_msgs@dec_small(b_p, len).code == 0), b_p, len)
     }
 }
 // One accepted frame per dispatch, which is how the connection actor will receive them: encode a valid frame,
@@ -39,8 +39,8 @@ fn cycle() -> int64 {
         L: lifetime <- fresh_lifetime();
         rg: region(L, normal) <- alloc_region(normal);
         b: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);
-        n: int64 <- bees_wire_msgs@enc_small(rg, b, small_value())
-    produces pure hit(bees_wire_msgs@dec_small(rg, b, n).code == 0) end
+        n: int64 <- bees_wire_msgs@enc_small((rg, b), small_value())
+    produces pure hit(bees_wire_msgs@dec_small((rg, b), n).code == 0) end
 }
 fn rejects() -> int64 {
     sequence proc[device_io, mem(normal)]
@@ -50,17 +50,17 @@ fn rejects() -> int64 {
         r1: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);
         r2: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);
         r3: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);
-        n2: int64 <- bees_wire_msgs@enc_small(rg, r2, small_value());
+        n2: int64 <- bees_wire_msgs@enc_small((rg, r2), small_value());
         // list of 257 elements: too_long
-        n0: int64 <- elems(rg, r0, bees_wire@put_u32(rg, r0, p(rg, r0, bees_wire@put_hdr(rg, r0), 108), 257), 3);
+        n0: int64 <- elems((rg, r0), bees_wire@put_u32((rg, r0), p((rg, r0), bees_wire@put_hdr((rg, r0)), 108), 257), 3);
         // a string of 2 bytes, the second 200 (not UTF-8): bad_utf8
-        n1: int64 <- p(rg, r1, p(rg, r1, bees_wire@put_u32(rg, r1, p(rg, r1, bees_wire@put_hdr(rg, r1), 109), 2), 97), 200);
+        n1: int64 <- p((rg, r1), p((rg, r1), bees_wire@put_u32((rg, r1), p((rg, r1), bees_wire@put_hdr((rg, r1)), 109), 2), 97), 200);
         // atom `nope`: unknown_atom
-        n3: int64 <- p(rg, r3, p(rg, r3, p(rg, r3, p(rg, r3, p(rg, r3, p(rg, r3, bees_wire@put_hdr(rg, r3), 119), 4), 110), 111), 112), 101);
-        rej0: int64 <- reject_loop(rg, 0, 25000, 0, r0, n0, bees_atoms@a_lst());
-        rej1: int64 <- reject_loop(rg, 0, 25000, 0, r1, n1, bees_atoms@a_str());
-        rej2: int64 <- reject_loop(rg, 0, 25000, 0, r2, n2 - 1, bees_atoms@a_small());
-        rej3: int64 <- reject_loop(rg, 0, 25000, 0, r3, n3, bees_atoms@a_tag());
+        n3: int64 <- p((rg, r3), p((rg, r3), p((rg, r3), p((rg, r3), p((rg, r3), p((rg, r3), bees_wire@put_hdr((rg, r3)), 119), 4), 110), 111), 112), 101);
+        rej0: int64 <- reject_loop(0, 25000, 0, (rg, r0), n0, bees_atoms@a_lst());
+        rej1: int64 <- reject_loop(0, 25000, 0, (rg, r1), n1, bees_atoms@a_str());
+        rej2: int64 <- reject_loop(0, 25000, 0, (rg, r2), n2 - 1, bees_atoms@a_small());
+        rej3: int64 <- reject_loop(0, 25000, 0, (rg, r3), n3, bees_atoms@a_tag());
         print_string("rejected frames refused (list of 257, byte 200 in a string, unknown atom, truncated; 25000 each): ");
         _: atom <- print_int64(rej0 + rej1 + rej2 + rej3);
         println("")

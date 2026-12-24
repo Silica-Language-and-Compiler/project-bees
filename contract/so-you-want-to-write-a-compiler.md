@@ -256,9 +256,14 @@ no bytecode is loaded.
 - **A6.6** Integers are `int64`; overflow must fail the actor. Larger integers wait on Silica.
 - **A6.7** A byte sequence is a `buf(uint8)` plus a bit length, never a Silica string. A `buf` may be a message only
   when the region it lives in is sent with it. **Provisional:** v0 stores a byte sequence as a list of byte cells.
-  Outside a foreign function, **every function that takes or returns a `buf(L, ...)` must also take or return the
-  `region(L, ...)` it lives in** in the same signature (a parameter, a record field or a tuple element); Silica rejects it
-  otherwise (E2323). Pass the region down with the buffer.
+  Outside a foreign function, **a `buf(L, ...)` or a `ref(L, ...)` travels in one value with the `region(L, ...)` it
+  lives in** (Silica v0.1.10). A parameter whose type is a bare `buf` or `ref` is refused (E2319), and a separate region
+  parameter beside it is not enough: write one parameter that is the pair, `b_p: (region(L, normal), buf(L, normal, uint8, N))`,
+  or a record that holds the buffer. A result that holds a `buf` or a `ref` must hold its region too (E2100):
+  `{ r: region(L, normal), v: { b: buf(...), n: int64 } }`, or `(:ok, region(L, normal), T)`. An optional reference
+  (`ref?`) is taken and returned without its region. BEES names a pair parameter after its buffer with `_p`; a function
+  that made the buffer writes `(r, b)` at the call, a function that only hands it on passes `b_p`, and a function that
+  reads or writes takes the pair apart first: `(_: region(L, normal), b: buf(L, normal, uint8, N)) <- b_p;`.
 - **A6.8** Bit-level and byte-level operations are yours. Silica has no type conversion, and its bitwise operators take
   `uint64`. Generate lookups (for example a 256-way `case` from a byte to the matching literal) and combine them with
   same-type arithmetic. Literal bytes, strings and numbers become bytes at compile time.

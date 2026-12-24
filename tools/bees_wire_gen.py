@@ -929,7 +929,7 @@ def gen_tables(out_dir):
 # ---------------------------------------------------------------- the typed integer widths
 
 IH = "{ neg: boolean, hi: int64, lo: int64, pos: int64 }"
-BUF = "rg: region(L, normal), b: buf(L, normal, uint8, 4096)"
+BUF = "b_p: (region(L, normal), buf(L, normal, uint8, 4096))"
 
 
 def gen_ints(out_dir):
@@ -957,14 +957,14 @@ def gen_ints(out_dir):
     A(f"fn mk_ih(neg: boolean, hi: int64, lo: int64, pos: int64) -> {IH} {{ bees_wire@ih(neg, hi, lo, pos) }}")
     A(f"fn byte_hdr({BUF}, len: int64, pos: int64) -> {IH} {{")
     A("    case bees_wire@have(len, pos, 1) of {")
-    A("        true -> mk_ih(false, 0, bees_wire@rb_i(rg, b, pos), pos + 1);")
+    A("        true -> mk_ih(false, 0, bees_wire@rb_i(b_p, pos), pos + 1);")
     A("        false -> mk_ih(false, 0, 0, bees_wire@fail(pos, 2))")
     A("    }")
     A("}")
     A("fn lim(neg: boolean, m: int64) -> int64 { case neg of { true -> m + 1; false -> m } }")
     A("")
     for t, (nb, signed) in INT_TYPES.items():
-        ex += [f"enc_{t}/4", f"dec_{t}/4", f"dec_byte_{t}/4", f"put_byte_{t}/4", f"is_byte_{t}/1"]
+        ex += [f"enc_{t}/3", f"dec_{t}/3", f"dec_byte_{t}/3", f"put_byte_{t}/3", f"is_byte_{t}/1"]
         # ---- decode
         if t == "uint8":
             fits = "neg == false and hi == 0 and lo <= 255"
@@ -1015,8 +1015,8 @@ def gen_ints(out_dir):
         A("        }")
         A("    }")
         A("}")
-        A(f"fn dec_{t}({BUF}, len: int64, pos: int64) -> {{ v: {t}, pos: int64 }} {{ fin_{t}(bees_wire@int_hdr(rg, b, len, pos)) }}")
-        A(f"fn dec_byte_{t}({BUF}, len: int64, pos: int64) -> {{ v: {t}, pos: int64 }} {{ fin_{t}(byte_hdr(rg, b, len, pos)) }}")
+        A(f"fn dec_{t}({BUF}, len: int64, pos: int64) -> {{ v: {t}, pos: int64 }} {{ fin_{t}(bees_wire@int_hdr(b_p, len, pos)) }}")
+        A(f"fn dec_byte_{t}({BUF}, len: int64, pos: int64) -> {{ v: {t}, pos: int64 }} {{ fin_{t}(byte_hdr(b_p, len, pos)) }}")
         # ---- encode
         if signed:
             A(f"fn neg_{t}(v: {t}) -> boolean {{ v < 0 }}")
@@ -1041,7 +1041,7 @@ def gen_ints(out_dir):
         A(f"fn lo_{t}(w: {t}) -> int64 {{ {lo} }}")
         A(f"fn hi_{t}(w: {t}) -> int64 {{ {hi} }}")
         A(f"fn enc_{t}({BUF}, pos: int64, v: {t}) -> int64 {{")
-        A(f"    bees_wire@emit_int(rg, b, pos, neg_{t}(v), hi_{t}(w_{t}(v)), lo_{t}(w_{t}(v)))")
+        A(f"    bees_wire@emit_int(b_p, pos, neg_{t}(v), hi_{t}(w_{t}(v)), lo_{t}(w_{t}(v)))")
         A("}")
         # ---- STRING_EXT helpers
         if t == "uint8":
@@ -1050,7 +1050,7 @@ def gen_ints(out_dir):
         else:
             pb = f"{lbf}(v)"
             isb = ("v >= 0" if t == "int8" else "v >= 0 and v <= 255") if signed else "v <= 255"
-        A(f"fn put_byte_{t}({BUF}, pos: int64, v: {t}) -> int64 {{ bees_wire@put_u8(rg, b, pos, {pb}) }}")
+        A(f"fn put_byte_{t}({BUF}, pos: int64, v: {t}) -> int64 {{ bees_wire@put_u8(b_p, pos, {pb}) }}")
         A(f"fn is_byte_{t}(v: {t}) -> boolean {{ {isb} }}")
         A("")
     text = L + [f"export {e};" for e in ex] + [""] + body
@@ -1092,14 +1092,14 @@ class Gen:
     def enc_call(self, ty, p, v, depth):
         if ty[0] == "prim":
             m, n = self.core(ty[1])
-            return f"{m}@enc_{n}(rg, b, {p}, {v})"
-        return f"enc_t{self.names[canon(ty)]}(rg, b, {p}, {v}, {depth})"
+            return f"{m}@enc_{n}(b_p, {p}, {v})"
+        return f"enc_t{self.names[canon(ty)]}(b_p, {p}, {v}, {depth})"
 
     def dec_call(self, ty, p, depth):
         if ty[0] == "prim":
             m, n = self.core(ty[1])
-            return f"{m}@dec_{n}(rg, b, len, {p})"
-        return f"dec_t{self.names[canon(ty)]}(rg, b, len, {p}, {depth})"
+            return f"{m}@dec_{n}(b_p, len, {p})"
+        return f"dec_t{self.names[canon(ty)]}(b_p, len, {p}, {depth})"
 
     def helper(self, lines, idx, ty):
         B = "buf(L, normal, uint8, 4096)"
@@ -1115,15 +1115,15 @@ class Gen:
     # ---- tuples: SMALL_TUPLE_EXT / LARGE_TUPLE_EXT, components in order
     def tuple_helper(self, lines, idx, ty, st, B):
         n = len(ty[1])
-        e = f"bees_wire@put_tuple_hdr(rg, b, bees_wire@enter(pos, depth), {n})"
+        e = f"bees_wire@put_tuple_hdr(b_p, bees_wire@enter(pos, depth), {n})"
         for i, t in enumerate(ty[1]):
             e = self.enc_call(t, e, f"x{i}", "depth + 1")
         pat = ", ".join(f"x{i}" for i in range(n))
-        lines.append(f"fn enc_t{idx}(rg: region(L, normal), b: {B}, pos: int64, v: {st}, depth: int64) -> int64 {{")
+        lines.append(f"fn enc_t{idx}(b_p: (region(L, normal), {B}), pos: int64, v: {st}, depth: int64) -> int64 {{")
         lines += ["    sequence", f"        ({pat}): {st} <- v;", f"        r: int64 <- {e}", "    produces pure r end", "}", ""]
-        lines.append(f"fn dec_t{idx}(rg: region(L, normal), b: {B}, len: int64, pos: int64, depth: int64) -> {{ v: {st}, pos: int64 }} {{")
+        lines.append(f"fn dec_t{idx}(b_p: (region(L, normal), {B}), len: int64, pos: int64, depth: int64) -> {{ v: {st}, pos: int64 }} {{")
         lines.append("    sequence")
-        lines.append(f"        p0: int64 <- bees_wire@tuple_hdr(rg, b, len, bees_wire@enter(pos, depth), {n});")
+        lines.append(f"        p0: int64 <- bees_wire@tuple_hdr(b_p, len, bees_wire@enter(pos, depth), {n});")
         prev = "p0"
         names = []
         for i, t in enumerate(ty[1]):
@@ -1138,11 +1138,11 @@ class Gen:
         fields = ty[1]
         k = len(fields)
         order = sorted(fields, key=lambda ft: ft[0].encode())
-        e = f"bees_wire@put_map_hdr(rg, b, bees_wire@enter(pos, depth), {k})"
+        e = f"bees_wire@put_map_hdr(b_p, bees_wire@enter(pos, depth), {k})"
         for f, t in order:
-            e = f"bees_wire@put_atom_text(rg, b, {e}, \"{f}\")"
+            e = f"bees_wire@put_atom_text(b_p, {e}, \"{f}\")"
             e = self.enc_call(t, e, f"v.{f}", "depth + 1")
-        lines.append(f"fn enc_t{idx}(rg: region(L, normal), b: {B}, pos: int64, v: {st}, depth: int64) -> int64 {{")
+        lines.append(f"fn enc_t{idx}(b_p: (region(L, normal), {B}), pos: int64, v: {st}, depth: int64) -> int64 {{")
         lines += ["    " + e, "}", ""]
         # the offsets of the values, found by one pass over the pairs (a value is skipped, not decoded)
         R = "{ " + ", ".join(f"p{i}: int64" for i in range(k)) + ", fin: int64 }"
@@ -1165,35 +1165,35 @@ class Gen:
         for i in range(k - 1):
             lines.append(f"        {i} -> {rec(**{f'p{i}': 'v'})};")
         lines += [f"        _: int64 -> {rec(**{f'p{k - 1}': 'v'})}", "    }", "}", ""]
-        sig = f"rg: region(L, normal), b: {B}, len: int64, left: int64, dv: int64, a: {R}"
+        sig = f"b_p: (region(L, normal), {B}), len: int64, left: int64, dv: int64, a: {R}"
         lines.append(f"fn scan_t{idx}({sig}, pos: int64) -> {R} {{")
         lines += ["    case pos < 0 or left <= 0 of {",
                   f"        true -> {rec(fin='pos')};",
-                  f"        false -> scan_key_t{idx}(rg, b, len, left, dv, a, bees_wire@dec_atom_text(rg, b, len, pos))",
+                  f"        false -> scan_key_t{idx}(b_p, len, left, dv, a, bees_wire@dec_atom_text(b_p, len, pos))",
                   "    }", "}", ""]
         lines.append(f"fn scan_key_t{idx}({sig}, k: {{ v: string, pos: int64 }}) -> {R} {{")
         lines += ["    case k.pos < 0 of {",
                   f"        true -> {rec(fin='k.pos')};",
-                  f"        false -> scan_set_t{idx}(rg, b, len, left, dv, a, k.pos, key_index_t{idx}(k.v))",
+                  f"        false -> scan_set_t{idx}(b_p, len, left, dv, a, k.pos, key_index_t{idx}(k.v))",
                   "    }", "}", ""]
         lines.append(f"fn scan_set_t{idx}({sig}, vpos: int64, i: int64) -> {R} {{")
         lines += ["    case i < 0 of {",
                   f"        true -> {rec(fin='(0 - 14)')};",
                   f"        false -> case slot_t{idx}(a, i) >= 0 of {{",
                   f"            true -> {rec(fin='(0 - 13)')};",
-                  f"            false -> scan_next_t{idx}(rg, b, len, left, dv, with_t{idx}(a, i, vpos), bees_wire@skip(rg, b, len, vpos, dv))",
+                  f"            false -> scan_next_t{idx}(b_p, len, left, dv, with_t{idx}(a, i, vpos), bees_wire@skip(b_p, len, vpos, dv))",
                   "        }", "    }", "}", ""]
         lines.append(f"fn scan_next_t{idx}({sig}, vend: int64) -> {R} {{")
         lines += ["    case vend < 0 of {",
                   f"        true -> {rec(fin='vend')};",
-                  f"        false -> scan_t{idx}(rg, b, len, left - 1, dv, a, vend)",
+                  f"        false -> scan_t{idx}(b_p, len, left - 1, dv, a, vend)",
                   "    }", "}", ""]
         # decode: header, scan, then each value at its offset, in declared order
-        lines.append(f"fn dec_t{idx}(rg: region(L, normal), b: {B}, len: int64, pos: int64, depth: int64) -> {{ v: {st}, pos: int64 }} {{")
+        lines.append(f"fn dec_t{idx}(b_p: (region(L, normal), {B}), len: int64, pos: int64, depth: int64) -> {{ v: {st}, pos: int64 }} {{")
         lines.append("    sequence")
-        lines.append(f"        m: {{ v: int64, pos: int64 }} <- bees_wire@dec_map_hdr(rg, b, len, bees_wire@enter(pos, depth), {k});")
+        lines.append(f"        m: {{ v: int64, pos: int64 }} <- bees_wire@dec_map_hdr(b_p, len, bees_wire@enter(pos, depth), {k});")
         init = "{ " + ", ".join(f"p{i}: -1" for i in range(k)) + ", fin: 0 }"
-        lines.append(f"        a: {R} <- scan_t{idx}(rg, b, len, m.v, depth + 1, {init}, m.pos);")
+        lines.append(f"        a: {R} <- scan_t{idx}(b_p, len, m.v, depth + 1, {init}, m.pos);")
         miss = " or ".join(f"a.p{i} < 0" for i in range(k))
         lines.append(f"        chk: int64 <- case a.fin < 0 of {{ true -> a.fin; false -> case {miss} of {{ true -> 0 - 12; false -> a.fin }} }};")
         names = []
@@ -1219,19 +1219,19 @@ class Gen:
         bytecap = et[0] == "prim" and et[1] in BYTE_CAPABLE
         if bytecap:
             mod, nm = self.core(et[1]) if et[1] != "char" else ("bees_wire", "char")
-        lines += [f"fn enc_items_{idx}(rg: region(L, normal), b: {B}, pos: int64, v: {st}, i: int64, n: int64, depth: int64) -> int64 {{",
+        lines += [f"fn enc_items_{idx}(b_p: (region(L, normal), {B}), pos: int64, v: {st}, i: int64, n: int64, depth: int64) -> int64 {{",
                   "    case pos < 0 or i >= n of {",
                   "        true -> pos;",
                   "        false -> {",
                   "            sequence proc[mem(normal)]",
                   f"                e: {es} <- list_at[{es}, mem(normal)](v, i);",
-                  f"                r: int64 <- enc_items_{idx}(rg, b, {self.enc_call(et, 'pos', 'e', 'depth')}, v, i + 1, n, depth)",
+                  f"                r: int64 <- enc_items_{idx}(b_p, {self.enc_call(et, 'pos', 'e', 'depth')}, v, i + 1, n, depth)",
                   "            produces pure r end",
                   "        }",
                   "    }", "}", ""]
         if bytecap:
             isb = "true" if et[1] == "char" else f"bees_wire_ints@is_byte_{et[1]}(e)"
-            putb = f"bees_wire@put_byte_char(rg, b, pos, e)" if et[1] == "char" else f"bees_wire_ints@put_byte_{et[1]}(rg, b, pos, e)"
+            putb = f"bees_wire@put_byte_char(b_p, pos, e)" if et[1] == "char" else f"bees_wire_ints@put_byte_{et[1]}(b_p, pos, e)"
             lines += [f"fn all_bytes_{idx}(v: {st}, i: int64, n: int64) -> boolean {{",
                       "    case i >= n of {",
                       "        true -> true;",
@@ -1242,34 +1242,34 @@ class Gen:
                       "            produces pure r end",
                       "        }",
                       "    }", "}", ""]
-            lines += [f"fn enc_bytes_{idx}(rg: region(L, normal), b: {B}, pos: int64, v: {st}, i: int64, n: int64) -> int64 {{",
+            lines += [f"fn enc_bytes_{idx}(b_p: (region(L, normal), {B}), pos: int64, v: {st}, i: int64, n: int64) -> int64 {{",
                       "    case pos < 0 or i >= n of {",
                       "        true -> pos;",
                       "        false -> {",
                       "            sequence proc[mem(normal)]",
                       f"                e: {es} <- list_at[{es}, mem(normal)](v, i);",
-                      f"                r: int64 <- enc_bytes_{idx}(rg, b, {putb}, v, i + 1, n)",
+                      f"                r: int64 <- enc_bytes_{idx}(b_p, {putb}, v, i + 1, n)",
                       "            produces pure r end",
                       "        }",
                       "    }", "}", ""]
-        lines += [f"fn enc_t{idx}(rg: region(L, normal), b: {B}, pos: int64, v: {st}, depth: int64) -> int64 {{",
+        lines += [f"fn enc_t{idx}(b_p: (region(L, normal), {B}), pos: int64, v: {st}, depth: int64) -> int64 {{",
                   "    sequence proc[mem(normal)]",
                   f"        n: int64 <- length[{es}, mem(normal)](v);",
                   "        p: int64 <- bees_wire@enter(pos, depth);"]
-        gen_items = (f"bees_wire@put_nil(rg, b, enc_items_{idx}(rg, b, bees_wire@put_list_hdr(rg, b, p, n), v, 0, n, depth + 1))")
+        gen_items = (f"bees_wire@put_nil(b_p, enc_items_{idx}(b_p, bees_wire@put_list_hdr(b_p, p, n), v, 0, n, depth + 1))")
         if bytecap:
             body = ("case n == 0 of {\n"
-                    "            true -> bees_wire@put_nil(rg, b, p);\n"
+                    "            true -> bees_wire@put_nil(b_p, p);\n"
                     f"            false -> case all_bytes_{idx}(v, 0, n) of {{\n"
-                    f"                true -> case n > 256 of {{ true -> bees_wire@fail(p, 7); false -> enc_bytes_{idx}(rg, b, bees_wire@put_string_hdr(rg, b, p, n), v, 0, n) }};\n"
+                    f"                true -> case n > 256 of {{ true -> bees_wire@fail(p, 7); false -> enc_bytes_{idx}(b_p, bees_wire@put_string_hdr(b_p, p, n), v, 0, n) }};\n"
                     f"                false -> {gen_items}\n"
                     "            }\n"
                     "        }")
         else:
-            body = (f"case n == 0 of {{ true -> bees_wire@put_nil(rg, b, p); false -> {gen_items} }}")
+            body = (f"case n == 0 of {{ true -> bees_wire@put_nil(b_p, p); false -> {gen_items} }}")
         lines += [f"        r: int64 <- {body}", "    produces pure r end", "}", ""]
         ms = min_size(et)
-        lines += [f"fn dec_items_{idx}(rg: region(L, normal), b: {B}, len: int64, pos: int64, n: int64, depth: int64, bsl: boolean) -> {{ v: {st}, pos: int64 }} {{",
+        lines += [f"fn dec_items_{idx}(b_p: (region(L, normal), {B}), len: int64, pos: int64, n: int64, depth: int64, bsl: boolean) -> {{ v: {st}, pos: int64 }} {{",
                   "    sequence proc[mem(normal)]",
                   f"        nil: {st} <- empty[{es}, mem(normal)]();",
                   f"        out: {{ v: {st}, pos: int64 }} <- case pos < 0 or n == 0 of {{",
@@ -1277,12 +1277,12 @@ class Gen:
                   "            false -> {",
                   "                sequence proc[mem(normal)]"]
         if bytecap:
-            bcall = (f"bees_wire@dec_byte_char(rg, b, len, pos)" if et[1] == "char"
-                     else f"bees_wire_ints@dec_byte_{et[1]}(rg, b, len, pos)")
+            bcall = (f"bees_wire@dec_byte_char(b_p, len, pos)" if et[1] == "char"
+                     else f"bees_wire_ints@dec_byte_{et[1]}(b_p, len, pos)")
             lines.append(f"                    e: {{ v: {es}, pos: int64 }} <- case bsl of {{ true -> {bcall}; false -> {self.dec_call(et, 'pos', 'depth')} }};")
         else:
             lines.append(f"                    e: {{ v: {es}, pos: int64 }} <- {self.dec_call(et, 'pos', 'depth')};")
-        lines += [f"                    rest: {{ v: {st}, pos: int64 }} <- dec_items_{idx}(rg, b, len, e.pos, n - 1, depth, bsl);",
+        lines += [f"                    rest: {{ v: {st}, pos: int64 }} <- dec_items_{idx}(b_p, len, e.pos, n - 1, depth, bsl);",
                   # the element is bound first: a float64 passed as a field access straight into prepend is
                   # stored as zero (silica-defects SD-26)
                   f"                    x: {es} <- e.v;",
@@ -1293,12 +1293,12 @@ class Gen:
                   "        }",
                   "    produces pure out end", "}", ""]
         allow = "true" if bytecap else "false"
-        lines += [f"fn dec_t{idx}(rg: region(L, normal), b: {B}, len: int64, pos: int64, depth: int64) -> {{ v: {st}, pos: int64 }} {{",
+        lines += [f"fn dec_t{idx}(b_p: (region(L, normal), {B}), len: int64, pos: int64, depth: int64) -> {{ v: {st}, pos: int64 }} {{",
                   "    sequence",
                   "        p0: int64 <- bees_wire@enter(pos, depth);",
-                  f"        h: {{ n: int64, k: int64, pos: int64 }} <- bees_wire@list_hdr(rg, b, len, p0, {ms}, {allow});",
-                  f"        items: {{ v: {st}, pos: int64 }} <- dec_items_{idx}(rg, b, len, h.pos, h.n, depth + 1, h.k == 2);",
-                  "        pe: int64 <- case h.k == 1 of { true -> bees_wire@expect_nil(rg, b, len, items.pos); false -> items.pos };",
+                  f"        h: {{ n: int64, k: int64, pos: int64 }} <- bees_wire@list_hdr(b_p, len, p0, {ms}, {allow});",
+                  f"        items: {{ v: {st}, pos: int64 }} <- dec_items_{idx}(b_p, len, h.pos, h.n, depth + 1, h.k == 2);",
+                  "        pe: int64 <- case h.k == 1 of { true -> bees_wire@expect_nil(b_p, len, items.pos); false -> items.pos };",
                   f"        out: {{ v: {st}, pos: int64 }} <- {{ v: items.v, pos: pe }}",
                   "    produces pure out end", "}", ""]
 
@@ -1311,9 +1311,9 @@ def gen_msgs(out_dir, msgs):
              "// other code is a rejection reason (bees_wire@reason_atom). Encoders return the frame length in bytes, or the",
              "// negated reason.",
              "module bees_wire_msgs;", "use bees_atoms;", "use bees_wire;", "use bees_wire_ints;", ""]
-    ex = ["msg_count/0", "index_of/1", "validate/4", "validate_named/4"]
+    ex = ["msg_count/0", "index_of/1", "validate/3", "validate_named/3"]
     for name, _ in msgs:
-        ex += [f"enc_{name}/3", f"dec_{name}/3", f"msg_index_{name}/0"]
+        ex += [f"enc_{name}/2", f"dec_{name}/2", f"msg_index_{name}/0"]
     lines += [f"export {e};" for e in ex] + [""]
     lines += [f"fn msg_count() -> int64 {{ {len(msgs)} }}", ""]
     for i, (name, _) in enumerate(msgs):
@@ -1336,25 +1336,25 @@ def gen_msgs(out_dir, msgs):
         g.helper(lines, idx, ty)
     for i, (name, ty) in enumerate(msgs):
         st = silica(ty)
-        lines += [f"fn enc_{name}(rg: region(L, normal), b: {B}, msg: {st}) -> int64 {{",
-                  f"    bees_wire@finish(rg, b, {g.enc_call(ty, 'bees_wire@put_hdr(rg, b)', 'msg', '0')})",
+        lines += [f"fn enc_{name}(b_p: (region(L, normal), {B}), msg: {st}) -> int64 {{",
+                  f"    bees_wire@finish(b_p, {g.enc_call(ty, 'bees_wire@put_hdr(b_p)', 'msg', '0')})",
                   "}", ""]
-        lines += [f"fn dec_{name}(rg: region(L, normal), b: {B}, len: int64) -> {{ code: int64, v: {st} }} {{",
+        lines += [f"fn dec_{name}(b_p: (region(L, normal), {B}), len: int64) -> {{ code: int64, v: {st} }} {{",
                   "    sequence",
-                  "        p0: int64 <- bees_wire@hdr(rg, b, len);",
+                  "        p0: int64 <- bees_wire@hdr(b_p, len);",
                   f"        f: {{ v: {st}, pos: int64 }} <- {g.dec_call(ty, 'p0', '0')};",
                   "        p1: int64 <- bees_wire@close(f.pos, len);",
                   f"        out: {{ code: int64, v: {st} }} <- {{ code: bees_wire@code_of(p1), v: f.v }}",
                   "    produces pure out end", "}", ""]
-    emit_switch(lines, "validate_slot", [("rg", "region(L, normal)"), ("b", B), ("len", "int64"), ("idx", "int64")], "idx", "int64",
-                [(i, f"dec_{n}(rg, b, len).code") for i, (n, _) in enumerate(msgs)], "bees_wire@reason_unknown_atom()")
-    lines += [f"fn validate(rg: region(L, normal), b: {B}, len: int64, idx: int64) -> int64 {{",
+    emit_switch(lines, "validate_slot", [("b_p", f"(region(L, normal), {B})"), ("len", "int64"), ("idx", "int64")], "idx", "int64",
+                [(i, f"dec_{n}(b_p, len).code") for i, (n, _) in enumerate(msgs)], "bees_wire@reason_unknown_atom()")
+    lines += [f"fn validate(b_p: (region(L, normal), {B}), len: int64, idx: int64) -> int64 {{",
               "    case idx < 0 of {",
               "        true -> bees_wire@reason_unknown_atom();",
-              "        false -> validate_slot(rg, b, len, idx)",
+              "        false -> validate_slot(b_p, len, idx)",
               "    }", "}", ""]
-    lines += [f"fn validate_named(rg: region(L, normal), b: {B}, len: int64, name: atom) -> int64 {{",
-              "    validate(rg, b, len, index_of(name))", "}", ""]
+    lines += [f"fn validate_named(b_p: (region(L, normal), {B}), len: int64, name: atom) -> int64 {{",
+              "    validate(b_p, len, index_of(name))", "}", ""]
     with open(os.path.join(out_dir, "bees_wire_msgs.silica"), "w") as out:
         out.write("\n".join(lines))
 
@@ -1381,7 +1381,8 @@ class Split:
     """The functions of bees_msgs for message types that are not plain (C1 design 2.6). One pair per node of the type, named by
     the node's number k (one per distinct type text):
         ke_<k>(v: T[, r: region(L, normal)]) -> string       a whole frame (131 first); "" when the value cannot be sent
-        kd_<k>(frame: string[, r: region(L, normal)]) -> (:ok, T) | (:rejected, atom)     of a frame that holds exactly one T
+        kd_<k>(frame: string[, r: region(L, normal)]) -> (:ok, T) | (:rejected, atom)     of a frame that holds exactly one T;
+                                                             (:ok, region(L, normal), T) when T holds a buf (rtv)
     A plain node is ONE derived encode and ONE derived decode. A composite node cuts each part out with the position scanner
     (bees_etf_scan, through bees_codec_kinds), hands it to the part's kd_ and puts the results together; outbound it writes the
     header and appends each part's term. limits_arg(type) and result_type(silica type) are
@@ -1402,6 +1403,17 @@ class Split:
             self.lines += [f"// node {self.idx[key]}: {canon(ty)}" + (" (plain: the derived codec)" if kind == "plain" else "")]
             getattr(self, "n_" + kind)(self.idx[key], ty)
         return self.idx[key]
+
+    def rtv(self, ty):
+        """The result type of kd_<k> of a node. A value that holds a buf is returned with the region the buf was made in, as
+        (:ok, region, value): Silica v0.1.10 refuses a result that holds a buf without its region (E2100)."""
+        vt = silica_value(ty)
+        return f"(:ok, {REGION}, {vt}) | (:rejected, atom)" if has_buf(ty) else self.rt(vt)
+
+    @staticmethod
+    def okp(ty, name):
+        """The pattern of an accepted result of kd_<k> of a node of type ty, its value bound to `name`."""
+        return f"(:ok, _: {REGION}, {name}: {silica_value(ty)})" if has_buf(ty) else f"(:ok, {name}: {silica_value(ty)})"
 
     @staticmethod
     def rp(ty):
@@ -1429,23 +1441,23 @@ class Split:
     def chain(self, k, ty, parts, build):
         """The decode chain of a tuple or record: kd_<k>_<j> decodes part j and hands the parts so far to the next.
         parts: [(position index in ps, type)]; build(names) -> the value's text."""
-        st, rt = silica_value(ty), self.rt(silica_value(ty))
+        st, rt = silica_value(ty), self.rtv(ty)
         rp, ra = self.rp(ty), self.ra(ty)
         for j, (pi, t) in enumerate(parts):
             c = self.node(t)
             pt = silica_value(t)
             got = "".join(f", a{i}: {silica_value(u)}" for i, (_, u) in enumerate(parts[:j]))
             names = [f"a{i}" for i in range(j)] + ["a"]
-            nxt = (f"kd_{k}_{j + 1}(frame, ps{ra}, {', '.join(names)})" if j + 1 < len(parts) else f"(:ok, {build(names)})")
+            nxt = (f"kd_{k}_{j + 1}(frame, ps{ra}, {', '.join(names)})" if j + 1 < len(parts) else f"(:ok, {'r, ' if has_buf(ty) else ''}{build(names)})")
             self.lines += [f"fn kd_{k}_{j}(frame: string, ps: {INTS}{rp}{got}) -> {rt} {{",
                            "    sequence",
                            f"        f: string <- {KK}part(frame, {KK}nth(ps, {pi}));",
-                           f"        x: {self.rt(pt)} <- kd_{c}(f{self.ra(t)})",
-                           f"    produces pure case x of {{ (:ok, a: {pt}) -> {nxt}; (:rejected, w: atom) -> (:rejected, w) }} end",
+                           f"        x: {self.rtv(t)} <- kd_{c}(f{self.ra(t)})",
+                           f"    produces pure case x of {{ {self.okp(t, 'a')} -> {nxt}; (:rejected, w: atom) -> (:rejected, w) }} end",
                            "}"]
 
     def n_tuple(self, k, ty):
-        st, rt = silica_value(ty), self.rt(silica_value(ty))
+        st, rt = silica_value(ty), self.rtv(ty)
         comps = ty[1]
         tag = comps[0][1] if is_tagged(ty) else ""
         vals = [(i, t) for i, t in enumerate(comps) if not (tag and i == 0)]
@@ -1472,7 +1484,7 @@ class Split:
                    lambda names: "(" + ", ".join(([":" + tag] if tag else []) + names) + ")")
 
     def n_record(self, k, ty):
-        st, rt = silica_value(ty), self.rt(silica_value(ty))
+        st, rt = silica_value(ty), self.rtv(ty)
         fields = ty[1]
         body = [f"        s0: string <- {KK}map_head({len(fields)});"]
         n = 0
@@ -1609,51 +1621,57 @@ class Split:
     def n_buf(self, k, ty):
         n = ty[1]
         st, bt = silica_value(ty), f"buf(L, normal, uint8, {n})"
-        rt, srt = self.rt(st), self.rt("string")
-        self.lines += [f"fn ke_{k}(v: {st}, r: {REGION}) -> string {{", f"    case v.n < 0 or v.n > {n} of {{ true -> \"\"; false -> ke_{k}_b(v.b, r, v.n) }}", "}",
-                       f"fn ke_{k}_b(b: {bt}, r: {REGION}, n: int64) -> string {{", "    sequence proc[mem(normal), transport]",
-                       f"        xs: {INTS} <- ke_{k}_r(b, r, n - 1, {KK}no_ints());",
+        rt, srt = self.rtv(ty), self.rt("string")
+        self.lines += [f"fn ke_{k}(v: {st}, r: {REGION}) -> string {{", f"    case v.n < 0 or v.n > {n} of {{ true -> \"\"; false -> ke_{k}_b((r, v.b), v.n) }}", "}",
+                       f"fn ke_{k}_b(b_p: ({REGION}, {bt}), n: int64) -> string {{", "    sequence proc[mem(normal), transport]",
+                       f"        xs: {INTS} <- ke_{k}_r(b_p, n - 1, {KK}no_ints());",
                        "        s: string <- bytes_of(xs);",
                        "        f: string <- encode((:etf), s)", "    produces pure f end", "}",
-                       f"fn ke_{k}_r(b: {bt}, r: {REGION}, i: int64, acc: {INTS}) -> {INTS} {{", "    case i < 0 of {", "        true -> acc;",
+                       f"fn ke_{k}_r(b_p: ({REGION}, {bt}), i: int64, acc: {INTS}) -> {INTS} {{", "    case i < 0 of {", "        true -> acc;",
                        "        false -> {", "            sequence proc[mem(normal)]",
+                       f"                (_: {REGION}, b: {bt}) <- b_p;",
                        "                x: uint8 <- read_buf(b, i);",
                        f"                y: int64 <- {KK}byte_int(x);",
                        f"                l: {INTS} <- prepend[int64, mem(normal)](y, acc)",
-                       f"            produces pure ke_{k}_r(b, r, i - 1, l) end", "        }", "    }", "}",
+                       f"            produces pure ke_{k}_r(b_p, i - 1, l) end", "        }", "    }", "}",
                        f"fn kd_{k}(frame: string, r: {REGION}) -> {rt} {{", "    sequence proc[mem(normal), transport]",
                        f"        x: {srt} <- decode((:etf), frame, {{ max_bytes: {self.frame_max}, max_depth: 1, max_length: {n} }})",
                        f"    produces pure case x of {{ (:ok, s: string) -> kd_{k}_b(s, r); (:rejected, w: atom) -> (:rejected, w) }} end", "}",
                        f"fn kd_{k}_b(s: string, r: {REGION}) -> {rt} {{", "    sequence proc[mem(normal)]",
                        f"        b: {bt} <- alloc_buf(r, {n});",
                        "        n: int64 <- length_bytes(s);",
-                       f"        _: atom <- kd_{k}_w(b, r, s, 0, n)",
-                       "    produces pure (:ok, { b: b, n: n }) end", "}",
-                       f"fn kd_{k}_w(b: {bt}, r: {REGION}, s: string, i: int64, n: int64) -> atom {{", "    case i >= n of {", "        true -> :ok;",
+                       f"        _: atom <- kd_{k}_w((r, b), s, 0, n)",
+                       "    produces pure (:ok, r, { b: b, n: n }) end", "}",
+                       f"fn kd_{k}_w(b_p: ({REGION}, {bt}), s: string, i: int64, n: int64) -> atom {{", "    case i >= n of {", "        true -> :ok;",
                        "        false -> {", "            sequence proc[mem(normal), transport]",
                        "                c: int64 <- byte_at(s, i);",
                        f"                y: uint8 <- {KK}int_byte(c);",
+                       f"                (_: {REGION}, b: {bt}) <- b_p;",
                        "                _: atom <- write_buf(b, i, y)",
-                       f"            produces pure kd_{k}_w(b, r, s, i + 1, n) end", "        }", "    }", "}"]
+                       f"            produces pure kd_{k}_w(b_p, s, i + 1, n) end", "        }", "    }", "}"]
 
     def message(self, name, ty):
         """enc_<name>, dec_<name>, check_<name> of a message whose type is not plain."""
         st, vt = silica(ty), silica_value(ty)
-        rt = self.rt(vt)
+        reg = has_buf(ty)
+        # a message that holds a buf is decoded to the message itself, { r, v }: the value with the region its bufs are in
+        rt = self.rt(st) if reg else self.rt(vt)
         self.lines += [f"// ---- message {name}: {canon(ty)}"]
         k = self.node(ty)
-        reg = has_buf(ty)
         self.lines += [f"fn enc_{name}(msg: {st}) -> string {{ ke_{k}({'msg.v, msg.r' if reg else 'msg'}) }}",
                        f"fn dec_{name}(frame: string{self.rp(ty)}) -> {rt} {{",
                        f"    case {KK}frame_check(frame, {self.frame_max}) < 0 of {{",
                        f"        true -> {self.rej(KK + f'frame_check(frame, {self.frame_max})')};",
-                       f"        false -> kd_{k}(frame{self.ra(ty)})", "    }", "}"]
+                       f"        false -> {f'dm_{name}(kd_{k}(frame, r))' if reg else f'kd_{k}(frame)'}", "    }", "}"]
         if reg:
-            self.lines += [f"fn check_{name}(frame: string) -> atom {{", "    sequence proc[mem(normal)]",
+            self.lines += [f"fn dm_{name}(x: {self.rtv(ty)}) -> {rt} {{",
+                           f"    case x of {{ (:ok, r: {REGION}, v: {vt}) -> (:ok, {{ r: r, v: v }}); (:rejected, w: atom) -> (:rejected, w) }}",
+                           "}",
+                           f"fn check_{name}(frame: string) -> atom {{", "    sequence proc[mem(normal)]",
                            "        L: lifetime <- fresh_lifetime();",
                            f"        r: {REGION} <- alloc_region(normal);",
                            f"        x: {rt} <- dec_{name}(frame, r);",
-                           f"        why: atom <- case x of {{ (:ok, _v: {vt}) -> :ok; (:rejected, w: atom) -> w }}",
+                           f"        why: atom <- case x of {{ (:ok, _v: {st}) -> :ok; (:rejected, w: atom) -> w }}",
                            "    produces pure why end", "}", ""]
         else:
             self.lines += [f"fn check_{name}(frame: string) -> atom {{", "    sequence",

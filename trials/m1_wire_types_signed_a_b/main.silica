@@ -18,32 +18,32 @@ fn hexd(n: int64) -> string {
         10 -> "a"; 11 -> "b"; 12 -> "c"; 13 -> "d"; 14 -> "e"; _: int64 -> "f"
     }
 }
-fn show_hex(rg: region(L, normal), b: buf(L, normal, uint8, 4096), i: int64, n: int64) -> int64 {
+fn show_hex(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), i: int64, n: int64) -> int64 {
     case i >= n of {
         true -> 0;
         false -> {
             sequence proc[device_io]
-                print_string(hexd(bees_wire@rb_i(rg, b, i) / 16));
-                print_string(hexd(bees_wire@rb_i(rg, b, i) % 16));
-                r: int64 <- show_hex(rg, b, i + 1, n)
+                print_string(hexd(bees_wire@rb_i(b_p, i) / 16));
+                print_string(hexd(bees_wire@rb_i(b_p, i) % 16));
+                r: int64 <- show_hex(b_p, i + 1, n)
             produces pure r end
         }
     }
 }
-fn same_bytes(rg: region(L, normal), a: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), i: int64, n: int64) -> boolean {
+fn same_bytes(a_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), i: int64, n: int64) -> boolean {
     case i >= n of {
         true -> true;
-        false -> case bees_wire@rb_i(rg, a, i) == bees_wire@rb_i(rg, c, i) of { true -> same_bytes(rg, a, c, i + 1, n); false -> false }
+        false -> case bees_wire@rb_i(a_p, i) == bees_wire@rb_i(c_p, i) of { true -> same_bytes(a_p, c_p, i + 1, n); false -> false }
     }
 }
 // `<id> n=<frame bytes> hex=<every byte> `
-fn show(rg: region(L, normal), id: string, b: buf(L, normal, uint8, 4096), n: int64) -> int64 {
+fn show(id: string, b_p: (region(L, normal), buf(L, normal, uint8, 4096)), n: int64) -> int64 {
     sequence proc[device_io]
         print_string(id);
         print_string(" n=");
         _: atom <- print_int64(n);
         print_string(" hex=");
-        _: int64 <- show_hex(rg, b, 0, n);
+        _: int64 <- show_hex(b_p, 0, n);
         print_string(" ")
     produces pure 0 end
 }
@@ -71,226 +71,226 @@ fn dverdict(id: string, code: int64, same: int64) -> int64 {
     produces pure 0 end
 }
 
-fn load_13(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_13(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333232055025664)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333232055025664)
     produces pure 6 end
 }
-fn canon_13(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn canon_13(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333232055025664)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333232055025664)
     produces pure 6 end
 }
-fn e_13(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_13(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_13(rg, a);
-        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(rg, a, na);
-        nc: int64 <- canon_13(rg, c);
-        m2: int64 <- bees_wire_msgs@enc_t_int8(rg, b, d.v);
-        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };
+        na: int64 <- load_13(a_p);
+        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(a_p, na);
+        nc: int64 <- canon_13(c_p);
+        m2: int64 <- bees_wire_msgs@enc_t_int8(b_p, d.v);
+        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };
         r: int64 <- dverdict("m1_wire_types_signed_a.13", d.code, same)
     produces pure r end
 }
-fn load_14(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_14(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8976235901348741120)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8976235901348741120)
     produces pure 5 end
 }
-fn canon_14(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn canon_14(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333232055025664)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333232055025664)
     produces pure 6 end
 }
-fn e_14(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_14(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_14(rg, a);
-        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(rg, a, na);
-        nc: int64 <- canon_14(rg, c);
-        m2: int64 <- bees_wire_msgs@enc_t_int8(rg, b, d.v);
-        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };
+        na: int64 <- load_14(a_p);
+        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(a_p, na);
+        nc: int64 <- canon_14(c_p);
+        m2: int64 <- bees_wire_msgs@enc_t_int8(b_p, d.v);
+        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };
         r: int64 <- dverdict("m1_wire_types_signed_a.14", d.code, same)
     produces pure r end
 }
-fn load_15(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_15(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8976235905660485632)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8976235905660485632)
     produces pure 5 end
 }
-fn canon_15(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn canon_15(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979756544023330816)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979756544023330816)
     produces pure 3 end
 }
-fn e_15(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_15(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_15(rg, a);
-        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(rg, a, na);
-        nc: int64 <- canon_15(rg, c);
-        m2: int64 <- bees_wire_msgs@enc_t_int8(rg, b, d.v);
-        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };
+        na: int64 <- load_15(a_p);
+        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(a_p, na);
+        nc: int64 <- canon_15(c_p);
+        m2: int64 <- bees_wire_msgs@enc_t_int8(b_p, d.v);
+        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };
         r: int64 <- dverdict("m1_wire_types_signed_a.15", d.code, same)
     produces pure r end
 }
-fn load_16(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_16(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979614707023282176)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979614707023282176)
     produces pure 6 end
 }
-fn canon_16(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn canon_16(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979895082488430592)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979895082488430592)
     produces pure 3 end
 }
-fn e_16(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_16(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_16(rg, a);
-        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(rg, a, na);
-        nc: int64 <- canon_16(rg, c);
-        m2: int64 <- bees_wire_msgs@enc_t_int8(rg, b, d.v);
-        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };
+        na: int64 <- load_16(a_p);
+        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(a_p, na);
+        nc: int64 <- canon_16(c_p);
+        m2: int64 <- bees_wire_msgs@enc_t_int8(b_p, d.v);
+        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };
         r: int64 <- dverdict("m1_wire_types_signed_a.16", d.code, same)
     produces pure r end
 }
-fn load_17(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_17(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333234194120704)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333234194120704)
     produces pure 6 end
 }
-fn canon_17(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn canon_17(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333234194120704)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333234194120704)
     produces pure 6 end
 }
-fn e_17(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_17(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_17(rg, a);
-        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(rg, a, na);
-        nc: int64 <- canon_17(rg, c);
-        m2: int64 <- bees_wire_msgs@enc_t_int16(rg, b, d.v);
-        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };
+        na: int64 <- load_17(a_p);
+        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(a_p, na);
+        nc: int64 <- canon_17(c_p);
+        m2: int64 <- bees_wire_msgs@enc_t_int16(b_p, d.v);
+        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };
         r: int64 <- dverdict("m1_wire_types_signed_a.17", d.code, same)
     produces pure r end
 }
-fn load_18(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_18(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8976234803976208384)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8976234803976208384)
     produces pure 6 end
 }
-fn canon_18(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn canon_18(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333234194120704)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333234194120704)
     produces pure 6 end
 }
-fn e_18(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_18(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_18(rg, a);
-        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(rg, a, na);
-        nc: int64 <- canon_18(rg, c);
-        m2: int64 <- bees_wire_msgs@enc_t_int16(rg, b, d.v);
-        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };
+        na: int64 <- load_18(a_p);
+        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(a_p, na);
+        nc: int64 <- canon_18(c_p);
+        m2: int64 <- bees_wire_msgs@enc_t_int16(b_p, d.v);
+        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };
         r: int64 <- dverdict("m1_wire_types_signed_a.18", d.code, same)
     produces pure r end
 }
-fn load_19(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_19(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8976234808279498752)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8976234808279498752)
     produces pure 6 end
 }
-fn canon_19(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn canon_19(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979614707006570496)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979614707006570496)
     produces pure 6 end
 }
-fn e_19(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_19(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_19(rg, a);
-        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(rg, a, na);
-        nc: int64 <- canon_19(rg, c);
-        m2: int64 <- bees_wire_msgs@enc_t_int16(rg, b, d.v);
-        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(rg, b, c, 0, nc) of { true -> 1; false -> 0 };
+        na: int64 <- load_19(a_p);
+        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(a_p, na);
+        nc: int64 <- canon_19(c_p);
+        m2: int64 <- bees_wire_msgs@enc_t_int16(b_p, d.v);
+        same: int64 <- case d.code == 0 and m2 == nc and same_bytes(b_p, c_p, 0, nc) of { true -> 1; false -> 0 };
         r: int64 <- dverdict("m1_wire_types_signed_a.19", d.code, same)
     produces pure r end
 }
-fn load_20(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_20(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979755444511703040)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979755444511703040)
     produces pure 3 end
 }
-fn e_20(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_20(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_20(rg, a);
-        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(rg, a, na);
+        na: int64 <- load_20(a_p);
+        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(a_p, na);
         same: int64 <- 2;
         r: int64 <- dverdict("m1_wire_types_signed_a.20", d.code, same)
     produces pure r end
 }
-fn load_21(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_21(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333232055091200)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333232055091200)
     produces pure 6 end
 }
-fn e_21(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_21(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_21(rg, a);
-        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(rg, a, na);
+        na: int64 <- load_21(a_p);
+        d: { code: int64, v: int8 } <- bees_wire_msgs@dec_t_int8(a_p, na);
         same: int64 <- 2;
         r: int64 <- dverdict("m1_wire_types_signed_a.21", d.code, same)
     produces pure r end
 }
-fn load_22(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_22(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979614704875864064)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979614704875864064)
     produces pure 6 end
 }
-fn e_22(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_22(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_22(rg, a);
-        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(rg, a, na);
+        na: int64 <- load_22(a_p);
+        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(a_p, na);
         same: int64 <- 2;
         r: int64 <- dverdict("m1_wire_types_signed_a.22", d.code, same)
     produces pure r end
 }
-fn load_23(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_23(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8979333234194186240)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8979333234194186240)
     produces pure 6 end
 }
-fn e_23(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_23(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_23(rg, a);
-        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(rg, a, na);
+        na: int64 <- load_23(a_p);
+        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(a_p, na);
         same: int64 <- 2;
         r: int64 <- dverdict("m1_wire_types_signed_a.23", d.code, same)
     produces pure r end
 }
-fn load_24(rg: region(L, normal), b: buf(L, normal, uint8, 4096)) -> int64 {
+fn load_24(b_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- bees_wire@put_word(rg, b, 0, -8976231509743589932);
-        _: int64 <- bees_wire@put_word(rg, b, 1, -1729382256910270464)
+        _: int64 <- bees_wire@put_word(b_p, 0, -8976231509743589932);
+        _: int64 <- bees_wire@put_word(b_p, 1, -1729382256910270464)
     produces pure 9 end
 }
-fn e_24(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn e_24(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        na: int64 <- load_24(rg, a);
-        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(rg, a, na);
+        na: int64 <- load_24(a_p);
+        d: { code: int64, v: int16 } <- bees_wire_msgs@dec_t_int16(a_p, na);
         same: int64 <- 2;
         r: int64 <- dverdict("m1_wire_types_signed_a.24", d.code, same)
     produces pure r end
 }
-fn run_all(rg: region(L, normal), b: buf(L, normal, uint8, 4096), c: buf(L, normal, uint8, 4096), a: buf(L, normal, uint8, 4096)) -> int64 {
+fn run_all(b_p: (region(L, normal), buf(L, normal, uint8, 4096)), c_p: (region(L, normal), buf(L, normal, uint8, 4096)), a_p: (region(L, normal), buf(L, normal, uint8, 4096))) -> int64 {
     sequence
-        _: int64 <- e_13(rg, b, c, a);
-        _: int64 <- e_14(rg, b, c, a);
-        _: int64 <- e_15(rg, b, c, a);
-        _: int64 <- e_16(rg, b, c, a);
-        _: int64 <- e_17(rg, b, c, a);
-        _: int64 <- e_18(rg, b, c, a);
-        _: int64 <- e_19(rg, b, c, a);
-        _: int64 <- e_20(rg, b, c, a);
-        _: int64 <- e_21(rg, b, c, a);
-        _: int64 <- e_22(rg, b, c, a);
-        _: int64 <- e_23(rg, b, c, a);
-        _: int64 <- e_24(rg, b, c, a)
+        _: int64 <- e_13(b_p, c_p, a_p);
+        _: int64 <- e_14(b_p, c_p, a_p);
+        _: int64 <- e_15(b_p, c_p, a_p);
+        _: int64 <- e_16(b_p, c_p, a_p);
+        _: int64 <- e_17(b_p, c_p, a_p);
+        _: int64 <- e_18(b_p, c_p, a_p);
+        _: int64 <- e_19(b_p, c_p, a_p);
+        _: int64 <- e_20(b_p, c_p, a_p);
+        _: int64 <- e_21(b_p, c_p, a_p);
+        _: int64 <- e_22(b_p, c_p, a_p);
+        _: int64 <- e_23(b_p, c_p, a_p);
+        _: int64 <- e_24(b_p, c_p, a_p)
     produces pure 0 end
 }
 fn main() -> int64 {
@@ -300,7 +300,7 @@ fn main() -> int64 {
         b: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);
         c: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);
         a: buf(L, normal, uint8, 4096) <- alloc_buf(rg, 4096);
-        _: int64 <- run_all(rg, b, c, a);
+        _: int64 <- run_all((rg, b), (rg, c), (rg, a));
         println("m1_wire_types_signed_a done")
     produces pure 0 end
 }

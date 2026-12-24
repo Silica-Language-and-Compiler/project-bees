@@ -16,7 +16,11 @@ module bees_term;
 //    (record or tuple) return leaks ~32 bytes of stack per call for the life of the actor
 //    (SD-21), a plain ref return fails E2100, and a (region, ref) tuple crashes (SD-20);
 //  - a ref? cannot annotate a binding (SD-5): results are used as arguments, in `case`, or held
-//    in a record field; every region that holds terms is region(L, normal) (SD-6).
+//    in a record field; every region that holds terms is region(L, normal) (SD-6);
+//  - Silica v0.1.10 refuses a parameter that is a bare ref or buf (E2319: a reference is passed
+//    together with its region, or inside the data structure that holds it). No exported function
+//    here takes one: each takes ref?(L, normal, rec). The two private readers take the reference
+//    in a one-field record, { x: ref }, and `some` takes a ref?.
 
 export mk_nil/1;
 export mk_int/2;
@@ -42,7 +46,7 @@ export eq/2;
 export is_none/1;
 export is_list/1;
 
-fn some(c: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) { c }
+fn some(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) { c }
 fn is_none(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> boolean { case c of { :none -> true; _: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> false } }
 fn is_list(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> boolean { tag(c) == 5 }
 
@@ -103,9 +107,9 @@ fn mk_fun(h: { r: region(L, normal) }, module_index: int64, body: ref?(L, normal
     produces pure some(c) end
 }
 
-fn read(c: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)) {
+fn read(w: { x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) }) -> (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)) {
     sequence proc[mem(normal)]
-        node: (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)) <- read_ref(c)
+        node: (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)) <- read_ref(w.x)
     produces pure node end
 }
 
@@ -113,7 +117,7 @@ fn tag(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, norma
     case c of {
         :none -> 0 - 1;
         x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> {
-            (tg: int64, _: int64, _: float64, _: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read(x);
+            (tg: int64, _: int64, _: float64, _: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read({ x: x });
             tg
         }
     }
@@ -122,7 +126,7 @@ fn int_of(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, no
     case c of {
         :none -> 0;
         x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> {
-            (_: int64, n: int64, _: float64, _: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read(x);
+            (_: int64, n: int64, _: float64, _: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read({ x: x });
             n
         }
     }
@@ -130,9 +134,9 @@ fn int_of(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, no
 // A float64-returning function must not destructure the cell (SD-14), so the slot comes through
 // a record; that record return leaks ~32 bytes of stack per call (SD-21). A1 decides whether
 // floats are held as their IEEE bytes instead.
-fn float_slot(x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> { f: float64 } {
+fn float_slot(w: { x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) }) -> { f: float64 } {
     sequence proc[mem(normal)]
-        node: (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)) <- read_ref(x);
+        node: (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)) <- read_ref(w.x);
         (_: int64, _: int64, f: float64, _: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- node
     produces pure { f: f } end
 }
@@ -141,14 +145,14 @@ fn fget(s: { f: float64 }) -> float64 { s.f }
 fn float_of(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> float64 {
     case c of {
         :none -> fzero();
-        x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> fget(float_slot(x))
+        x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> fget(float_slot({ x: x }))
     }
 }
 fn atom_of(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) -> atom {
     case c of {
         :none -> :unknown;
         x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> {
-            (_: int64, _: int64, _: float64, a: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read(x);
+            (_: int64, _: int64, _: float64, a: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read({ x: x });
             a
         }
     }
@@ -159,7 +163,7 @@ fn pid_of(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, no
         p: actor_ref <- case c of {
             :none -> me;
             x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> {
-                (_: int64, _: int64, _: float64, _: atom, q: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read(x);
+                (_: int64, _: int64, _: float64, _: atom, q: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read({ x: x });
                 q
             }
         }
@@ -169,7 +173,7 @@ fn hd_of(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, nor
     case c of {
         :none -> :none;
         x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> {
-            (_: int64, _: int64, _: float64, _: atom, _: actor_ref, hd: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read(x);
+            (_: int64, _: int64, _: float64, _: atom, _: actor_ref, hd: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read({ x: x });
             hd
         }
     }
@@ -178,7 +182,7 @@ fn tl_of(c: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, nor
     case c of {
         :none -> :none;
         x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> {
-            (_: int64, _: int64, _: float64, _: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), tl: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read(x);
+            (_: int64, _: int64, _: float64, _: atom, _: actor_ref, _: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), tl: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read({ x: x });
             tl
         }
     }
@@ -208,7 +212,7 @@ fn copy(h: { r: region(L, normal) }, c: ref?(L, normal, (int64, int64, float64, 
     case c of {
         :none -> :none;
         x: ref(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))) -> {
-            (tg: int64, n: int64, f: float64, a: atom, p: actor_ref, hd: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), tl: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read(x);
+            (tg: int64, n: int64, f: float64, a: atom, p: actor_ref, hd: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec))), tl: ref?(L, normal, (int64, int64, float64, atom, actor_ref, ref?(L, normal, rec), ref?(L, normal, rec)))) <- read({ x: x });
             case tg of {
                 5 -> mk_cons(h, copy(h, hd), copy(h, tl));
                 6 -> mk_tuple(h, n, copy(h, hd));

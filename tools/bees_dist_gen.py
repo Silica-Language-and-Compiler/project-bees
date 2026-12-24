@@ -436,8 +436,11 @@ def generate(out_dir, paths, link=None):
                    "    sequence proc[concurrency, mem(normal)]",
                    "        L: lifetime <- fresh_lifetime();",
                    f"        r: {W.REGION} <- alloc_region(normal);",
-                   f"        x: {result_type(vt)} <- bees_msgs@dec_{n}(msg, r);",
-                   f"        _: boolean <- case x of {{ (:ok, v: {vt}) -> cast_registered(bees_atoms@a_{n}(), {{ r: r, v: v }} impl ActorMessage {{}}); (:rejected, _w: atom) -> true }};",
+                   # a message that holds a buf comes back as the message itself, { r, v } (W.Split.message); a recursive one as its value
+                   (f"        x: {result_type(st)} <- bees_msgs@dec_{n}(msg, r);" if W.has_buf(msgs[n]) else
+                    f"        x: {result_type(vt)} <- bees_msgs@dec_{n}(msg, r);"),
+                   (f"        _: boolean <- case x of {{ (:ok, m: {st}) -> cast_registered(bees_atoms@a_{n}(), m impl ActorMessage {{}}); (:rejected, _w: atom) -> true }};" if W.has_buf(msgs[n]) else
+                    f"        _: boolean <- case x of {{ (:ok, v: {vt}) -> cast_registered(bees_atoms@a_{n}(), {{ r: r, v: v }} impl ActorMessage {{}}); (:rejected, _w: atom) -> true }};"),
                    "        _: atom <- stop_self(:normal)",
                    "    produces pure (:no_reply, st) end", "}", "",
                    f"fn start_dlv_{n}() -> actor_ref {{",

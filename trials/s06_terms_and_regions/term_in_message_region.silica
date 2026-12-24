@@ -2,7 +2,7 @@ use bees_reporter;
 // S6: a term built in its own region is moved into a message (§12.1.6); the receiving
 // actor walks it. Every region that carries terms is region(L, normal) (SD-6).
 // Expected: 11 41. The message region is never reclaimed (SD-7).
-fn some_term(c: ref(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) {
+fn some_term(c: ref?(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) {
     c
 }
 

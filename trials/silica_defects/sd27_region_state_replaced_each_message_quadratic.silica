@@ -7,7 +7,7 @@ use bees_reporter;
 // a second. state_policy makes no difference (all three choices measured the same at 200 messages). On silica-999939
 // the same program with 100,000 messages finished.
 // Expected: 800
-fn some_term(c: ref(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) { c }
+fn some_term(c: ref?(L, normal, (atom, int64, ref?(L, normal, rec)))) -> ref?(L, normal, (atom, int64, ref?(L, normal, rec))) { c }
 
 fn beh(msg: int64, state: { r: region(L, normal), root: ref?(L, normal, (atom, int64, ref?(L, normal, rec))) }) -> (:reply, int64, { r: region(L, normal), root: ref?(L, normal, (atom, int64, ref?(L, normal, rec))) }) {
     sequence proc[mem(normal)]

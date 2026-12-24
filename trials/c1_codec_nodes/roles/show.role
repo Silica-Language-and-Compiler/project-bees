@@ -93,36 +93,39 @@ fn t_ints(l: List[int64, mem(normal)], sep: string) -> string {
 }
 
 // ---- buf(L, normal, uint8, 16): filled from a list of bytes; its bytes in use as text
-fn fill16(b: buf(L, normal, uint8, 16), r: region(L, normal), xs: List[int64, mem(normal)], i: int64) -> int64 {
+// A buffer goes to a function as one parameter with its region, and comes back in a record that holds its region (Silica v0.1.10).
+fn fill16(b_p: (region(L, normal), buf(L, normal, uint8, 16)), xs: List[int64, mem(normal)], i: int64) -> int64 {
     case xs of {
         []: List[int64, mem(normal)] -> i;
         [h: int64, t: List[int64, mem(normal)]] -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 16)) <- b_p;
                 y: uint8 <- bees_codec_kinds@int_byte(h);
                 _: atom <- write_buf(b, i, y)
-            produces pure fill16(b, r, t, i + 1) end
+            produces pure fill16(b_p, t, i + 1) end
         }
     }
 }
-fn mk16(r: region(L, normal), xs: List[int64, mem(normal)]) -> { b: buf(L, normal, uint8, 16), n: int64 } {
+fn mk16(r: region(L, normal), xs: List[int64, mem(normal)]) -> { r: region(L, normal), v: { b: buf(L, normal, uint8, 16), n: int64 } } {
     sequence proc[mem(normal)]
         b: buf(L, normal, uint8, 16) <- alloc_buf(r, 16);
-        n: int64 <- fill16(b, r, xs, 0)
-    produces pure { b: b, n: n } end
+        n: int64 <- fill16((r, b), xs, 0)
+    produces pure { r: r, v: { b: b, n: n } } end
 }
-fn hx16(b: buf(L, normal, uint8, 16), r: region(L, normal), i: int64, n: int64) -> string {
+fn hx16(b_p: (region(L, normal), buf(L, normal, uint8, 16)), i: int64, n: int64) -> string {
     case i >= n of {
         true -> "";
         false -> {
             sequence proc[mem(normal)]
+                (_: region(L, normal), b: buf(L, normal, uint8, 16)) <- b_p;
                 x: uint8 <- read_buf(b, i);
                 y: int64 <- bees_codec_kinds@byte_int(x)
-            produces pure cat3(hexd(y / 16), hexd(y % 16), hx16(b, r, i + 1, n)) end
+            produces pure cat3(hexd(y / 16), hexd(y % 16), hx16(b_p, i + 1, n)) end
         }
     }
 }
 fn t_b16(v: { b: buf(L, normal, uint8, 16), n: int64 }, r: region(L, normal)) -> string {
-    cat4("<<", hx16(v.b, r, 0, v.n), ">> n=", int_text(v.n))
+    cat4("<<", hx16((r, v.b), 0, v.n), ">> n=", int_text(v.n))
 }
 fn t_pkt(id: int64, data: { b: buf(L, normal, uint8, 16), n: int64 }, note: string, r: region(L, normal)) -> string {
     concat(cat4("{ id: ", int_text(id), ", data: ", t_b16(data, r)), cat3(", note: ", note, " }"))

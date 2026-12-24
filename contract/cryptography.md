@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | OpenSSL | 4.1.0 minimum, refused when older at compile time, build time and run time | macOS (Apple Silicon), Linux (AArch64, x86_64) | BEAM mode only: the TLS 1.3 engine; MD5 on Linux | Built. Installed by the programmer (D40). Not used by TRUST, TEMPUS or a bridge |
 | CommonCrypto (libSystem) | System | macOS | CSPRNG; MD5 | Built |
-| PQC_encrypt | The latest release: BEES pins none (`make ext`; `silica.bom` records the one last installed, 0.3.0). BEES compiles only the actors it uses, in a package the release's `tools/package.py` makes: `session` and `hasher` for a TRUST node, and `signer` as well for a TEMPUS node or a bridge. BEAM mode uses none of it | macOS (Apple Silicon), Linux (x86-64); Linux AArch64 as each trial's goldens say | ML-KEM-1024, AES-256-GCM, SHA-512 and the PQNoise handshakes pqKK and pqIK (TRUST and TEMPUS); ML-DSA-87 verification (TEMPUS tokens); the key store that keeps a node's identities | Used by every TRUST node, TEMPUS node and bridge |
+| PQC_encrypt | The latest release: BEES pins none (`make ext`; `silica.bom` records the one last installed, 0.4.0). BEES compiles only the actors it uses, in a package the release's `tools/package.py` makes: `session` and `hasher` for a TRUST node, and `signer` as well for a TEMPUS node or a bridge. BEAM mode uses none of it | macOS (Apple Silicon), Linux (x86-64); Linux AArch64 as each trial's goldens say | ML-KEM-1024, AES-256-GCM, SHA-512 and the PQNoise handshakes pqKK and pqIK (TRUST and TEMPUS); ML-DSA-87 verification (TEMPUS tokens); the key store that keeps a node's identities | Used by every TRUST node, TEMPUS node and bridge |
 
 ## 2. Protocols
 
