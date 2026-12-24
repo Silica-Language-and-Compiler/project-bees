@@ -72,7 +72,7 @@
       "type": "library",
       "bom-ref": "lib/pqc-encrypt",
       "name": "PQC_encrypt",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "description": "The CNSA 2.0 algorithms and the PQNoise handshakes and sessions, written in Silica. Listed in silica.bom and installed into ext/PQC_encrypt by the silica command line. Its own CBOM, contract/cbom.cdx.json in the release, describes the algorithms; this file records how BEES uses them.",
       "licenses": [
         {
